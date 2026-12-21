@@ -646,25 +646,37 @@ async def connect_wifi(req: WifiConnectRequest, request: Request):
                 enable_cmd = f"adb -s {device_id} shell {WIFI_ENABLE_SHELL_COMMAND}"
                 connect_cmd = f"adb -s {device_id} shell {quote_device_shell_arg(device_command)}"
                 full_cmd = f"{enable_cmd} && sleep 2 && {connect_cmd}"
-                _result = runtime.ssh_manager.execute_command(ssh, full_cmd)
-                if _is_unconfirmed_ssh(_result):
+                try:
+                    _result = runtime.ssh_manager.execute_command(ssh, full_cmd)
+                    if _is_unconfirmed_ssh(_result):
+                        execution = reconcile_remote_execution(execution)
+                        request.state.retain_device_lock = True
+                        return {
+                            "device": device_id,
+                            "success": False,
+                            "retain_lock": True,
+                            **public_remote_execution(execution),
+                        }
+                    execution = observe_remote_execution(
+                        execution,
+                        _result if isinstance(_result, CommandResult) else CommandResult(code=int(_result.code)),
+                    )
+                    return {
+                        "device": device_id,
+                        "success": _result.ok,
+                        **public_remote_execution(execution),
+                    }
+                except Exception:
                     execution = reconcile_remote_execution(execution)
                     request.state.retain_device_lock = True
+                    message = record_internal_error(logger, "连接设备 WiFi", "ADB wifi connect command failed")
                     return {
                         "device": device_id,
                         "success": False,
+                        "error": message,
                         "retain_lock": True,
                         **public_remote_execution(execution),
                     }
-                execution = observe_remote_execution(
-                    execution,
-                    _result if isinstance(_result, CommandResult) else CommandResult(code=int(_result.code)),
-                )
-                return {
-                    "device": device_id,
-                    "success": _result.ok,
-                    **public_remote_execution(execution),
-                }
 
             # Serial to_thread — frees the loop between devices and keeps the
             # shared ssh connection single-threaded (paramiko is not thread-safe).

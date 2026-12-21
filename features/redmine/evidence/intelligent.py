@@ -182,7 +182,8 @@ def collect_linked_issue_evidence(request, report: dict, keywords: list[str]) ->
         return {"entries": [], "coverage_complete": False}
     with connect_readonly(db, timeout=3) as conn:
         row = conn.execute(
-            "SELECT snapshot_id FROM redmine_evidence_snapshots WHERE issue_id=? "
+            "SELECT snapshot_id FROM redmine_evidence_snapshots "
+            "WHERE issue_id=? AND status='ready' AND content_sha256!='' "
             "ORDER BY instant_key(created_at) DESC, rowid DESC LIMIT 1", (int(issue),)
         ).fetchone()
     if row is None:

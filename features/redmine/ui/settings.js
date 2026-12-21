@@ -34,7 +34,8 @@ async function submitAddUser() {
     statsUserInitialized = false;
     _statsConfigCacheTs = 0;
     await initStatsUserSelect();
-    document.getElementById('statsUserSelect').value = name;
+    var statsUserSelect = document.getElementById('statsUserSelect');
+    if (statsUserSelect) statsUserSelect.value = name;
     if (currentTab === 'department') loadDepartmentOverdue(true);
     else onStatsUserChange();
   } catch (e) {

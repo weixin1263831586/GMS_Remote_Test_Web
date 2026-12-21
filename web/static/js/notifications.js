@@ -382,7 +382,7 @@ async function createLocalNotification(title, message = '', level = 'info', cate
         // skipSync: already POSTed to backend above
         handleRealtimeNotification(notification || { title, message, level, category, data }, { skipSync: true });
     } catch (error) {
-        handleRealtimeNotification({ title, message, level, category, data });
+        handleRealtimeNotification({ title, message, level, category, data }, { skipSync: true });
     }
 }
 

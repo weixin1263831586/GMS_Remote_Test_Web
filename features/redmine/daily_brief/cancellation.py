@@ -60,6 +60,8 @@ async def analyze_with_persisted_cancel(
             await analysis_task
         finish_analysis_progress(progress, ok=False, cancelled=True)
         raise
+    except RunCancelledError:
+        raise
     except Exception:
         # 分析器抛出普通异常（非取消）时同样收敛进度时间线终态，
         # 否则该 issue 的实时时间线会停留在"进行中"。

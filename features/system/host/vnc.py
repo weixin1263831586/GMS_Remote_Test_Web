@@ -136,13 +136,15 @@ def start_remote_vnc(
             temp_passwd_path = vnc_password_temp_path()
             try:
                 passwd_content = f"{vnc_password}\n{vnc_password}\n"
-                with sftp_session(ssh) as sftp, sftp.file(temp_passwd_path, 'w') as f:
-                    f.write(passwd_content)
+                with sftp_session(ssh) as sftp:
+                    with sftp.file(temp_passwd_path, 'w') as f:
+                        f.write(passwd_content)
+                    sftp.chmod(temp_passwd_path, 0o600)
                 quoted_temp_passwd_path = shlex.quote(temp_passwd_path)
                 create_passwd_cmd = (
-                    f"x11vnc -display {VNC_DISPLAY} "
-                    f"-storepasswd $(head -1 {quoted_temp_passwd_path}) ~/.vnc/passwd && "
-                    f"rm -f {quoted_temp_passwd_path}"
+                    f'x11vnc -display {VNC_DISPLAY} '
+                    f'-storepasswd "$(head -1 {quoted_temp_passwd_path})" ~/.vnc/passwd; '
+                    f'rc=$?; rm -f {quoted_temp_passwd_path}; exit $rc'
                 )
                 ssh_manager.execute_command(ssh, create_passwd_cmd, timeout=10)
             except Exception as e:
@@ -812,11 +814,12 @@ class VNCManager:
                 if not ssh:
                     return {'success': False, 'error': 'SSH连接失败'}
 
-                self.ssh_manager.execute_command(ssh, f"pkill -f -- {shlex.quote(X11VNC_DISPLAY_PATTERN)}")
-                self.ssh_manager.execute_command(ssh, f"pkill -f -- {shlex.quote(X0VNCSERVER_DISPLAY_PATTERN)}")
-                self.ssh_manager.execute_command(ssh, f"pkill -f -- {shlex.quote(WEBSOCKIFY_PATTERN)}")
-
-                self.ssh_manager.return_connection(ssh)
+                try:
+                    self.ssh_manager.execute_command(ssh, f"pkill -f -- {shlex.quote(X11VNC_DISPLAY_PATTERN)}")
+                    self.ssh_manager.execute_command(ssh, f"pkill -f -- {shlex.quote(X0VNCSERVER_DISPLAY_PATTERN)}")
+                    self.ssh_manager.execute_command(ssh, f"pkill -f -- {shlex.quote(WEBSOCKIFY_PATTERN)}")
+                finally:
+                    self.ssh_manager.return_connection(ssh)
 
                 return {'success': True, 'message': '✅ 远程VNC已停止'}
 
@@ -858,21 +861,23 @@ class VNCManager:
             if not ssh:
                 return {'running': False, 'error': 'SSH连接失败'}
 
-            check_cmd = "pgrep -f 'x11vnc' | wc -l"
-            count_result = self.ssh_manager.execute_command(ssh, check_cmd)
+            try:
+                check_cmd = "pgrep -f 'x11vnc' | wc -l"
+                count_result = self.ssh_manager.execute_command(ssh, check_cmd)
 
-            vnc_count = (
-                int(count_result.stdout.strip()) if count_result.ok else 0
-            )
+                try:
+                    vnc_count = int(count_result.stdout.strip()) if count_result.ok else 0
+                except ValueError:
+                    vnc_count = 0
 
-            port_check = f"netstat -tuln | grep {NOVNC_WEB_PORT}"
-            port_result = self.ssh_manager.execute_command(ssh, port_check)
+                port_check = f"netstat -tuln | grep {NOVNC_WEB_PORT}"
+                port_result = self.ssh_manager.execute_command(ssh, port_check)
 
-            port_listening = (
-                port_result.ok and str(NOVNC_WEB_PORT) in port_result.stdout
-            )
-
-            self.ssh_manager.return_connection(ssh)
+                port_listening = (
+                    port_result.ok and str(NOVNC_WEB_PORT) in port_result.stdout
+                )
+            finally:
+                self.ssh_manager.return_connection(ssh)
 
             return {
                 'running': vnc_count > 0,

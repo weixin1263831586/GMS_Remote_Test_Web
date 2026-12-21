@@ -4,6 +4,7 @@
 // 支持「我自己」(个人端点) 与「部门成员」(department 端点，单选成员) 两种归属。
 let weeklyReportMarkdown = '';
 let weeklyReportMembers = [];
+let weeklyReportGeneration = 0;
 
 function _isoDate(d) {
     const y = d.getFullYear();
@@ -104,6 +105,7 @@ async function generateWeeklyReport() {
     }
     if (content) content.innerHTML = '<div style="color: var(--text-secondary); padding: 12px;">正在生成周报...</div>';
     if (status) status.textContent = '';
+    const generation = ++weeklyReportGeneration;
     try {
         const base = `/api/reports/weekly-report`;
         const scopes = [
@@ -116,6 +118,7 @@ async function generateWeeklyReport() {
             ? `${base}/department?owner=${encodeURIComponent(owner)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&${scopes}`
             : `${base}?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&${scopes}`;
         const result = await apiCall(url, 'GET', null, {silentToast: true});
+        if (generation !== weeklyReportGeneration) return;
         const data = _normalizeReportData(result);
         window.__weeklyReportData = data;
         weeklyReportMarkdown = buildWeeklyReportMarkdown(data);
@@ -124,6 +127,7 @@ async function generateWeeklyReport() {
         // 默认自动生成 AI 总结（静默：失败不弹 toast，显示错误条供重试）
         generateWeeklyReportAi(true);
     } catch (err) {
+        if (generation !== weeklyReportGeneration) return;
         const msg = _esc(err && err.message || err || '未知错误');
         if (content) content.innerHTML = `<div style="color: var(--danger-color); padding: 12px;">生成失败：${msg}</div>`;
     }
@@ -132,6 +136,7 @@ async function generateWeeklyReport() {
 async function generateWeeklyReportAi(silent) {
     const d = window.__weeklyReportData;
     if (!d) { if (!silent) showToast('请先生成周报', 'warning'); return; }
+    const generation = weeklyReportGeneration;
     const btn = document.getElementById('weekly-report-ai-btn');
     const status = document.getElementById('weekly-report-status');
     if (btn) { btn.disabled = true; btn.textContent = '✨ 总结中...'; }
@@ -144,17 +149,19 @@ async function generateWeeklyReportAi(silent) {
             redmine: d.redmine, gerrit: d.gerrit,
             android17: d.android17, gms_test: d.gms_test,
         }, {silentToast: true});
+        if (generation !== weeklyReportGeneration || d !== window.__weeklyReportData) return;
         d.aiSummary = (result.data || {}).summary || '';
         d.aiProvider = (result.data || {}).provider || '';
         weeklyReportMarkdown = buildWeeklyReportMarkdown(d);
         renderWeeklyReportAi(d);
-        if (status) status.textContent = `AI 总结已生成（${d.aiProvider}，读取 ${result.data.issue_count} 个工单）`;
+        if (status) status.textContent = `AI 总结已生成（${d.aiProvider}，读取 ${result.data?.issue_count ?? 0} 个工单）`;
     } catch (err) {
+        if (generation !== weeklyReportGeneration || d !== window.__weeklyReportData) return;
         if (!silent) showToast('AI 总结失败：' + err.message, 'error');
         if (status) status.textContent = 'AI 总结失败（可点「重新总结」重试）';
         renderWeeklyReportAiError(err.message);
     } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '✨ 重新总结'; }
+        if (btn && generation === weeklyReportGeneration) { btn.disabled = false; btn.textContent = '✨ 重新总结'; }
     }
 }
 
@@ -495,7 +502,7 @@ function renderWeeklyReportHtml(data) {
                 const cells = (p.modules || []).map(m => {
                     const rate = m.pass_rate || '-';
                     return `<div style="display:flex; justify-content:space-between; gap:8px; padding:4px 6px; border-bottom:1px solid var(--border-color);">
-                        <div><b>${_esc(m.module)}</b><div data-ui-type-size="small" style="color: var(--text-secondary);">总 ${m.total || 0} · ${_esc(m.latest_ts || '').slice(0,18)}</div></div>
+                        <div><b>${_esc(m.module)}</b><div data-ui-type-size="small" style="color: var(--text-secondary);">总 ${m.total || 0} · ${_esc(String(m.latest_ts || '').slice(0, 18))}</div></div>
                         <div style="text-align:right; white-space:nowrap;">通过率 <b>${_esc(rate)}</b><div data-ui-type-size="small" style="color:${failColor(m.fail || 0)};">剩余 fail <b>${m.fail || 0}</b></div></div>
                     </div>`;
                 }).join('');

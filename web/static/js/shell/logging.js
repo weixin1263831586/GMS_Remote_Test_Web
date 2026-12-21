@@ -104,6 +104,7 @@ function _entryMatchesScope(entry) {
 }
 
 function applyLogScopeFilter() {
+    const currentWorker = window.workspaceWorkerId ? window.workspaceWorkerId() : '';
     for (const src of ['system', 'module']) {
         const logOutput = getLogContainer(src);
         if (!logOutput) continue;
@@ -112,8 +113,8 @@ function applyLogScopeFilter() {
         for (const node of logOutput.children) {
             if (node.nodeType !== Node.ELEMENT_NODE) continue;
             const matches = !node.dataset.workerId
-                || !window.workspaceWorkerId
-                || node.dataset.workerId === window.workspaceWorkerId();
+                || !currentWorker
+                || node.dataset.workerId === currentWorker;
             node.style.display = matches ? '' : 'none';
             if (matches) visible++;
         }
@@ -248,7 +249,7 @@ function setFileProgress(percentage, label, tone = 'active') {
     fill.dataset.tone = tone;
     info.title = info.textContent = label;
     bar.setAttribute('aria-valuenow', String(value));
-    document.getElementById('drop-zone').setAttribute('aria-disabled', String(Boolean(label) && tone === 'active'));
+    document.getElementById('drop-zone')?.setAttribute('aria-disabled', String(Boolean(label) && tone === 'active'));
     return ++fileProgressRevision;
 }
 function clearFileProgress(revision = fileProgressRevision) {

@@ -19,6 +19,7 @@ from foundation.ssh_security import known_hosts_path
 
 _PROCESS_KEY = secrets.token_bytes(32)
 _DERIVED_CHANNELS: WeakKeyDictionary = WeakKeyDictionary()
+_DERIVED_CHANNELS_LOCK = threading.Lock()
 
 
 def _derived_owner(client):
@@ -57,40 +58,42 @@ def _forget_derived_channel(client, target) -> None:
     _, generation, owner = _lease_context(client)
     if owner is None or target is None:
         return
-    try:
-        entries = _DERIVED_CHANNELS.get(owner)
-    except TypeError:
-        return
-    if not entries:
-        return
-    kept = [
-        (entry_gen, ch)
-        for entry_gen, ch in entries
-        if not (
-            entry_gen == generation
-            and (ch is target or _raw_derived_channel(ch) is target)
-        )
-    ]
-    if kept:
-        _DERIVED_CHANNELS[owner] = kept
-    else:
-        _DERIVED_CHANNELS.pop(owner, None)
+    with _DERIVED_CHANNELS_LOCK:
+        try:
+            entries = _DERIVED_CHANNELS.get(owner)
+        except TypeError:
+            return
+        if not entries:
+            return
+        kept = [
+            (entry_gen, ch)
+            for entry_gen, ch in entries
+            if not (
+                entry_gen == generation
+                and (ch is target or _raw_derived_channel(ch) is target)
+            )
+        ]
+        if kept:
+            _DERIVED_CHANNELS[owner] = kept
+        else:
+            _DERIVED_CHANNELS.pop(owner, None)
 
 
 def _drop_generation_derived_channels(owner, generation: int) -> None:
     if owner is None:
         return
-    try:
-        entries = _DERIVED_CHANNELS.get(owner)
-    except TypeError:
-        return
-    if not entries:
-        return
-    kept = [(entry_gen, ch) for entry_gen, ch in entries if entry_gen != generation]
-    if kept:
-        _DERIVED_CHANNELS[owner] = kept
-    else:
-        _DERIVED_CHANNELS.pop(owner, None)
+    with _DERIVED_CHANNELS_LOCK:
+        try:
+            entries = _DERIVED_CHANNELS.get(owner)
+        except TypeError:
+            return
+        if not entries:
+            return
+        kept = [(entry_gen, ch) for entry_gen, ch in entries if entry_gen != generation]
+        if kept:
+            _DERIVED_CHANNELS[owner] = kept
+        else:
+            _DERIVED_CHANNELS.pop(owner, None)
 
 
 def remember_derived_channel(client, channel) -> None:
@@ -100,14 +103,15 @@ def remember_derived_channel(client, channel) -> None:
         return
     if lease is not None:
         object.__getattribute__(lease, "_pool").assert_current(lease)
-    try:
-        channels = _DERIVED_CHANNELS.get(owner)
-        if channels is None:
-            channels = []
-            _DERIVED_CHANNELS[owner] = channels
-        channels.append((generation, channel))
-    except TypeError:
-        return
+    with _DERIVED_CHANNELS_LOCK:
+        try:
+            channels = _DERIVED_CHANNELS.get(owner)
+            if channels is None:
+                channels = []
+                _DERIVED_CHANNELS[owner] = channels
+            channels.append((generation, channel))
+        except TypeError:
+            return
 
 
 def close_derived_channels(client, *, _force: bool = False) -> None:
@@ -120,23 +124,24 @@ def close_derived_channels(client, *, _force: bool = False) -> None:
             object.__getattribute__(lease, "_pool").assert_current(lease)
         except SSHLeaseExpiredError:
             return
-        try:
-            entries = _DERIVED_CHANNELS.get(owner)
-        except TypeError:
-            return
-        if not entries:
-            return
-        kept = []
-        to_close = []
-        for entry_gen, channel in list(entries):
-            if entry_gen == generation:
-                to_close.append(channel)
+        with _DERIVED_CHANNELS_LOCK:
+            try:
+                entries = _DERIVED_CHANNELS.get(owner)
+            except TypeError:
+                return
+            if not entries:
+                return
+            kept = []
+            to_close = []
+            for entry_gen, channel in list(entries):
+                if entry_gen == generation:
+                    to_close.append(channel)
+                else:
+                    kept.append((entry_gen, channel))
+            if kept:
+                _DERIVED_CHANNELS[owner] = kept
             else:
-                kept.append((entry_gen, channel))
-        if kept:
-            _DERIVED_CHANNELS[owner] = kept
-        else:
-            _DERIVED_CHANNELS.pop(owner, None)
+                _DERIVED_CHANNELS.pop(owner, None)
         for channel in to_close:
             with suppress(Exception):
                 channel.close()
@@ -145,10 +150,11 @@ def close_derived_channels(client, *, _force: bool = False) -> None:
     pool = getattr(owner, "_gms_lease_pool", None)
     if not _force and isinstance(pool, SSHConnectionPool) and not pool.authorize_raw_close(owner):
         return
-    try:
-        entries = _DERIVED_CHANNELS.pop(owner, ())
-    except TypeError:
-        return
+    with _DERIVED_CHANNELS_LOCK:
+        try:
+            entries = _DERIVED_CHANNELS.pop(owner, ())
+        except TypeError:
+            return
     for _entry_gen, channel in list(entries):
         target = _raw_derived_channel(channel) if _force else channel
         with suppress(Exception):

@@ -419,6 +419,14 @@
         return sessionByKey(state.activeKey);
     }
 
+    function socketStatusMarkup(text, className) {
+        return GmsUi.icon(className === 'online' ? 'check' : className === 'offline' ? 'close' : 'clock') + GmsUi.escape(text);
+    }
+
+    function socketStatusClassName(className) {
+        return `socket-status status-pill ui-status ${className} ${className === 'online' ? 'is-success' : className === 'waiting' ? 'is-warning' : 'is-danger'}`;
+    }
+
     function syncConsoleToolbar() {
         if (restoringWorkspace || pendingWorkspace) return;
         const toolbar = $('console-toolbar');
@@ -429,22 +437,18 @@
         const portsActions = document.querySelector('.toolbar-actions');
         if (portsActions) portsActions.hidden = Boolean(session);
         if (!session) return;
-        const pill = session.pane.querySelector('.socket-status');
         const mirror = $('console-socket-status');
-        if (pill && mirror) {
-            mirror.className = pill.className;
-            mirror.innerHTML = pill.innerHTML;
+        if (mirror) {
+            const status = session.socketStatus || {text: '未连接', className: 'offline'};
+            mirror.className = socketStatusClassName(status.className);
+            mirror.innerHTML = socketStatusMarkup(status.text, status.className);
         }
         const pause = $('console-pause');
         if (pause) pause.textContent = session.paused ? '继续' : '暂停';
     }
 
     function setSocketStatus(session, text, className) {
-        const pill = session.pane.querySelector('.socket-status');
-        if (pill) {
-            pill.innerHTML = GmsUi.icon(className === 'online' ? 'check' : className === 'offline' ? 'close' : 'clock') + GmsUi.escape(text);
-            pill.className = `socket-status status-pill ui-status ${className} ${className === 'online' ? 'is-success' : className === 'waiting' ? 'is-warning' : 'is-danger'}`;
-        }
+        session.socketStatus = {text, className};
         if (session === activeConsoleSession()) syncConsoleToolbar();
     }
 
@@ -790,6 +794,7 @@
             title: portTitle(port),
             closed: false,
             socket: null,
+            socketStatus: {text: '未连接', className: 'offline'},
             socketGeneration: 0,
             reconnectTimer: null,
             historyGeneration: 0,

@@ -1,9 +1,25 @@
 // Automation page view-restore chunk; loaded by page.html in dependency order.
-function toast(message) {
+function inferToastType(message) {
+    const text = String(message || '');
+    if (/失败|错误|无效|不可用|异常|未通过|不存在|冲突|超限|无权/.test(text)) return 'error';
+    if (/请先|请选择|请输入|请等待|限制|仅支持|不能|须配置|提醒|注意/.test(text)) return 'warning';
+    if (/已刷新|已保存|已创建|已启动|已复制|已添加|已移除|已清除|已恢复|已暂停|已启用|已导出|已导入|完成|成功/.test(text)) return 'success';
+    return 'info';
+}
+function toast(message, type) {
+    const text = String(message || '').slice(0, 600);
+    if (!text) return;
+    const resolvedType = type || inferToastType(text);
+    try {
+        if (window.parent && window.parent !== window && typeof window.parent.showToast === 'function') {
+            window.parent.showToast(text, resolvedType);
+            return;
+        }
+    } catch (_) {}
     const el = qs('automation-toast');
     if (!el) return;
-    el.textContent = String(message || '').slice(0, 600);
-    el.classList.add('show');
+    el.textContent = text;
+    el.className = `toast ${resolvedType} show`;
     if (toastTimer) toastTimer();
     toastTimer = window.GmsResources.timeout(() => {
         toastTimer = null;

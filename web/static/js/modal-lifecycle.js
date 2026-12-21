@@ -91,7 +91,8 @@
             || element.getAttribute('aria-hidden') === 'true'
             || element.getAttribute('aria-disabled') === 'true'
             || element.closest('[hidden], [inert]')) return false;
-        const style = window.getComputedStyle(element);
+        const view = element.ownerDocument?.defaultView || window;
+        const style = view.getComputedStyle(element);
         return style.display !== 'none' && style.visibility !== 'hidden'
             && element.getClientRects().length > 0;
     }
@@ -132,16 +133,97 @@
     }
 
     // The document owner controls visibility; the shared lifecycle retains window state.
+    function hostMinimizedDock() {
+        try {
+            if (window.parent && window.parent !== window && window.parent.document) {
+                return window.parent.document.querySelector('.modal-minimized-dock') || null;
+            }
+        } catch (_) {}
+        return null;
+    }
+
+    function activateEmbeddedHostPage() {
+        try {
+            const page = window.frameElement?.closest?.('.page-content[id^="page-"]');
+            if (page && !page.classList.contains('active') && typeof window.parent?.switchPage === 'function') {
+                window.parent.switchPage(page.id.slice('page-'.length));
+            }
+        } catch (_) {}
+    }
+
+    let hostUnloadCleanupBound = false;
+
+    function cleanupHostMinimizedProxiesOnUnload() {
+        for (const state of minimizedWindows.values()) {
+            try { state?.proxy?.remove(); } catch (_) {}
+        }
+        minimizedWindows.clear();
+    }
+
+    function mountHostMinimizedChip(id, chip) {
+        const hostDock = hostMinimizedDock();
+        if (!hostDock || hostDock.ownerDocument === document) return null;
+        if (!hostUnloadCleanupBound) {
+            hostUnloadCleanupBound = true;
+            window.addEventListener('pagehide', cleanupHostMinimizedProxiesOnUnload);
+        }
+        const hostDoc = hostDock.ownerDocument;
+        hostDock.querySelectorAll(`[data-embedded-minimized-for="${id}"]`).forEach(node => node.remove());
+        const proxy = hostDoc.importNode(chip, true);
+        proxy.removeAttribute('id');
+        proxy.setAttribute('data-embedded-minimized-for', id);
+        proxy.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+        const localButtons = Array.from(chip.querySelectorAll('button'));
+        const proxyButtons = Array.from(proxy.querySelectorAll('button'));
+        proxyButtons.forEach((button, index) => {
+            button.removeAttribute('data-click');
+            const localButton = localButtons[index];
+            if (!localButton) return;
+            button.addEventListener('click', event => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!isCloseControl(localButton)) activateEmbeddedHostPage();
+                localButton.click();
+            });
+        });
+        proxy.__dismissEmbeddedMinimized = () => {
+            const closeButton = localButtons.find(isCloseControl);
+            if (closeButton) closeButton.click();
+            else clearMinimized(id);
+        };
+        proxy.style.display = 'flex';
+        hostDock.appendChild(proxy);
+        return proxy;
+    }
+
+    function dismissHostMinimizedProxies() {
+        document.querySelectorAll('.modal-minimized-dock > .modal-minimized-chip[data-embedded-minimized-for]')
+            .forEach(proxy => {
+                try {
+                    if (typeof proxy.__dismissEmbeddedMinimized === 'function') {
+                        proxy.__dismissEmbeddedMinimized();
+                    } else {
+                        proxy.remove();
+                    }
+                } catch (_) {
+                    proxy.remove();
+                }
+            });
+    }
+
     function minimizedChip(id) {
         return Array.from(document.querySelectorAll('.modal-minimized-chip[data-modal-for]'))
             .find(chip => chip.dataset.modalFor === id) || null;
     }
 
     function setMinimizedTitle(id, message) {
-        const title = minimizedChip(id)?.querySelector('.modal-minimized-title');
-        if (title) {
-            title.textContent = message || '';
-            title.title = message || '';
+        const targets = [minimizedChip(id), minimizedWindows.get(id)?.proxy].filter(Boolean);
+        for (const target of targets) {
+            const title = target.querySelector('.modal-minimized-title');
+            if (title) {
+                title.textContent = message || '';
+                title.title = message || '';
+            }
         }
     }
 
@@ -160,8 +242,15 @@
     function clearMinimized(id) {
         const state = minimizedWindows.get(id);
         const chip = minimizedChip(id);
-        if (state) state.dockHadFocus = Boolean(chip?.contains(document.activeElement));
+        const proxy = state?.proxy || null;
+        if (state) {
+            state.dockHadFocus = Boolean(
+                chip?.contains(document.activeElement)
+                || proxy?.contains(proxy.ownerDocument?.activeElement)
+            );
+        }
         if (chip) chip.style.display = 'none';
+        if (proxy) proxy.remove();
         minimizedWindows.delete(id);
         return state;
     }
@@ -201,7 +290,8 @@
         const scroll = [modal, ...modal.querySelectorAll('*')]
             .filter(el => el.scrollTop || el.scrollLeft)
             .map(el => ({el, top: el.scrollTop, left: el.scrollLeft}));
-        minimizedWindows.set(id, {focus, scroll, origin});
+        const state = {focus, scroll, origin, proxy: null};
+        minimizedWindows.set(id, state);
         if (message !== undefined) setMinimizedTitle(id, message);
         try {
             hide();
@@ -213,9 +303,16 @@
             clearMinimized(id);
             return false;
         }
-        chip.style.display = 'flex';
+        const proxy = mountHostMinimizedChip(id, chip);
+        if (proxy) {
+            state.proxy = proxy;
+            chip.style.display = 'none';
+        } else {
+            chip.style.display = 'flex';
+        }
+        const visibleChip = proxy || chip;
         if (!hasVisibleDialog()) {
-            const control = Array.from(chip.querySelectorAll('button')).find(isVisibleFocusTarget);
+            const control = Array.from(visibleChip.querySelectorAll('button')).find(isVisibleFocusTarget);
             control?.focus({preventScroll: true});
         }
         return true;
@@ -238,30 +335,6 @@
             return true;
         }
         return false;
-    }
-
-    function discardMinimized(id, {onClose, fallbackFocus} = {}) {
-        if (!isMinimized(id)) return false;
-        const state = clearMinimized(id);
-        invalidateRequests(document.getElementById(id));
-        onClose?.();
-        if (shouldRestoreClosedWindowFocus(state) && !hasVisibleDialog()) {
-            const target = isVisibleFocusTarget(state.origin) ? state.origin : fallbackFocus?.();
-            if (isVisibleFocusTarget(target)) target.focus({preventScroll: true});
-        }
-        return true;
-    }
-
-    // Keep custom workspaces' original classes and dimensions; only select the active pane.
-    function selectExclusive(panes, active) {
-        for (const pane of panes) {
-            const visible = pane === active;
-            if (!visible && pane.classList.contains('show') && !isMinimized(pane.id)) invalidateRequests(pane);
-            pane.classList.toggle('show', visible);
-            pane.setAttribute('aria-hidden', String(!visible));
-            if (visible) pane.setAttribute('aria-modal', 'true');
-            else pane.removeAttribute('aria-modal');
-        }
     }
 
     function openNative(dialog) {
@@ -307,13 +380,19 @@
         });
     }
 
+    window.addEventListener('pagehide', () => {
+        for (const state of minimizedWindows.values()) {
+            try { state.proxy?.remove(); } catch (_) {}
+        }
+    });
+
     window.ModalLifecycle = Object.freeze({
         nextId, findGroup, mount, applyStack, serialize,
         beginRequest, requestToken, isCurrentRequest, invalidateRequests,
         syncBackgroundInert, isVisibleFocusTarget, initialFocusTarget, isCloseControl,
-        trapFocus, selectExclusive, openNative, closeNative,
+        trapFocus, openNative, closeNative,
         setMinimizedTitle, isMinimized, minimizedIds, minimizedOrigin, clearMinimized,
-        prepareWindowOpen, minimizeWindow, finishMinimizedRestore, discardMinimized,
-        shouldRestoreClosedWindowFocus
+        prepareWindowOpen, minimizeWindow, finishMinimizedRestore,
+        dismissHostMinimizedProxies, shouldRestoreClosedWindowFocus
     });
 })();

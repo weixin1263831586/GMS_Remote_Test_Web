@@ -138,7 +138,9 @@ async function aoaPlaybackControlRequest(action) {
         const settled = await aoaWaitPlaybackEventOrTimeout(id, action);
         if (id !== aoaPanelState.playbackControlId) return;
         if (!settled && aoaPanelState.playbackPending === action) {
-            const status = await aoaReconcilePlaybackCommand(id);
+            const commandId = aoaPanelState.playbackCommandId;
+            const status = commandId ? await aoaReconcilePlaybackCommand(commandId) : '';
+            if (id !== aoaPanelState.playbackControlId) return;
             aoaPanelState.playbackPending = '';
             aoaPlaybackButtonState();
             showToast(status ? `暂停/继续状态已对账（当前：${status}）；如按钮未生效可再点一次`

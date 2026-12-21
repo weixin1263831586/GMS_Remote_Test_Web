@@ -714,7 +714,7 @@ function ut_saveCategory() {
     const icon = document.getElementById('ut-category-icon').value.trim() || '📁';
 
     if (!name) { showToast('请输入分类名称', 'warning'); return; }
-    if (ut_categorizedTools[name] && !ut_editingCategory) {
+    if (ut_categorizedTools[name] && (!ut_editingCategory || ut_editingCategory !== name)) {
         showToast('分类已存在', 'warning'); return;
     }
 

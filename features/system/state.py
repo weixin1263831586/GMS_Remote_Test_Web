@@ -66,7 +66,7 @@ class GlobalState:
         now_ts = time.time()
         with lock:
             expired = [k for k, v in data_dict.items()
-                       if now_ts - v.get('timestamp', 0) > max_age_seconds]
+                       if isinstance(v, dict) and now_ts - v.get('timestamp', 0) > max_age_seconds]
             for k in expired:
                 del data_dict[k]
         return expired
@@ -134,6 +134,8 @@ class GlobalState:
 
             expired_usbip = self._cleanup_expired(
                 self.usbip_states, self.usbip_states_lock, USBIP_STATE_MAX_AGE_SECONDS)
+            self._cleanup_expired(
+                self.usbip_devices_source, self.usbip_devices_source_lock, USBIP_STATE_MAX_AGE_SECONDS)
 
             with self.firmware_upload_progress_lock:
                 for client_id in list(self.firmware_upload_progress.keys()):

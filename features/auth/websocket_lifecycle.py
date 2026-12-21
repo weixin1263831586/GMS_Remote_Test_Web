@@ -93,7 +93,7 @@ class BrowserWebSocketSessionMiddleware:
                 if not closed:
                     closed = True
                     closed_event.set()
-                    with fail_after(5):
+                    with suppress(Exception), fail_after(5):
                         await send({"type": "websocket.close", "code": 4401})
                 else:
                     closed_event.set()
@@ -138,7 +138,7 @@ class BrowserWebSocketSessionMiddleware:
                         if not closed:
                             closed = True
                             closed_event.set()
-                            with fail_after(5):
+                            with suppress(Exception), fail_after(5):
                                 await send({"type": "websocket.close", "code": 4401})
                         return
                     if message["type"] == "websocket.close":

@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import stat
+import tempfile
 import threading
 import urllib.parse
 from collections.abc import Callable
@@ -98,7 +99,7 @@ class SecurityAuditLogger:
         # reading it inside the same lock as writes gives a cheap invalidation
         # signal. Without this, every page load re-read the whole file and
         # json.loads'd up to 5000 lines (the security-audit page was slow).
-        self._cache_mtime: float | None = None
+        self._cache_mtime: tuple[int, int] | None = None
         self._cache_records: list[dict[str, Any]] = []
         self._cache_stats: dict[str, int] = {'total': 0, 'web': 0, 'cli': 0, 'api': 0, 'page_view': 0, 'errors': 0}
         self._head_hash: str | None = None
@@ -265,46 +266,58 @@ class SecurityAuditLogger:
 
     def _load_parsed_cache(self) -> tuple[list[dict[str, Any]], dict[str, int]]:
         """Return (records_most_recent_first, full_stats), refreshing the
-        mtime-keyed cache only when the log file has changed."""
-        if not os.path.exists(self.log_path):
-            self._cache_mtime = None
-            self._cache_records = []
-            self._cache_stats = {'total': 0, 'web': 0, 'cli': 0, 'api': 0, 'page_view': 0, 'errors': 0}
-            return self._cache_records, self._cache_stats
-
-        mtime = os.path.getmtime(self.log_path)
-        if self._cache_mtime == mtime and self._cache_records:
-            return self._cache_records, self._cache_stats
-
-        with self._lock, self._cross_process_lock(False):
-            lines = self._tail_lines(self.max_read_lines)
-
-        records: list[dict[str, Any]] = []
-        stats = {'total': 0, 'web': 0, 'cli': 0, 'api': 0, 'page_view': 0, 'errors': 0}
-        for raw_line in reversed(lines):
+        stat-keyed cache only when the log file has changed."""
+        empty_stats = {'total': 0, 'web': 0, 'cli': 0, 'api': 0, 'page_view': 0, 'errors': 0}
+        with self._lock:
             try:
-                record = json.loads(raw_line)
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                continue
+                st = os.stat(self.log_path)
+            except FileNotFoundError:
+                self._cache_mtime = None
+                self._cache_records = []
+                self._cache_stats = dict(empty_stats)
+                return self._cache_records, self._cache_stats
 
-            record_source = record.get('source') or 'unknown'
-            record_type = record.get('action_type') or 'api'
-            status_code = int(record.get('status_code') or 0)
+            stamp = (st.st_mtime_ns, st.st_size)
+            if self._cache_mtime == stamp and self._cache_records:
+                return self._cache_records, self._cache_stats
 
-            stats['total'] += 1
-            if record_source in ('web', 'cli'):
-                stats[record_source] += 1
-            if record_type in ('api', 'page_view'):
-                stats[record_type] += 1
-            if status_code >= 400:
-                stats['errors'] += 1
+            with self._cross_process_lock(False):
+                try:
+                    st = os.stat(self.log_path)
+                except FileNotFoundError:
+                    self._cache_mtime = None
+                    self._cache_records = []
+                    self._cache_stats = dict(empty_stats)
+                    return self._cache_records, self._cache_stats
+                stamp = (st.st_mtime_ns, st.st_size)
+                lines = self._tail_lines(self.max_read_lines)
 
-            records.append(record)
+            records: list[dict[str, Any]] = []
+            stats = dict(empty_stats)
+            for raw_line in reversed(lines):
+                try:
+                    record = json.loads(raw_line)
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    continue
 
-        self._cache_mtime = mtime
-        self._cache_records = records
-        self._cache_stats = stats
-        return records, stats
+                record_source = record.get('source') or 'unknown'
+                record_type = record.get('action_type') or 'api'
+                status_code = int(record.get('status_code') or 0)
+
+                stats['total'] += 1
+                if record_source in ('web', 'cli'):
+                    stats[record_source] += 1
+                if record_type in ('api', 'page_view'):
+                    stats[record_type] += 1
+                if status_code >= 400:
+                    stats['errors'] += 1
+
+                records.append(record)
+
+            self._cache_mtime = stamp
+            self._cache_records = records
+            self._cache_stats = stats
+            return records, stats
 
     @staticmethod
     def redact_sensitive_text(value: str) -> str:
@@ -457,13 +470,22 @@ class SecurityAuditLogger:
             handle.write(raw)
         os.chmod(rotated_path, 0o600)
 
-        descriptor = os.open(self.log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(descriptor, 'wb') as handle:
-            for line in out_buf:
-                handle.write(line + b'\n')
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(self.log_path, 0o600)
+        log_dir = os.path.dirname(os.path.abspath(self.log_path)) or '.'
+        tmp_fd, tmp_path = tempfile.mkstemp(prefix='.security_audit-', suffix='.tmp', dir=log_dir)
+        try:
+            with os.fdopen(tmp_fd, 'wb') as handle:
+                for line in out_buf:
+                    handle.write(line + b'\n')
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, self.log_path)
+        except BaseException:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
         # Drop the in-memory head hash: the next write re-seeds it from the
         # new tail.
         self._head_hash = previous

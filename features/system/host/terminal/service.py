@@ -338,7 +338,11 @@ async def handle_adb_shell_connect(
                 conn = ssh_manager.get_connection(config)
                 if not conn:
                     return None, None
-                ch = open_ssh_terminal(conn, resize=False)
+                try:
+                    ch = open_ssh_terminal(conn, resize=False)
+                except Exception:
+                    ssh_manager.return_connection(conn)
+                    raise
                 return conn, ch
 
             ssh, channel = await acquire_ssh_terminal_async(_open_adb_channel)
@@ -609,6 +613,7 @@ async def handle_terminal_connect(client_id: str, websocket: WebSocket, data: di
 
         # Paramiko 建连和打开 Shell 均为阻塞调用，在线程中执行。
         def _open_terminal_channel():
+            conn = None
             try:
                 conn = ssh_manager.create_connection(ssh_config, raise_on_error=True)
                 if not conn:
@@ -616,6 +621,8 @@ async def handle_terminal_connect(client_id: str, websocket: WebSocket, data: di
                 ch = open_ssh_terminal(conn)
                 return conn, ch, None
             except Exception as exc:
+                if conn is not None:
+                    close_ssh_terminal_result((conn, None))
                 return None, None, exc
 
         ssh, channel, connection_error = await acquire_ssh_terminal_async(_open_terminal_channel)
@@ -752,8 +759,8 @@ async def handle_terminal_resize(client_id: str, websocket: WebSocket, data: dic
     if session_info is None:
         return
     try:
-        cols = data.get('cols', 120)
-        rows = data.get('rows', 30)
+        cols = max(1, min(1000, int(data.get('cols', 120))))
+        rows = max(1, min(1000, int(data.get('rows', 30))))
         session_info['channel'].resize_pty(width=cols, height=rows)
     except Exception as e:
         logger.error(f"[TERMINAL] Resize error for session {session_id}: {e}")

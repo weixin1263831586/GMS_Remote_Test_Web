@@ -106,8 +106,23 @@ function setShareFirmwarePassword(host, password) {
 }
 
 let _firmwareSharePasswordResolver = null;
+let _firmwareSharePasswordOnCloseBound = false;
+function _resolveFirmwareSharePassword(value) {
+    if (_firmwareSharePasswordResolver) {
+        const resolver = _firmwareSharePasswordResolver;
+        _firmwareSharePasswordResolver = null;
+        resolver(value);
+    }
+}
 function promptFirmwareSharePassword(host, message) {
+    if (!_firmwareSharePasswordOnCloseBound && typeof ModalManager !== 'undefined' && typeof ModalManager.onClose === 'function') {
+        _firmwareSharePasswordOnCloseBound = true;
+        ModalManager.onClose('firmware-share-password-modal', () => {
+            _resolveFirmwareSharePassword(null);
+        });
+    }
     return new Promise((resolve) => {
+        _resolveFirmwareSharePassword(null);
         _firmwareSharePasswordResolver = resolve;
         document.getElementById('firmware-share-password-host').value = host || '';
         const input = document.getElementById('firmware-share-password-input');
@@ -124,11 +139,7 @@ function promptFirmwareSharePassword(host, message) {
 }
 function closeFirmwareSharePasswordModal() {
     ModalManager.close('firmware-share-password-modal');
-    if (_firmwareSharePasswordResolver) {
-        const resolver = _firmwareSharePasswordResolver;
-        _firmwareSharePasswordResolver = null;
-        resolver(null);
-    }
+    _resolveFirmwareSharePassword(null);
 }
 function handleFirmwareSharePasswordKeyPress(event) {
     if (event.key === 'Enter') {
@@ -138,10 +149,10 @@ function handleFirmwareSharePasswordKeyPress(event) {
 }
 function submitFirmwareSharePassword() {
     const password = document.getElementById('firmware-share-password-input').value;
+    const resolver = _firmwareSharePasswordResolver;
+    _firmwareSharePasswordResolver = null;
     ModalManager.close('firmware-share-password-modal');
-    if (_firmwareSharePasswordResolver) {
-        const resolver = _firmwareSharePasswordResolver;
-        _firmwareSharePasswordResolver = null;
+    if (resolver) {
         resolver(password || null);
     }
 }

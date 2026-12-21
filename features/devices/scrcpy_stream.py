@@ -136,6 +136,7 @@ def _ensure_reaper() -> None:
 
         def reap() -> None:
             now = time.time()
+            to_stop: list[ScrcpySession] = []
             with _lock:
                 if stop_event.is_set():
                     return
@@ -145,7 +146,9 @@ def _ensure_reaper() -> None:
                     and now - session.idle_since > _IDLE_TIMEOUT_SECONDS
                 ]
                 for serial in stale:
-                    _sessions.pop(serial).stop()
+                    to_stop.append(_sessions.pop(serial))
+            for session in to_stop:
+                session.stop()
 
         _reaper_thread = threading.Thread(
             target=run_periodic_sync,
@@ -600,11 +603,14 @@ def start_stream(
                 and existing.proc is not None and existing.proc.poll() is None:
             return existing.hello()
         if existing is not None:
+            _sessions.pop(serial, None)
             existing.stop()
         if len(_sessions) >= _MAX_SESSIONS:
             stale = [key for key, session in _sessions.items() if session.stopped.is_set()]
             for key in stale:
-                _sessions.pop(key, None)
+                popped = _sessions.pop(key, None)
+                if popped is not None:
+                    popped.stop()
             if len(_sessions) >= _MAX_SESSIONS:
                 raise ApiError.invalid_semantics(
                     f"too many active scrcpy sessions (max {_MAX_SESSIONS})")

@@ -231,6 +231,6 @@ def search_terms(query: str, *, limit: int = 12) -> list[str]:
 
 
 def fts_safe_query(query: str, *, limit: int = 12) -> str:
-    """构造 FTS5 MATCH 查询串；词元引号包裹，杜绝 FTS 语法注入。"""
-    parts = [f'"{term}"' for term in search_terms(query, limit=limit) if term]
+    """构造 FTS5 MATCH 查询串；词元引号包裹并转义内部双引号，杜绝 FTS 语法注入。"""
+    parts = [f'"{term.replace(chr(34), chr(34) * 2)}"' for term in search_terms(query, limit=limit) if term]
     return " OR ".join(parts)

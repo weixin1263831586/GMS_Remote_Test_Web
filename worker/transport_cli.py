@@ -36,7 +36,12 @@ def _response(result: dict[str, Any]) -> dict[str, Any]:
 
 
 def execute_request(request: dict[str, Any]) -> dict[str, Any]:
-    if int(request.get("schema_version") or 0) != TRANSPORT_SCHEMA_VERSION:
+    schema_version = request.get("schema_version")
+    if (
+        isinstance(schema_version, bool)
+        or not isinstance(schema_version, int)
+        or schema_version != TRANSPORT_SCHEMA_VERSION
+    ):
         raise TransportOperationError(
             "TRANSPORT_EXECUTOR_VERSION_MISMATCH",
             "unsupported transport contract version",

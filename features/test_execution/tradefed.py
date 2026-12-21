@@ -6,8 +6,9 @@ import math
 import os
 import pty
 import re
-import select
+import selectors
 import shlex
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -288,6 +289,7 @@ def execute_tradefed_command(ssh, suite_path: str, tradefed_bin: str, command: s
 
         return output
 
+    shell = None
     try:
         shell = ssh.invoke_shell()
         shell.settimeout(3)
@@ -324,14 +326,15 @@ def execute_tradefed_command(ssh, suite_path: str, tradefed_bin: str, command: s
                 if not chunk:
                     break
                 output += chunk
-        with contextlib.suppress(Exception):
-            shell.close()
-
         return output, "", 0
 
     except Exception as e:
         logger.error(f"[TRADEFED] Failed to execute command: {e}")
         return "", str(e), -1
+    finally:
+        if shell is not None:
+            with contextlib.suppress(Exception):
+                shell.close()
 
 
 def execute_tradefed_command_local(
@@ -370,9 +373,10 @@ def execute_tradefed_command_local(
     def read_available(timeout: float) -> str:
         if master_fd < 0:
             return ""
-        ready, _, _ = select.select([master_fd], [], [], timeout)
-        if not ready:
-            return ""
+        with selectors.DefaultSelector() as selector:
+            selector.register(master_fd, selectors.EVENT_READ)
+            if not selector.select(timeout):
+                return ""
         try:
             return os.read(master_fd, 65536).decode("utf-8", errors="replace")
         except OSError:
@@ -385,16 +389,18 @@ def execute_tradefed_command_local(
 
     try:
         master_fd, slave_fd = pty.openpty()
-        process = open_process_group(
-            [launcher],
-            cwd=suite_directory,
-            stdin=slave_fd,
-            stdout=slave_fd,
-            stderr=slave_fd,
-            env=env,
-            close_fds=True,
-        )
-        os.close(slave_fd)
+        try:
+            process = open_process_group(
+                [launcher],
+                cwd=suite_directory,
+                stdin=slave_fd,
+                stdout=slave_fd,
+                stderr=slave_fd,
+                env=env,
+                close_fds=True,
+            )
+        finally:
+            os.close(slave_fd)
 
         startup_deadline = time.monotonic() + tradefed_console_startup_timeout()
         while time.monotonic() < startup_deadline and process.poll() is None:
@@ -438,6 +444,8 @@ def execute_tradefed_command_local(
         return output, str(exc), -1
     finally:
         if process is not None and process.poll() is None:
+            with contextlib.suppress(Exception):
+                os.killpg(process.pid, signal.SIGKILL)
             with contextlib.suppress(Exception):
                 process.kill()
                 process.wait(timeout=2)

@@ -56,6 +56,8 @@ def validate_pair_grant(
         payload = json.loads(_urlbytes(encoded).decode("utf-8"))
     except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError("invalid ADB Proxy access grant") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("invalid ADB Proxy access grant")
     secret = _source_secret(source_worker_id, local_worker_id)
     expected = _urlsafe(
         hmac.new(secret, encoded.encode("ascii"), hashlib.sha256).digest()
@@ -106,7 +108,17 @@ def _local_secret() -> bytes:
         return value
     path.parent.mkdir(parents=True, exist_ok=True)
     value = secrets.token_bytes(32)
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        if path.stat().st_mode & 0o077:
+            raise RuntimeError(f"ADB Proxy secret file permissions must be 0600: {path}") from None
+        existing = path.read_bytes()
+        if len(existing) == 32:
+            return existing
+        if existing == existing[:32] + b"\n":
+            return existing[:32]
+        raise RuntimeError("ADB Proxy secret file is invalid") from None
     try:
         os.write(descriptor, value)
     finally:

@@ -111,7 +111,7 @@ function sdkConfigRenderStats(sources) {
         .sort((a, b) => {
             const [ga, va] = sdkConfigVersionSortKey(a[0]);
             const [gb, vb] = sdkConfigVersionSortKey(b[0]);
-            return ga !== gb ? ga - gb : va - vb;
+            return ga !== gb ? ga - gb : (ga === 0 ? va - vb : String(va).localeCompare(String(vb)));
         });
     const card = (icon, tone, value, label) => `
         <div class="page-stat-card workbench-stat">
@@ -323,7 +323,8 @@ function sdkConfigResetPathOptions() {
 function sdkConfigSelectAllPaths(all) {
     const list = document.getElementById('agent-sdk-add-path-list');
     if (!list) return;
-    list.querySelectorAll('input[type="checkbox"]').forEach(box => { box.checked = Boolean(all); });
+    const checked = all === true || all === 'true';
+    list.querySelectorAll('input[type="checkbox"]').forEach(box => { box.checked = checked; });
     sdkConfigRefreshPathHint();
 }
 

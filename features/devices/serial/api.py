@@ -482,6 +482,7 @@ async def serial_console_websocket(websocket: WebSocket, port_key: str):
                         await asyncio.to_thread(
                             release_writer_claim, writer_claim, user, latest
                         )
+                        writer_claim = None
                         writer_claim = await asyncio.to_thread(
                             acquire_writer_claim, user, latest
                         )
@@ -541,7 +542,10 @@ async def serial_console_websocket(websocket: WebSocket, port_key: str):
                 pass
     finally:
         if writer_claim is not None:
-            await asyncio.to_thread(release_writer_claim, writer_claim, user, port)
+            try:
+                await asyncio.to_thread(release_writer_claim, writer_claim, user, port)
+            except Exception:
+                logger.warning("Failed to release serial writer claim for %s", port_key, exc_info=True)
         if sender:
             sender.cancel()
             # 客户端断开后 sender 可能已因向关闭的 socket 写数据抛出

@@ -15,6 +15,7 @@ from .service import (
     normalize_apk_task_id,
     run_jadx_analysis,
     safe_join,
+    schedule_jadx_analysis,
 )
 
 
@@ -31,4 +32,5 @@ __all__ = [
     "normalize_apk_task_id",
     "run_jadx_analysis",
     "safe_join",
+    "schedule_jadx_analysis",
 ]

@@ -413,7 +413,7 @@ def list_command_events(
     command_id: str,
     request: Request,
     after: int = Query(default=-1),
-    limit: int = Query(default=500, le=2000),
+    limit: int = Query(default=500, ge=1, le=2000),
 ):
     """浏览器增量拉取命令过程日志（after 为上次收到的最大 sequence）。"""
     command = service().repository.get_command(command_id)

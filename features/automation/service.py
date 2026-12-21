@@ -418,8 +418,9 @@ class AutomationService:
             report_stage("worker_suite")
         test_type = str(plan.get('test_type') or '').strip().upper()
         test_mode_skip = str(plan.get('test_mode') or '').strip().lower() == 'skip'
-        # 与主测试界面保持一致：GSI 运行 CTS 套件，GTS-ROOT/GTS-INTERACTIVE 运行 GTS 套件。
+        # 与主测试界面保持一致：CTS-ON-GSI（兼容历史 GSI）运行 CTS 套件，GTS-ROOT/GTS-INTERACTIVE 运行 GTS 套件。
         suite_test_type = {
+            'CTS-ON-GSI': 'CTS',
             'GSI': 'CTS',
             'GTS-ROOT': 'GTS',
             'GTS-INTERACTIVE': 'GTS',
@@ -780,7 +781,11 @@ class AutomationService:
         # 计算能力集合并校验，旧 Run 的能力快照仅作审计参考，不自动成为新
         # Run 的授权依据——否则提权过期或权限收回后仍可通过 Retry 复用
         # 历史高权限快照。
-        checkpoint = json.loads(old.get('result_json') or '{}').get('failure_checkpoint') or {}
+        try:
+            old_result = json.loads(old.get('result_json') or '{}')
+        except (TypeError, ValueError):
+            old_result = {}
+        checkpoint = (old_result.get('failure_checkpoint') if isinstance(old_result, dict) else None) or {}
         from features.automation.orchestrator import cleanup_state
 
         cleanup = cleanup_state(old) if old.get('device_reservation_id') else ''

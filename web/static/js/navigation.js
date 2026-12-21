@@ -400,8 +400,8 @@ function currentTestSuiteStillValid(selectedPath, testType) {
     if (!testType) return true;
     const selectedType = String(selected.test_type || '').toLowerCase();
     const requested = String(testType || '').toLowerCase();
-    // GSI rides CTS suites; GTS-ROOT/GTS-INTERACTIVE/APTS ride GTS suites.
-    if (requested === 'gsi') return selectedType === 'cts';
+    // CTS-ON-GSI (and legacy GSI) rides CTS suites; GTS-ROOT/GTS-INTERACTIVE/APTS ride GTS suites.
+    if (requested === 'cts-on-gsi' || requested === 'gsi') return selectedType === 'cts';
     if (requested === 'gts-root' || requested === 'gts-interactive' || requested === 'apts') return selectedType === 'gts';
     return selectedType === requested;
 }
@@ -412,9 +412,9 @@ function autoSelectTestSuite(testType, {persist = true} = {}) {
     if (currentTestSuiteStillValid(currentSelection, testType)) return;
     const testTypeLower = testType.toLowerCase();
     let targetType = testTypeLower;
-    if (testTypeLower === 'gsi') {
+    if (testTypeLower === 'cts-on-gsi' || testTypeLower === 'gsi') {
         targetType = 'cts';
-        addLogEntry('GSI使用CTS测试套件', 'info');
+        addLogEntry('CTS-ON-GSI使用CTS测试套件', 'info');
     } else if (testTypeLower === 'gts-root') {
         targetType = 'gts';
         addLogEntry('GTS-ROOT使用GTS测试套件', 'info');

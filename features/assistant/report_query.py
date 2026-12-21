@@ -73,7 +73,7 @@ def apply_report_goal_params(tool_name, params, message):
         result["test_type"] = types.pop()
     if re.search(r"最新|\blatest\b|\bmost recent\b", message, re.I):
         count = re.search(r"最新\s*(\d+)\s*(?:份|个|次)", message)
-        result.update(latest=True, limit=min(int(count.group(1)), 100) if count else 1)
+        result.update(latest=True, limit=max(1, min(int(count.group(1)), 100)) if count else 1)
     return result
 
 

@@ -260,34 +260,56 @@ class RedmineClient:
         headers.setdefault("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
         try:
             session = self._get_session()
-            async with session.get(detail_url, headers=headers, timeout=aiohttp.ClientTimeout(total=30), allow_redirects=True) as response:
-                final_url_issue_id = extract_redmine_issue_id_from_text(str(response.url))
-                if final_url_issue_id:
-                    logger.debug("[RedmineClient] Found issue ID from redirect URL: %s", final_url_issue_id)
-                    return final_url_issue_id
-                content_type = response.headers.get("Content-Type", "")
-                if response.status != 200 or "html" not in content_type.lower():
-                    logger.info("[RedmineClient] Attachment detail did not return HTML: %s status=%s type=%s", detail_url, response.status, content_type)
+            url = detail_url
+            redirects = 0
+            while True:
+                parsed = urlparse(url)
+                if parsed.scheme not in {"http", "https"} or not _same_origin(url, self.base_url):
+                    logger.warning("[RedmineClient] Attachment detail URL escapes configured origin: %s", url)
                     return None
-                text = await response.text(errors="ignore")
+                async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=30), allow_redirects=False) as response:
+                    if response.status in (301, 302, 303, 307, 308):
+                        location = response.headers.get("Location") or ""
+                        if not location:
+                            return None
+                        next_url = urljoin(url, location)
+                        final_url_issue_id = extract_redmine_issue_id_from_text(next_url)
+                        if final_url_issue_id:
+                            logger.debug("[RedmineClient] Found issue ID from redirect URL: %s", final_url_issue_id)
+                            return final_url_issue_id
+                        redirects += 1
+                        if redirects > MAX_REDIRECTS:
+                            return None
+                        url = next_url
+                        continue
+                    final_url_issue_id = extract_redmine_issue_id_from_text(str(response.url))
+                    if final_url_issue_id:
+                        logger.debug("[RedmineClient] Found issue ID from redirect URL: %s", final_url_issue_id)
+                        return final_url_issue_id
+                    content_type = response.headers.get("Content-Type", "")
+                    if response.status != 200 or "html" not in content_type.lower():
+                        logger.info("[RedmineClient] Attachment detail did not return HTML: %s status=%s type=%s", url, response.status, content_type)
+                        return None
+                    text = await response.text(errors="ignore")
+                    break
 
-                patterns = [
-                    r'href=["\'][^"\']*/issues/(\d+)["\'][^>]*>\s*Show\s*<',  # "Show" link
-                    r'<a[^>]+href=["\'][^"\']*/issues/(\d+)["\'][^>]*class=["\']*issue[^"\']*["\']',  # link with issue class
-                    r'href=["\'][^"\']*/issues/(\d+)["\']',  # any issue link (fallback)
-                ]
-                for pattern in patterns:
-                    match = re.search(pattern, text, re.IGNORECASE)
-                    if match:
-                        issue_id = match.group(1)
-                        logger.debug("[RedmineClient] Found issue ID from HTML pattern %s: %s", pattern[:30] + "...", issue_id)
-                        return issue_id
+            patterns = [
+                r'href=["\'][^"\']*/issues/(\d+)["\'][^>]*>\s*Show\s*<',  # "Show" link
+                r'<a[^>]+href=["\'][^"\']*/issues/(\d+)["\'][^>]*class=["\']*issue[^"\']*["\']',  # link with issue class
+                r'href=["\'][^"\']*/issues/(\d+)["\']',  # any issue link (fallback)
+            ]
+            for pattern in patterns:
+                match = re.search(pattern, text, re.IGNORECASE)
+                if match:
+                    issue_id = match.group(1)
+                    logger.debug("[RedmineClient] Found issue ID from HTML pattern %s: %s", pattern[:30] + "...", issue_id)
+                    return issue_id
 
-                # Fallback to generic search
-                link_match = COMPILED_ISSUE_LINK_PATTERN.search(text)
-                if link_match:
-                    return link_match.group(1)
-                return extract_redmine_issue_id_from_text(text)
+            # Fallback to generic search
+            link_match = COMPILED_ISSUE_LINK_PATTERN.search(text)
+            if link_match:
+                return link_match.group(1)
+            return extract_redmine_issue_id_from_text(text)
         except Exception as e:
             logger.warning("[RedmineClient] Attachment issue lookup failed: %s, error=%s", detail_url, e)
             return None

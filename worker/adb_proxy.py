@@ -1324,6 +1324,8 @@ def _adb_devices_safe() -> list[dict[str, str]]:
 def _managed_running(path: Path, expected: str) -> bool:
     try:
         pid = int(path.read_text(encoding="utf-8").strip())
+        if pid <= 0:
+            return False
         os.kill(pid, 0)
         cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ")
         return expected.encode() in cmdline
@@ -1345,6 +1347,9 @@ def _stop_managed(path: Path, expected: str) -> bool:
         # 与 _managed_running 读取同一份 pid：二次读取存在 TOCTOU，
         # 且损坏的 pid 文件不能让停止流程抛出未捕获的 ValueError。
         pid = int(path.read_text(encoding="utf-8").strip())
+        if pid <= 0:
+            path.unlink(missing_ok=True)
+            return False
         os.killpg(pid, signal.SIGTERM)
     except ProcessLookupError:
         path.unlink(missing_ok=True)
@@ -1361,7 +1366,7 @@ def _stop_managed(path: Path, expected: str) -> bool:
         time.sleep(0.1)
     try:
         os.killpg(pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except OSError:
         pass
     path.unlink(missing_ok=True)
     return True

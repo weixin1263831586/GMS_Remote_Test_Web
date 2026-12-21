@@ -110,8 +110,11 @@ def enforce_extra_timeouts(service, cfg: dict) -> int:
             except (RuntimeError, AttributeError):
                 continue
         if reason:
-            service.orchestrator(cfg['executor']).cancel_run(run['id'], reason=reason, cleanup=True)
-            cancelled += 1
+            try:
+                service.orchestrator(cfg['executor']).cancel_run(run['id'], reason=reason, cleanup=True)
+                cancelled += 1
+            except Exception:
+                logger.exception("failed to cancel timed-out run %s", run.get("id"))
     return cancelled
 
 
@@ -398,10 +401,15 @@ def run_maintenance_sync(
             from features.automation.build_artifact_transfer import sweep_stale_artifact_staging
             from features.automation.models import TERMINAL_STATUSES
 
-            active_runs = {
-                str(run.get("id") or "") for run in auto_svc.list_runs(limit=500)
-                if run.get("status") not in TERMINAL_STATUSES
-            }
+            store = getattr(auto_svc, "store", None)
+            active_ids_fn = getattr(store, "active_run_ids", None)
+            if callable(active_ids_fn):
+                active_runs = {str(run_id) for run_id in active_ids_fn() if run_id}
+            else:
+                active_runs = {
+                    str(run.get("id") or "") for run in auto_svc.list_runs(limit=500)
+                    if run.get("status") not in TERMINAL_STATUSES
+                }
             report = sweep_stale_artifact_staging(active_run_ids=active_runs)
             if report["removed_files"]:
                 logger.info(
@@ -543,7 +551,7 @@ async def _tick_once(cfg: dict[str, Any]) -> None:
         )
     # 维护任务持续运行，同时长推进任务（如刷机/分析）占用单航班通道
     maintenance = await asyncio.to_thread(run_maintenance_sync, cfg)
-    _last_tick_at = asyncio.get_event_loop().time()
+    _last_tick_at = time.monotonic()
     _last_tick_result = {
         **maintenance,
         **completed_advancement,

@@ -938,7 +938,7 @@ def list_user_sdk_sources(request: Request, verify: str = "auto"):
             probe = _probe_local_path(repo_root)
             verified = bool(probe["path_exists"] and (
                 probe["git_repo_count"] or probe["is_git_repo"]
-                or probe["is_repo_workspace"]
+                or probe["is_repo_workspace"] or probe["is_android_tree"]
             ))
             live = {"verified": verified, "reason": "" if verified else probe["summary"]}
         else:
@@ -1040,7 +1040,7 @@ def _schedule_background_verify(
                 probe = _probe_local_path(repo_root)
                 verified = bool(probe["path_exists"] and (
                     probe["git_repo_count"] or probe["is_git_repo"]
-                    or probe["is_repo_workspace"]
+                    or probe["is_repo_workspace"] or probe["is_android_tree"]
                 ))
             else:
                 key = (
@@ -1226,6 +1226,10 @@ def _register_single_source(
         source_id = str(req.get("source_id") or "").strip() or _derive_source_id(
             repo_root
         )
+        try:
+            discover_ttl_hours = int(req.get("discover_ttl_hours") or 24)
+        except (TypeError, ValueError) as exc:
+            raise UserSourceStoreError("缓存时长必须为整数", status_code=422) from exc
         record = user_source_store().add(
             source_id=source_id,
             provider=provider,
@@ -1238,7 +1242,7 @@ def _register_single_source(
             ssh_username=str(server.get("username") or ""),
             ssh_password=stored_password,
             discover_repos=bool(req.get("discover_repos", provider == "ssh_git")),
-            discover_ttl_hours=int(req.get("discover_ttl_hours") or 24),
+            discover_ttl_hours=discover_ttl_hours,
             label=str(req.get("label") or "").strip(),
             added_by=getattr(request.state, "username", "") or "",
         )

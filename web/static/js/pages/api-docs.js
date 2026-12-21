@@ -203,10 +203,11 @@ function updateRedmineFileList(fileInputId, fileListId) {
 function removeRedmineFile(fileInputId, fileListId, index) {
     const input = document.getElementById(fileInputId);
     if (!input) return;
+    const removeIndex = Number(index);
     const dt = new DataTransfer();
     const files = input.files;
     for (let i = 0; i < files.length; i++) {
-        if (i !== index) dt.items.add(files[i]);
+        if (i !== removeIndex) dt.items.add(files[i]);
     }
     input.files = dt.files;
     updateRedmineFileList(fileInputId, fileListId);
@@ -320,8 +321,6 @@ function resetReportAnalysis() {
     window.currentReportAnalysisData = null;
     window.reportDiagnosis = null;
     ModalManager.close('report-diagnosis-modal');
-    const minimized = $('report-diagnosis-minimized');
-    if (minimized) minimized.style.display = 'none';
 
     debugLog('[resetReportAnalysis] Report analysis reset complete');
 }
@@ -970,7 +969,7 @@ async function downloadSkillsZip() {
     try {
         const response = await window.GmsApi.requestRaw('/api/system/skills');
         if (!response.ok) {
-            const error = await response.json();
+            const error = await response.json().catch(() => ({}));
             throw new Error(error.error || '下载失败');
         }
         const blob = await response.blob();
@@ -1072,7 +1071,7 @@ window._actCloseModal = function (modalId) {
 };
 
 window._actClickById = function (elementId) {
-    document.getElementById(elementId).click();
+    document.getElementById(elementId)?.click();
 };
 
 window.copyPreWithFlash = function (pre) {

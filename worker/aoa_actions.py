@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 import subprocess
@@ -215,7 +216,7 @@ def _wait_adb_state(serial: str, timeout_seconds: int) -> dict[str, Any]:
                     last_state = "identity_mismatch"
         if matches > 1:
             last_state = "ambiguous"
-        if getattr(completed, "returncode", 0) != 0:
+        if getattr(completed, "code", getattr(completed, "returncode", 0)) != 0:
             last_state = "probe_failed"
         if last_state == "device" and not _adb_io_alive(serial):
             # device 态只是 server 视图；必须能真实 I/O 才算恢复，
@@ -1286,8 +1287,17 @@ def run_aoa_sequence(
     # clamp 环境变量上界：放大会话时长会越过抑制 flag 的 TTL 推导
     # （FLAG_TTL_SECONDS 假设最坏会话 ≤ MAX_AOA_OPERATION_SECONDS），
     # 让其他进程把活会话误判为 stale、抑制中途失效。
-    action_delay = min(max(float(
-        env_get("GMS_WORKER_AOA_ACTION_DELAY", str(ACTION_DELAY_SECONDS))), 0.0), 10.0)
+    try:
+        raw_action_delay = float(
+            env_get("GMS_WORKER_AOA_ACTION_DELAY", str(ACTION_DELAY_SECONDS))
+        )
+    except ValueError:
+        raw_action_delay = ACTION_DELAY_SECONDS
+    action_delay = (
+        min(max(raw_action_delay, 0.0), 10.0)
+        if math.isfinite(raw_action_delay)
+        else ACTION_DELAY_SECONDS
+    )
     deadline = time.monotonic() + aoa_profile.MAX_TOTAL_RUNTIME_MS / 1000 + 30
     hard_deadline = time.monotonic() + 900
     if debug_command_source:

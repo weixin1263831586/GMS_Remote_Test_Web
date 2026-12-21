@@ -79,7 +79,7 @@ def windows_queue_dir(device_host: str) -> str:
         )
     # username 与 device 走同一字符集白名单：它会拼进 result_path 并被
     # wait_result 的 `type "..."` cmd.exe 命令插值，元字符即命令注入。
-    if not _SOURCE_DEVICE_ID_RE.fullmatch(username):
+    if not _SOURCE_DEVICE_ID_RE.fullmatch(username) or username in {".", ".."} or ":" in username:
         raise SourceFlashError(
             f"invalid source host username: {username!r}",
             status_code=422, stage="SSH",
@@ -247,7 +247,7 @@ def _sync_flash_flow(
 ) -> SourceFlashReport:
     started = time.time()
 
-    if not _SOURCE_DEVICE_ID_RE.fullmatch(device or ""):
+    if not _SOURCE_DEVICE_ID_RE.fullmatch(device or "") or device in {".", ".."}:
         raise SourceFlashError(
             f"invalid source device id: {device!r}",
             status_code=422, stage="FLASHING")
@@ -258,7 +258,8 @@ def _sync_flash_flow(
 
     ssh = open_windows_ssh(device_host)
     try:
-        generated_task_id = f"flash-{device}-{uuid.uuid4().hex}"
+        safe_device = device.replace(":", "_")
+        generated_task_id = f"flash-{safe_device}-{uuid.uuid4().hex}"
         remote_dir = f"{WINDOWS_FIRMWARE_DIR}\\{generated_task_id}"
         remote_firmware = f"{remote_dir}\\{os.path.basename(firmware_path)}"
         queue_dir = windows_queue_dir(device_host)
@@ -319,8 +320,8 @@ def _sync_flash_flow(
             success=agent_status == "SUCCESS",
             stage="SUCCEEDED" if agent_status == "SUCCESS" else "FLASHING",
             status=agent_status,
-            log_tail=result.get("log_tail", "")[-1500:],
-            error=result.get("error", ""),
+            log_tail=str(result.get("log_tail") or "")[-1500:],
+            error=str(result.get("error") or ""),
             elapsed_seconds=time.time() - started,
             execution_id=burn_execution.execution_id,
             remote_confirmation=conf_state,

@@ -265,6 +265,8 @@ def _validate_gts_credential(path: Path) -> Path:
         payload = json.loads(resolved.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError("GTS credential must be valid JSON") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("GTS credential must be a service-account document")
     private_key = str(payload.get("private_key") or "")
     if (
         payload.get("type") != "service_account"

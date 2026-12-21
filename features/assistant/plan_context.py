@@ -151,7 +151,7 @@ def build_test_plan(
     test_suite = (suite.get("tools_path") or suite.get("full_path") or "") if suite else ""
     test_type = intent.get("test_type") or (suite.get("test_type") or suite.get("suite_type") or "" if suite else "")
     if not test_type and test_suite:
-        test_type = detect_test_type_from_suite_path(test_suite).upper()
+        test_type = (detect_test_type_from_suite_path(test_suite) or "").upper()
 
     steps = [
         {"title": "刷新设备", "detail": f"发现 {len(device_details)} 台设备，选择 {len(selected_devices)} 台可用设备"},
@@ -160,12 +160,13 @@ def build_test_plan(
     pre_actions = []
     if intent.get("connect_wifi"):
         _wifi = config_manager.get_wifi_defaults()
+        wifi_ssid = intent.get("wifi_ssid") or _wifi["ssid"]
         pre_actions.append({
             "type": "connect_wifi",
-            "ssid": intent.get("wifi_ssid") or _wifi["ssid"],
+            "ssid": wifi_ssid,
             "password": intent.get("wifi_password") or _wifi["password"],
         })
-        steps.append({"title": "连接 WiFi", "detail": f"测试前连接到 {_wifi['ssid']}"})
+        steps.append({"title": "连接 WiFi", "detail": f"测试前连接到 {wifi_ssid}"})
     steps.append({"title": "启动测试", "detail": intent.get("test_module") or intent.get("test_case") or "按测试套件执行"})
     retry_count = int(intent.get("retry_count") or 0)
     if retry_count:

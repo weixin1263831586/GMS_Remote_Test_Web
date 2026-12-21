@@ -39,6 +39,15 @@
     justify-content: center;
 }
 
+/* When a shell-level modal opens on top of an embedded workspace iframe,
+   match the iframe's horizontal center (shifted right by sidebar width) so
+   stacked dialogs align cleanly instead of exposing the lower dialog's edge. */
+@media (min-width: 769px) {
+    .modal.modal--workspace-centered {
+        padding-left: calc(var(--shell-sidebar-width, 110px) + clamp(8px, 2.5vw, 20px));
+    }
+}
+
 .modal-content {
     background: var(--light-bg);
     color: var(--text-primary);

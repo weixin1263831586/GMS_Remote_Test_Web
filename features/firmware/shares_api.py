@@ -837,6 +837,9 @@ def resolve_firmware_share_record(
         return {"ok": False, "reason": "固件下载连接中断或超时", "retry": True}
     except _RemoteAccessError as exc:
         return {"ok": False, "reason": str(exc)}
+    except (OSError, paramiko.SSHException) as exc:
+        logger.warning("firmware share staging transport failed: %s", type(exc).__name__)
+        return {"ok": False, "reason": "固件下载连接中断或传输失败", "retry": True}
     return {
         "ok": True,
         "firmware_path": str(staged.target_path),

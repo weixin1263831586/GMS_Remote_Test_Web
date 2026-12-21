@@ -41,14 +41,61 @@ def firmware_sources(body: dict, build: dict, flash: dict) -> tuple[bool, bool]:
     return building, bool(count)
 
 
+VALID_CLEAN_MODES = frozenset({"incremental", "make_clean"})
+VALID_BUILD_ARCHITECTURES = frozenset({"single_sdk", "grf_ssi"})
+
+
+def effective_build_command(parameters: dict[str, Any]) -> str:
+    """Return the effective build command, prepending `make clean` when requested."""
+    command = str((parameters or {}).get("build_command") or "").strip()
+    clean_mode = str((parameters or {}).get("clean_mode") or "incremental").strip()
+    if clean_mode == "make_clean" and command:
+        if not re.match(r"^(?:make\s+clean|rm\s+-rf\s+out\b)", command):
+            return f"make clean && {command}"
+    return command
+
+
 def build_parameters(build: dict[str, Any]) -> dict[str, Any]:
     raw = build.get("parameters") or {}
     if not isinstance(raw, dict):
         raise ValueError("build.parameters must be an object")
     parameters = dict(raw)
-    for key in ("workspace", "lunch_target", "build_command"):
+    for key in (
+        "workspace",
+        "lunch_target",
+        "build_command",
+        "clean_mode",
+        "build_architecture",
+        "vendor_sdk_source_id",
+        "vendor_workspace",
+        "vendor_lunch_target",
+        "grf_config",
+    ):
         if key in build:
             parameters.setdefault(key, build[key])
+    clean_mode = str(parameters.get("clean_mode") or "").strip()
+    if clean_mode:
+        if clean_mode not in VALID_CLEAN_MODES:
+            raise ValueError("不支持的编译清理模式，仅支持 incremental 或 make_clean")
+        parameters["clean_mode"] = clean_mode
+    build_arch = str(parameters.get("build_architecture") or "").strip()
+    if build_arch:
+        if build_arch not in VALID_BUILD_ARCHITECTURES:
+            raise ValueError("不支持的编译架构模式，仅支持 single_sdk 或 grf_ssi")
+        parameters["build_architecture"] = build_arch
+    if "grf_config" in parameters and parameters["grf_config"] is not None:
+        if not isinstance(parameters["grf_config"], dict):
+            raise ValueError("build.parameters.grf_config must be an object")
+    if build_arch == "grf_ssi":
+        grf = parameters.get("grf_config") or {}
+        vendor_ws = str(parameters.get("vendor_workspace") or grf.get("Android_VENDOR_SDK") or "").strip()
+        vendor_lunch = str(parameters.get("vendor_lunch_target") or grf.get("vendor_lunch") or "").strip()
+        if not vendor_ws:
+            raise ValueError("GRF + SSI 编译模式必须指定 Vendor SDK 路径（Android_VENDOR_SDK）")
+        if not vendor_lunch:
+            raise ValueError("GRF + SSI 编译模式必须指定 Vendor Lunch Target（vendor_lunch）")
+        parameters["vendor_workspace"] = vendor_ws
+        parameters["vendor_lunch_target"] = vendor_lunch
     return parameters
 
 

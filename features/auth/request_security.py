@@ -66,8 +66,11 @@ def _normalized_origin(value: str) -> str:
         port = parsed.port or default_port
     except ValueError:
         return ""
+    host = parsed.hostname.lower()
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
     suffix = "" if port == default_port else f":{port}"
-    return f"{parsed.scheme}://{parsed.hostname.lower()}{suffix}"
+    return f"{parsed.scheme}://{host}{suffix}"
 
 
 def _allowed_origins(connection: HTTPConnection) -> set[str]:
@@ -105,7 +108,7 @@ def csrf_rejection_reason(connection: HTTPConnection) -> str:
     if connection.scope.get("method", "GET").upper() in SAFE_METHODS:
         return ""
 
-    fetch_site = str(connection.headers.get("sec-fetch-site") or "").lower()
+    fetch_site = str(connection.headers.get("sec-fetch-site") or "").strip().lower()
     if fetch_site == "cross-site":
         return "Cross-site request blocked"
 

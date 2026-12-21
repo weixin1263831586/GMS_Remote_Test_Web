@@ -207,25 +207,26 @@ function showIconPreview(iconValue) {
 
     if (!preview || !previewImage) return;
 
+    const normalized = String(iconValue || '');
     preview.style.display = 'block';
 
     // 检查是否是图片格式
-    if (iconValue.startsWith('[img:') || iconValue.startsWith('[favicon:')) {
+    if (normalized.startsWith('[img:') || normalized.startsWith('[favicon:')) {
         // 图片 URL
-        const imgUrl = unwrapIconValue(iconValue);
+        const imgUrl = unwrapIconValue(normalized);
         const previewUrl = proxiedIconUrl(imgUrl);
         previewImage.src = previewUrl;
         previewImage.style.display = 'block';
-        previewContainer.innerHTML = `<img src="${escapeIconAttr(previewUrl)}" alt="预览" style="width: 40px; height: 40px; border-radius: 3px; border: 1px solid var(--border-color); object-fit: contain;" data-error="iconPreviewError">`;
-    } else if (isImageIconUrl(iconValue)) {
-        const previewUrl = proxiedIconUrl(iconValue);
+        if (previewContainer) previewContainer.innerHTML = `<img src="${escapeIconAttr(previewUrl)}" alt="预览" style="width: 40px; height: 40px; border-radius: 3px; border: 1px solid var(--border-color); object-fit: contain;" data-error="iconPreviewError">`;
+    } else if (isImageIconUrl(normalized)) {
+        const previewUrl = proxiedIconUrl(normalized);
         previewImage.src = previewUrl;
         previewImage.style.display = 'block';
-        previewContainer.innerHTML = `<img src="${escapeIconAttr(previewUrl)}" alt="预览" style="width: 40px; height: 40px; border-radius: 3px; border: 1px solid var(--border-color); object-fit: contain;" data-error="iconPreviewError">`;
+        if (previewContainer) previewContainer.innerHTML = `<img src="${escapeIconAttr(previewUrl)}" alt="预览" style="width: 40px; height: 40px; border-radius: 3px; border: 1px solid var(--border-color); object-fit: contain;" data-error="iconPreviewError">`;
     } else {
         // Emoji
         previewImage.style.display = 'none';
-        previewContainer.innerHTML = `<span style="font-size: 32px;">${escapeHtml(iconValue || '🌐')}</span>`;
+        if (previewContainer) previewContainer.innerHTML = `<span style="font-size: 32px;">${escapeHtml(normalized || '🌐')}</span>`;
     }
 }
 
@@ -233,20 +234,21 @@ function showIconPreview(iconValue) {
 // act-bridge error 委托目标。
 // 触发语义: `this` = 出错的 <img>。
 function iconErrorToEmoji() {
-    this.parentElement.textContent = '🌐';
+    if (this.parentElement) this.parentElement.textContent = '🌐';
 }
 
 function iconErrorFallbackChain() {
     const fb = this.getAttribute('data-fallback-src');
     if (fb && this.src.indexOf(fb) === -1) {
+        this.removeAttribute('data-fallback-src');
         this.src = fb;
-    } else {
+    } else if (this.parentElement) {
         this.parentElement.textContent = '🌐';
     }
 }
 
 function iconPreviewError() {
-    this.parentElement.innerHTML = '<span style="font-size: 32px;">🌐</span>';
+    if (this.parentElement) this.parentElement.innerHTML = '<span style="font-size: 32px;">🌐</span>';
 }
 
 window.iconErrorToEmoji = iconErrorToEmoji;

@@ -251,6 +251,18 @@ def get_client_source(ip: str) -> dict[str, str]:
         return {'source': 'unknown', 'source_label': '未知'}
 
 
+def _is_tailscale_host(value: str) -> bool:
+    host = (value or '').strip().lower()
+    if '://' in host:
+        host = host.split('://', 1)[1]
+    host = host.split('/', 1)[0].split(',', 1)[0].strip()
+    if host.startswith('[') and ']' in host:
+        host = host[1:host.index(']')]
+    else:
+        host = host.split(':', 1)[0]
+    return host == 'tailscale.com' or host.endswith('.tailscale.com')
+
+
 def is_public_origin_request(request) -> bool:
     """Return True when the browser is accessing through a Tailscale network."""
     if not request:
@@ -262,10 +274,10 @@ def is_public_origin_request(request) -> bool:
     for part in hosts:
         if part and part.split(':')[0].startswith('100.'):
             return True
-    if any('tailscale.com' in h for h in hosts):
+    if any(_is_tailscale_host(h) for h in hosts):
         return True
     origin = (request.headers.get('origin') or '').lower()
-    return 'tailscale.com' in origin
+    return _is_tailscale_host(origin)
 
 
 def resolve_tailscale_device_host(request, client_id: str) -> tuple[str | None, str | None]:

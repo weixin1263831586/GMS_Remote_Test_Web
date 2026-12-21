@@ -137,7 +137,7 @@ class TestReportManager:
             inv_summary = os.path.join(result_dir, 'invocation_summary.txt')
             if os.path.exists(inv_summary):
                 try:
-                    with open(inv_summary) as f:
+                    with open(inv_summary, encoding='utf-8', errors='replace') as f:
                         summary_content = f.read()
                 except Exception as e:
                     logger.error(f'Error reading invocation summary: {e}')
@@ -238,7 +238,7 @@ class TestReportManager:
             failures_html = os.path.join(result_dir, 'test_result_failures_suite.html')
             if os.path.exists(failures_html):
                 try:
-                    with open(failures_html, encoding='utf-8') as f:
+                    with open(failures_html, encoding='utf-8', errors='replace') as f:
                         failures_content = f.read()
                     analysis['failures_html'] = self._parse_failures_html(failures_content)
                 except Exception as e:
@@ -262,7 +262,7 @@ class TestReportManager:
 
                 if host_log_path:
                     try:
-                        with open(host_log_path, encoding='utf-8') as f:
+                        with open(host_log_path, encoding='utf-8', errors='replace') as f:
                             host_log_content = f.read()
                         analysis['host_log_errors'] = self._extract_log_errors(host_log_content, 'host')
                     except Exception as e:
@@ -278,7 +278,7 @@ class TestReportManager:
                         }
                     )
                     try:
-                        with open(device_log_path, encoding='utf-8') as f:
+                        with open(device_log_path, encoding='utf-8', errors='replace') as f:
                             device_log_content = f.read()
                         analysis['device_log_errors'] = self._extract_log_errors(device_log_content, 'device')
                     except Exception as e:
@@ -330,7 +330,7 @@ class TestReportManager:
             test_name_pattern = r'<td class="testname">([^<]+)</td>'
             test_names = re.findall(test_name_pattern, html_content)
 
-            details_pattern = r'<div class="details">([^<]*(?:<[^>]+>[^<]*</[^>]+>[^<]*)*)</div>'
+            details_pattern = r'<div class="details">(.*?)</div>'
             details_list = re.findall(details_pattern, html_content, re.DOTALL)
 
             for i, test_name in enumerate(test_names[:50]):
@@ -355,12 +355,12 @@ class TestReportManager:
 
             if log_type == 'host':
                 # 提取 ModuleListener FAILURE 块
-                module_listener_pattern = r'(\d{2}-\d{2} \d{2}:\d{2}:\d{2}) I/ModuleListener:.*?FAILURE:.*?(?=\n\d{2}-\d{2} \d{2}:\d{2}:\d{2}|$)'
+                module_listener_pattern = r'(?:\d{2}-\d{2} \d{2}:\d{2}:\d{2}) I/ModuleListener:.*?FAILURE:.*?(?=\n\d{2}-\d{2} \d{2}:\d{2}:\d{2}|$)'
                 blocks = re.findall(module_listener_pattern, log_content, re.MULTILINE | re.DOTALL)
                 stack_traces.extend(blocks[:5])
 
                 # 提取 ConsoleReporter 失败
-                console_pattern = r'(\d{2}-\d{2} \d{2}:\d{2}:\d{2}) I/ConsoleReporter:.*?fail:.*?(?=\n\d{2}-\d{2} \d{2}:\d{2}:\d{2}|$)'
+                console_pattern = r'(?:\d{2}-\d{2} \d{2}:\d{2}:\d{2}) I/ConsoleReporter:.*?fail:.*?(?=\n\d{2}-\d{2} \d{2}:\d{2}:\d{2}|$)'
                 matches = re.findall(console_pattern, log_content, re.MULTILINE)
                 stack_traces.extend(matches[:5])
 

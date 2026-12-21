@@ -1,5 +1,5 @@
 <div class="container page-content page-ui-rework" id="page-gerrit-dashboard">
-            {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">🔀</span> Gerrit看板{% include 'components/page-header-end.html' %}
+            {% include 'components/page-header.html' %}<img class="page-title-icon page-title-icon-img" src="/static/icons/gerrit-icon.svg" alt="" aria-hidden="true"> 代码评审{% include 'components/page-header-end.html' %}
             <div class="embedded-frame-shell" data-frame-state="loading">
                 {% include 'components/embedded-frame-loading.html' %}
                 <iframe id="gerrit-dashboard-frame" data-src="/gerrit-dashboard" data-wait-for-ready="true"></iframe>

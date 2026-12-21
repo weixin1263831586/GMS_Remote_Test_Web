@@ -60,7 +60,7 @@ async def batch_import_issues(request: Request):
     reanalyze = bool(body.get("reanalyze", True))
     if not issue_ids:
         # Optional: import the N most-recent scanned issues for the owner.
-        limit = int(body.get("recent_limit") or 0)
+        limit = min(_coerce_optional_int(body.get("recent_limit")) or 0, 500)
         if limit > 0:
             return await _knowledge(request).import_recent_assigned(limit=limit, assigned_like=str(body.get("assigned_like") or ""), reanalyze=reanalyze)
         return error_response("issue_ids are required", status_code=400)
@@ -164,7 +164,7 @@ async def search_similar(request: Request, limit: int = Query(10, ge=1, le=50)):
         probe = query
     else:
         probe = str(query or "")
-    exclude = int(body.get("exclude_issue_id") or 0)
+    exclude = _coerce_optional_int(body.get("exclude_issue_id")) or 0
     return {"success": True, "data": {"items": _knowledge(request).search_similar(probe, limit=limit, exclude_issue_id=exclude)}}
 
 
@@ -378,8 +378,9 @@ def _coerce_issue_ids(raw: Any) -> list[int]:
     return result
 
 
-async def _maybe_body(request: Request) -> Any:
+async def _maybe_body(request: Request) -> dict[str, Any]:
     try:
-        return await request.json()
+        data = await request.json()
+        return data if isinstance(data, dict) else {}
     except Exception:
         return {}

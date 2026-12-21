@@ -261,12 +261,14 @@ function resetServerFileBrowser() {
     state.fileBrowser.selectedFile = null;
     document.getElementById('file-browser-worker-row').style.display = 'none';
     document.getElementById('file-browser-list').removeAttribute('aria-busy');
+    document.getElementById('file-browser-modal')?.classList.remove('modal--workspace-centered');
     syncFileBrowserSelection();
 }
 async function openServerFileBrowser({mode, title, targetInputId = '', path = '', workerId = '',
         suiteWorkerId = '', suitePath = '', remoteHost = '', remoteUser = '', onSelect = null,
-        rememberScope = ''}) {
+        rememberScope = '', alignToWorkspace = false}) {
     resetServerFileBrowser();
+    document.getElementById('file-browser-modal')?.classList.toggle('modal--workspace-centered', Boolean(alignToWorkspace));
     Object.assign(state.fileBrowser, {mode, targetInputId, currentPath: '', selectedFile: null,
         workerBrowseId: workerId, clusterWorkerId: suiteWorkerId, clusterSuitePath: suitePath,
         remoteHost, remoteUser});
@@ -290,7 +292,7 @@ async function openServerFileBrowser({mode, title, targetInputId = '', path = ''
 async function browseControllerFirmware({onSelect = null, scope = 'firmware'} = {}) {
     return openServerFileBrowser({mode: 'firmware', title: '选择 Controller 固件',
         targetInputId: onSelect ? '' : 'firmware-path', path: getDefaultSuitesPath(),
-        onSelect, rememberScope: scope});
+        onSelect, rememberScope: scope, alignToWorkspace: Boolean(onSelect)});
 }
 // Use the existing shell file browser, but restrict selection to immediate
 // report folders under the authorized Worker/suite results root.
@@ -308,6 +310,7 @@ async function browseSuiteRetryReport({workerId, suitePath, local = false, signa
     };
     const opening = openServerFileBrowser({mode: 'suite-retry', title: '选择测试报告',
         path: 'results', suiteWorkerId: local ? '' : workerId, suitePath,
+        alignToWorkspace: true,
         onSelect: name => {
             if (!signal?.aborted && (!isCurrent || isCurrent())) onSelect(name);
         }});

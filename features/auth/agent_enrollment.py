@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+from contextlib import closing
 from datetime import timedelta
 from typing import Any
 
@@ -43,6 +44,8 @@ class AgentTokenEnrollmentMixin:
         """
         if ttl_minutes is None:
             ttl_minutes = self.ENROLLMENT_TTL_MINUTES
+        if isinstance(ttl_minutes, bool):
+            raise ValueError("ttl_minutes 必须是 1–30 的整数")
         try:
             ttl_minutes = int(ttl_minutes)
         except (TypeError, ValueError, OverflowError):
@@ -55,7 +58,7 @@ class AgentTokenEnrollmentMixin:
         code = "-".join(secrets.token_hex(3).upper() for _ in range(3))
         now = utc_now()
         expires_at = now + timedelta(minutes=ttl_minutes)
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             conn.execute(
                 "DELETE FROM platform_agent_enrollments WHERE expires_at <= ? OR used_at IS NOT NULL",
                 (utc_iso_stored(now),),
@@ -106,7 +109,7 @@ class AgentTokenEnrollmentMixin:
             return None, {"reason": "invalid"}
         code_hash = self.hash_token(code)
         now = utc_now()
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             row = conn.execute(
                 """
                 SELECT name, created_by, scopes, allowed_workers, allowed_devices,

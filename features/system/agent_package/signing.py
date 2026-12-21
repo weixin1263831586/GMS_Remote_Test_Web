@@ -54,7 +54,10 @@ def _signing_key() -> Ed25519PrivateKey | None:
         return None
     path = Path(configured).expanduser()
     if not path.exists():
-        return _generate_signing_key(path)
+        try:
+            return _generate_signing_key(path)
+        except FileExistsError:
+            pass
     try:
         private_key = serialization.load_pem_private_key(
             path.read_bytes(),

@@ -713,7 +713,15 @@ async def burn_firmware_async(
 
     background = asyncio.create_task(run_accepted_burn())
     runtime.global_state.background_tasks.add(background)
-    background.add_done_callback(runtime.global_state.background_tasks.discard)
+
+    def _finish_burn_task(done: asyncio.Task) -> None:
+        runtime.global_state.background_tasks.discard(done)
+        if not done.cancelled():
+            exc = done.exception()
+            if exc is not None:
+                logger.error("Background firmware burn task failed: %s", type(exc).__name__, exc_info=exc)
+
+    background.add_done_callback(_finish_burn_task)
     return success_response(
         data={
             "operation_id": operation_id,
@@ -1633,7 +1641,11 @@ async def _burn_firmware(
         if burn is not None:
             # Physical flash success permits staged-file cleanup, but a
             # requested recovery that failed is not a successful full workflow.
-            workflow_succeeded = burn_succeeded and all(row.get("success") for row in results)
+            workflow_succeeded = (
+                burn_succeeded
+                and all(row.get("success") for row in results)
+                and (not aoa_recovery or aoa_recovery_confirmed)
+            )
             burn.note_outcome(results, succeeded=workflow_succeeded)
             if pending_burn is None:
                 await burn.stop_heartbeat()
@@ -1657,7 +1669,7 @@ async def _burn_firmware(
                 logger.exception("Firmware/AOA group isolation failed; retaining leases")
         releasable_devices = [device for device in locked_devices if device not in retained_devices]
         if locked_devices and lock_owner_id:
-            if releasable_devices:
+            if releasable_devices and claim_keepalive is not None:
                 cleanup.defer_async(
                     "device locks", partial(runtime.release_firmware_devices, lock_owner_id, releasable_devices,
                                             source_id=claim_keepalive.source_id, anchors=claim_keepalive.anchors),

@@ -308,15 +308,15 @@ async function showJob(id,scroll=true){
   document.querySelector('#job-logs').scrollTop=document.querySelector('#job-logs').scrollHeight;
   document.querySelector('#artifacts').innerHTML=renderJobArtifacts(j.job,a.artifacts,selectedClusterReport);
   const reportArtifact=(a.artifacts||[]).find(item=>String(item.artifact_type||'').startsWith('report'));
-  syncClusterWorkspace(clusterReportContext(j.job,reportArtifact?.id||a.artifacts[0]?.id||''));
+  syncClusterWorkspace(clusterReportContext(j.job,reportArtifact?.id||(a.artifacts||[])[0]?.id||''));
   // The detail panel overlays the inventory instead of extending page height.
   // Focusing it must not move the outer viewport.
   detail.scrollTop=0;
   if(scroll)detail.focus({preventScroll:true});
  }catch(e){if(ModalLifecycle.isCurrentRequest(detail,token))toast(e.message)}
 }
-async function cancelJob(id){try{await api(`/api/cluster/jobs/${id}/cancel`,{method:'POST'});toast('停止命令已下发');await refresh()}catch(e){toast(e.message)}}
-async function deleteJob(id){if(!await confirmAction('删除任务历史','确定删除该任务历史及事件记录？'))return;try{await api(`/api/cluster/jobs/${id}`,{method:'DELETE'});toast('任务历史已删除');await refresh()}catch(e){toast(e.message)}}
+async function cancelJob(id){try{await api(`/api/cluster/jobs/${encodeURIComponent(id)}/cancel`,{method:'POST'});toast('停止命令已下发');await refresh()}catch(e){toast(e.message)}}
+async function deleteJob(id){if(!await confirmAction('删除任务历史','确定删除该任务历史及事件记录？'))return;try{await api(`/api/cluster/jobs/${encodeURIComponent(id)}`,{method:'DELETE'});toast('任务历史已删除');await refresh()}catch(e){toast(e.message)}}
 async function deleteWorker(id){if(!await confirmAction('删除集群主机',{confirmLabel:'删除主机',sections:[{fields:[{label:'Worker',value:id,fullWidth:true}]}],message:'不会删除主机上的测试报告和测试数据。',risks:['Worker Agent 将停止，设备和套件记录将从集群移除。']}))return;try{toast(`正在停止 ${id} 的 Worker Agent…`);await api(`/api/cluster/workers/${encodeURIComponent(id)}`,{method:'DELETE'});toast(`${id} 的 Worker Agent 已停止并从集群删除`);await refresh()}catch(e){toast(e.message)}}
 async function restartWorkerVnc(id){if(!await confirmAction('重启桌面服务',{confirmLabel:'重启服务',sections:[{fields:[{label:'Worker',value:id,fullWidth:true}]}],risks:['当前桌面连接将中断。']}))return;try{toast(`正在重启 ${id} 的 VNC…`);const d=await api(`/api/cluster/workers/${encodeURIComponent(id)}/restart-vnc`,{method:'POST'});if(d.success)toast(`${id} 桌面 VNC 已恢复`);else toast(`${id} VNC 重启后 RFB 握手仍失败，请检查远端日志`);await refresh()}catch(e){toast(e.message)}}
 async function waitLocalSoftwareTask(taskId,button){for(let i=0;i<900;i++){const d=await api(`/api/cluster/workers/local/software/reconfigure/${encodeURIComponent(taskId)}`),task=d.task||{};if(task.status==='completed')return task;if(task.status==='failed')throw new Error(task.error||'Software 重配置失败');setActionButtonBusy(button,true,`配置中 ${i}s`);await new Promise(resolve=>window.GmsResources.timeout(resolve,1000))}throw new Error('Software 重配置超时')}

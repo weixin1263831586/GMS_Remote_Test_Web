@@ -191,8 +191,8 @@ class ModalRedesignTests(RuntimeUiHarness):
                         const box = el => el.getBoundingClientRect();
                         const outer = box(header.closest('.modal-content'));
                         const rail = box(header);
-                        const min = box(header.querySelector('.test-results-minimize'));
-                        const close = box(header.querySelector('.test-results-header-actions > .modal-close'));
+                        const min = box(header.querySelector('.modal-window-minimize'));
+                        const close = box(header.querySelector('.modal-window-header-actions > .modal-close'));
                         const svg = header.querySelector(':scope > .tech-header-rule');
 
                         const lineEnd = svg.querySelector('path').getBoundingClientRect().right;

@@ -33,6 +33,12 @@ function syncStageRetryVisibility() {
         }
         container.closest('[data-stage-retry-options]').hidden = ![...container.children].some(group => !group.hidden);
     }
+    const settingsPanel = document.querySelector('.firmware-settings-panel');
+    if (settingsPanel) {
+        const hasBuildExtra = mode === 'build';
+        const hasFirmwareRetry = !document.querySelector('[data-stage-retry-options="firmware"]')?.hidden;
+        settingsPanel.hidden = mode === 'skip' || (!hasBuildExtra && !hasFirmwareRetry);
+    }
 }
 
 function renderStageRetryFields(configured = {}) {
@@ -440,11 +446,112 @@ async function collectRunPayload() {
     };
 }
 
+let lastPreflightErrorMessage = '';
+
+function resolvePreflightFailureTarget(stageId, errorText = '') {
+    const text = String(errorText || '').toLowerCase();
+    const gsiActive = currentFlashMode() !== 'skip' && (qs('automation-gsi-preset')?.value || 'none') !== 'none';
+    const bootloaderChanged = (qs('automation-bootloader')?.value || 'keep') !== 'keep';
+    if (stageId === 'validation') {
+        if (text.includes('bootloader') && text.includes('gsi')) {
+            return gsiActive
+                ? {step: ATS_WIZARD_STEP.TEST, field: 'automation-gsi-preset'}
+                : {step: ATS_WIZARD_STEP.DEVICE, field: 'automation-bootloader'};
+        }
+        if (text.includes('bootloader')) return {step: ATS_WIZARD_STEP.DEVICE, field: 'automation-bootloader'};
+        if (text.includes('gsi') || text.includes('partition') || text.includes('vendor_boot') || text.includes('system.img')) {
+            return {step: ATS_WIZARD_STEP.TEST, field: 'automation-gsi-preset'};
+        }
+        if (text.includes('wifi') || text.includes('ssid')) return {step: ATS_WIZARD_STEP.DEVICE, field: 'automation-wifi-ssid'};
+        if (text.includes('aoa')) return {step: ATS_WIZARD_STEP.DEVICE, field: 'automation-aoa-profile'};
+        if (text.includes('retry') || text.includes('report')) return {step: ATS_WIZARD_STEP.TEST, field: 'automation-retry-dir'};
+        if (text.includes('shard') || text.includes('timeout')) return {step: ATS_WIZARD_STEP.TEST, field: 'automation-shard-count'};
+        if (text.includes('gerrit') || text.includes('patch')) return {step: ATS_WIZARD_STEP.FIRMWARE, field: 'build-gerrit-url'};
+        if (text.includes('artifact') || text.includes('firmware') || text.includes('build')) {
+            return {step: ATS_WIZARD_STEP.FIRMWARE, field: 'automation-flash-mode'};
+        }
+        if (text.includes('device') || text.includes('worker')) return {step: ATS_WIZARD_STEP.DEVICE, field: 'automation-worker'};
+        if (gsiActive) return {step: ATS_WIZARD_STEP.TEST, field: 'automation-gsi-preset'};
+        if (bootloaderChanged) return {step: ATS_WIZARD_STEP.DEVICE, field: 'automation-bootloader'};
+        return {step: ATS_WIZARD_STEP.FIRMWARE, field: 'automation-flash-mode'};
+    }
+    if (stageId === 'recovery') {
+        if (text.includes('wifi') || text.includes('ssid')) return {step: ATS_WIZARD_STEP.DEVICE, field: 'automation-wifi-ssid'};
+        if (text.includes('gsi') || text.includes('system') || text.includes('vendor')) {
+            return {step: ATS_WIZARD_STEP.TEST, field: 'automation-gsi-system'};
+        }
+        return {step: ATS_WIZARD_STEP.DEVICE, field: 'automation-aoa-profile'};
+    }
+    if (stageId === 'build') {
+        if (text.includes('lunch')) return {step: ATS_WIZARD_STEP.FIRMWARE, field: 'build-lunch-target'};
+        if (text.includes('sdk') || text.includes('workspace')) return {step: ATS_WIZARD_STEP.FIRMWARE, field: 'build-sdk-source'};
+        if (text.includes('command')) return {step: ATS_WIZARD_STEP.FIRMWARE, field: 'build-command'};
+        return {step: ATS_WIZARD_STEP.FIRMWARE, field: 'build-server'};
+    }
+    if (stageId === 'artifact') {
+        const shared = qs('automation-firmware-source')?.value === 'share';
+        return {step: ATS_WIZARD_STEP.FIRMWARE, field: shared ? 'automation-firmware-share' : 'automation-artifact'};
+    }
+    if (stageId === 'worker_suite') {
+        if (text.includes('suite') || text.includes('test') || text.includes('retry') || text.includes('module')) {
+            return {step: ATS_WIZARD_STEP.TEST, field: 'automation-test-suite'};
+        }
+        return {step: ATS_WIZARD_STEP.DEVICE, field: 'automation-worker'};
+    }
+    if (stageId === 'device') {
+        return {step: ATS_WIZARD_STEP.DEVICE, field: 'automation-device-list'};
+    }
+    if (stageId === 'target_recovery') {
+        return {step: ATS_WIZARD_STEP.DEVICE, field: 'automation-aoa-profile'};
+    }
+    if (stageId === 'patch') {
+        return {step: ATS_WIZARD_STEP.FIRMWARE, field: gerritPatchActive() ? 'build-gerrit-url' : 'build-gerrit-enabled'};
+    }
+    return null;
+}
+
+function jumpToPreflightFailure(stageId) {
+    const target = resolvePreflightFailureTarget(stageId, lastPreflightErrorMessage);
+    if (!target) return;
+    setTaskWizardStep(target.step);
+    requestAnimationFrame(() => jumpTaskField(target.field));
+}
+
+function bindPreflightFailureJumps(progressContainer) {
+    if (!progressContainer) return;
+    progressContainer.querySelectorAll('.ui-task-stage-row[data-stage-state="failed"]').forEach(row => {
+        const stageId = row.dataset.taskStage || '';
+        const target = resolvePreflightFailureTarget(stageId, lastPreflightErrorMessage);
+        if (!target) return;
+        row.classList.add('is-jumpable');
+        row.setAttribute('role', 'button');
+        row.setAttribute('tabindex', '0');
+        row.title = '点击跳转到对应配置项';
+        if (!row.querySelector('.ats-preflight-jump-hint')) {
+            const hint = document.createElement('span');
+            hint.className = 'ats-preflight-jump-hint';
+            hint.textContent = '去定位 →';
+            const statusBadge = row.querySelector('.ui-status');
+            if (statusBadge) row.insertBefore(hint, statusBadge);
+            else row.append(hint);
+        }
+        row.onclick = () => jumpToPreflightFailure(stageId);
+        row.onkeydown = event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                jumpToPreflightFailure(stageId);
+            }
+        };
+    });
+}
+
 function renderPreflightTask(task) {
     const panel = qs('automation-preflight');
     const metrics = panel.querySelector('[data-preflight-metrics]');
     const progress = panel.querySelector('[data-preflight-progress]');
+    if (task?.error) lastPreflightErrorMessage = typeof task.error === 'string' ? task.error : (task.error.message || '');
     window.GmsTaskProgress.render(progress, task);
+    bindPreflightFailureJumps(progress);
     const hasStages = Array.isArray(task?.stages) && task.stages.length > 0;
     metrics.hidden = !hasStages;
     if (hasStages) {
@@ -480,8 +587,12 @@ function renderPreflightResult(data, state = 'ready', error = '') {
         timeout: ['等待超时', 'is-warning'],
     };
     if (['idle', 'stale', 'loading'].includes(state)) {
+        lastPreflightErrorMessage = '';
         window.GmsTaskProgress.reset(target.querySelector('[data-preflight-progress]'));
         target.querySelector('[data-preflight-metrics]').hidden = true;
+    } else if (state === 'error' && error) {
+        lastPreflightErrorMessage = error;
+        bindPreflightFailureJumps(target.querySelector('[data-preflight-progress]'));
     }
     const [caption, tone] = states[state];
     target.className = `ui-panel-frame preflight-result ${state}`;
@@ -762,10 +873,16 @@ async function createRun() {
                     ...(environment ? [field('编译环境', environment, true)] : []),
                     field('Wi-Fi', plan.wifi?.ssid || '不连接指定网络'),
                     field('AOA', plan.aoa?.mode === 'user_build_recovery' ? '启用恢复' : '关闭'),
+                    ...(plan.build?.parameters?.build_architecture === 'grf_ssi' ? [field('编译架构', 'GRF + SSI 双 SDK（rkbuild_build）')] : []),
+                    ...(plan.build?.parameters?.clean_mode === 'make_clean' ? [field('编译方式', '全量编译（make clean）')] : []),
                     ...(gsi ? [
-                        field('GSI System', gsi.system_path ? 'System 镜像已选择' : 'System 镜像随构建产出', true),
-                        field('GKI', gsi.gki === false ? '关闭（烧写 boot 分区）' : '开启'),
-                        ...(gsi.vendor_from_build ? [field('Vendor Boot', '同源构建产物')] : []),
+                        field('GSI System', gsi.system_path ? 'System 镜像已选择' : '不烧写', true),
+                        ...(gsi.vendor_from_build || gsi.vendor_path ? [
+                            field('Debug Boot', gsi.vendor_from_build
+                                ? `同源构建产物（${gsi.gki === false ? 'boot-debug.img' : 'vendor_boot-debug.img'}）`
+                                : '已手动选择 Debug Boot 镜像', true),
+                            field('GKI', gsi.gki === false ? '关闭（烧写 boot 分区）' : '开启（烧写 vendor_boot 分区）'),
+                        ] : []),
                         ...(gsi.system_fingerprint ? [field('System 指纹', gsi.system_fingerprint, true)] : []),
                         ...(gsi.recovery_profile ? [field('GSI 后 AOA', gsi.recovery_profile, true)] : []),
                     ] : []),

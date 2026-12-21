@@ -955,8 +955,10 @@ async function aoaReplaySelected(profileId = '') {
     aoaRenderCommands();
     // 过程控制句柄：一次性随机 id，随 /recover 下发到执行线程；
     // 运行中经 /playback/{id}/control 暂停/继续/停止。
-    aoaPanelState.playbackControlId =
-        `pb-${crypto.randomUUID()}`;
+    const playbackToken = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    aoaPanelState.playbackControlId = `pb-${playbackToken}`;
     aoaPanelState.playbackPaused = false;
     aoaPanelState.playbackWorker = worker;
     aoaSetBusy(true, `回放中：${profile.name}`);

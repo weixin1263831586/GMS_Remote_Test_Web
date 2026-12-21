@@ -252,9 +252,9 @@ action('scan', async () => {
     }
 });
 $('runs').addEventListener('click', event => { const button = event.target.closest('[data-run]'); if (button) { radar.changeOffset = 0; $('email-preview').hidden = true; $('email-preview-html').hidden = true; loadDetail(Number(button.dataset.run)).catch(error => message(error.message, true)); } });
-action('runs-prev', () => { radar.offset -= 30; return refresh(); });
+action('runs-prev', () => { radar.offset = Math.max(0, radar.offset - 30); return refresh(); });
 action('runs-next', () => { radar.offset += 30; return refresh(); });
-action('changes-prev', () => { radar.changeOffset -= 100; return loadDetail(radar.run); });
+action('changes-prev', () => { radar.changeOffset = Math.max(0, radar.changeOffset - 100); return loadDetail(radar.run); });
 action('changes-next', () => { radar.changeOffset += 100; return loadDetail(radar.run); });
 action('preview-mail', async () => {
     const data = await request(`/runs/${radar.run}/email`);
@@ -266,7 +266,7 @@ action('preview-mail', async () => {
 action('retry-mail', async () => {
     $('retry-mail').disabled = true;
     try { await request(`/runs/${radar.run}/email`, {method: 'POST'}); await loadDetail(radar.run); }
-    finally { $('retry-mail').disabled = false; }
+    catch (error) { $('retry-mail').disabled = !radar.admin; throw error; }
 });
 window.GmsResources.listen(document, 'visibilitychange', () => { radar.timer?.(); radar.timer = null; if (!document.hidden) refresh().catch(error => message(error.message, true)); });
 window.GmsResources.listen(window, 'pagehide', () => { radar.timer?.(); radar.timer = null; });

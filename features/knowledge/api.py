@@ -119,7 +119,9 @@ async def _stage_upload(file: UploadFile, user_id: str, *, limit: int = MAX_UPLO
     """把上传文件落到一个临时路径，用完即删；供附件/文档入库两个端点复用。"""
     tmp_dir = Path(ATTACHMENT_DIR) / "_tmp" / user_id
     tmp_dir.mkdir(parents=True, exist_ok=True)
-    safe_name = os.path.basename(file.filename)
+    safe_name = os.path.basename(file.filename or "")
+    if safe_name in {"", ".", ".."}:
+        safe_name = "upload"
     tmp_path = tmp_dir / f"{uuid.uuid4().hex[:12]}_{safe_name}"
     try:
         try:
@@ -169,7 +171,7 @@ def purge_staged_uploads(
             continue
         for entry in entries:
             try:
-                if not entry.is_file() or not _STAGED_UPLOAD_NAME.fullmatch(entry.name):
+                if entry.is_symlink() or not entry.is_file() or not _STAGED_UPLOAD_NAME.fullmatch(entry.name):
                     continue
                 if moment - entry.stat().st_mtime < max_age_seconds:
                     continue
@@ -490,7 +492,7 @@ async def update_doc(request: Request, doc_id: str):
             if value is not None and not isinstance(value, str):
                 return error_response(f"字段 {key} 必须是字符串", 422)
         elif key == "favorite":
-            if not isinstance(value, (bool, int)) or isinstance(value, float):
+            if not (isinstance(value, bool) or (isinstance(value, int) and value in (0, 1))):
                 return error_response("字段 favorite 必须是 0/1", 422)
         elif key == "tags":
             if not isinstance(value, (list, str)):
@@ -567,10 +569,11 @@ async def move_node(request: Request, node_id: str):
     data = await _json_object_body(request)
     if data is None:
         return error_response("请求体必须是合法 JSON 对象", 422)
+    raw_sort_order = data.get("sort_order")
+    if isinstance(raw_sort_order, bool):
+        return error_response("sort_order 必须是整数", 422)
     try:
-        sort_order = (
-            int(data["sort_order"]) if data.get("sort_order") is not None else None
-        )
+        sort_order = int(raw_sort_order) if raw_sort_order is not None else None
     except (TypeError, ValueError):
         return error_response("sort_order 必须是整数", 422)
     try:
@@ -1002,8 +1005,11 @@ async def ask_knowledge(request: Request):
     data = await _json_object_body(request)
     if data is None:
         return error_response("请求体必须是合法 JSON 对象", 422)
+    raw_limit = data.get("limit")
+    if isinstance(raw_limit, bool):
+        return error_response("limit 必须是整数", 422)
     try:
-        limit = int(data.get("limit") or 8)
+        limit = max(1, min(int(8 if raw_limit is None else raw_limit), 20))
     except (TypeError, ValueError):
         return error_response("limit 必须是整数", 422)
     include_imports = data.get("include_authorized_imports") is True

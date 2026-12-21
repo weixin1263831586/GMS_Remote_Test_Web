@@ -488,7 +488,7 @@ def user_source_to_provider_config(record: dict[str, Any], *, password: str = ""
             "ssh_host": record.get("ssh_host") or "",
             "ssh_port": record.get("ssh_port") or 22,
             "ssh_username": record.get("ssh_username") or "",
-            "ssh_use_key_auth": False,
+            "ssh_use_key_auth": not bool(password),
             "ssh_password": password,
             "repos": (),
             "discover_repos": bool(record.get("discover_repos", True)),

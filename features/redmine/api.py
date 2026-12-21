@@ -514,6 +514,7 @@ async def resolve_owner_names(request: Request | None = None, service: RedmineSe
         raise ValueError("authenticated request is required")
     selected_service = service or get_redmine_service_for_request(request)
     names: list[str] = []
+    client = None
     try:
         client = selected_service.agent._make_client()
         user = await client.get_current_user()
@@ -528,6 +529,12 @@ async def resolve_owner_names(request: Request | None = None, service: RedmineSe
         ])
     except Exception:
         pass
+    finally:
+        if client is not None:
+            try:
+                await client.close()
+            except Exception:
+                pass
 
     config: dict[str, Any] = {}
     user_map: list[dict[str, Any]] = []

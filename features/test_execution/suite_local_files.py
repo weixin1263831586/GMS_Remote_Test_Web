@@ -179,16 +179,31 @@ def search_suite_files_local(
 ) -> list[dict[str, Any]]:
     matches: list[dict[str, Any]] = []
     query_lower = query.lower()
+    resolved_root = os.path.realpath(suite_root)
     for current, dirs, files in os.walk(suite_root):
-        dirs[:] = [name for name in dirs if not name.startswith(".")]
+        safe_dirs = []
+        for name in dirs:
+            if name.startswith("."):
+                continue
+            candidate = os.path.join(current, name)
+            try:
+                if os.path.commonpath([resolved_root, os.path.realpath(candidate)]) == resolved_root:
+                    safe_dirs.append(name)
+            except ValueError:
+                continue
+        dirs[:] = safe_dirs
         for name in sorted(dirs, key=str.lower):
             if query_lower and query_lower not in name.lower():
                 continue
             full_path = os.path.join(current, name)
+            try:
+                modified = int(os.path.getmtime(full_path))
+            except OSError:
+                continue
             matches.append({
                 "name": name, "path": os.path.relpath(full_path, suite_root),
                 "type": "directory", "size": 0,
-                "modified": int(os.path.getmtime(full_path)),
+                "modified": modified,
             })
             if len(matches) >= limit:
                 return matches

@@ -48,10 +48,15 @@ def device_preparation_evidence(run: dict[str, Any]) -> dict[str, Any]:
         verified = state.get("gsi_verified") or {}
         recovery = state.get("gsi_recovery") or {}
         expected_system = gsi.get("system_fingerprint") if gsi.get("system_path") else base.get("system_fingerprint")
+        system_ok = (
+            bool(final.get("system_fingerprint"))
+            if gsi.get("system_path") and not expected_system
+            else bool(expected_system and final["system_fingerprint"] == expected_system)
+        )
         if (not partition.get("command_id") or partition.get("sha256") != expected_hashes
                 or partition.get("gki") != gsi.get("gki", True)
                 or verified.get("verified") is not True or recovery.get("verified") is not True
-                or not expected_system or final["system_fingerprint"] != expected_system
+                or not system_ok
                 or final["bootloader_locked"] != "0"):
             raise ValueError("ATS GSI command, recovery or final environment proof is missing")
         receipt = validate_gsi_execution_receipt(partition.get("operation_result") or {},

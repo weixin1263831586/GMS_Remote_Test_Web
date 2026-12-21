@@ -626,6 +626,9 @@ async def get_weekly_report(
     include_gerrit: str = Query("1"),
     include_android17: str = Query("0"),
     include_gms_test: str = Query("0"),
+    _user: CurrentUser | None = Depends(
+        require_authenticated_user_when_auth_required
+    ),
 ):
     resolved = _resolve_range(start, end)
     if not isinstance(resolved, tuple):
@@ -799,6 +802,9 @@ async def get_weekly_report_department(
     include_gerrit: str = Query("1"),
     include_android17: str = Query("0"),
     include_gms_test: str = Query("0"),
+    _user: CurrentUser | None = Depends(
+        require_authenticated_user_when_auth_required
+    ),
 ):
     members = _resolve_department_members(request, profile_id)
     if not owner:
@@ -966,6 +972,8 @@ async def get_weekly_report_ai_summary(
     try:
         raw = await request.body()
         body = json.loads(raw or b"{}")
+        if not isinstance(body, dict):
+            body = {}
     except Exception:
         body = {}
 

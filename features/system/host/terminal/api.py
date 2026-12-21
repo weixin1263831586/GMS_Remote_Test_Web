@@ -269,7 +269,14 @@ async def _upload_file_chunk(
             merge_start = time.time()
             logger.info(f"[ChunkUpload] All chunks received for {upload_id}, merging...")
 
-            merged_file = safe_upload_target_path(session_dir, file_name, allow_nested=False)
+            try:
+                merged_file = safe_upload_target_path(session_dir, file_name, allow_nested=False)
+            except ValueError as exc:
+                try:
+                    os.remove(merge_lock_path)
+                except OSError:
+                    pass
+                raise ApiError.malformed_request(str(exc)) from exc
             # 合并是纯磁盘 I/O，大文件分块场景会阻塞事件循环——与下方
             # SFTP 上传一样移出事件循环执行。
             await asyncio.to_thread(merge_files_to_path, chunk_paths, merged_file)
@@ -361,7 +368,11 @@ def bind_upload_session(root, owner_id, upload_id, binding) -> Path:
     if not owner_id or not upload_id:
         raise ApiError.malformed_request("上传会话缺少账号或 upload_id")
     owner_key = hashlib.sha256(owner_id.encode()).hexdigest()
-    directory = Path(root) / "terminal" / owner_key / safe_upload_token(upload_id)
+    try:
+        upload_token = safe_upload_token(upload_id)
+    except ValueError as exc:
+        raise ApiError.malformed_request(str(exc)) from exc
+    directory = Path(root) / "terminal" / owner_key / upload_token
     directory.mkdir(parents=True, exist_ok=True)
     descriptor = os.open(directory / ".binding.lock", os.O_CREAT | os.O_RDWR, 0o600)
     try:

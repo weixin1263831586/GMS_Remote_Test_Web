@@ -23,6 +23,11 @@ def validate_staged_firmware_options(options: Mapping[str, Any], *, gsi: bool = 
         raise ValueError("Staged full-image firmware does not support GSI partition options")
 
 
+def debug_boot_image_name(gki: bool) -> str:
+    """Canonical debug boot image filename for GKI vs non-GKI builds."""
+    return "vendor_boot-debug.img" if gki is not False else "boot-debug.img"
+
+
 def gsi_partition_targets(hashes: Mapping[str, str], gki: bool) -> dict[str, str]:
     """Canonical requested partition names, independent of upload filenames."""
     if type(gki) is not bool or not hashes or set(hashes) - {"system", "vendor"}:

@@ -10,9 +10,7 @@ import urllib.parse
 import zipfile
 from typing import BinaryIO
 
-from foundation.processes import run_checked_command
-
-from .processes import run_local_command
+from foundation.processes import run_checked_command, run_local_command
 
 
 ARCHIVE_EXTENSIONS = (
@@ -128,7 +126,7 @@ def sniff_archive_format(path: str) -> str:
 
 
 def safe_extract_member_path(base_dir: str, member_name: str) -> str:
-    if os.path.isabs(member_name) or member_name.startswith('\\') or re.match(r'^[A-Za-z]:', member_name):
+    if '\x00' in member_name or os.path.isabs(member_name) or member_name.startswith('\\') or re.match(r'^[A-Za-z]:', member_name):
         raise ValueError(f'压缩包包含不安全路径: {member_name}')
     target = os.path.abspath(os.path.join(base_dir, member_name))
     base = os.path.abspath(base_dir)
@@ -196,6 +194,7 @@ def enforce_post_extraction_safety(base_dir: str) -> None:
     archive security policy.
     """
     base = os.path.abspath(base_dir)
+    base_real = os.path.realpath(base)
     file_count = 0
     total_bytes = 0
     for root, dirs, files in os.walk(base, followlinks=False):
@@ -212,7 +211,7 @@ def enforce_post_extraction_safety(base_dir: str) -> None:
                 raise ValueError(f'压缩包包含不安全特殊文件: {os.path.relpath(full, base)}')
             resolved = os.path.realpath(full)
             try:
-                confined = os.path.commonpath((base, resolved)) == base
+                confined = os.path.commonpath((base_real, resolved)) == base_real
             except ValueError:
                 confined = False
             if not confined:
@@ -232,8 +231,13 @@ def enforce_post_extraction_safety(base_dir: str) -> None:
 def _list_7z_members(archive_path: str, timeout: int) -> list[tuple[str, int, bool]]:
     """Parse ``7z l -slt`` output into (path, size, is_symlink) triples."""
     completed = run_checked_command(
-        ['7z', 'l', '-slt', archive_path], timeout=timeout, check=True,
+        ['7z', 'l', '-slt', archive_path],
+        timeout=timeout,
+        check=True,
+        max_output_chars=4 * 1024 * 1024,
     )
+    if completed.truncated:
+        raise ValueError('压缩包成员清单过大，无法完成安全预检')
     # The header before the separator describes the container, not members.
     # An unrecognized listing cannot prove that extraction is safe.
     lines = completed.stdout.splitlines()

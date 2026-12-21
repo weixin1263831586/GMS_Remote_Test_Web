@@ -591,7 +591,7 @@ class EvidenceStore:
         row = quarantined_outbox_head(self.db_path, seq=seq, expected_reason=reason)
         if row is None or row["kind"] != "evidence_snapshot":
             return False
-        with self._connect() as conn:
+        with self._lock, contextlib.closing(self._connect()) as conn, conn:
             snapshot = conn.execute(
                 "SELECT status, actor_id FROM redmine_evidence_snapshots WHERE snapshot_id=?",
                 (str(row["task_id"]),),

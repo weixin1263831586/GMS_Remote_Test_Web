@@ -50,8 +50,8 @@ function filterTrendItems(items, keyName, chartKey) {
     var minLabel = start;
     var maxLabel = end;
     if (keyName === 'week') {
-      minLabel = start ? start.slice(0, 4) + '-W' + startWeekNumber(start) : '';
-      maxLabel = end ? end.slice(0, 4) + '-W' + startWeekNumber(end) : '';
+      minLabel = start ? isoWeekLabel(start) : '';
+      maxLabel = end ? isoWeekLabel(end) : '';
     } else if (keyName === 'month') {
       minLabel = start ? start.slice(0, 7) : '';
       maxLabel = end ? end.slice(0, 7) : '';
@@ -62,14 +62,14 @@ function filterTrendItems(items, keyName, chartKey) {
     return (!minLabel || label >= minLabel) && (!maxLabel || label <= maxLabel);
   });
 }
-function startWeekNumber(dateText) {
+function isoWeekLabel(dateText) {
   var d = new Date(dateText + 'T00:00:00');
-  if (isNaN(d.getTime())) return '01';
+  if (isNaN(d.getTime())) return String(dateText || '').slice(0, 4) + '-W01';
   d.setHours(0,0,0,0);
   d.setDate(d.getDate() + 3 - (d.getDay() + 6) % 7);
   var week1 = new Date(d.getFullYear(), 0, 4);
   var week = 1 + Math.round(((d - week1) / 86400000 - 3 + (week1.getDay() + 6) % 7) / 7);
-  return String(week).padStart(2, '0');
+  return d.getFullYear() + '-W' + String(week).padStart(2, '0');
 }
 async function setTrendStartDate(chartKey, title) {
   pendingTrendChartKey = chartKey || '';

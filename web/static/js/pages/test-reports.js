@@ -643,7 +643,10 @@ async function downloadReportAsZip(timestamp, reportId = '', reportName = '') {
 async function analyzeReport(timestamp, reportId = '') {
     try {
         // 回写报告来源（Job / 报告 id），不改当前测试执行主机。
-        const reportRow = document.querySelector(`tr[data-timestamp="${timestamp}"]`);
+        const escapedTimestamp = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+            ? CSS.escape(String(timestamp || ''))
+            : String(timestamp || '').replace(/["\\]/g, '\\$&');
+        const reportRow = document.querySelector(`tr[data-timestamp="${escapedTimestamp}"]`);
         if (reportRow) {
             const reportContext = {
                 cluster_job_id: reportRow.dataset.clusterJobId || '',

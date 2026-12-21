@@ -81,7 +81,13 @@ def sdk_workspace_manifest(
     """
     require_agent_scope("sdk.read")(request)
     try:
-        payload = source_registry().get(source).workspace_manifest(revision)
+        provider = source_registry().get(source)
+        if not hasattr(provider, "workspace_manifest"):
+            raise SourceProviderError(
+                f"SDK 源 '{source}'（{provider.kind}）不支持工作区 manifest 固定",
+                status_code=422,
+            )
+        payload = provider.workspace_manifest(revision)
     except SourceProviderError as exc:
         return _error(exc)
     return {"success": True, "data": payload}

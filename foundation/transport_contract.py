@@ -124,7 +124,7 @@ def execute_external_transport(
         detail = (completed.stderr or "").strip()[-2000:]
         raise TransportOperationError(
             "TRANSPORT_EXECUTOR_FAILED",
-            f"{transport} executor exited with code {completed.returncode}",
+            f"{transport} executor exited with code {completed.code}",
             retryable=True,
             details={"stderr": detail} if detail else {},
         )

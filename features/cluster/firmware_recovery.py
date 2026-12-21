@@ -390,6 +390,8 @@ def freeze_manual_gsi_recovery(request, repository, worker_id, device_id, profil
     from foundation.aoa_recovery_policy import partition_recovery_compatibility
 
     declaration = partition_recovery_compatibility(snapshot["metadata"], snapshot["commands"])
+    if not declaration:
+        raise ApiError.conflict("所选 AOA 配置缺少 GSI 分区兼容性声明，请在设备管理中补全后重试")
     command = repository.latest_image_command(worker_id, device_id) or {}
     evidence = (command.get("result") or {}).get("base_image_evidence") or {}
     if (command.get("command_type") != "flash_firmware" or command.get("status") != "completed"

@@ -139,15 +139,19 @@ class BindingStore:
             binding["capture_actor_id"] = str(value.get("capture_actor_id") or "").strip()[:120]
         binding["identity_verified"] = bool(device_id and worker_id)
         with self._lock:
-            self._bindings[key] = binding
-            self._save_unlocked(self._bindings)
+            updated = dict(self._bindings)
+            updated[key] = binding
+            self._save_unlocked(updated)
+            self._bindings = updated
         return dict(binding)
 
     def delete(self, port_key: str) -> bool:
         key = validate_port_key(port_key)
         with self._lock:
-            existed = key in self._bindings
-            self._bindings.pop(key, None)
-            if existed:
-                self._save_unlocked(self._bindings)
-            return existed
+            if key not in self._bindings:
+                return False
+            updated = dict(self._bindings)
+            updated.pop(key, None)
+            self._save_unlocked(updated)
+            self._bindings = updated
+            return True

@@ -155,8 +155,6 @@ def validate_partition_plan(plan: dict) -> None:
     fingerprint = gsi.get("system_fingerprint", "")
     if not isinstance(fingerprint, str) or len(fingerprint) > 512 or any(ord(ch) < 32 for ch in fingerprint):
         raise ValueError("Invalid GSI System fingerprint")
-    if paths[0] and not fingerprint.strip():
-        raise ValueError("Specify the expected GSI System fingerprint")
     if bootloader == "lock":
         raise ValueError("Automatic relocking after partition flashing is not supported")
     if (plan.get("flash") or {}).get("mode") == "skip":

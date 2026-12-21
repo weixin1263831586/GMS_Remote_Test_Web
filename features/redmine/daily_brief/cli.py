@@ -166,16 +166,19 @@ def main(argv: list[str] | None = None) -> int:
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        logger.error("another daily brief run holds %s; exiting", lock_path)
-        return 0
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            logger.error("another daily brief run holds %s; exiting", lock_path)
+            return 0
 
-    if args.command == "run-nightly":
-        return _run_mode("nightly", args.owner)
-    if args.command == "run-delta":
-        return _run_mode("delta", args.owner)
-    return _doctor()
+        if args.command == "run-nightly":
+            return _run_mode("nightly", args.owner)
+        if args.command == "run-delta":
+            return _run_mode("delta", args.owner)
+        return _doctor()
+    finally:
+        os.close(lock_fd)
 
 
 if __name__ == "__main__":

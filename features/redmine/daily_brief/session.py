@@ -128,6 +128,8 @@ def _attach_tool_results(
 ) -> list[dict[str, Any]]:
     """把 user message 中的 tool_result 回挂到前一模型回合。"""
     if turn is None:
+        for result in results:
+            result.pop("raw_output", None)
         return results
     tools = {
         str(block.get("tool_call_id") or ""): block

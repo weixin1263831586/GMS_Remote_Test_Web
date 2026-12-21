@@ -517,6 +517,51 @@ function settleFactoryResetOutcome(payload, workerId, devices, envelopeError = '
     return null;
 }
 
+const WAKE_BUSY_WAIT_TIMEOUT_MS = 30000;
+const WAKE_BUSY_POLL_MS = 1000;
+
+function isTransientActiveOperationConflict(error) {
+    if (!error || error.acceptedCommandId || error.status !== 409) return false;
+    const reason = error.details?.reason;
+    if (reason === 'device_claim_review_required') return false;
+    if (reason === 'device_claim_active') return true;
+    const message = String(error.message || '');
+    return message.includes('Device is reserved by an active operation')
+        || message.includes('设备正被其它任务占用');
+}
+
+async function wakeSingleDevice(device, workerId, button) {
+    const deadline = Date.now() + WAKE_BUSY_WAIT_TIMEOUT_MS;
+    let waited = false;
+    while (true) {
+        try {
+            return workerId
+                ? await executeClusterCommandAndWait(
+                    {worker_id: workerId, devices: [device], action: 'wake_screen'},
+                    null,
+                    {silentToast: true},
+                )
+                : await apiCall('/api/devices/wake-screen', 'POST', {devices: [device]}, {silentToast: true});
+        } catch (error) {
+            if (!isTransientActiveOperationConflict(error) || Date.now() >= deadline) {
+                throw error;
+            }
+            if (!waited) {
+                waited = true;
+                addWorkerLog(workerId, `[${device}] 当前有其他操作正在执行，等待完成后继续亮屏解锁...`, 'info');
+                if (button) setActionButtonBusy(button, true, '等待执行');
+            }
+            const remaining = Math.max(0, deadline - Date.now());
+            const delay = Math.min(WAKE_BUSY_POLL_MS, remaining);
+            if (delay <= 0) throw error;
+            await new Promise(resolve => window.GmsResources.timeout(resolve, delay));
+            if (window.GmsDocumentAbort?.signal?.aborted) {
+                throw new DOMException('操作已取消', 'AbortError');
+            }
+        }
+    }
+}
+
 async function wakeDevices() {
     const button = document.getElementById('btn-wake-devices');
     if (button?.disabled) return;
@@ -536,9 +581,7 @@ async function wakeDevices() {
             while (next < devices.length) {
                 const device = devices[next++];
                 try {
-                    const response = workerId
-                        ? await executeClusterCommandAndWait({worker_id: workerId, devices: [device], action: 'wake_screen'})
-                        : await apiCall('/api/devices/wake-screen', 'POST', {devices: [device]}, {silentToast: true});
+                    const response = await wakeSingleDevice(device, workerId, button);
                     const item = (response?.data || response)?.results?.[0];
                     results.push(item || {device, output: '未收到设备唤醒结果'});
                 } catch (error) {

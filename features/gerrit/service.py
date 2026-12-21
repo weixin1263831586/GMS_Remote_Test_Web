@@ -317,11 +317,11 @@ async def _post_gerrit_review_ssh(
         return {"sent": False, "source": "ssh", "error": str(exc)}
     command.extend(["gerrit", "review"])
     if message:
-        command.extend(["--message", message])
+        command.extend(["--message", shlex.quote(message)])
     if verified is not None:
         command.extend(["--label", f"Verified={int(verified):+d}"])
     revision = f"{change_id},{patchset}" if patchset else change_id
-    command.append(revision)
+    command.extend(["--", shlex.quote(revision)])
     try:
         process = await asyncio.create_subprocess_exec(
             *command,
@@ -456,7 +456,15 @@ async def _query_gerrit_via_ssh_once(
         stdout, stderr = await proc.communicate()
         return {"items": [], "stats": {}, "error": "Gerrit SSH query timed out", "source": "ssh"}
     if proc.returncode != 0:
-        return {"items": [], "stats": {}, "error": stderr.decode("utf-8", errors="ignore").strip()}
+        return {
+            "items": [],
+            "stats": {},
+            "error": (
+                stderr.decode("utf-8", errors="ignore").strip()
+                or f"Gerrit SSH query failed (rc={proc.returncode})"
+            ),
+            "source": "ssh",
+        }
     items: list[dict[str, Any]] = []
     stats: dict[str, Any] = {}
     error = ""
@@ -592,6 +600,11 @@ async def _fetch_change_detail_ssh(cfg: dict[str, Any], change_id: str) -> dict[
         raise GerritSourceError("Gerrit SSH 无法启动", status_code=502) from exc
     try:
         stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=60)
+    except asyncio.CancelledError:
+        if process.returncode is None:
+            process.kill()
+        await process.communicate()
+        raise
     except asyncio.TimeoutError as exc:
         process.kill()
         await process.communicate()

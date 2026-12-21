@@ -537,6 +537,8 @@ def remove_staged_upload(staged: dict) -> None:
 
 def _pid_alive(pid: int) -> bool:
     """POSIX 进程存活探测；权限拒绝视为存活（保守），其他错误同。"""
+    if pid <= 0:
+        return False
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -551,7 +553,8 @@ def _pid_alive(pid: int) -> bool:
 def _read_lock_holder(lock_path: str) -> int | None:
     try:
         with open(lock_path, encoding="ascii") as handle:
-            return int(handle.read().strip() or 0) or None
+            pid = int(handle.read().strip() or 0)
+            return pid if pid > 0 else None
     except (OSError, ValueError):
         return None
 
@@ -570,20 +573,23 @@ def acquire_burn_lock(staged: dict) -> str | None:
             holder = _read_lock_holder(lock_path)
             if holder is None or not _pid_alive(holder):
                 os.remove(lock_path)
-    while True:
+    for _ in range(3):
         try:
             descriptor = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
             holder = _read_lock_holder(lock_path)
             if holder is not None and not _pid_alive(holder):
                 # 死进程孤儿锁：立即抢占，避免等满 1 小时 TTL。
-                with contextlib.suppress(OSError):
+                try:
                     os.remove(lock_path)
+                except OSError:
+                    return None
                 continue
             return None
         with os.fdopen(descriptor, "w") as handle:
             handle.write(str(os.getpid()))
         return lock_path
+    return None
 
 
 def refresh_burn_lock(lock_path: str | None) -> None:

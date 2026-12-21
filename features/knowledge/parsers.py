@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import zlib
 from dataclasses import asdict
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
@@ -34,7 +35,7 @@ MAX_DOCX_XML = 20_000_000
 _W = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
 # Damaged, truncated or mislabelled uploads raise one of these while being
 # decoded; anything else is a programming error and must surface as 500.
-_CORRUPT_ERRORS = (ValueError, KeyError, etree.LxmlError, BadZipFile, RecursionError)
+_CORRUPT_ERRORS = (ValueError, KeyError, etree.LxmlError, BadZipFile, zlib.error, RecursionError)
 
 
 def _flat(text):
@@ -95,6 +96,19 @@ def _word_paragraph(node, notes=None):
     return "".join(fragments).strip()
 
 
+def _read_docx_xml(archive: ZipFile, member, label: str) -> bytes:
+    if member.file_size > MAX_DOCX_XML:
+        raise DocumentTooLargeError(f"{label}超出大小限制")
+    try:
+        with archive.open(member) as stream:
+            data = stream.read(MAX_DOCX_XML + 1)
+    except (RuntimeError, zlib.error) as exc:
+        raise CorruptDocumentError(f"无法解压 {label}") from exc
+    if len(data) > MAX_DOCX_XML:
+        raise DocumentTooLargeError(f"{label}超出大小限制")
+    return data
+
+
 def _word_notes(archive):
     """Read bounded internal note parts; never resolve external relationships."""
     notes = {}
@@ -104,9 +118,7 @@ def _word_notes(archive):
             member = archive.getinfo(f"word/{kind}s.xml")
         except KeyError:
             continue
-        if member.file_size > MAX_DOCX_XML:
-            raise ValueError("DOCX note part exceeds size limit")
-        root = etree.fromstring(archive.read(member), parser=parser)
+        root = etree.fromstring(_read_docx_xml(archive, member, "DOCX 注释"), parser=parser)
         for note in root.xpath(f"./w:{kind}", namespaces=_W):
             check_document_cancelled()
             identity = note.get("{" + _W["w"] + "}id")
@@ -123,9 +135,7 @@ def _docx_text(path):
     # Do not extract archive members to disk or resolve external relationships.
     with ZipFile(path) as archive:
         member = archive.getinfo("word/document.xml")
-        if member.file_size > MAX_DOCX_XML:
-            raise DocumentTooLargeError("DOCX 文档超出大小限制")
-        raw = archive.read(member)
+        raw = _read_docx_xml(archive, member, "DOCX 文档")
         notes = _word_notes(archive)
     root = etree.fromstring(raw, parser=etree.XMLParser(
         resolve_entities=False, no_network=True, load_dtd=False))

@@ -27,9 +27,10 @@ BROWSER_IMAGE_NAMES = {"firmware": "update.img", "system": "system.img", "vendor
 
 def assert_uploaded_firmware_owner(path: Path, owner_id: str, kind: str = "firmware") -> None:
     root = browser_firmware_upload_root().resolve()
-    if not path.is_relative_to(root):
+    resolved = path.resolve()
+    if not resolved.is_relative_to(root):
         return
-    relative = path.relative_to(root)
+    relative = resolved.relative_to(root)
     if len(relative.parts) != 3 or relative.parts[0] != _owner_key(owner_id):
         raise ValueError("Uploaded firmware belongs to another account")
     digest = relative.parts[1]

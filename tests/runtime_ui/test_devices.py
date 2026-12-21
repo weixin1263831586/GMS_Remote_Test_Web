@@ -1484,6 +1484,63 @@ class RuntimeDevicesTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_wake_button_waits_for_active_operation_conflict_and_retries(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("""() => {
+                selectedTestDeviceIds = () => ['WAKE-BUSY'];
+                selectedClusterWorker = () => '';
+                window.__wakeLogs = [];
+                addWorkerLog = (_worker, message, level) => window.__wakeLogs.push([message, level]);
+                window.__wakeNotices = [];
+                showToast = (message, tone) => window.__wakeNotices.push([message, tone]);
+                let attempts = 0;
+                apiCall = async (url) => {
+                    if (url !== '/api/devices/wake-screen') return {};
+                    attempts += 1;
+                    if (attempts === 1) {
+                        const err = new Error('Device is reserved by an active operation');
+                        err.status = 409;
+                        err.details = {reason: 'device_claim_active'};
+                        throw err;
+                    }
+                    return {data: {results: [{
+                        device: 'WAKE-BUSY', success: true,
+                        screen: 'on', keyguard: 'unlocked',
+                    }]}};
+                };
+            }""")
+            button = page.locator("#btn-wake-devices")
+            button.click()
+            page.wait_for_function("window.__wakeNotices.length > 0")
+            expect(button).to_be_enabled()
+            logs = page.evaluate("window.__wakeLogs")
+            self.assertTrue(any("等待完成后继续亮屏解锁" in msg and lvl == "info" for msg, lvl in logs), logs)
+            self.assertTrue(any("已亮屏并退出锁屏" in msg and lvl == "success" for msg, lvl in logs), logs)
+            self.assertFalse(any(lvl == "error" for _, lvl in logs), logs)
+            self.assertEqual(page.evaluate("window.__wakeNotices[0][1]"), "success")
+
+            page.evaluate("""() => {
+                window.__reviewLogs = [];
+                window.__reviewAttempts = 0;
+                addWorkerLog = (_worker, message, level) => window.__reviewLogs.push([message, level]);
+                window.__wakeNotices = [];
+                apiCall = async () => {
+                    window.__reviewAttempts += 1;
+                    const err = new Error('设备已隔离待审核');
+                    err.status = 409;
+                    err.details = {reason: 'device_claim_review_required'};
+                    throw err;
+                };
+            }""")
+            button.click()
+            page.wait_for_function("window.__wakeNotices.length > 0")
+            self.assertEqual(page.evaluate("window.__reviewAttempts"), 1)
+            self.assertTrue(any(lvl == "error" for _, lvl in page.evaluate("window.__reviewLogs")))
+        finally:
+            page.close()
+
     def test_manual_device_refresh_reports_busy_then_restores_control(self):
         page = self.new_page()
         try:

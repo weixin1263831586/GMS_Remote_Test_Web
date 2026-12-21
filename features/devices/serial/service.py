@@ -448,14 +448,15 @@ class SerialConsoleService:
 
     def delete_binding(self, port_key: str) -> bool:
         key = validate_port_key(port_key)
-        request_stop_device_log(key)
-        deleted = self.store.delete(key)
-        if not deleted:
-            return False
-        self._stop_worker(key)
-        finish_device_log(key, worker_stopped=self._worker_stopped(key))
-        with self._lock:
-            subscribers = list(self._runtime(key).subscribers.values())
+        with self._binding_lock:
+            request_stop_device_log(key)
+            deleted = self.store.delete(key)
+            if not deleted:
+                return False
+            self._stop_worker(key)
+            finish_device_log(key, worker_stopped=self._worker_stopped(key))
+            with self._lock:
+                subscribers = list(self._runtime(key).subscribers.values())
         signal_subscriber_close(subscribers)
         return True
 
@@ -463,16 +464,17 @@ class SerialConsoleService:
         self, port_key: str, enabled: bool, *, owner_id: str = "", actor_id: str = "",
     ) -> dict[str, Any]:
         key = validate_port_key(port_key)
-        binding = self.store.get(key)
-        if not binding:
-            raise KeyError("请先绑定串口")
-        binding["capture_enabled"] = bool(enabled)
-        updated = self.update_binding(key, binding, owner_id=owner_id, actor_id=actor_id)
-        if not enabled and not self._subscriber_count(key):
-            self._stop_worker(key)
-            self._close_capture_task(key)
-            updated = self.store.get(key) or updated
-        return updated
+        with self._binding_lock:
+            binding = self.store.get(key)
+            if not binding:
+                raise KeyError("请先绑定串口")
+            binding["capture_enabled"] = bool(enabled)
+            updated = self.update_binding(key, binding, owner_id=owner_id, actor_id=actor_id)
+            if not enabled and not self._subscriber_count(key):
+                self._stop_worker(key)
+                self._close_capture_task(key)
+                updated = self.store.get(key) or updated
+            return updated
 
     def _subscriber_count(self, port_key: str) -> int:
         runtime = self._runtime(port_key)

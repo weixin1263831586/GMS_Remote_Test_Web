@@ -28,9 +28,7 @@ async function loadDailyBriefAgentProfiles(selectedProfile) {
       known.add(profile);
       appendDailyBriefModelOption(select, profile, profile);
     });
-    if (!profiles.length) {
-      appendDailyBriefModelOption(select, '', '未发现本机 kkagent Profile');
-    } else if (selected && !known[selected]) {
+    if (selected && !known.has(selected)) {
       appendDailyBriefModelOption(select, selected, '当前保存的 Profile：' + selected);
     }
     select.value = selected;
@@ -60,7 +58,8 @@ async function loadDailyBriefModelOptions(selectedModel) {
     });
     if (!models.length) {
       appendDailyBriefModelOption(select, '', '未发现已启用的系统模型（使用 kkagent 默认模型）');
-    } else if (selected && !known[selected]) {
+    }
+    if (selected && !known.has(selected)) {
       appendDailyBriefModelOption(select, selected, '当前保存的模型：' + selected);
     }
     select.value = selected;

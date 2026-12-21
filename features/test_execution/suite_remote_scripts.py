@@ -253,13 +253,27 @@ if not os.path.isdir(target):
     sys.exit(0)
 items = []
 for current, dirs, files in os.walk(target):
-    dirs[:] = [d for d in dirs if not d.startswith('.')]
+    safe_dirs = []
+    for d in dirs:
+        if d.startswith('.'):
+            continue
+        candidate = os.path.join(current, d)
+        try:
+            if os.path.commonpath([root, os.path.realpath(candidate)]) == root:
+                safe_dirs.append(d)
+        except ValueError:
+            continue
+    dirs[:] = safe_dirs
     for name in sorted(dirs, key=str.lower):
         if query and query not in name.lower():
             continue
         full_path = os.path.join(current, name)
+        try:
+            modified = int(os.path.getmtime(full_path))
+        except OSError:
+            continue
         rel = os.path.relpath(full_path, root)
-        items.append({"name": name, "path": "" if rel == "." else rel, "type": "directory", "size": 0, "modified": int(os.path.getmtime(full_path))})
+        items.append({"name": name, "path": "" if rel == "." else rel, "type": "directory", "size": 0, "modified": modified})
         if len(items) >= limit:
             emit({"success": True, "items": items})
             sys.exit(0)

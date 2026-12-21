@@ -578,14 +578,21 @@ def test_burn_dialogs_have_one_source_and_identical_shared_regions():
 def test_window_minimization_state_has_one_shared_owner():
     shared = (ROOT / "web/static/js/modal-lifecycle.js").read_text(encoding="utf-8")
     assert "const minimizedWindows = new Map()" in shared
-    for path in ("web/static/js/modal.js", "web/static/js/embedded-ui/modal-controller.js",
-                 "features/automation/ui/page.js"):
+    for path in ("web/static/js/modal.js", "web/static/js/embedded-ui/modal-controller.js"):
         source = (ROOT / path).read_text(encoding="utf-8")
         assert "ModalLifecycle.minimizeWindow(" in source
         assert "ModalLifecycle.finishMinimizedRestore(" in source
         assert "_minimizedModals" not in source
         assert "atsCreateMinimized" not in source
         assert "atsCreateScrollTop" not in source
+    ats_page = (ROOT / "features/automation/ui/page.js").read_text(encoding="utf-8")
+    assert "EmbeddedModalController.minimize(" in ats_page
+    assert "EmbeddedModalController.restore(" in ats_page
+    assert "ModalLifecycle.minimizeWindow(" not in ats_page
+    assert "ModalLifecycle.finishMinimizedRestore(" not in ats_page
+    assert "ModalLifecycle.discardMinimized(" not in ats_page
+    assert not re.search(r"\batsCreateMinimized\b", ats_page)
+    assert not re.search(r"\batsCreateScrollTop\b", ats_page)
 
 
 def test_minimize_window_open_and_restore_are_distinct():

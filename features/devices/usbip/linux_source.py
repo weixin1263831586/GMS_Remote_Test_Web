@@ -404,7 +404,7 @@ def resolve_linux_usbipd_bin(ssh_manager, ssh) -> tuple[str, str]:
             continue
         seen.add(binary)
         version_result = ssh_manager.execute_command(
-            ssh, f"{binary} --version", timeout=10,
+            ssh, f"{shlex.quote(binary)} --version", timeout=10,
         )
         if not version_result.ok:
             continue

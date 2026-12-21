@@ -425,7 +425,10 @@ def workflow_permission_block(
         }
     if is_elevated(request):
         return None
-    test_plan = run_body_from_draft(draft, workspace).get("test_plan")
+    try:
+        test_plan = run_body_from_draft(draft, workspace).get("test_plan")
+    except ValueError as exc:
+        return {"stage": "execution", "ok": False, "reason": str(exc)}
     missing = [
         name for name in automation_required_capabilities(test_plan)
         if not principal.has_permission(name)

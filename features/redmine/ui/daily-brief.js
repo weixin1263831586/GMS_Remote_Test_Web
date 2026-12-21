@@ -313,7 +313,7 @@ async function openRedmineIssue(issueId) {
   await loadStatsConfig();
   var base = redmineBaseUrl();  // 已有 helper：statsConfig.redmine.base_url 去尾部斜杠
   if (!base) { notifyUser('未配置 Redmine 地址', '请先在设置页配置 Redmine base_url', 'warning'); return; }
-  window.open(base + '/issues/' + issueId, '_blank');
+  window.open(base + '/issues/' + encodeURIComponent(String(issueId || '').trim()), '_blank', 'noopener');
 }
 
 function findDailyBriefIssue(issueId) {
@@ -502,6 +502,7 @@ async function stopDailyBriefRun() {
 }
 
 async function startDailyBriefRun() {
+  if (dailyBriefRunStarting) return;
   var card = document.getElementById('dailyBriefCard');
   var currentStatus = dailyBriefCache && dailyBriefCache.run && dailyBriefCache.run.status;
   var force = currentStatus === 'completed' || currentStatus === 'partial' || currentStatus === 'failed' || currentStatus === 'cancelled';
@@ -573,4 +574,4 @@ function pollDailyBriefRun(runId, attempt) {
 
 // act-bridge 委托目标。
 function _actStopPropagation(event) { event.stopPropagation(); }
-function _actClickById(elementId) { document.getElementById(elementId).click(); }
+function _actClickById(elementId) { document.getElementById(elementId)?.click(); }

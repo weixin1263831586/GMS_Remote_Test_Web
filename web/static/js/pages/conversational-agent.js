@@ -841,7 +841,7 @@ function renderAgentSteps(session) {
                     updated_at: step.created_at,
                 })}
                 <div style="margin-top: 6px;">
-                    <button class="btn-xs" type="button" data-click="openAgentRunInAts" data-a0="${escapeHtml(runId)}">在 GMS ATS 中查看 Run ${escapeHtml(runId)}</button>
+                    <button class="btn-xs" type="button" data-click="openAgentRunInAts" data-a0="${escapeHtml(runId)}">在自动工坊中查看 Run ${escapeHtml(runId)}</button>
                 </div>` : '';
         const redmineRunId = String(step.data?.redmine_run_id || '');
         const redmineIssueId = Number(step.data?.redmine_issue_id

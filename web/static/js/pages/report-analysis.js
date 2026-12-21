@@ -88,7 +88,7 @@ async function handleReportDataTransfer(dataTransfer) {
                             });
                             files.push(file);
                             resolve();
-                        });
+                        }, () => resolve());
                     });
                 } else if (entry.isDirectory) {
                     const reader = entry.createReader();
@@ -96,7 +96,7 @@ async function handleReportDataTransfer(dataTransfer) {
                     let allEntries = [];
                     while (true) {
                         const batch = await new Promise((resolve) => {
-                            reader.readEntries(resolve);
+                            reader.readEntries(resolve, () => resolve([]));
                         });
                         if (batch.length === 0) break;
                         allEntries.push(...batch);
@@ -247,7 +247,7 @@ async function handleRedmineAttachment(url, context = {}) {
                     signal
                 });
                 if (!isReportAnalysisActivityCurrent(activity)) return;
-                const extractResult = await extractResponse.json();
+                const extractResult = await extractResponse.json().catch(() => ({}));
                 if (!extractResponse.ok || !extractResult.success || !extractResult.attachment_url) {
                     throw new Error(extractResult.error || '无法提取附件');
                 }
@@ -273,7 +273,7 @@ async function handleRedmineAttachment(url, context = {}) {
             signal
         });
         if (!isReportAnalysisActivityCurrent(activity)) return;
-        const result = await response.json();
+        const result = await response.json().catch(() => ({}));
         if (!isReportAnalysisActivityCurrent(activity)) return;
         if (response.ok && result.success) {
             displayReportAnalysis(result.data);
@@ -392,7 +392,7 @@ async function submitRedmineAuth(url) {
             signal: controller.signal
         });
         if (!isReportAnalysisActivityCurrent(activity)) return;
-        const result = await response.json();
+        const result = await response.json().catch(() => ({}));
         if (!isReportAnalysisActivityCurrent(activity)) return;
         if (response.ok && result.success) {
             displayReportAnalysis(result.data);
@@ -1648,7 +1648,9 @@ window._actCloseRedmineAuthModal = function () {
 };
 
 window._actOpenUrlBlank = function (url) {
-    window.open(url, '_blank', 'noopener');
+    const safeUrl = safeReportExternalUrl(url);
+    if (!safeUrl) return;
+    window.open(safeUrl, '_blank', 'noopener');
 };
 
 window._actStopPropagation = function (event) {

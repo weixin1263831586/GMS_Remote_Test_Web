@@ -12,7 +12,7 @@ from foundation.processes import run_checked_command
 from foundation.ssh import find_device_host_password
 
 from . import runtime
-from .manager import device_manager, has_blocked_adb_process
+from .manager import device_manager, has_blocked_adb_process, local_adb_suppressed
 from .usbip.flash import resolve_usbip_flash_routes
 from .usbip.manager import usbip_manager
 from .usbip.operations import usbip_operation_gate
@@ -290,8 +290,13 @@ def _device_host_has_remote_assignment(device_host: str) -> bool:
         if not worker_id or worker_id == local:
             continue
         # "attaching" is transient; ignore stale entries left by a crashed attach.
-        if status == "attaching" and now - float(info.get("timestamp") or 0) > 120:
-            continue
+        if status == "attaching":
+            try:
+                ts = float(info.get("timestamp") or 0)
+            except (TypeError, ValueError):
+                ts = 0.0
+            if now - ts > 120:
+                continue
         if status not in {
             "attaching", "attached", "unknown", "cleanup_required",
         }:
@@ -563,6 +568,8 @@ def classify_local_usb_attachment(
 
 def _adb_serial_bus_paths() -> dict[str, str]:
     """Map ADB serial -> local USB bus id (``usb:X-Y``) via ``adb devices -l``."""
+    if local_adb_suppressed():
+        return {}
     try:
         result = run_checked_command(["adb", "devices", "-l"], timeout=10)
     except (OSError, subprocess.TimeoutExpired):

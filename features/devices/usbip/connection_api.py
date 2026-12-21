@@ -387,7 +387,7 @@ async def start_usbip(
                 serial_conflicts = sorted({
                     source_devices[busid]
                     for busid in busids
-                    if source_devices[busid] in proxy_serials
+                    if source_devices.get(busid) in proxy_serials
                 })
                 if serial_conflicts:
                     return error_response(
@@ -1433,7 +1433,9 @@ async def stop_usbip(
         )
         return response
 
-    except (HTTPException, ApiError):
+    except (HTTPException, ApiError) as exc:
+        if _exception_status(exc) in {401, 403, 409}:
+            raise
         # Windows 不可连接时仅清理连接和设备来源状态。
         if not devices_to_remove:
             devices_to_remove = _usbip_devices_for_host(config["device_host"])

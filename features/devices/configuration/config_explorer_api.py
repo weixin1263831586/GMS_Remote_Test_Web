@@ -264,6 +264,8 @@ async def api_explore(
                 effective_limit=effective_limit,
             )
         )
+    except ApiError:
+        raise
     except ValueError as e:
         # 包名白名单拒绝：文案为固定提示，不回显原始输入。
         return error_response(str(e), status_code=400)

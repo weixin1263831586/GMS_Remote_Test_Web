@@ -122,6 +122,11 @@ class SourceRegistry:
             raise SourceProviderError("SDK source 未配置", status_code=404)
         decoded = decode_signed_id(manifest_id, any_provider._secret)
         provider = self.get(str(decoded.get("source_id") or ""))
+        if not isinstance(provider, LocalGitProvider):
+            raise SourceProviderError(
+                f"SDK 源 '{provider.config.source_id}'（{provider.kind}）不支持工作区 manifest 复核",
+                status_code=422,
+            )
         return provider.verify_workspace_manifest(manifest_id, revision)
 
 

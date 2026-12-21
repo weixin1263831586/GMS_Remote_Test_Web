@@ -64,7 +64,7 @@ def _is_safe_report_delete_dir(result_dir: str) -> bool:
     if target in protected_roots:
         return False
 
-    if not os.path.isdir(target):
+    if os.path.islink(target) or not os.path.isdir(target):
         return False
 
     marker_files = {
@@ -421,13 +421,20 @@ def stage_upload_checkpoint(owner_id: str, temp_dir: str) -> tuple[str, str] | N
     durable = root / manifest
     if _upload_tree_matches(durable, digests):
         return f"upload:{manifest}", str(durable)
-    incoming = root / f".{manifest}.incoming"
-    if incoming.exists():
-        shutil.rmtree(incoming)
-    shutil.copytree(temp_dir, incoming)
-    if durable.exists():
-        shutil.rmtree(durable)
-    incoming.rename(durable)
+    incoming = root / f".{manifest}.{uuid4().hex}.incoming"
+    try:
+        shutil.copytree(temp_dir, incoming)
+        try:
+            incoming.rename(durable)
+        except OSError:
+            if _upload_tree_matches(durable, digests):
+                return f"upload:{manifest}", str(durable)
+            if durable.exists():
+                shutil.rmtree(durable, ignore_errors=True)
+            incoming.rename(durable)
+    finally:
+        if incoming.exists():
+            shutil.rmtree(incoming, ignore_errors=True)
     return f"upload:{manifest}", str(durable)
 
 

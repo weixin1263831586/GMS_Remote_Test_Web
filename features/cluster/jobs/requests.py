@@ -110,7 +110,7 @@ class ClusterJobRequestRepositoryMixin:
             )
             if not compensated:
                 current = self.get_job(job["id"])
-                if current and (current["status"] != "assigned"
+                if current and (current["status"] != job["status"]
                                 or current["current_attempt_id"] != job["current_attempt_id"]):
                     return self.replay_job_command(current)
             raise ApiError.conflict(

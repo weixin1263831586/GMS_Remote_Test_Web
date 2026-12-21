@@ -49,7 +49,8 @@ async function fetchIssueFromRedmine(issueId) {
 let issuesRequestGeneration = 0;
 let renderedIssuesScope = '';
 async function loadIssues(page) {
-  if (page) currentPage = page;
+  const parsedPage = Number(page);
+  if (Number.isInteger(parsedPage) && parsedPage >= 1) currentPage = parsedPage;
   const generation = ++issuesRequestGeneration;
   const signal = window.GmsEmbeddedWorkspace.beginViewRequest('issues');
   const search = document.getElementById('searchInput').value.trim();
@@ -341,7 +342,7 @@ function _extractErrorHtml(failures) {
 function renderAttachmentLinks(issueId, attachments) {
   const items = attachments || [];
   if (!items.length) {
-    return `<div class="muted">本地暂无附件元数据。可点击“刷新附件元数据”从 Redmine 拉取附件名；或直接打开 <a href="${redmineIssueAttachmentsUrl(issueId)}" target="_blank">Redmine 附件区</a>。</div>`;
+    return `<div class="muted">本地暂无附件元数据。可点击“刷新附件元数据”从 Redmine 拉取附件名；或直接打开 <a href="${esc(redmineIssueAttachmentsUrl(issueId))}" target="_blank" rel="noopener noreferrer">Redmine 附件区</a>。</div>`;
   }
   return `<div class="attachment-link-list">${items.map(a => {
     const name = String(a.filename || '');
@@ -352,9 +353,11 @@ function renderAttachmentLinks(issueId, attachments) {
     // 优先使用同源代理下载，缺少附件 ID 时打开 Redmine 链接。
     const attId = a.attachment_id || a.id || '';
     const safeName = esc(name || '-');
+    const fallbackHref = (a.url && window.GmsMarkdown && window.GmsMarkdown.safeHref(a.url, {allowLocal: true}))
+      || redmineIssueAttachmentsUrl(issueId);
     const linkHtml = attId
-      ? `<a href="/api/redmine-agent/issues/${issueId}/attachments/${encodeURIComponent(attId)}/download" download="${esc(name)}" title="直接下载(不跳转)">${safeName}</a>`
-      : `<a href="${esc(a.url || redmineIssueAttachmentsUrl(issueId))}" target="_blank">${safeName}</a>`;
+      ? `<a href="/api/redmine-agent/issues/${encodeURIComponent(issueId)}/attachments/${encodeURIComponent(attId)}/download" download="${esc(name)}" title="直接下载(不跳转)">${safeName}</a>`
+      : `<a href="${esc(fallbackHref)}" target="_blank" rel="noopener noreferrer">${safeName}</a>`;
     return `<div class="attachment-link-item">
       <span class="attachment-kind">${esc(kind)}</span>
       ${linkHtml}
@@ -392,8 +395,9 @@ async function refreshIssueMetadata(issueId) {
 
 function renderPagination(total, limit, offset) {
   const box = document.getElementById('issuesPagination');
-  const pages = Math.ceil(total / limit);
-  const current = Math.floor(offset / limit) + 1;
+  const safeLimit = Math.max(1, Number(limit) || pageSize);
+  const pages = Math.ceil(total / safeLimit);
+  const current = Math.floor((Number(offset) || 0) / safeLimit) + 1;
   if (pages <= 1) { box.innerHTML = `<div class="muted">共 ${total} 条</div>`; return; }
 
   // 页码窗口包含首页、末页和当前页前后两页。

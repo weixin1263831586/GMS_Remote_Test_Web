@@ -645,8 +645,6 @@ async def get_automation_run_trace(
     except AutomationNotFoundError as exc:
         return error_response(str(exc), 404)
 
-    import json
-
     from features.build import get_build_service
 
     build_job = None
@@ -782,7 +780,11 @@ async def release_automation_run_reservation(
     except (ValueError, RuntimeError) as exc:
         raise ApiError.conflict(str(exc)) from exc
     if cleanup_state(run) in {'pending', 'reconcile_required'}:
-        cleanup = json.loads(run.get('result_json') or '{}').get('resource_cleanup') or {}
+        try:
+            parsed_result = json.loads(run.get('result_json') or '{}')
+        except (TypeError, ValueError):
+            parsed_result = {}
+        cleanup = (parsed_result.get('resource_cleanup') if isinstance(parsed_result, dict) else None) or {}
         if cleanup.get('code') == 'DEPENDENCY_UNAVAILABLE':
             raise ApiError.dependency_unavailable(cleanup.get('error') or '预约服务暂不可用')
         raise ApiError.conflict(cleanup.get('error') or '预约尚未释放，请稍后重试')

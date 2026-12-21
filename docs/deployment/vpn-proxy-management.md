@@ -123,6 +123,26 @@ GMS 弹框的“客户端列表”合并当前接入、最近活跃、已授权�
 GMS 后端统一按 IPv4、IPv6 地址数值及网段前缀排序，并排除回环和未指定地址的本机检测记录；
 接入、活跃及禁用数量与客户端列表使用同一聚合结果，原始统计快照和本机健康检测不受影响。
 禁用后阻止新的代理请求，但**不保证立即结束已有 TCP CONNECT 长连接**。
+
+## Windows 客户端开机自启与 Clash Verge 共存
+
+Windows 客户端由计划任务 `RK-VPN-Mihomo-$sid` 在**用户登录时自启**
+（失败自动重启 5 次），托管端口固定 `127.0.0.1:17890`，重启电脑后无需
+手动操作。两点约定：
+
+- **端口归属**：`17890` 归 rk-vpn-proxy 客户端所有。Clash Verge 的混合
+  端口保持默认 `7897`，不要改成 17890；客户端启动时会检测端口占用，
+  仅对 Clash Verge 系内核（`mihomo.exe`/`verge-mihomo.exe` 等白名单镜像）
+  先停 `clash_verge_service` 再结束内核以接管端口，其他进程占用则拒绝
+  启动并保留错误记录，不误杀。
+- **系统代理托管**：客户端偏好文件 `%USERPROFILE%\.config\rk-vpn-mihomo\client.json`
+  写入 `{"system_proxy": true}` 后，监督进程在核心就绪后自动接管
+  WinINet 系统代理，退出时按日志快照还原；与本机手动改代理冲突时跳过
+  并保留用户选择。误删/损坏日志可用
+  `pythonw mihomo-client.py proxy-reset` 打印后重置，下次接管重新快照。
+  Clash Verge 与本客户端二选一持有系统代理：使用 Verge 时退出客户端
+  计划任务（`service-stop`），用回客户端时重新 `service-start`。
+
 共享 NAT 地址的多个设备可能被一起限制；本功能按 IP 而不是设备身份授权。
 
 先部署 vpn-proxy v2 控制协议与统计服务，再更新 GMS 并运行 restart_services.sh 更新 socket 单元。六种操作统一使用本地 socket，旧版或不可用时不开放操作。不要配置 Controller sudoers；已存在的专用旧授权由主机管理员通过 visudo 审核删除。

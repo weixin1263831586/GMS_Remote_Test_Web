@@ -17,6 +17,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import math
 from contextlib import closing
 from typing import Any
 from urllib.error import HTTPError
@@ -63,7 +64,10 @@ def load_ops_alerts_config() -> dict[str, Any]:
 
     def _env_float(env_key: str, cfg_key: str, default: float) -> float:
         try:
-            return max(0.0, float(env_get(env_key, str(cfg.get(cfg_key, default)))))
+            value = float(env_get(env_key, str(cfg.get(cfg_key, default))))
+            if not math.isfinite(value):
+                raise ValueError("non-finite float")
+            return max(0.0, value)
         except (TypeError, ValueError):
             logger.warning(
                 "ops_alerts.%s is not a number (%r); using default %s",
@@ -168,9 +172,9 @@ def send_webhook(incident: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any
         fmt = "generic"
     body = json.dumps(_webhook_payload(incident, fmt), ensure_ascii=False).encode("utf-8")
     headers = {"Content-Type": "application/json"}
-    token = _load_webhook_token(str(cfg.get("webhook_token_file") or ""))
+    token = _load_webhook_token(str(cfg.get("webhook_token_file") or "")).strip()
     if token:
-        digest = hmac.new(token.strip(), body, hashlib.sha256).hexdigest()
+        digest = hmac.new(token, body, hashlib.sha256).hexdigest()
         headers["X-GMS-Ops-Signature"] = f"sha256={digest}"
     try:
         request = Request(target.url, data=body, headers=headers, method="POST")

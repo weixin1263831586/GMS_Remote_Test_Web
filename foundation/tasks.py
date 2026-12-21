@@ -64,7 +64,7 @@ async def run_periodic(
         except Exception:
             logger.exception('%s failed', name)
             next_interval = error_delay
-        await asyncio.sleep(interval if next_interval is None else next_interval)
+        await asyncio.sleep(max(0.0, float(interval if next_interval is None else next_interval)))
 
 
 def run_periodic_sync(
@@ -92,7 +92,7 @@ def run_periodic_sync(
         except Exception:
             logger.exception('%s failed', name)
             next_interval = error_delay
-        if stop_event.wait(interval if next_interval is None else next_interval):
+        if stop_event.wait(max(0.0, float(interval if next_interval is None else next_interval))):
             return
 
 
@@ -213,7 +213,11 @@ def start_keyed_task(tasks: dict, key: str, operation, *, on_done=None) -> async
         if not done.cancelled():
             error = done.exception()
             if error is not None:
-                logging.getLogger(__name__).error("Registered background task failed: %s", type(error).__name__)
+                logging.getLogger(__name__).error(
+                    "Registered background task failed: %s",
+                    type(error).__name__,
+                    exc_info=error,
+                )
         if on_done is not None:
             on_done(done)
 
@@ -248,6 +252,12 @@ class SingleFlightTask:
             self.last_result = None
             self.last_error = None
             self._task = asyncio.create_task(self._run(operation))
+
+            def _consume_exception(done: asyncio.Task) -> None:
+                if not done.cancelled():
+                    done.exception()
+
+            self._task.add_done_callback(_consume_exception)
             return self._task
 
     async def _run(self, operation: Callable[[], Awaitable[Any]]) -> Any:
@@ -271,6 +281,8 @@ class SingleFlightTask:
             await task
         except asyncio.CancelledError:
             pass
+        except Exception:
+            logging.getLogger(__name__).debug("Single-flight task failed during cancel", exc_info=True)
         finally:
             async with self._lock:
                 if self._task is task:

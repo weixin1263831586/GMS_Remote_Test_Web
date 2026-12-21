@@ -258,12 +258,23 @@ async def summarize_audit_response(
                 body[:300].decode('utf-8', errors='replace'),
             )
 
-    headers = dict(response.headers)
-    headers.pop('content-length', None)
-    rebuilt = Response(
-        content=body,
-        status_code=response.status_code,
-        headers=headers,
-        media_type=response.media_type
-    )
+    if hasattr(response.headers, 'multi_items'):
+        rebuilt = Response(
+            content=body,
+            status_code=response.status_code,
+            media_type=response.media_type,
+        )
+        for key, value in response.headers.multi_items():
+            if key.lower() in ('content-length', 'content-type'):
+                continue
+            rebuilt.headers.append(key, value)
+    else:
+        headers = dict(response.headers)
+        headers.pop('content-length', None)
+        rebuilt = Response(
+            content=body,
+            status_code=response.status_code,
+            headers=headers,
+            media_type=response.media_type,
+        )
     return rebuilt, summary

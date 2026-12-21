@@ -171,4 +171,4 @@ html[data-ui-type-root="data-table"] code { font-family: var(--ui-type-font-mono
 .tech-dialog .report-redmine-credential-note { font-size: var(--ui-type-size-body); }
 
 /* Minimize glyph is an icon-sized exception; business CSS owns only geometry. */
-#test-results-modal .test-results-minimize-glyph { font-size: var(--ui-type-size-page); font-weight: var(--ui-type-weight-medium); }
+.tech-dialog .modal-window-minimize-glyph { font-size: var(--ui-type-size-page); font-weight: var(--ui-type-weight-medium); }

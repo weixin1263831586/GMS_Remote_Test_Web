@@ -196,7 +196,7 @@ class DailyBriefRepository:
         return conn
 
     def _init_db(self) -> None:
-        with self._lock, self._open_connection() as conn:
+        with self._lock, closing(self._open_connection()) as conn, conn:
             conn.execute("PRAGMA journal_mode=WAL")
             # 跨进程 schema 迁移必须持有 SQLite 写锁：Web/worker/systemd/CLI
             # 可能并发初始化同一库，进程内 _lock 覆盖不了 TOCTOU（并发
@@ -658,6 +658,7 @@ class DailyBriefRepository:
         the retry as the row's execution state, but allow the UI to retain the
         earlier report rather than making the conclusion appear deleted.
         """
+        owner_id = canonical_owner_id(owner_id)
         with closing(self._connect()) as conn, conn:
             rows = conn.execute(
                 "SELECT * FROM redmine_daily_brief_runs WHERE owner_id=? "
@@ -1538,7 +1539,7 @@ _REPO_CACHE: dict[str, DailyBriefRepository] = {}
 
 def owner_daily_brief_repository(owner_id: str) -> DailyBriefRepository:
     """按 owner 缓存 repository（数据落在 owner 隔离目录下）。"""
-    key = str(owner_id or "anonymous")
+    key = canonical_owner_id(str(owner_id or "anonymous"))
     with _REPO_LOCK:
         repo = _REPO_CACHE.get(key)
         if repo is None:

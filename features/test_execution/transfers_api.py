@@ -144,7 +144,9 @@ async def list_tradefed_results(
         # Accept short suite names (e.g. android-cts-17_r1) by resolving them
         # against the suite inventory before path validation runs.
         try:
-            suite, message = resolve_suite_reference(config, suite_path)
+            suite, message = await asyncio.to_thread(
+                resolve_suite_reference, config, suite_path
+            )
         except RuntimeError:
             suite, message = None, ""
         if suite:
@@ -311,13 +313,18 @@ async def download_test_suite_from_url(
             size_result = await asyncio.to_thread(
                 runtime.ssh_manager.execute_command, ssh, size_cmd, timeout=10,
             )
-            file_size = int(size_result.stdout.strip())
+            try:
+                file_size = int(size_result.stdout.strip())
+            except ValueError:
+                file_size = 0
             return JSONResponse(content={"success": True, "message": f"Download complete: {filename}", "archive_path": archive_path, "file_size": file_size, "download_method": "ssh"})
 
 
 @router.get("/api/test/suites/download-status/{task_id}")
 async def get_test_suite_download_status(request: Request, task_id: str):
     _cleanup_old_suite_tasks()
+    if runtime.suite_task_store is None:
+        return error_response("Suite task store is not configured", 503)
     task = runtime.suite_task_store.get(
         task_id,
         require_identity_context(request, development_resolver=runtime.get_client_id_from_request).owner_id,
@@ -339,7 +346,10 @@ async def list_test_suite_archives():
             for name in sorted(os.listdir(base_path), reverse=True):
                 path = os.path.join(base_path, name)
                 if os.path.isfile(path) and name.endswith(archive_exts):
-                    stat = os.stat(path)
+                    try:
+                        stat = os.stat(path)
+                    except OSError:
+                        continue
                     archives.append({"name": name, "path": path, "size": stat.st_size, "mtime": stat.st_mtime, "default_dir_name": derive_suite_dir_name_from_archive(path)})
         return JSONResponse(content={"success": True, "archives": archives, "base_path": base_path})
 
@@ -353,7 +363,12 @@ async def list_test_suite_archives():
             parts = line.split("\t", 3)
             if len(parts) == 4:
                 mtime, size, name, path = parts
-                archives.append({"name": name, "path": path, "size": int(float(size)) if size else 0, "mtime": float(mtime) if mtime else 0, "default_dir_name": derive_suite_dir_name_from_archive(path)})
+                try:
+                    parsed_size = int(float(size)) if size else 0
+                    parsed_mtime = float(mtime) if mtime else 0
+                except ValueError:
+                    continue
+                archives.append({"name": name, "path": path, "size": parsed_size, "mtime": parsed_mtime, "default_dir_name": derive_suite_dir_name_from_archive(path)})
         return JSONResponse(content={"success": True, "archives": archives, "base_path": base_path})
 
 
@@ -378,6 +393,8 @@ async def start_test_suite_extract(
 @router.get("/api/test/suites/extract-status/{task_id}")
 async def get_test_suite_extract_status(request: Request, task_id: str):
     _cleanup_old_suite_tasks()
+    if runtime.suite_task_store is None:
+        return error_response("Suite task store is not configured", 503)
     task = runtime.suite_task_store.get(
         task_id,
         require_identity_context(request, development_resolver=runtime.get_client_id_from_request).owner_id,

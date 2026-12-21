@@ -82,7 +82,7 @@ def redact_sensitive_data(value: Any, *, known_values=(), mask: str = '***') -> 
         elif isinstance(item, (list, tuple)):
             for child in item:
                 collect(child, secret, depth + 1)
-        elif secret and isinstance(item, (str, int)) and item:
+        elif secret and isinstance(item, (str, int)) and not isinstance(item, bool) and item:
             secrets.add(str(item))
 
     def public(item, depth=0):

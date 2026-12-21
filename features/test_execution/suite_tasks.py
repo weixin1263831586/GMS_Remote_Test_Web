@@ -894,11 +894,14 @@ def publish_extracted_suite(
 
 def cleanup_old_suite_tasks():
     global _last_suite_cleanup
+    store = runtime.suite_task_store
+    if store is None:
+        return
     now = time.time()
     if now - _last_suite_cleanup < 60:
         return
     _last_suite_cleanup = now
-    runtime.suite_task_store.delete_finished_before(now - _SUITE_TASK_TTL)
+    store.delete_finished_before(now - _SUITE_TASK_TTL)
 
 
 def schedule_suite_task(coroutine) -> asyncio.Task:
@@ -957,6 +960,8 @@ async def run_suite_download_task(task_id: str, url: str, archive_path: str, *, 
             if not chunk:
                 break
             buffer += chunk.decode("utf-8", errors="ignore")
+            if "\r" not in buffer and len(buffer) > 8192:
+                buffer = buffer[-4096:]
             while "\r" in buffer:
                 line, buffer = buffer.split("\r", 1)
                 line = line.strip()

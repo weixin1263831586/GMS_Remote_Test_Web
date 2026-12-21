@@ -131,9 +131,9 @@ def evidence_byte_page(
     """Read a byte range from an authorized seekable file."""
     source.seek(0, os.SEEK_END)
     total = source.tell()
-    start = min(offset, total)
+    start = min(max(0, offset), total)
     source.seek(start)
-    size = min(limit, total - start)
+    size = min(max(0, limit), total - start)
     content = source.read(size)
     if len(content) != size:
         raise OSError("Evidence file changed while reading")
@@ -196,7 +196,7 @@ def _safe_zip_arcname(path: str, arcname_base: str, path_prefix: str = '') -> st
 
     rel_path = os.path.relpath(path_real, base_real)
     arcname = os.path.normpath(os.path.join(path_prefix, rel_path) if path_prefix else rel_path)
-    if arcname == '.' or arcname.startswith('..' + os.sep) or os.path.isabs(arcname):
+    if arcname in {'.', '..'} or arcname.startswith('..' + os.sep) or os.path.isabs(arcname):
         raise ValueError(f'Unsafe ZIP archive path: {arcname}')
     return arcname.replace(os.sep, '/')
 
@@ -295,12 +295,16 @@ def list_directory_files(
             path = os.path.join(root, filename)
             if os.path.islink(path):
                 continue
+            try:
+                file_size = os.path.getsize(path)
+            except OSError:
+                continue
             result.append(
                 {
                     'name': filename,
                     'path': path,
                     'relative_path': os.path.relpath(path, base),
-                    'size': os.path.getsize(path),
+                    'size': file_size,
                 }
             )
             if max_files is not None and len(result) >= max_files:

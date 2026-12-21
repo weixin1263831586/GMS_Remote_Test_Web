@@ -80,21 +80,25 @@ async function checkRouting(targetHost) {
     if (window.gmsCanReadDeploymentConfig()) {
         try {
             const config = await apiCall('/api/config/read', 'GET');
+            if (!dialog.isConnected) return;
             if (config.ubuntu_host) {
                 const testHostIp = document.getElementById('test-host-ip');
-                testHostIp.value = config.ubuntu_host.split('@').pop(); // 提取IP部分
+                if (testHostIp) {
+                    testHostIp.value = config.ubuntu_host.split('@').pop(); // 提取IP部分
+                }
             }
         } catch (error) {
             debugLog('测试主机地址读取失败:', error);
         }
     }
+    if (!dialog.isConnected) return;
     // 从固件错误页调用时传入的目标主机与配置读取无关，必须无条件预填。
     if (targetHost) {
         const clientIp = document.getElementById('client-ip');
-        clientIp.value = targetHost.split('@').pop();
+        if (clientIp) {
+            clientIp.value = targetHost.split('@').pop();
+        }
     }
-
-    if (!dialog.isConnected) return;
 
     const pingTestBtn = document.getElementById('ping-test-btn');
     const closeDialogBtn = document.getElementById('close-dialog-btn');
@@ -371,8 +375,10 @@ function updateVpnStatus(connected) {
     const previous = state.vpnConnected;
 
     if (connected === null || connected === undefined) {
-        label.textContent = '状态: 未知';
-        label.className = 'vpn-status-label ui-status disconnected';
+        if (label) {
+            label.textContent = '状态: 未知';
+            label.className = 'vpn-status-label ui-status disconnected';
+        }
         // 状态未知时按钮回到"连接"文案，与 connectVpn() 对 null 状态
         // 弹出连接框的行为保持一致。
         if (btn) btn.innerHTML = GmsUi.testEmoji('🔌') + ' 连接 VPN';
@@ -380,14 +386,18 @@ function updateVpnStatus(connected) {
         return;
     }
     if (connected) {
-        label.textContent = '状态: 已连接';
-        label.className = 'vpn-status-label ui-status is-success connected';
-        btn.innerHTML = GmsUi.testEmoji('📡') + ' 检查 VPN';
+        if (label) {
+            label.textContent = '状态: 已连接';
+            label.className = 'vpn-status-label ui-status is-success connected';
+        }
+        if (btn) btn.innerHTML = GmsUi.testEmoji('📡') + ' 检查 VPN';
         state.vpnConnected = true;
     } else {
-        label.textContent = '状态: 未连接';
-        label.className = 'vpn-status-label disconnected';
-        btn.innerHTML = GmsUi.testEmoji('🔌') + ' 连接 VPN';
+        if (label) {
+            label.textContent = '状态: 未连接';
+            label.className = 'vpn-status-label disconnected';
+        }
+        if (btn) btn.innerHTML = GmsUi.testEmoji('🔌') + ' 连接 VPN';
         state.vpnConnected = false;
     }
 

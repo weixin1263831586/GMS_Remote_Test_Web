@@ -51,18 +51,22 @@ def _parse_route(entry: dict) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Net
     except ValueError:
         logger.warning('[StaticRoutes] 无效的 gateway: %r', gateway)
         return None
+    if network.version != gateway_ip.version:
+        logger.warning('[StaticRoutes] destination 与 gateway 地址族不一致: %r -> %r', destination, gateway)
+        return None
     return network, gateway_ip
 
 
-def _route_matches(destination: str, gateway: str) -> bool:
+def _route_matches(destination: str, gateway: str, *, ipv6: bool = False) -> bool:
     """已存在的该目标路由是否与配置的网关一致。
 
     逐 token 精确匹配 ``via <gateway>``：``'via 192.0.2.1' in stdout``
     式的子串判断会把 ``via 192.0.2.10`` 误判为已匹配，导致配置的
     网关修正（ip route replace）被跳过。
     """
+    command = ['ip', '-6', 'route', 'show', destination] if ipv6 else ['ip', 'route', 'show', destination]
     try:
-        result = run_checked_command(['ip', 'route', 'show', destination], timeout=10, check=False)
+        result = run_checked_command(command, timeout=10, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return False
     for line in (result.stdout or '').splitlines():
@@ -73,9 +77,13 @@ def _route_matches(destination: str, gateway: str) -> bool:
     return False
 
 
-def _replace_route(destination: str, gateway: str) -> tuple[bool, str]:
+def _replace_route(destination: str, gateway: str, *, ipv6: bool = False) -> tuple[bool, str]:
     """添加/修正路由。root 直接执行；普通用户改走 sudo -n（免密）。"""
-    command = ['ip', 'route', 'replace', destination, 'via', gateway]
+    command = (
+        ['ip', '-6', 'route', 'replace', destination, 'via', gateway]
+        if ipv6
+        else ['ip', 'route', 'replace', destination, 'via', gateway]
+    )
     if os.geteuid() != 0 and shutil.which('sudo'):
         command = ['sudo', '-n', *command]
     try:
@@ -93,7 +101,7 @@ def apply_static_routes(config: dict | None = None) -> list[dict]:
     if config is None:
         config = config_manager.load_config()
     routes_config = config.get('static_routes') or {}
-    if not routes_config.get('enabled', False):
+    if not isinstance(routes_config, dict) or not routes_config.get('enabled', False):
         return []
     entries = routes_config.get('routes') or []
     if not isinstance(entries, list):
@@ -108,17 +116,18 @@ def apply_static_routes(config: dict | None = None) -> list[dict]:
         parsed = _parse_route(entry)
         if parsed is None:
             continue
-        _network, gateway_ip = parsed
+        network, gateway_ip = parsed
         destination = str(entry['destination']).strip()
         gateway = str(gateway_ip)
+        is_ipv6 = network.version == 6
         # 网络对象带前缀长度；ip route 命令使用配置中的原始写法。
-        if _route_matches(destination, gateway):
+        if _route_matches(destination, gateway, ipv6=is_ipv6):
             results.append({
                 'destination': destination, 'gateway': gateway,
                 'status': 'exists',
             })
             continue
-        ok, error = _replace_route(destination, gateway)
+        ok, error = _replace_route(destination, gateway, ipv6=is_ipv6)
         results.append({
             'destination': destination, 'gateway': gateway,
             'status': 'ok' if ok else 'failed',

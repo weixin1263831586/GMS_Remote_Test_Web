@@ -185,9 +185,12 @@ class AoaProfileStore:
         updates["updated_at"] = utc_iso()
         assignments = ", ".join(f"{key}=?" for key in updates)
         with self._lock, self.connect() as conn:
-            conn.execute(
-                f"UPDATE aoa_profiles SET {assignments}, revision=revision+1 WHERE id=? AND owner_id=?",
-                [*updates.values(), profile_id, owner_id])
+            try:
+                conn.execute(
+                    f"UPDATE aoa_profiles SET {assignments}, revision=revision+1 WHERE id=? AND owner_id=?",
+                    [*updates.values(), profile_id, owner_id])
+            except sqlite3.IntegrityError as exc:
+                raise ApiError.conflict(f"同名 AOA Profile 已存在: {name}") from exc
         return self.get_profile(profile_id, owner_id)
 
     def delete_profile(self, profile_id: str, owner_id: str) -> None:

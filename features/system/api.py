@@ -350,7 +350,7 @@ async def get_api_help(request: Request, api_path: str | None = None):
         catalog = build_api_catalog(request.app.openapi())
         text_content = format_catalog_help(catalog, str(request.base_url), api_path)
         if text_content is None:
-            return ApiError.not_found(f"API not found: /{api_path.lstrip('/')}").to_response()
+            return ApiError.not_found(f"API not found: /{str(api_path or '').lstrip('/')}").to_response()
 
         return PlainTextResponse(
             content=text_content,
@@ -375,12 +375,12 @@ async def refresh_devices_websocket(
 ) -> None:
     try:
         config = config_manager.load_config()
-        ssh = ssh_manager.get_connection(config)
+        ssh = await acquire_ssh_async(ssh_manager.get_connection, config)
         if not ssh:
             return
         try:
-            devices_result = ssh_manager.execute_command(
-                ssh, "adb devices", timeout=5
+            devices_result = await asyncio.to_thread(
+                ssh_manager.execute_command, ssh, "adb devices", 5
             )
             if devices_result.code != 0:
                 return
@@ -536,6 +536,8 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
             # 接收消息（添加30秒超时，用于心跳检测）
             try:
                 data = await asyncio.wait_for(websocket.receive_json(), timeout=30.0)
+                if not isinstance(data, dict):
+                    continue
                 message_type = data.get('type')
             except asyncio.TimeoutError:
                 # 超时后发送心跳包，保持连接活跃

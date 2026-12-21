@@ -64,15 +64,26 @@ _UNKNOWN_USER_DUMMY_HASH = "$".join((
     "30313233343536373839616263646566",
     "0000000000000000000000000000000000000000000000000000000000000000",
 ))
+def _positive_env_int(name: str, default: int) -> int:
+    raw = env_get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
 # Cookie expiry is also bounded on the server, even while polling keeps it active.
 DEFAULT_SESSION_ABSOLUTE_HOURS = 24
-SESSION_ABSOLUTE_HOURS = int(
-    env_get("GMS_SESSION_ABSOLUTE_HOURS", str(DEFAULT_SESSION_ABSOLUTE_HOURS))
+SESSION_ABSOLUTE_HOURS = _positive_env_int(
+    "GMS_SESSION_ABSOLUTE_HOURS", DEFAULT_SESSION_ABSOLUTE_HOURS
 )
-SESSION_IDLE_HOURS = int(env_get("GMS_SESSION_IDLE_HOURS", "12"))
+SESSION_IDLE_HOURS = _positive_env_int("GMS_SESSION_IDLE_HOURS", 12)
 # 管理员二次认证（提权）使用固定时长，不做滑动续期：普通会话的轮询
 # 会不断刷新 idle 超时，若提权跟随会话生命周期，会在整个工作日内保持。
-ELEVATION_MINUTES = int(env_get("GMS_ADMIN_ELEVATION_MINUTES", "30"))
+ELEVATION_MINUTES = _positive_env_int("GMS_ADMIN_ELEVATION_MINUTES", 30)
 # 二次认证状态绑定当前会话，并随会话失效或重新登录清除。
 
 
@@ -110,7 +121,7 @@ class AuthService(
         return conn
 
     def users_exist(self) -> bool:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             row = conn.execute("SELECT 1 FROM platform_users LIMIT 1").fetchone()
             return row is not None
 
@@ -192,7 +203,7 @@ class AuthService(
         now = utc_iso_stored(utc_now())
         # Account identity is immutable and unrelated to login/SSH names.
         user_id = "usr_" + secrets.token_hex(16)
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             try:
                 conn.execute(
                     """
@@ -222,7 +233,7 @@ class AuthService(
         cleaned_display_name = display_name.strip()
         now = utc_iso_stored(utc_now())
         user_id = "usr_" + secrets.token_hex(16)
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             # Serialize the emptiness check with the insert across processes.
             conn.execute('BEGIN IMMEDIATE')
             if conn.execute('SELECT 1 FROM platform_users LIMIT 1').fetchone():
@@ -254,7 +265,7 @@ class AuthService(
             # 校验以维持与未知用户分支一致的时序特征。
             self._verify_password(password or "", _UNKNOWN_USER_DUMMY_HASH)
             return None
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             row = conn.execute(
                 "SELECT * FROM platform_users WHERE username = ? AND disabled = 0",
                 ((username or "").strip(),),
@@ -274,7 +285,7 @@ class AuthService(
 
     def get_enabled_user(self, username: str) -> CurrentUser | None:
         """Look up an enabled platform account without checking its password."""
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             row = conn.execute(
                 "SELECT * FROM platform_users WHERE username = ? AND disabled = 0",
                 ((username or "").strip(),),
@@ -283,7 +294,7 @@ class AuthService(
 
     def get_enabled_account(self, account_id: str) -> CurrentUser | None:
         """Resolve a background task owner by stable platform account ID."""
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             row = conn.execute(
                 "SELECT * FROM platform_users WHERE id = ? AND disabled = 0",
                 (account_id.strip(),),
@@ -291,7 +302,7 @@ class AuthService(
         return self._row_to_user(row)
 
     def user_exists(self, username: str) -> bool:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             return conn.execute(
                 "SELECT 1 FROM platform_users WHERE username = ?",
                 ((username or "").strip(),),
@@ -327,7 +338,7 @@ class AuthService(
         now = utc_now()
         expires_at = now + timedelta(hours=SESSION_ABSOLUTE_HOURS)
         idle_expires_at = now + timedelta(hours=SESSION_IDLE_HOURS)
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             # Rotate only the browser's previous session, not other devices.
             # The revocation and new session are committed atomically.
             if replace_token:
@@ -368,7 +379,7 @@ class AuthService(
 
     def revoke_session(self, token: str) -> None:
         token_hash = self.hash_token(token)
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             conn.execute(
                 "UPDATE platform_sessions SET revoked_at = ? WHERE token_hash = ?",
                 (utc_iso_stored(utc_now()), token_hash),
@@ -377,7 +388,7 @@ class AuthService(
         websocket_registry.revoke_sessions((token_hash,))
 
     def revoke_user_sessions(self, user_id: str) -> int:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             keys = [row["token_hash"] for row in conn.execute(
                 "SELECT token_hash FROM platform_sessions WHERE user_id = ? AND revoked_at IS NULL",
@@ -405,7 +416,7 @@ class AuthService(
     ) -> CurrentUser:
         if role is not None and role not in {"admin", "device_operator", "user"}:
             raise ValueError("角色必须是 admin、device_operator 或 user")
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             # BEGIN IMMEDIATE serializes the last-admin check with the
             # UPDATE across processes. self._lock only covers THIS process;
             # with multiple Uvicorn workers (or CLI + web) two concurrent
@@ -477,7 +488,7 @@ class AuthService(
 
     def set_user_password(self, user_id: str, password: str) -> None:
         self._validate_password(password)
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT username FROM platform_users WHERE id = ?",
                 (user_id,),
@@ -514,7 +525,7 @@ class AuthService(
         token_hash = self.hash_token(token)
         now = utc_now()
         deadline = now + timedelta(minutes=max(1, minutes or ELEVATION_MINUTES))
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             # Recheck both accounts in the same write as the grant. A stale
             # authenticated admin object cannot recreate a revoked grant.
             cur = conn.execute(
@@ -588,7 +599,7 @@ class AuthService(
         if not token:
             return False
         token_hash = self.hash_token(token)
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             cursor = conn.execute(
                 """
                 UPDATE platform_sessions
@@ -655,7 +666,7 @@ class AuthService(
 
 
     def list_users(self) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             rows = conn.execute(
                 """
                 SELECT u.id, u.username, u.role, u.display_name, u.disabled,

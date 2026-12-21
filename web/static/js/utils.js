@@ -156,10 +156,10 @@ mountDeclaredLoadingOrbits();
 
 function formatBytes(bytes, hideIfZero = false) {
     if (hideIfZero && (!bytes || bytes === '0')) return '';
-    const numBytes = parseInt(bytes) || 0;
-    if (numBytes === 0) return '0 B';
+    const numBytes = parseInt(bytes, 10) || 0;
+    if (numBytes <= 0) return '0 B';
     const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.floor(Math.log(numBytes) / Math.log(1024));
+    const i = Math.min(Math.floor(Math.log(numBytes) / Math.log(1024)), sizes.length - 1);
     return parseFloat((numBytes / Math.pow(1024, i)).toFixed(2)) + ' ' + sizes[i];
 }
 
@@ -186,7 +186,8 @@ function formatDuration(v, {unit = 's', style = 'compact', fallback = ''} = {}) 
         if (!Number.isFinite(n) || n < 0) return fallback;
         if (n > 0 && n < 1) return '不足 1 秒';
         if (n < 60) return `${Math.round(n)} 秒`;
-        const m = Math.floor(n / 60), r = Math.round(n % 60);
+        const total = Math.round(n);
+        const m = Math.floor(total / 60), r = total % 60;
         return r ? `${m} 分 ${r} 秒` : `${m} 分钟`;
     }
     const s = Math.max(0, Math.floor(Number.isFinite(n) ? n : 0));

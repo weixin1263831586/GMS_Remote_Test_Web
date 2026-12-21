@@ -15,6 +15,7 @@ import json
 import logging
 import sqlite3
 import threading
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -78,7 +79,7 @@ class KnowledgeSchemaMixin:
 
     def init_db(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        with self._schema_lock, self._open_connection() as conn:
+        with self._schema_lock, closing(self._open_connection()) as conn, conn:
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS redmine_case_facts (
@@ -233,7 +234,7 @@ class KnowledgeSchemaMixin:
             VectorIndex(path).clear(namespace)
 
     def _reset_records(self):
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             conn.executescript(
                 """
                 DELETE FROM redmine_internal_issue_links;

@@ -8,7 +8,7 @@ import fcntl
 import logging
 import os
 import pty
-import select
+import selectors
 import signal
 import struct
 import termios
@@ -70,8 +70,9 @@ class LocalPtyChannel:
     def recv_ready(self) -> bool:
         if self.closed:
             return False
-        readable, _, _ = select.select([self.fd], [], [], 0)
-        return bool(readable)
+        with selectors.DefaultSelector() as selector:
+            selector.register(self.fd, selectors.EVENT_READ)
+            return bool(selector.select(0))
 
     def recv(self, size: int) -> bytes:
         if self.closed:

@@ -256,6 +256,11 @@ def _build_dispatch_section(
     workspace = str((build_job or {}).get('remote_workspace') or params.get('workspace') or '')
     lunch_target = str(params.get('lunch_target') or '')
     build_command_param = str(params.get('build_command') or '')
+    clean_mode = str(params.get('clean_mode') or '')
+    build_architecture = str(params.get('build_architecture') or '')
+    vendor_workspace = str(params.get('vendor_workspace') or '')
+    vendor_lunch_target = str(params.get('vendor_lunch_target') or '')
+    grf_config = params.get('grf_config') if isinstance(params.get('grf_config'), dict) else {}
     sdk_source_id = str((build_job or {}).get('sdk_source_id') or build.get('sdk_source_id') or '')
     sdk_revision = str((build_job or {}).get('sdk_revision') or build.get('sdk_revision') or '')
     patches = _patch_summaries(build)
@@ -272,9 +277,15 @@ def _build_dispatch_section(
         f'export {name}={shlex.quote(value)}'
         for name, value in env.items() if value and value != '***'
     ]
+    from features.automation.build_inputs import effective_build_command
+
+    effective_command_param = effective_build_command({
+        'build_command': build_command_param,
+        'clean_mode': clean_mode,
+    })
     display_command = ' && '.join([*init_lines, rendered_command]) if (
         init_lines and rendered_command
-    ) else (rendered_command or build_command_param)
+    ) else (rendered_command or effective_command_param)
     summary = {
         'provider': str(build.get('provider') or ('ssh' if server_id else '')),
         'server_id': server_id,
@@ -282,6 +293,11 @@ def _build_dispatch_section(
         'workspace': workspace,
         'lunch_target': lunch_target,
         'build_command': build_command_param,
+        **({'clean_mode': clean_mode} if clean_mode else {}),
+        **({'build_architecture': build_architecture} if build_architecture else {}),
+        **({'vendor_workspace': vendor_workspace} if vendor_workspace else {}),
+        **({'vendor_lunch_target': vendor_lunch_target} if vendor_lunch_target else {}),
+        **({'grf_config': grf_config} if grf_config else {}),
         'environment': env,
         'sdk_source_id': sdk_source_id,
         'sdk_revision': sdk_revision,
@@ -290,10 +306,20 @@ def _build_dispatch_section(
         'legacy_jenkins_job': str(run.get('jenkins_job') or ''),
     }
     detail_parts = []
+    if build_architecture == 'grf_ssi':
+        detail_parts.append('架构：GRF + SSI 双 SDK')
+    if clean_mode == 'make_clean':
+        detail_parts.append('编译方式：全量编译（make clean）')
+    elif clean_mode == 'incremental':
+        detail_parts.append('编译方式：增量编译')
     if workspace:
-        detail_parts.append(f'工作目录：{workspace}')
+        detail_parts.append(f'{"System SDK" if build_architecture == "grf_ssi" else "工作目录"}：{workspace}')
+    if vendor_workspace:
+        detail_parts.append(f'Vendor SDK：{vendor_workspace}')
     if lunch_target:
-        detail_parts.append(f'Lunch：{lunch_target}')
+        detail_parts.append(f'{"System Lunch" if build_architecture == "grf_ssi" else "Lunch"}：{lunch_target}')
+    if vendor_lunch_target:
+        detail_parts.append(f'Vendor Lunch：{vendor_lunch_target}')
     if gerrit_keep_patch is not None:
         detail_parts.append(f'补丁策略：{"保留在 SDK" if gerrit_keep_patch else "编译后移除"}')
     command_entry = {

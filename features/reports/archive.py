@@ -44,11 +44,12 @@ class ReportFileHandler:
 
     def extract_archive(self, archive_path: str) -> bool:
         try:
-            if archive_path.endswith('.zip'):
+            lower_path = archive_path.lower()
+            if lower_path.endswith('.zip'):
                 self._extract_zip(archive_path)
-            elif archive_path.endswith(('.tar.gz', '.tgz', '.tar.bz2', '.tar')):
+            elif lower_path.endswith(('.tar.gz', '.tgz', '.tar.bz2', '.tar')):
                 self._extract_tar(archive_path)
-            elif archive_path.endswith(('.rar', '.7z')):
+            elif lower_path.endswith(('.rar', '.7z')):
                 self._extract_7z(archive_path)
             else:
                 logger.warning(f"不支持的压缩格式: {archive_path}")

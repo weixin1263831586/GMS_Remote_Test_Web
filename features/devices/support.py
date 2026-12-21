@@ -408,12 +408,15 @@ async def broadcast_device_lock_update(device_ids: list | None = None):
         )
 
         async def send_lock_state(owner, socket):
-            visible_updates = [
-                item if item.get("locked_client_id") == owner else
-                {"device_id": item["device_id"], "locked": item["locked"]}
-                for item in device_updates
-            ]
-            await send_notification(socket, {**lock_msg, "devices": visible_updates})
+            try:
+                visible_updates = [
+                    item if item.get("locked_client_id") == owner else
+                    {"device_id": item["device_id"], "locked": item["locked"]}
+                    for item in device_updates
+                ]
+                await send_notification(socket, {**lock_msg, "devices": visible_updates})
+            except Exception as exc:
+                logger.debug("[Broadcast Device Lock] Failed to send to %s: %s", owner, exc)
 
         await asyncio.gather(*(send_lock_state(owner, socket) for owner, socket in iter_websocket_targets()))
 

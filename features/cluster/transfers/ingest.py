@@ -465,6 +465,6 @@ async def analyze_transferred_log_directory(transfer_id: str, request: Request):
 
     try:
         result = await asyncio.to_thread(extract_and_analyze)
-    except ValueError as exc:
+    except (ValueError, zipfile.BadZipFile) as exc:
         raise ApiError.malformed_request(str(exc)) from exc
     return {"success": True, "data": result, "mode": "cluster_suite_log_dir"}

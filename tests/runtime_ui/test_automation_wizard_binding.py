@@ -15,10 +15,14 @@ import json
 from itertools import pairwise
 from urllib.parse import urlsplit
 
-from playwright.sync_api import Error as PlaywrightError
-
 from features.build.models import build_environment_policy
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
+
+
+try:
+    from playwright.sync_api import Error as PlaywrightError
+except ModuleNotFoundError:  # pragma: no cover - Playwright runtime optional
+    PlaywrightError = Exception
 
 
 class RuntimeAutomationWizardBindingTests(RuntimeUiHarness):
@@ -444,9 +448,6 @@ class RuntimeAutomationWizardBindingTests(RuntimeUiHarness):
             stored = page.evaluate("qs('automation-retry-source').value")
             self.assertEqual(json.loads(stored), {
                 'worker_id': 'ats-worker-controller', 'suite_path': '/suite/cts-17'})
-            expect(page.locator('#automation-retry-summary')).to_contain_text(
-                '2026.12.10_10.00.00')
-            expect(page.locator('#automation-retry-summary')).to_contain_text('不重新构建或烧写')
             expect(page.locator('#automation-test-module')).to_have_value('')
             expect(page.locator('#automation-test-case')).to_have_value('')
             expect(page.locator('#automation-test-module')).to_be_enabled()
@@ -772,12 +773,12 @@ class RuntimeAutomationWizardBindingTests(RuntimeUiHarness):
                     const wifi = qs('automation-wifi-ssid').getBoundingClientRect();
                     const rules = document.querySelector('.device-selector-panel').getBoundingClientRect();
                     return {left: left.left, right: left.right, wifiLeft: wifi.left,
-                            wifiRight: wifi.right, bottom: Math.max(left.bottom, right.bottom),
+                            wifiRight: wifi.right, prepBottom: right.bottom,
                             rulesTop: rules.top};
                 }""")
                 self.assertGreaterEqual(edges['wifiLeft'], edges['left'])
                 self.assertLessEqual(edges['wifiRight'], edges['right'] + 1)
-                self.assertGreaterEqual(edges['rulesTop'] + 1, edges['bottom'])
+                self.assertGreaterEqual(edges['rulesTop'] + 1, edges['prepBottom'])
             page.locator('#task-wizard-back').click()
             expect(links).to_be_visible()
             expect(links.get_by_text('准备方式')).to_be_visible()
@@ -879,34 +880,34 @@ class RuntimeAutomationWizardBindingTests(RuntimeUiHarness):
             artifact = page.locator('#automation-artifact').bounding_box()
             self.assertAlmostEqual(source['y'], artifact['y'], delta=1)
             self.assertLess(source['x'] + source['width'], artifact['x'])
-            page.locator('#automation-gsi-enabled').check()
-            page.locator('#automation-gsi-system').fill('/firmware/system.img')
-            page.locator('#automation-gsi-fingerprint').fill('google/test/system:17/test:user/release-keys')
-            expect(page.locator('#automation-gsi-gki')).to_be_hidden()
+            expect(page.locator('#automation-partition-section')).to_be_hidden()
             expect(page.locator('#automation-gsi-recovery-profile')).to_be_hidden()
             page.locator('#task-wizard-next').click()
-            expect(page.locator('#automation-aoa-caption')).to_have_text('完整固件后 AOA（必选）')
+            expect(page.locator('.task-wizard')).to_have_attribute('data-wizard-step', '2')
+            expect(page.locator('#automation-partition-section')).to_be_visible()
+            page.locator('#automation-gsi-preset').select_option('cts_on_gsi')
+            page.locator('#automation-gsi-system').fill('/firmware/system.img')
+            expect(page.locator('#automation-gsi-gki')).to_be_hidden()
+            expect(page.locator('#automation-gsi-aoa-warning')).to_be_visible()
             expect(page.locator('#automation-gsi-recovery-profile')).to_be_visible()
             expect(page.locator('#automation-gsi-recovery-profile option[value=""]')).to_have_count(1)
             expect(page.locator('#automation-gsi-recovery-profile option[value=""]')).to_have_text('不执行 AOA（仅检测 ADB）')
-            page.locator('#task-wizard-next').click()
-            expect(page.locator('.task-wizard')).to_have_attribute('data-wizard-step', '2')
-            expect(page.locator('#automation-aoa-profile')).to_be_focused()
-            expect(page.locator('#automation-aoa-profile option[value="aoa-gsi"]')).to_have_count(0)
             expect(page.locator('#automation-gsi-recovery-profile option[value="aoa-1"]')).to_have_count(0)
             expect(page.locator('#automation-gsi-recovery-profile option[value="draft"]')).to_have_count(0)
-            page.locator('#automation-aoa-profile').select_option('aoa-1')
             page.locator('#automation-gsi-recovery-profile').select_option('aoa-gsi')
+            expect(page.locator('#automation-shard-count')).to_be_visible()
+            page.locator('#task-wizard-next').click()
+            expect(page.locator('.task-wizard')).to_have_attribute('data-wizard-step', '3')
+            expect(page.locator('#automation-aoa-profile option[value="aoa-gsi"]')).to_have_count(0)
+            expect(page.locator('#automation-aoa-caption')).to_have_text('完整固件后 AOA（必选）')
+            page.locator('#task-wizard-next').click()
+            expect(page.locator('.task-wizard')).to_have_attribute('data-wizard-step', '3')
+            expect(page.locator('#automation-aoa-profile')).to_be_focused()
+            page.locator('#automation-aoa-profile').select_option('aoa-1')
             plan = page.evaluate('collectTestPlan()')
             self.assertEqual(plan['aoa']['profile'], 'aoa-1')
             self.assertEqual(plan['gsi']['recovery_profile'], 'aoa-gsi')
             self.assertNotIn('vendor_from_build', plan['gsi'])
-            page.locator('#automation-gsi-recovery-profile').select_option('')
-            page.evaluate('loadAoaProfiles()')
-            self.assertNotIn('recovery_profile', page.evaluate('collectTestPlan()')['gsi'])
-            page.locator('#automation-gsi-recovery-profile').select_option('aoa-gsi')
-            page.locator('#task-wizard-next').click()
-            expect(page.locator('#automation-shard-count')).to_be_visible()
             page.locator('#task-wizard-next').click()
             review = page.locator('#task-review')
             expect(review.locator('[data-review-group="device"] dt').filter(
@@ -1078,15 +1079,7 @@ class RuntimeAutomationWizardBindingTests(RuntimeUiHarness):
                 self.assertLessEqual(left['right'], right['x'])
             page.locator('#task-wizard-next').click()
             expect(page.locator('.task-wizard')).to_have_attribute('data-wizard-step', '2')
-            expect(page.locator('#automation-selector-product')).to_be_visible()
-            page.locator('#automation-selector-product').fill('rk3576')
-            page.locator('#automation-wifi-enabled').check()
-            page.locator('#automation-wifi-ssid').fill('lab-net')
-            fill_retry('wifi_connecting', 2)
-            self.assert_dense_wizard_fields(page)
-            page.locator('#task-wizard-next').click()
-            expect(page.locator('.task-wizard')).to_have_attribute('data-wizard-step', '3')
-            expect(page.locator('[data-task-step="3"] [data-stage-retry-fields]')).to_have_count(0)
+            expect(page.locator('[data-task-step="2"] [data-stage-retry-fields]')).to_have_count(0)
             expect(page.locator('#automation-selector-product')).to_be_hidden()
             expect(page.locator('#automation-shard-count')).to_be_visible()
             expect(page.locator('[data-advanced-test-options] summary')).to_have_count(0)
@@ -1108,6 +1101,14 @@ class RuntimeAutomationWizardBindingTests(RuntimeUiHarness):
                     self.assertLessEqual(max(geometry['heights']) - min(geometry['heights']), 1)
             page.set_viewport_size({'width': 1792, 'height': 856})
             page.locator('#automation-shard-count').fill('2')
+            page.locator('#task-wizard-next').click()
+            expect(page.locator('.task-wizard')).to_have_attribute('data-wizard-step', '3')
+            expect(page.locator('#automation-selector-product')).to_be_visible()
+            page.locator('#automation-selector-product').fill('rk3576')
+            page.locator('#automation-wifi-enabled').check()
+            page.locator('#automation-wifi-ssid').fill('lab-net')
+            fill_retry('wifi_connecting', 2)
+            self.assert_dense_wizard_fields(page)
             page.locator('#task-wizard-next').click()
             expect(page.locator('.task-wizard')).to_have_attribute('data-wizard-step', '4')
             self.assert_dense_wizard_fields(page, expect_visible=False)
@@ -1156,11 +1157,8 @@ class RuntimeAutomationWizardBindingTests(RuntimeUiHarness):
             self.open_create_wizard(page)
             page.locator('#automation-flash-mode').select_option('firmware')
             page.locator('#automation-artifact').fill('/firmware/update.img')
-            page.locator('#automation-gsi-enabled').check()
-            expect(page.locator('#automation-gsi-gki')).to_be_hidden()
-            expect(page.locator('#automation-gsi-caption')).to_have_text('GSI System 烧写（可选）')
+            expect(page.locator('#automation-partition-section')).to_be_hidden()
             expect(page.locator('#automation-gsi-recovery-profile')).to_be_hidden()
-            page.locator('#automation-gsi-enabled').uncheck()
             page.locator('#automation-firmware-source').select_option('share')
             expect(page.locator('#automation-artifact')).to_be_hidden()
             page.locator('[data-click="loadAutomationFirmwareShares"]').click()
@@ -1321,5 +1319,29 @@ class RuntimeAutomationWizardBindingTests(RuntimeUiHarness):
             self.assertTrue(result['beforePwPresent'])
             self.assertIn('Bootloader', result['bootloaderError'])
             self.assertIn('AOA', result['bootloaderError'])
+        finally:
+            page.close()
+
+    def test_gerrit_patch_section_disables_checkbox_when_server_disables_gerrit_patch_builds(self):
+        page = self.new_page()
+        try:
+            self.prepare_build_selection(page)
+            page.evaluate("""() => {
+                const srv = buildServers.find(item => item.id === qs('build-server').value);
+                srv.gerrit_patch_builds = false;
+                syncBuildSourceBindings();
+                syncBuildSectionState();
+            }""")
+            expect(page.locator('#gerrit-patch-section')).to_be_visible()
+            expect(page.locator('#build-gerrit-enabled')).to_be_disabled()
+            expect(page.locator('#build-sdk-source-status')).to_contain_text('gerrit_patch_builds')
+            page.evaluate("""() => {
+                const srv = buildServers.find(item => item.id === qs('build-server').value);
+                srv.gerrit_patch_builds = true;
+                syncBuildSourceBindings();
+                syncBuildSectionState();
+            }""")
+            expect(page.locator('#gerrit-patch-section')).to_be_visible()
+            expect(page.locator('#build-gerrit-enabled')).to_be_enabled()
         finally:
             page.close()

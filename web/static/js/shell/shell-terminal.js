@@ -106,8 +106,12 @@ function updateTerminalTransportStatus() {
 
 function connectTerminalSocket() {
     debugLog('Connecting to terminal WebSocket...');
+    const pendingRouteCommand = silentMode.type === 'route' ? silentMode.pendingCommand : null;
     terminalSessionGeneration++;
     resetTerminalSessionState();
+    if (pendingRouteCommand) {
+        updateSilentMode(false, 'route', pendingRouteCommand);
+    }
     updateTerminalStatus(false);
 
     // 生成唯一的client_id
@@ -508,19 +512,23 @@ function initTerminal() {
         return;
     }
 
+    const containerListenerOptions = terminalDomEventController
+        ? { signal: terminalDomEventController.signal }
+        : undefined;
+
     terminalContainer.addEventListener('dragover', (e) => {
         e.preventDefault();
         e.stopPropagation();
         terminalContainer.style.border = '3px solid var(--primary-color)';
         terminalContainer.style.background = 'color-mix(in srgb, var(--primary-color) 10%, var(--light-bg))';
-    });
+    }, containerListenerOptions);
 
     terminalContainer.addEventListener('dragleave', (e) => {
         e.preventDefault();
         e.stopPropagation();
         terminalContainer.style.border = '1px solid var(--border-color)';
         terminalContainer.style.background = 'var(--light-bg)';
-    });
+    }, containerListenerOptions);
 
     terminalContainer.addEventListener('drop', async (e) => {
         e.preventDefault();
@@ -556,7 +564,7 @@ function initTerminal() {
             terminal.writeln(`\x1b[90m示例: adb push ${result.remote_path} /data/local/tmp/\x1b[0m`);
 
             // 发送回车键,刷新提示符
-            if (terminalReady && typeof terminalSocket !== 'undefined' && terminalSocket.readyState === WebSocket.OPEN) {
+            if (terminalReady && terminalSocket && terminalSocket.readyState === WebSocket.OPEN) {
                 terminalSocket.send(JSON.stringify({
                     type: 'terminal_input',
                     input: '\r'
@@ -565,14 +573,14 @@ function initTerminal() {
         } catch (error) {
             terminal.writeln(`\x1b[31m❌ 上传失败: ${error.message}\x1b[0m`);
             // 发送回车键
-            if (terminalReady && typeof terminalSocket !== 'undefined' && terminalSocket.readyState === WebSocket.OPEN) {
+            if (terminalReady && terminalSocket && terminalSocket.readyState === WebSocket.OPEN) {
                 terminalSocket.send(JSON.stringify({
                     type: 'terminal_input',
-                    data: '\r'
+                    input: '\r'
                 }));
             }
         }
-    });
+    }, containerListenerOptions);
 
     // 连接WebSocket
     connectTerminalSocket();

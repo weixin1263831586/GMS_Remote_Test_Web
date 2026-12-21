@@ -32,7 +32,7 @@ POLICY_RELATIVE_PATH = "knowledge-pack/policy.yaml"
 
 #: 上游 policy 尚未声明任何 distribution 时使用的保守回退：仅索引
 #: src/partN-*/ch* 章节正文（与上游 policy 的 included_paths 语义一致）。
-_FALLBACK_INCLUDED = ["src/part*-*/ch*/**"]
+_FALLBACK_INCLUDED = ("src/part*-*/ch*/**",)
 
 #: GMS 消费的 distribution 名称候选（显式有序）。上游未来新增其他消费方
 #: （如 another_consumer）时，"字典里的第一个"不得成为内容信任边界：
@@ -88,7 +88,7 @@ class AIWContentPolicy:
         """导出白名单投影：audit 工作流字段永不导出。"""
         if self.degraded:
             return {}
-        allowed = set(self.exported_metadata) or {
+        allowed = {str(k).lower() for k in self.exported_metadata} or {
             "title", "chapter", "applicable_versions", "last_verified",
             "last_verified_against", "confidence", "tags", "sources",
         }

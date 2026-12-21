@@ -26,6 +26,7 @@
     var EmbeddedModalController = {
         _stack: [],
         _dynamicModals: new Map(),
+        _dismissHandlers: new Map(),
         _escListener: null,
         _trapListener: null,
         _clickListener: null,
@@ -112,6 +113,10 @@
             if (typeof onClose === 'function') onClose();
         },
 
+        setMinimizedTitle: function (modalId, message) {
+            ModalLifecycle.setMinimizedTitle(modalId, message);
+        },
+
         minimize: function (modalId, message) {
             if (!this.isOpen(modalId) || this._dynamicModals.has(modalId)) return;
             return ModalLifecycle.minimizeWindow(modalId, {
@@ -126,6 +131,20 @@
 
         isMinimized: function (modalId) {
             return ModalLifecycle.isMinimized(modalId);
+        },
+
+        onDismiss: function (modalId, handler) {
+            if (typeof handler === 'function') this._dismissHandlers.set(modalId, handler);
+            else this._dismissHandlers.delete(modalId);
+        },
+
+        _requestClose: function (modalId) {
+            var handler = this._dismissHandlers.get(modalId);
+            if (typeof handler === 'function') {
+                handler(modalId);
+                return;
+            }
+            this.close(modalId);
         },
 
         closeAll: function () {
@@ -166,20 +185,22 @@
             };
             if (!this._escListener) {
                 this._escListener = bind('keydown', function (event) {
+                    if (event.defaultPrevented || document.querySelector('.password-backdrop, dialog[open]')) return;
                     if (event.key === 'Escape' && self._stack.length) {
                         event.preventDefault();
                         event.stopPropagation();
-                        self.close(self._stack[self._stack.length - 1]);
+                        self._requestClose(self._stack[self._stack.length - 1]);
                     }
                 });
             }
             if (!this._clickListener) {
                 // 点击遮罩（.modal 本体）只关闭栈顶，避免误关下层。
                 this._clickListener = bind('click', function (event) {
+                    if (document.querySelector('.password-backdrop, dialog[open]')) return;
                     if (event.target && event.target.classList
                         && event.target.classList.contains('modal')
                         && self._stack[self._stack.length - 1] === event.target.id) {
-                        self.close(event.target.id);
+                        self._requestClose(event.target.id);
                     }
                 });
             }
@@ -187,6 +208,7 @@
                 // Focus trap：Tab/Shift+Tab 只在栈顶 modal 内循环，焦点不得
                 // 落到被 inert 的背景（删除/回复/设置等 modal 同契约）。
                 this._trapListener = bind('keydown', function (event) {
+                    if (event.defaultPrevented || document.querySelector('.password-backdrop, dialog[open]')) return;
                     var modal = document.getElementById(self._stack[self._stack.length - 1]);
                     ModalLifecycle.trapFocus(event, modal, FOCUSABLE_SELECTOR);
                 });

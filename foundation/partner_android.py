@@ -261,12 +261,12 @@ def is_auth_failure(status_code: int, final_url: str, *, allow_404: bool = True)
     and only auth statuses / login redirects count.
     """
     host = (urlparse(final_url or '').hostname or '').lower()
-    if host.endswith('accounts.google.com'):
+    if host == 'accounts.google.com' or host.endswith('.accounts.google.com'):
         return True
     if status_code in (401, 403):
         return True
     if status_code == 404 and allow_404:
-        return host.endswith('partner.android.com')
+        return host == 'partner.android.com' or host.endswith('.partner.android.com')
     return False
 
 

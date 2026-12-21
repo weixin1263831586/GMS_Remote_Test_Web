@@ -292,5 +292,8 @@ async def refresh_worker_inventory(
             device for device in devices_list
             if str(device.get("id") or "") in reserved
         ]
+    for device in devices_list:
+        device.pop("claim_owner_id", None)
+        device.pop("claim_username", None)
     return {"success": True, "devices": devices_list,
             "refreshed": sorted(requested)}

@@ -708,7 +708,7 @@ class USBIPManager:
                 for busid in busids:
                     if busid in stable_busids:
                         continue
-                    cmd = f'sudo usbip attach -r {device_ip} -b {busid}'
+                    cmd = f'sudo usbip attach -r {shlex.quote(str(device_ip))} -b {shlex.quote(str(busid))}'
                     logger.info(
                         "Attaching %s from %s (stabilization attempt %s/%s)...",
                         busid,

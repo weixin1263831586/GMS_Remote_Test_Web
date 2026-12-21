@@ -55,7 +55,8 @@ async def get_test_logs(request: Request):
     """Get test logs (view or download)."""
     client_id, is_admin = _request_log_scope(request)
     try:
-        log_file = runtime.global_state.last_saved_log_file.get(client_id)
+        with runtime.global_state.test_logs_lock:
+            log_file = runtime.global_state.last_saved_log_file.get(client_id)
 
         if not log_file:
             user_state = get_or_create_user_state(client_id)
@@ -116,9 +117,10 @@ async def save_current_log(req: dict, request: Request):
     """Save current log."""
     client_id, _is_admin = _request_log_scope(request)
     log_content = req.get("content", "")
-    test_type = req.get("test_type", "").strip()
+    raw_test_type = req.get("test_type", "")
+    test_type = raw_test_type.strip() if isinstance(raw_test_type, str) else ""
 
-    if not log_content:
+    if not isinstance(log_content, str) or not log_content:
         return error_response("No log content provided", status_code=400)
 
     try:
@@ -144,7 +146,8 @@ async def save_current_log(req: dict, request: Request):
         log_path = result["file_path"]
         log_filename = result["filename"]
         log_id = test_logs_manager.log_id_for_path(log_path)
-        runtime.global_state.last_saved_log_file[client_id] = log_path
+        with runtime.global_state.test_logs_lock:
+            runtime.global_state.last_saved_log_file[client_id] = log_path
         update_user_state_field(client_id, {"log_file": log_path})
 
         return JSONResponse(

@@ -527,7 +527,7 @@ async function exportSecurityAudit() {
     } catch (_error) {
         return;
     }
-    window.open('/api/security-audit/export', '_blank');
+    window.open('/api/security-audit/export', '_blank', 'noopener');
 }
 
 window.recordSecurityPageView = recordSecurityPageView;
@@ -657,6 +657,7 @@ function renderAuditOutboxRows(items, { append = false } = {}) {
     } else {
         tbody.innerHTML = html;
         tbody.querySelectorAll('tr[data-outbox-id]').forEach((row) => {
+            row.setAttribute('data-outbox-bound', '1');
             row.addEventListener('click', () => showOutboxDetail(row.dataset.outboxId));
         });
     }

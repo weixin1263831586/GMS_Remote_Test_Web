@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 import posixpath
+import re
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -37,7 +38,7 @@ def normalize_upload_relative_path(
     allow_nested: bool = True,
 ) -> str:
     raw_name = (filename or '').replace('\\', '/').strip()
-    if not raw_name:
+    if not raw_name or '\x00' in raw_name:
         raise ValueError('文件名无效')
     normalized = os.path.normpath(raw_name).replace('\\', '/')
     if (
@@ -100,9 +101,6 @@ def safe_upload_token(value: str) -> str:
     share this defense). Moved here from features/firmware so
     features/system can reuse it without a cross-feature import.
     """
-    import hashlib
-    import re
-
     raw = str(value or "").strip()
     cleaned = re.sub(r"[^A-Za-z0-9_.-]", "_", raw)[:96] or "default"
     if cleaned != raw or cleaned in {'.', '..'}:
@@ -123,10 +121,16 @@ def remote_home_file_path(username: str, filename: str) -> str:
     them by deleting one directory instead of hunting loose files in ``$HOME``.
     """
     safe_username = str(username or "").strip()
-    if not safe_username or "/" in safe_username or safe_username in {".", ".."}:
+    if (
+        not safe_username
+        or "/" in safe_username
+        or "\\" in safe_username
+        or "\x00" in safe_username
+        or safe_username in {".", ".."}
+    ):
         raise ValueError("Invalid remote username")
     safe_filename = os.path.basename(str(filename or "").replace("\\", "/"))
-    if not safe_filename or safe_filename in {".", ".."}:
+    if not safe_filename or "\x00" in safe_filename or safe_filename in {".", ".."}:
         raise ValueError("Invalid remote filename")
     return posixpath.join("/home", safe_username, TERMINAL_UPLOAD_SUBDIR, safe_filename)
 

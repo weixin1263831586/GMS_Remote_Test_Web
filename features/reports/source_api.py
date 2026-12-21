@@ -410,6 +410,7 @@ async def analyze_report_from_url(request: Request):
 @router.get("/api/config/redmine")
 async def get_redmine_config(request: Request):
     """Get Redmine configuration."""
+    require_authenticated_user(request)
     try:
         redmine_config = _request_redmine_config_manager(request).get_redmine_config()
         return JSONResponse(content={"success": True, "data": redmine_config})
@@ -422,6 +423,7 @@ async def get_redmine_config(request: Request):
 @router.post("/api/reports/extract-redmine-attachment")
 async def extract_redmine_attachment(request: Request):
     """Extract first attachment URL from Redmine issue page."""
+    require_authenticated_user(request)
     try:
         body = await request.json()
         issue_url = body.get("issue_url", "").strip()

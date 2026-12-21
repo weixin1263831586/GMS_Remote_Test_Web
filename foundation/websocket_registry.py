@@ -50,6 +50,8 @@ class WebSocketRegistry:
                 if entry.revoked is not None and entry.session_key in keys
             ]
         for entry in targets:
+            if entry.loop is None:
+                continue
             with suppress(RuntimeError):
                 entry.loop.call_soon_threadsafe(entry.revoked.set)
 

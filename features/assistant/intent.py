@@ -102,9 +102,9 @@ _KNOWLEDGE_NAME = r"(?:知识空间|(?:个人)?知识库|wiki)"
 
 def _extract_test_type(text: str) -> str:
     upper = text.upper()
-    for test_type in ["GTS-ROOT", "GTS-INTERACTIVE", "CTS", "GTS", "STS", "VTS", "APTS", "GSI", "CTS_VERIFIER"]:
+    for test_type in ["CTS-ON-GSI", "GTS-ROOT", "GTS-INTERACTIVE", "CTS", "GTS", "STS", "VTS", "APTS", "GSI", "CTS_VERIFIER"]:
         if test_type in upper:
-            return test_type
+            return "CTS-ON-GSI" if test_type == "GSI" else test_type
     return ""
 
 

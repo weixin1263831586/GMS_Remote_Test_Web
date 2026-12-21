@@ -1256,9 +1256,9 @@ def browse_directory(
         for entry in entries:
             try:
                 entry_stat = entry.stat(follow_symlinks=False)
+                is_dir = entry.is_dir(follow_symlinks=True)
             except OSError:
                 continue
-            is_dir = entry.is_dir(follow_symlinks=True)
             files.append({
                 "name": entry.name,
                 "type": "directory" if is_dir else "file",

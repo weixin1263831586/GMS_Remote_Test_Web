@@ -138,7 +138,7 @@ def build_mime_message(
                 part = MIMEBase("application", "octet-stream")
                 part.set_payload(fh.read())
             encode_base64(part)
-            part.add_header("Content-Disposition", f'attachment; filename="{filename}"')
+            part.add_header("Content-Disposition", "attachment", filename=filename)
             message.attach(part)
         except OSError as exc:  # 单个附件失败不阻断整体发送
             logger.warning("email attachment unreadable: %s (%s)", resolved.name, type(exc).__name__)

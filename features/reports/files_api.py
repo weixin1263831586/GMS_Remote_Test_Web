@@ -654,7 +654,12 @@ async def download_report(
             worker_id = str(report.get("worker_id") or "")
             remote_worker = bool(worker_id and worker_id != get_local_worker_id())
             if download:
-                bundle = None if remote_worker else await asyncio.to_thread(create_local_report_bundle, report)
+                bundle = None
+                if not remote_worker:
+                    try:
+                        bundle = await asyncio.to_thread(create_local_report_bundle, report)
+                    except FileNotFoundError:
+                        bundle = None
                 if bundle is None:
                     try:
                         bundle = await create_remote_report_bundle(
@@ -662,6 +667,8 @@ async def download_report(
                             owner_id=principal.resource_owner_id,
                             actor_id=principal.actor_id,
                         )
+                    except FileNotFoundError:
+                        bundle = None
                     except TimeoutError as exc:
                         logger.warning(
                             "[DOWNLOAD] Remote report bundle timed out: %s",
@@ -833,15 +840,18 @@ async def report_failure_summary(
         if not result_dir or not os.path.isdir(result_dir):
             return error_response("Report result directory is unavailable", 404)
         xml_path = os.path.join(result_dir, "test_result.xml")
-        if not os.path.isfile(xml_path):
+        if not os.path.isfile(xml_path) or not _is_path_under(xml_path, result_dir):
             return error_response(
                 "test_result.xml not found in the report result directory", 404
             )
 
-        def _parse() -> dict[str, object]:
+        def _parse() -> dict[str, object] | None:
             from .xml_parser import XMLReportParser
 
-            failures = XMLReportParser().parse_file(xml_path).failures
+            parsed_report = XMLReportParser().parse_file(xml_path)
+            if parsed_report is None:
+                return None
+            failures = parsed_report.failures
             cases: list[dict] = []
             for failure in failures[:max_cases]:
                 stack_trace = str(failure.stack_trace or "")
@@ -869,6 +879,8 @@ async def report_failure_summary(
         import asyncio as _asyncio
 
         parsed = await _asyncio.to_thread(_parse)
+        if parsed is None:
+            return error_response("Unable to parse test_result.xml", 422)
         return JSONResponse(
             content={
                 "success": True,
@@ -939,4 +951,6 @@ def resolve_report_attachments(request, report_ids: list) -> tuple[list[Path], l
         # 请求失败路径同样要清掉已生成的 ZIP 与打包目录，不留残余。
         shutil.rmtree(bundle_dir, ignore_errors=True)
         raise
+    if not attachments:
+        shutil.rmtree(bundle_dir, ignore_errors=True)
     return attachments, denied

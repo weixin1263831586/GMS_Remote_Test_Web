@@ -1346,8 +1346,10 @@ class DailyBriefService:
             except Exception:
                 logger.debug('local Redmine metadata unavailable for #%s', issue_id)
         if run.device_serial:
+            config['device_serial'] = run.device_serial
             entry = {**entry, 'device_serial': run.device_serial}
         if run.analysis_hint:
+            config['analysis_hint'] = run.analysis_hint
             entry = {**entry, 'analysis_hint': run.analysis_hint}
         analyzer = self._build_analyzer(config)
         try:

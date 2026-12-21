@@ -352,19 +352,19 @@ async function uploadFileRegular(file, url, options = {}) {
                 }
             },
         });
+        if (xhr.status !== 200) throw new Error(`HTTP ${xhr.status}`);
+        let result;
+        try {
+            result = JSON.parse(xhr.responseText);
+        } catch (e) {
+            throw new Error('Invalid response');
+        }
+        if (onComplete) onComplete(result);
+        return result;
     } catch (error) {
         if (onError && error?.name !== 'AbortError') onError(error);
         throw error;
     }
-    if (xhr.status !== 200) throw new Error(`HTTP ${xhr.status}`);
-    let result;
-    try {
-        result = JSON.parse(xhr.responseText);
-    } catch (e) {
-        throw new Error('Invalid response');
-    }
-    if (onComplete) onComplete(result);
-    return result;
 }
 
 /**

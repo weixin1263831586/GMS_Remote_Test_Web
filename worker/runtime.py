@@ -375,20 +375,24 @@ class WorkerRuntime:
             ).fetchall()
         revoked = []
         for row in rows:
-            try:
-                os.killpg(int(row["pgid"]), signal.SIGINT)
-            except ProcessLookupError:
-                pass
-            # SIGINT 可能被忽略（tradefed 吞信号）；限期后升级 SIGKILL，
-            # 否则取消命令会留下永久 running 的僵尸 attempt。
-            deadline = time.monotonic() + 3.0
-            while time.monotonic() < deadline and self.pid_alive(int(row["pid"])):
-                time.sleep(0.1)
-            if self.pid_alive(int(row["pid"])):
+            pgid = int(row["pgid"] or 0)
+            pid = int(row["pid"] or 0)
+            if pgid > 0:
                 try:
-                    os.killpg(int(row["pgid"]), signal.SIGKILL)
+                    os.killpg(pgid, signal.SIGINT)
                 except ProcessLookupError:
                     pass
+            # SIGINT 可能被忽略（tradefed 吞信号）；限期后升级 SIGKILL，
+            # 否则取消命令会留下永久 running 的僵尸 attempt。
+            if pid > 0:
+                deadline = time.monotonic() + 3.0
+                while time.monotonic() < deadline and self.pid_alive(pid):
+                    time.sleep(0.1)
+                if pgid > 0 and self.pid_alive(pid):
+                    try:
+                        os.killpg(pgid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
             revoked.append(row["worker_job_id"])
         with self.connect() as conn:
             conn.execute(
@@ -789,6 +793,8 @@ class WorkerRuntime:
 
     @staticmethod
     def pid_alive(pid: int) -> bool:
+        if pid <= 0:
+            return False
         try:
             os.kill(pid, 0)
             return True

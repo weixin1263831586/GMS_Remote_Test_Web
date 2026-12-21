@@ -593,7 +593,12 @@ async function loadSingleIssueHistoryRun(runId) {
       delete singleIssueHistoryRunTimers[id];
       renderSingleIssueAnalysisHistory();
     }
-  } catch (_) {
+  } catch (error) {
+    if (error && (error.status === 404 || error.status === 401 || error.status === 403)) {
+      delete singleIssueStopRequested[id];
+      delete singleIssueHistoryRunTimers[id];
+      return;
+    }
     singleIssueHistoryRunTimers[id] = window.GmsResources.timeout(function () {
       delete singleIssueHistoryRunTimers[id];
       loadSingleIssueHistoryRun(id);
@@ -796,7 +801,8 @@ async function loadSingleIssueDevices() {
         listRoot.appendChild(label);
       });
       var none = picker.querySelector('[data-device-none]');
-      if (none) none.checked = oldValues.length === 0;
+      if (none) none.checked = selectedSingleIssueDevices().length === 0;
+      syncSingleIssueDevicePickerLabel();
     } catch (error) {
       notifyUser('读取 ADB 设备失败', error.message, 'warning');
     } finally {
@@ -815,7 +821,7 @@ window.GmsResources.listen(document, 'change', function (event) {
   if (event.target === none && none.checked) {
     picker.querySelectorAll('input[data-device-serial]').forEach(function (input) { input.checked = false; });
   } else if (event.target.matches && event.target.matches('input[data-device-serial]')) {
-    if (none) none.checked = false;
+    if (none) none.checked = selectedSingleIssueDevices().length === 0;
   }
   syncSingleIssueDevicePickerLabel();
 });

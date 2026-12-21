@@ -218,18 +218,18 @@ def open_pinned_outbound_url(
     import urllib.parse
 
     current_url = url
-    for _ in range(max(1, int(max_redirects))):
+    for _ in range(max(0, int(max_redirects)) + 1):
         target = resolve_outbound_target(current_url)
         request = urllib.request.Request(current_url, headers={"User-Agent": user_agent})
         try:
             return open_outbound(request, target, timeout=timeout, connect_timeout=connect_timeout)
         except urllib.error.HTTPError as exc:
-            with exc:
-                location = exc.headers.get("Location") if exc.headers else None
-                if exc.code in {301, 302, 303, 307, 308} and location:
+            location = exc.headers.get("Location") if exc.headers else None
+            if exc.code in {301, 302, 303, 307, 308} and location:
+                with exc:
                     current_url = urllib.parse.urljoin(current_url, location)
-                    continue
-                raise
+                continue
+            raise
     raise RuntimeError(f"too many redirects downloading {url}")
 
 
@@ -245,26 +245,35 @@ def create_http_session(*, trust_env: bool = True, policy=None) -> requests.Sess
     # Worker imports the stdlib transport without installing web dependencies.
     import requests
 
-    session = requests.Session()
-    session.trust_env = trust_env
     if policy is not None:
+        if not policy.allow_redirects:
+            class _NoRedirectSession(requests.Session):
+                def send(self, request, **kwargs):
+                    kwargs["allow_redirects"] = False
+                    return super().send(request, **kwargs)
+
+            session = _NoRedirectSession()
+        else:
+            session = requests.Session()
+        session.trust_env = trust_env
         adapter = _policy_adapter(policy)
         session.mount("http://", adapter)
         session.mount("https://", adapter)
         session.max_redirects = 0 if not policy.allow_redirects else requests.models.DEFAULT_REDIRECT_LIMIT
+        return session
+    session = requests.Session()
+    session.trust_env = trust_env
     return session
 
 
 def _policy_adapter(policy):
-    """Attach the policy's retries and response cap to the session's adapter."""
+    """Attach the policy's timeouts, retries, and retryable-status marker to the adapter."""
     import requests
     from requests.adapters import HTTPAdapter
 
     class PolicyAdapter(HTTPAdapter):
         def send(self, request, **kwargs):
             kwargs.setdefault("timeout", (policy.connect_timeout, policy.read_timeout or policy.timeout))
-            if not policy.allow_redirects:
-                kwargs["allow_redirects"] = False
             return super().send(request, **kwargs)
 
         def build_response(self, req, resp):

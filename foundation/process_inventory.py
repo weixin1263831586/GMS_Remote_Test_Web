@@ -86,6 +86,14 @@ def _validate_processes(processes: Any) -> list[dict[str, Any]]:
     return processes
 
 
+def _env_int(name: str, default: int) -> int:
+    raw = env_get(name, str(default))
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return default
+
+
 def discover_tradefed_processes(
     managed_jobs: list[dict[str, Any]] | None = None,
     *,
@@ -98,7 +106,7 @@ def discover_tradefed_processes(
         "GMS_PROCESS_INVENTORY_BIN", "gms-process-inventory"
     )
     effective_now = time.time() if now is None else now
-    effective_stall = stall_seconds or int(env_get("GMS_TF_STALL_SECONDS", "3600"))
+    effective_stall = stall_seconds if stall_seconds is not None else _env_int("GMS_TF_STALL_SECONDS", 3600)
     request = {
         "schema_version": PROCESS_INVENTORY_SCHEMA_VERSION,
         "action": "scan",
@@ -115,7 +123,7 @@ def discover_tradefed_processes(
     }
     timeout = max(
         1,
-        min(int(env_get("GMS_PROCESS_INVENTORY_TIMEOUT_SECONDS", "10")), 60),
+        min(_env_int("GMS_PROCESS_INVENTORY_TIMEOUT_SECONDS", 10), 60),
     )
     completed = run_checked_command(
         shlex.split(command),
@@ -134,7 +142,8 @@ def discover_tradefed_processes(
         raise RuntimeError("process inventory returned invalid JSON") from exc
     if not isinstance(response, dict):
         raise RuntimeError("process inventory response must be a JSON object")
-    if int(response.get("schema_version") or 0) != PROCESS_INVENTORY_SCHEMA_VERSION:
+    schema_version = response.get("schema_version")
+    if isinstance(schema_version, bool) or not isinstance(schema_version, int) or schema_version != PROCESS_INVENTORY_SCHEMA_VERSION:
         raise RuntimeError("process inventory contract version is incompatible")
     if response.get("success") is not True:
         error = response.get("error") or {}

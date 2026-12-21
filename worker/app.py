@@ -243,7 +243,9 @@ def manage_local_vnc(*, force_restart: bool = False) -> dict:
             "x11vnc_running": rfb_ok,
             "websockify_listening": web_ok,
             "rfb_ok": rfb_ok,
-            "systemd_exit_code": completed.returncode,
+            "systemd_exit_code": getattr(
+                completed, "code", getattr(completed, "returncode", 0)
+            ),
             "message": "VNC 服务已就绪" if rfb_ok and web_ok else "",
             "error": error,
         }
@@ -903,7 +905,7 @@ class WorkerAgent:
             # Resolve controller identifiers from the durable jobs table.
             with self.runtime.connect() as conn:
                 row = conn.execute(
-                    """SELECT job_id,attempt_id,work_dir,trace_id,operation_id
+                    """SELECT job_id,attempt_id,work_dir,trace_id,operation_id,devices_json
                        FROM jobs WHERE worker_job_id=?""",
                                    (worker_job_id,)).fetchone()
             if row:
@@ -1306,6 +1308,7 @@ class WorkerAgent:
     @_trace_worker_command
     def run_firmware_flash(self, command: dict):
         directory = None
+        owns_directory = False
         uploader = None
         try:
             from foundation.firmware_flash_policy import validate_staged_firmware_options
@@ -1320,6 +1323,7 @@ class WorkerAgent:
                 raise ValueError("invalid firmware staging id")
             directory = self.config.data_root / "firmware" / stage_id
             directory.mkdir(parents=True, exist_ok=False)
+            owns_directory = True
             specs = list(payload.get("files") or [])
             if not specs and "filename" in payload:
                 specs = [{"filename": payload["filename"],
@@ -1490,7 +1494,7 @@ class WorkerAgent:
             self._ack_command(command["id"], "failed", error=error)
         finally:
             self.runtime.release_fencing(command)
-            if directory is not None:
+            if directory is not None and owns_directory:
                 shutil.rmtree(directory, ignore_errors=True)
 
     def _flush_log_events(self, row, offsets: dict[str, int], sequence: int) -> int:
@@ -1658,6 +1662,8 @@ class WorkerAgent:
 
     def _upload_tradefed_results(self, row, work_dir: Path) -> None:
         stdout_path = work_dir / "stdout.log"
+        if not stdout_path.is_file():
+            return
         with stdout_path.open("rb") as handle:
             handle.seek(0, os.SEEK_END)
             size = handle.tell()
@@ -1740,7 +1746,8 @@ class WorkerAgent:
     def _monitor_recovered_job(self, job: dict):
         row = {"job_id": job["job_id"], "attempt_id": job["attempt_id"],
                "work_dir": job["work_dir"], "trace_id": job.get("trace_id", ""),
-               "operation_id": job.get("operation_id", "")}
+               "operation_id": job.get("operation_id", ""),
+               "devices_json": job.get("devices_json", "[]")}
         status = "failed"
         result: dict = {}
         error = "recovered job monitor crashed"

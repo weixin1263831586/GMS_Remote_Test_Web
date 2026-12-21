@@ -1466,7 +1466,7 @@ class UiSizingContractTests(unittest.TestCase):
                     role = "common"
                 elif any(c in classes for c in (
                     "modal-close", "password-visibility-toggle", "select-add-btn",
-                    "test-results-minimize",
+                    "modal-window-minimize",
                 )):
                     role = "specialized"
                 else:

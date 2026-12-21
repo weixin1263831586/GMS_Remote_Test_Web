@@ -41,13 +41,19 @@ def _run_async(coro: Any) -> Any:
         return asyncio.run(coro)
 
     result: dict[str, Any] = {}
+    error: list[BaseException] = []
 
     def _runner() -> None:
-        result["value"] = asyncio.run(coro)
+        try:
+            result["value"] = asyncio.run(coro)
+        except BaseException as exc:
+            error.append(exc)
 
     thread = threading.Thread(target=_runner, daemon=True)
     thread.start()
     thread.join()
+    if error:
+        raise error[0]
     return result.get("value")
 
 

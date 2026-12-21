@@ -103,7 +103,7 @@
                     </label>
                 </div></section>
                 <section class="tech-section sdk-source-section"><h3 class="tech-section-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#folder"></use></svg>SDK 根目录</h3><div class="agent-access-form-grid">
-                    <label class="agent-access-field">
+                    <div class="agent-access-field">
                         <span>SDK 根目录 <em>必选</em>（可多选批量添加）</span>
                         <div id="agent-sdk-add-path-list" class="agent-sdk-path-list" role="group" aria-label="候选 SDK 根目录">
                             <div class="agent-sdk-path-empty">请先填写服务器并按回车「发现目录」</div>
@@ -113,7 +113,7 @@
                             <button type="button" class="btn-xxs" data-click="sdkConfigSelectAllPaths" data-a0="false" data-busy-size="short">清空</button>
                         </div>
                         <small id="agent-sdk-add-path-hint">只列出 repo 工作区与 Android 源码树（含 build/envsetup.sh）；普通 git 仓（CI 工具、备份）不是 SDK 树，不再列为候选。</small>
-                    </label>
+                    </div>
                     <label class="agent-access-field">
                         <span>源 ID（可选）</span>
                         <input id="agent-sdk-add-id" class="combo-box mono" maxlength="64" placeholder="留空按目录名自动生成" disabled>

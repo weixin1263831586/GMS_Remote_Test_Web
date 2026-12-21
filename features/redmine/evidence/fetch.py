@@ -1054,7 +1054,7 @@ def repair_budget_indexes(store, snapshot):
             source = store.resolve_internal(stored_path)
             # Stored paths are evidence-root-relative; resolve_internal does
             # not expose or permit files belonging to a different owner.
-            relative = source.parent.parent.parent.relative_to(store.evidence_dir).as_posix()
+            relative = source.parent.parent.parent.relative_to(store.evidence_dir.resolve()).as_posix()
             if artifact["kind"] in {"text", "log"}:
                 derived, note = derive_text_file(store, artifact["artifact_id"], relative, source)
             elif artifact["kind"] == "archive":

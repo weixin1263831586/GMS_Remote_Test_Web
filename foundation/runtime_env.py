@@ -21,6 +21,7 @@ secrets that were previously read inline.
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
 from typing import Any
@@ -91,12 +92,12 @@ def env_int(
 
 
 def env_seconds(name: str, *, default: float, environ: Mapping[str, str] | None = None) -> float:
-    """Read a duration in seconds; non-positive or unparseable falls back."""
+    """Read a duration in seconds; non-positive, non-finite, or unparseable falls back."""
     try:
         value = float(_raw(name, environ=environ) or default)
     except (TypeError, ValueError):
         return default
-    return value if value > 0 else default
+    return value if math.isfinite(value) and value > 0 else default
 
 
 # ---- injected secrets / configured files (one read site each) --------------

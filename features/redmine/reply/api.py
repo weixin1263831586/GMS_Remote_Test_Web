@@ -57,7 +57,12 @@ async def redmine_reply(
             # 静默过滤掉，因此必须按基类判定。
             files = [item for item in form.getlist("files") if isinstance(item, UploadFile)]
         else:
-            body = await request.json()
+            try:
+                body = await request.json()
+            except ValueError:
+                return error_response('无效的 JSON 请求体', status_code=400)
+            if not isinstance(body, dict):
+                return error_response('请求体必须是 JSON 对象', status_code=400)
             issue_id = str(body.get("issue_id") or "").strip()
             reply_text = str(body.get("reply_text") or "").strip()
 
@@ -93,27 +98,31 @@ async def redmine_reply(
 
         attachment_files = []
         total_bytes = 0
-        for f in files:
-            # 限额读取：比上限多读 1 字节即可判定超限，超大附件不再整体
-            # 读入内存。
-            content = await f.read(_MAX_REPLY_ATTACHMENT_BYTES + 1)
-            if not content:
-                continue
-            # 文件名来自不可信输入（可含换行/敏感内容），不写日志；
-            # 超限附件整体拒绝，避免半批上传后才发现超限。
-            if len(content) > _MAX_REPLY_ATTACHMENT_BYTES:
-                return error_response(
-                    f'附件超过大小上限 {_MAX_REPLY_ATTACHMENT_BYTES} 字节', status_code=400
-                )
-            total_bytes += len(content)
-            if total_bytes > _MAX_REPLY_ATTACHMENT_TOTAL_BYTES:
-                return error_response(
-                    f'附件总量超过上限 {_MAX_REPLY_ATTACHMENT_TOTAL_BYTES} 字节', status_code=400
-                )
-            file_content_type = f.content_type or 'application/octet-stream'
-            filename = f.filename or 'attachment'
-            logger.info(f"[Redmine Reply] 上传附件: {len(content)} bytes")
-            attachment_files.append({'content': content, 'filename': filename, 'content_type': file_content_type})
+        try:
+            for f in files:
+                # 限额读取：比上限多读 1 字节即可判定超限，超大附件不再整体
+                # 读入内存。
+                content = await f.read(_MAX_REPLY_ATTACHMENT_BYTES + 1)
+                if not content:
+                    continue
+                # 文件名来自不可信输入（可含换行/敏感内容），不写日志；
+                # 超限附件整体拒绝，避免半批上传后才发现超限。
+                if len(content) > _MAX_REPLY_ATTACHMENT_BYTES:
+                    return error_response(
+                        f'附件超过大小上限 {_MAX_REPLY_ATTACHMENT_BYTES} 字节', status_code=400
+                    )
+                total_bytes += len(content)
+                if total_bytes > _MAX_REPLY_ATTACHMENT_TOTAL_BYTES:
+                    return error_response(
+                        f'附件总量超过上限 {_MAX_REPLY_ATTACHMENT_TOTAL_BYTES} 字节', status_code=400
+                    )
+                file_content_type = f.content_type or 'application/octet-stream'
+                filename = f.filename or 'attachment'
+                logger.info(f"[Redmine Reply] 上传附件: {len(content)} bytes")
+                attachment_files.append({'content': content, 'filename': filename, 'content_type': file_content_type})
+        finally:
+            for f in files:
+                await f.close()
 
         client = RedmineClient(
             base_url,

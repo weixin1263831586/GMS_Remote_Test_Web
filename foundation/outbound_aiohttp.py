@@ -18,11 +18,14 @@ class PinnedOutboundResolver(AbstractResolver):
         self.target = target
 
     async def resolve(self, host: str, port: int = 0, family: int = socket.AF_INET) -> list[ResolveResult]:
-        actual_host = normalized_hostname(host).encode("idna").decode("ascii")
-        expected_host = self.target.hostname.encode("idna").decode("ascii")
+        try:
+            actual_host = normalized_hostname(host).encode("idna").decode("ascii")
+            expected_host = self.target.hostname.encode("idna").decode("ascii")
+        except UnicodeError as exc:
+            raise UnsafeOutboundURL("Outbound host is invalid") from exc
         if actual_host != expected_host or port != self.target.port:
             raise UnsafeOutboundURL("Outbound connection differs from the validated target")
-        return [
+        results = [
             ResolveResult(
                 hostname=host, host=address, port=port,
                 family=socket.AF_INET6 if ":" in address else socket.AF_INET,
@@ -30,6 +33,11 @@ class PinnedOutboundResolver(AbstractResolver):
             )
             for address in self.target.addresses
         ]
+        if family in (socket.AF_INET, socket.AF_INET6):
+            filtered = [entry for entry in results if entry["family"] == family]
+            if filtered:
+                return filtered
+        return results
 
     async def close(self) -> None:
         return None
@@ -57,7 +65,14 @@ async def pinned_http_session(target: ResolvedOutboundTarget, *, timeout: float 
     if policy is not None:
         from foundation.transport_policy import aiohttp_timeout
 
-        client_timeout, timeout = aiohttp_timeout(policy), (timeout if timeout is not None else policy.timeout)
+        client_timeout = aiohttp_timeout(policy)
+        if timeout is not None:
+            client_timeout = aiohttp.ClientTimeout(
+                total=timeout,
+                connect=client_timeout.connect,
+                sock_connect=client_timeout.sock_connect,
+                sock_read=client_timeout.sock_read,
+            )
     else:
         client_timeout = aiohttp.ClientTimeout(total=timeout)
     connector = aiohttp.TCPConnector(

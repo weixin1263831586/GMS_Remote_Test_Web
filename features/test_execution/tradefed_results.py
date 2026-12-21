@@ -302,7 +302,9 @@ async def collect_tradefed_results(
         if not ssh:
             return {"success": False, "status_code": 500, "error": "SSH connection failed"}
         try:
-            launcher = tradefed_bin or find_tradefed_binary(ssh, suite_path)
+            launcher = tradefed_bin or await asyncio.to_thread(
+                find_tradefed_binary, ssh, suite_path
+            )
             if not launcher:
                 return {
                     "success": False,
@@ -328,12 +330,12 @@ async def collect_tradefed_results(
     # Enrich with project labels (reads XML headers).
     if results:
         if is_local:
-            _enrich_local_results(results, suite_path)
+            await asyncio.to_thread(_enrich_local_results, results, suite_path)
         else:
             ssh2 = await acquire_ssh_async(runtime.ssh_manager.get_connection, config)
             try:
                 if ssh2:
-                    _enrich_remote_results(results, ssh2, suite_path)
+                    await asyncio.to_thread(_enrich_remote_results, results, ssh2, suite_path)
             finally:
                 if ssh2:
                     await asyncio.to_thread(runtime.ssh_manager.return_connection, ssh2)

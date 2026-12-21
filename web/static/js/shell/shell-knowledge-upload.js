@@ -138,7 +138,8 @@
         }
 
         async function kbHandleFileSelect(input) {
-            const files = Array.from(input.files || []);
+            const files = Array.from(input?.files || []);
+            if (input && typeof input.value === 'string') input.value = '';
             if (!files.length || kbState.uploadBusy || kbState.treeBusy) return;
             const target = kbState.versionUploadId;
             if (target ? !kbCanManageDocument() || kbState.currentDocId !== target
@@ -174,7 +175,7 @@
                         const measured = Number.isInteger(completed) && Number.isInteger(total)
                             && total > 0 && completed >= 0 && completed <= total;
                         const pages = measured ? (phase === 'ocr_retry'
-                            ? ` · 第 ${completed + 1}/${total} 页` : ` · ${completed}/${total} 页`)
+                            ? ` · 第 ${Math.min(completed + 1, total)}/${total} 页` : ` · ${completed}/${total} 页`)
                             : Number.isInteger(total) && total > 0 ? ` · 共 ${total} 页` : '';
                         const time = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`;
                         const value = phase === 'uploading' ? (progress.stagePercent ?? 0) + '%'

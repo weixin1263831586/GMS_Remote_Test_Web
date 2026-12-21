@@ -159,7 +159,7 @@ _KEY_USAGES: dict[str, int] = {
     "6": 0x23, "7": 0x24, "8": 0x25, "9": 0x26, "0": 0x27,
     "enter": 0x28, "tab": 0x2B, "space": 0x2C, "-": 0x2D, ".": 0x37,
     "right": 0x4F, "left": 0x50, "down": 0x51, "up": 0x52,
-    "@": 0x1F, "_": 0x2D, "+": 0x1E,  # shifted usages
+    "@": 0x1F, "_": 0x2D, "+": 0x2E,  # shifted usages
 }
 for _usage, _letter in zip(range(0x04, 0x1E), "abcdefghijklmnopqrstuvwxyz"):
     _KEY_USAGES[_letter] = _usage

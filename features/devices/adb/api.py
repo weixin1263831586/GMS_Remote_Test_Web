@@ -86,7 +86,7 @@ async def start_adb_forward(
         return error_response(
             result.get("error", "ADB转发启动失败"), status_code=502
         )
-    except HTTPException:
+    except (HTTPException, ApiError):
         raise
     except RuntimeError as exc:
         # adb-proxy/adb-hub 流程失败（如 5037 端口 ADB 协议初始化失败）
@@ -120,7 +120,7 @@ async def stop_adb_forward(
         return error_response(
             result.get("error", "ADB转发停止失败"), status_code=502
         )
-    except HTTPException:
+    except (HTTPException, ApiError):
         raise
     except RuntimeError as exc:
         # 与 start 一致：adb-proxy 流程失败映射 502。

@@ -85,7 +85,7 @@ function renderRedmineIssueLink(issueId, options) {
   const opts = options || {};
   const label = opts.label || ('#' + id);
   const stop = opts.stopPropagation === false ? '' : ' data-click="_actStopPropagation" data-r0="event"';
-  return '<a class="redmine-issue-link" data-redmine-issue-id="' + esc(id) + '" href="' + redmineIssueUrl(id) + '" target="_blank" rel="noopener"' + stop + '>' + esc(label) + '</a>';
+  return '<a class="redmine-issue-link" data-redmine-issue-id="' + esc(id) + '" href="' + esc(redmineIssueUrl(id)) + '" target="_blank" rel="noopener"' + stop + '>' + esc(label) + '</a>';
 }
 
 function selectRedmineWorkspaceIssue(issueId) {
@@ -434,9 +434,10 @@ function updateRedmineReplyFileList(fileInputId, fileListId) {
 function removeRedmineReplyFile(fileInputId, fileListId, index) {
   const input = document.getElementById(fileInputId);
   if (!input) return;
+  const targetIndex = Number(index);
   const dt = new DataTransfer();
   Array.from(input.files || []).forEach(function(file, idx) {
-    if (idx !== index) dt.items.add(file);
+    if (idx !== targetIndex) dt.items.add(file);
   });
   input.files = dt.files;
   updateRedmineReplyFileList(fileInputId, fileListId);

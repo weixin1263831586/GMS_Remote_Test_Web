@@ -453,7 +453,7 @@ class RepositorySchemaMixin:
         row = quarantined_outbox_head(self.db_path, seq=seq, expected_reason=reason)
         if row is None or row["kind"] != "redmine_scan":
             return False
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             run = conn.execute(
                 "SELECT status FROM redmine_agent_runs WHERE run_id=?",
                 (str(row["task_id"]),),

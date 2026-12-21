@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from contextlib import closing
 from typing import Any
 
 from foundation.timestamps import utc_iso
@@ -38,7 +39,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
             raise ValueError("case_fact requires issue_id")
         now = utc_iso()
         # Hold the write lock across the read, merge and write.
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 "SELECT * FROM redmine_case_facts WHERE issue_id=?", (issue_id,)
@@ -262,7 +263,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
             return []
 
     def get_case_fact(self, issue_id: int) -> dict[str, Any] | None:
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             row = conn.execute(
                 "SELECT * FROM redmine_case_facts WHERE issue_id=?", (int(issue_id),)
             ).fetchone()
@@ -277,7 +278,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
         if not ids:
             return {}
         placeholders = ",".join("?" for _ in ids)
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             rows = conn.execute(
                 f"SELECT * FROM redmine_case_facts WHERE issue_id IN ({placeholders})",
                 ids,
@@ -291,13 +292,13 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
         clauses, params = self._build_facts_where(module, search)
         sql = f"SELECT * FROM redmine_case_facts {clauses} ORDER BY issue_id DESC LIMIT ? OFFSET ?"
         params.extend([max(1, min(limit, 500)), max(0, offset)])
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             rows = conn.execute(sql, params).fetchall()
         return [self._decode_row(row) for row in rows]
 
     def count_case_facts(self, module: str = "", search: str = "") -> int:
         clauses, params = self._build_facts_where(module, search)
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             row = conn.execute(f"SELECT COUNT(*) AS c FROM redmine_case_facts {clauses}", params).fetchone()
         return int(row["c"] if row else 0)
 
@@ -318,7 +319,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
         query = (query or "").strip()
         if not query:
             return []
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             try:
                 rows = conn.execute(
                     """
@@ -373,7 +374,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
             "confidence": float(payload.get("confidence") or 0),
             "updated_at": now,
         }
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             if case_id:
                 existing = conn.execute(
                     "SELECT created_at FROM redmine_mature_cases WHERE case_id=?", (int(case_id),)
@@ -396,7 +397,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
         return int(case_id or 0)
 
     def get_mature_case(self, case_id: int) -> dict[str, Any] | None:
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             row = conn.execute(
                 "SELECT * FROM redmine_mature_cases WHERE case_id=?", (int(case_id),)
             ).fetchone()
@@ -406,13 +407,13 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
         clauses, params = self._build_cases_where(status, search)
         sql = f"SELECT * FROM redmine_mature_cases {clauses} ORDER BY case_id DESC LIMIT ? OFFSET ?"
         params.extend([max(1, min(limit, 500)), max(0, offset)])
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             rows = conn.execute(sql, params).fetchall()
         return [self._decode_row(row, default_obj=True) for row in rows]
 
     def count_mature_cases(self, status: str = "", search: str = "") -> int:
         clauses, params = self._build_cases_where(status, search)
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             row = conn.execute(f"SELECT COUNT(*) AS c FROM redmine_mature_cases {clauses}", params).fetchone()
         return int(row["c"] if row else 0)
 
@@ -430,7 +431,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
         return where, params
 
     def approve_mature_case(self, case_id: int, approved_by: str) -> bool:
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             cur = conn.execute(
                 """
                 UPDATE redmine_mature_cases
@@ -444,7 +445,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
     # case_issue_links
 
     def link_case_issue(self, case_id: int, issue_id: int, score: float = 0, reason: str = "", evidence: dict | None = None) -> None:
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             conn.execute(
                 """
                 INSERT INTO redmine_case_issue_links (case_id, issue_id, score, reason, evidence_json, created_at)
@@ -456,7 +457,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
             )
 
     def list_links_for_case(self, case_id: int) -> list[dict[str, Any]]:
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             rows = conn.execute(
                 "SELECT * FROM redmine_case_issue_links WHERE case_id=? ORDER BY score DESC",
                 (int(case_id),),
@@ -464,7 +465,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
         return [self._decode_row(row, default_obj=True) for row in rows]
 
     def list_links_for_issue(self, issue_id: int) -> list[dict[str, Any]]:
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             rows = conn.execute(
                 "SELECT * FROM redmine_case_issue_links WHERE issue_id=? ORDER BY score DESC",
                 (int(issue_id),),
@@ -475,7 +476,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
 
     def insert_reference_output(self, issue_id: int, source: str, payload: dict[str, Any]) -> int:
         now = utc_iso()
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             cur = conn.execute(
                 """
                 INSERT INTO redmine_reference_outputs
@@ -496,7 +497,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
             return int(cur.lastrowid or 0)
 
     def get_reference_outputs(self, issue_id: int) -> list[dict[str, Any]]:
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             rows = conn.execute(
                 "SELECT * FROM redmine_reference_outputs WHERE issue_id=? ORDER BY id DESC",
                 (int(issue_id),),
@@ -506,7 +507,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
     # case_evaluations
 
     def insert_case_evaluation(self, issue_id: int, payload: dict[str, Any]) -> int:
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             cur = conn.execute(
                 """
                 INSERT INTO redmine_case_evaluations
@@ -528,7 +529,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
             return int(cur.lastrowid or 0)
 
     def get_latest_case_evaluation(self, issue_id: int) -> dict[str, Any] | None:
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             row = conn.execute(
                 "SELECT * FROM redmine_case_evaluations WHERE issue_id=? ORDER BY id DESC LIMIT 1",
                 (int(issue_id),),
@@ -538,7 +539,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
     # internal_issue_links
 
     def insert_internal_issue_link(self, payload: dict[str, Any]) -> int:
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             cur = conn.execute(
                 """
                 INSERT INTO redmine_internal_issue_links

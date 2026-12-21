@@ -27,8 +27,8 @@ from features.apk.service import (
     get_apk_task,
     normalize_apk_filename,
     normalize_apk_task_id,
-    run_jadx_analysis,
     safe_join,
+    schedule_jadx_analysis,
 )
 from features.auth import require_agent_scope, require_authenticated_user
 from features.users import owner_id_from_request
@@ -260,9 +260,7 @@ async def analyze_apk(task_id: str, request: Request):
         if execution is None:
             return ApiResponse.error('Analysis execution could not be claimed', status_code=409)
 
-    task = asyncio.create_task(run_jadx_analysis(task_id, apk_path, output_dir, execution=execution))
-    runtime.global_state.background_tasks.add(task)
-    task.add_done_callback(runtime.global_state.background_tasks.discard)
+    schedule_jadx_analysis(task_id, apk_path, output_dir, execution=execution)
     return ApiResponse.success({'task_id': task_id, 'status': 'analyzing'})
 
 
@@ -815,7 +813,10 @@ async def apk_source_read(
     normalized = (path or '').replace('\\', '/').lstrip('/')
     if normalized.startswith('..') or '/../' in normalized or '\x00' in normalized:
         return _source_error('非法路径', status_code=422)
-    target = safe_join(sources_dir, normalized)
+    try:
+        target = safe_join(sources_dir, normalized)
+    except ValueError:
+        return _source_error('非法路径', status_code=422)
     if not os.path.isfile(target):
         return _source_error('文件不存在', status_code=404)
 
@@ -838,6 +839,8 @@ async def apk_source_read(
                 status_code=413,
             )
         data = await asyncio.to_thread(_read_source_lines, target, normalized, offset, page_limit)
+    except EvidenceFileChangedError:
+        return ApiError.conflict('源码文件在读取期间被修改，请重新读取').to_response()
     except OSError:
         logger.warning('Failed to read decompiled source file %s', target, exc_info=True)
         return ApiError.dependency_unavailable('源码文件暂不可读').to_response()

@@ -30,18 +30,23 @@ logger = logging.getLogger(__name__)
 
 
 def _normalize_usbip_host(value: object) -> str:
-    """归一化 usbip 主机地址用于全等比较（剥端口/方括号/大小写）。
+    """归一化 usbip 主机地址用于全等比较（剥用户/端口/方括号/大小写）。
 
     parse_usbip_port_entries 的契约要求 host 未知条目按"不匹配"处理；
-    这里把 ``10.0.0.5:3240``、``[fd00::5]``、``10.0.0.5`` 统一成可比较
-    形态，任一侧为空即不匹配（宁可漏 detach 也不误拆他源端口）。
+    这里把 ``user@10.0.0.5``、``10.0.0.5:3240``、``[fd00::5]:3240``、
+    ``10.0.0.5`` 统一成可比较形态，任一侧为空即不匹配（宁可漏 detach
+    也不误拆他源端口）。
     """
-    text = str(value or "").strip().strip("[]").lower()
-    if ":" in text:
+    text = str(value or "").strip().lower()
+    if "@" in text:
+        text = text.rpartition("@")[2].strip()
+    if text.startswith("[") and "]" in text:
+        text = text[1:text.index("]")]
+    elif ":" in text:
         head, _, tail = text.rpartition(":")
         if tail.isdigit() and "." in head:
             text = head
-    return text
+    return text.strip("[]")
 
 
 def _configured_loader_pids() -> set[str] | None:

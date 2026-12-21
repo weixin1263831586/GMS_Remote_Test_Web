@@ -165,6 +165,7 @@ const ModalManager = {
     closeAll() {
         [...this._activeModals].reverse().forEach(modalId => this.close(modalId));
         ModalLifecycle.minimizedIds().forEach(modalId => this.close(modalId));
+        ModalLifecycle.dismissHostMinimizedProxies();
         document.querySelectorAll('.modal.show').forEach(modal => {
             modal.classList.remove('show');
             modal.style.display = 'none';

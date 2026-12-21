@@ -143,12 +143,18 @@ async def list_files(
                 if name in ['.', '..']:
                     continue
 
+                try:
+                    parsed_size = int(size)
+                    parsed_modified = int(parts[5])
+                except ValueError:
+                    continue
+
                 files.append({
                     'name': name,
                     'type': 'directory' if is_dir else 'file',
-                    'size': int(size),
+                    'size': parsed_size,
                     'permissions': permissions,
-                    'modified': int(parts[5]),
+                    'modified': parsed_modified,
                 })
 
         files.sort(key=lambda x: (x['type'] != 'directory', x['name'].lower()))
@@ -273,7 +279,7 @@ async def search_opengrok(
 async def fetch_website_favicon(
     request: Request,
     url: str = Query(..., description="网站URL"),
-    timeout: int = Query(DEFAULT_FAVICON_TIMEOUT, description="超时时间（秒）")
+    timeout: int = Query(DEFAULT_FAVICON_TIMEOUT, ge=1, le=30, description="超时时间（秒）")
 ):
     """从网页、站点根目录或图标服务获取 Favicon。"""
     if not url or not url.strip():
@@ -309,7 +315,7 @@ async def fetch_website_favicon(
 async def proxy_favicon(
     request: Request,
     url: str = Query(..., description="远程图标URL"),
-    timeout: int = Query(DEFAULT_FAVICON_TIMEOUT, description="超时时间（秒）")
+    timeout: int = Query(DEFAULT_FAVICON_TIMEOUT, ge=1, le=30, description="超时时间（秒）")
 ):
     """把远程图标下载到本地后返回本地文件，失败时返回本地默认图标。"""
     icon_path = IconFetcher.default_icon_path()
@@ -351,8 +357,9 @@ async def batch_fetch_favicons(
         return error_response('Invalid request body', status_code=400)
     urls = data.get('urls', [])
     timeout = data.get('timeout', DEFAULT_FAVICON_TIMEOUT)
-    if not isinstance(timeout, (int, float)):
-        return error_response('timeout 必须是数字', status_code=400)
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
+        return error_response('timeout 必须是正数', status_code=400)
+    timeout = min(timeout, 30)
 
     if not isinstance(urls, list):
         return error_response('urls必须是数组格式', status_code=400)

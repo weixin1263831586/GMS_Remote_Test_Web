@@ -257,9 +257,12 @@ def preflight_owner_fetch(owner_id: str) -> str:
 
 def _same_origin(first: str, second: str) -> bool:
     a, b = urlparse(first), urlparse(second)
-    return (a.scheme, a.hostname, a.port or 80 if a.scheme == "http" else a.port or 443) == (
-        b.scheme, b.hostname, b.port or 80 if b.scheme == "http" else b.port or 443,
-    )
+    try:
+        port_a = a.port or (80 if a.scheme == "http" else 443)
+        port_b = b.port or (80 if b.scheme == "http" else 443)
+    except ValueError:
+        return False
+    return (a.scheme, a.hostname, port_a) == (b.scheme, b.hostname, port_b)
 
 
 def _attachment_path_ok(url: str) -> bool:

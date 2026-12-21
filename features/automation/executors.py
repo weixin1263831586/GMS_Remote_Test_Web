@@ -26,7 +26,11 @@ from features.automation.build_artifact_transfer import (
     _jenkins_config_from_run,
     _run_jenkins_plan,
 )
-from features.automation.build_inputs import build_parameters, resolve_build_patchsets
+from features.automation.build_inputs import (
+    build_parameters,
+    effective_build_command,
+    resolve_build_patchsets,
+)
 from features.automation.executor_contract import (
     AutomationExecutor as AutomationExecutor,
 )
@@ -296,6 +300,9 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                             patch_options["expected_patch_compatibility"] = resolution["compatibility"]
                     patch_options["gerrit_patch"] = patches[0] if len(patches) == 1 else patches
                     patch_options["gerrit_keep_patch"] = bool(build_plan.get("gerrit_keep_patch", True))
+                build_params = build_parameters(build_plan)
+                if build_params.get("clean_mode") == "make_clean" and build_params.get("build_command"):
+                    build_params["build_command"] = effective_build_command(build_params)
                 job = get_build_service().create_job(
                     {
                         "server_id": build_plan.get("server_id", ""),
@@ -309,7 +316,7 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                             if self.build_password_provider
                             else build_plan.get("server_password", "")
                         ),
-                        "parameters": build_parameters(build_plan),
+                        "parameters": build_params,
                         "source_type": run.get("source_type", "automation"),
                         "source_key": f"automation-build:{run.get('id', '')}",
                         # ADR 0010/0012: the build belongs to the creating
@@ -401,14 +408,18 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                                 # background; keep polling instead of failing
                                 # the same-build identity check too early.
                                 return {**result, "building": True, "evidence_pending": True}
-                            vendor_path = Path(artifact["path"]).with_name("vendor_boot-debug.img")
+                            from foundation.firmware_flash_policy import debug_boot_image_name
+
+                            gsi_plan = _run_test_plan(run).get("gsi") or {}
+                            expected_debug_name = debug_boot_image_name(gsi_plan.get("gki", True))
+                            vendor_path = Path(artifact["path"]).with_name(expected_debug_name)
                             vendor = [item for item in artifacts if Path(str(item.get("path") or "")) == vendor_path]
                             if (len(vendor) != 1 or artifact.get("fresh_for_attempt") is not True
                                     or vendor[0].get("fresh_for_attempt") is not True
                                     or any(not re.fullmatch(r"[a-f0-9]{64}", str(item.get("sha256") or ""))
                                            for item in (artifact, vendor[0]))):
                                 return {**result, "artifact_error":
-                                        "Build must produce fresh, sealed update.img and vendor_boot-debug.img in the same directory"}
+                                        f"Build must produce fresh, sealed update.img and {expected_debug_name} in the same directory"}
                             result["vendor_artifact"] = {"path": vendor[0]["path"], "sha256": vendor[0]["sha256"]}
                 if job.get("status") not in {"queued", "running", "completed"}:
                     fallback = (
@@ -1062,9 +1073,14 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
             receipt = state.get("build_receipt") or {}
             vendor = receipt.get("vendor_artifact") or {}
             base_path = Path(str(run.get("artifact_path") or "."))
+            from foundation.firmware_flash_policy import debug_boot_image_name
+
+            expected_debug_name = debug_boot_image_name(gsi.get("gki", True))
+            vendor_path = str(vendor.get("path") or "").strip()
             if (str(receipt.get("job_id")) != str(run.get("jenkins_build_number"))
                     or base_path.name != "update.img"
-                    or base_path.with_name("vendor_boot-debug.img") != Path(vendor["path"])
+                    or not vendor_path
+                    or base_path.with_name(expected_debug_name) != Path(vendor_path)
                     or receipt.get("artifact_sha256") != (state.get("flash_receipt") or {}).get("firmware_sha256")):
                 return {"success": False, "reconcile_required": True,
                         "error": "Vendor Boot receipt does not match the flashed build"}
@@ -1148,7 +1164,8 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                         staged = self._stage_ssh_build_artifact(run, vendor["path"])
                         if not staged.get("success"):
                             return staged
-                        files.callback(Path(staged["cleanup_path"]).unlink, missing_ok=True)
+                        if staged.get("cleanup_path"):
+                            files.callback(Path(staged["cleanup_path"]).unlink, missing_ok=True)
                         path = _validated_controller_artifact(staged["firmware_path"])
                     else:
                         path = _validated_controller_artifact(gsi[kind + "_path"])
@@ -1266,7 +1283,12 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
             return checked
         if gsi:
             expected_system = gsi.get("system_fingerprint") if gsi.get("system_path") else base.get("system_fingerprint")
-            if (not expected_system or checked.get("system_fingerprint") != expected_system
+            system_ok = (
+                bool(checked.get("system_fingerprint"))
+                if gsi.get("system_path") and not expected_system
+                else bool(expected_system and checked.get("system_fingerprint") == expected_system)
+            )
+            if (not system_ok
                     or not base.get("vendor_fingerprint")
                     or checked.get("vendor_fingerprint") != base["vendor_fingerprint"]
                     or checked.get("bootloader_locked") != "0"):
@@ -1731,6 +1753,6 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
         return {
             "success": True,
             "report_timestamp": run.get("report_timestamp", ""),
-            "result": json.loads(run.get("result_json") or "{}"),
+            "result": _run_result(run),
             "notifications": notifications,
         }

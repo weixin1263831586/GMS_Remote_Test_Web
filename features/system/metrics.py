@@ -13,6 +13,7 @@ from foundation.automation_port import get_worker_status
 
 
 _LOCK = threading.Lock()
+_MAX_UNMATCHED_SERIES = 2000
 _REQUESTS: dict[tuple[str, str, int], int] = defaultdict(int)
 _DURATION: dict[tuple[str, str], tuple[int, float]] = defaultdict(lambda: (0, 0.0))
 
@@ -25,9 +26,12 @@ def _fallback_path(path: str) -> str:
 
 def observe_request(request: Any, status_code: int, duration_seconds: float) -> None:
     route = request.scope.get("route") if request is not None else None
-    path = str(getattr(route, "path", "") or _fallback_path(request.url.path))
+    route_path = getattr(route, "path", "")
+    path = str(route_path or _fallback_path(request.url.path))
     method = str(request.method or "UNKNOWN").upper()
     with _LOCK:
+        if not route_path and (method, path) not in _DURATION and len(_DURATION) >= _MAX_UNMATCHED_SERIES:
+            path = "/unmatched"
         _REQUESTS[(method, path, int(status_code))] += 1
         count, total = _DURATION[(method, path)]
         _DURATION[(method, path)] = (count + 1, total + max(0.0, duration_seconds))

@@ -17,10 +17,10 @@
                 'tools': '常用工具 - GMS远程测试',
                 'security-audit': '安全审计 - GMS 远程测试',
                 'gms-assistant': 'GMS助手 - GMS 远程测试',
-                'automation': 'GMS ATS - GMS 远程测试',
+                'automation': '自动工坊 - GMS 远程测试',
                 'cluster': '主机集群 - GMS 远程测试',
                 'redmine-agent': 'Redmine - GMS 远程测试',
-                'gerrit-dashboard': 'Gerrit看板 - GMS 远程测试',
+                'gerrit-dashboard': '代码评审 - GMS 远程测试',
                 'notes': '知识空间 - GMS 远程测试',
                 'agent': '私人助理 - GMS 远程测试'
             };

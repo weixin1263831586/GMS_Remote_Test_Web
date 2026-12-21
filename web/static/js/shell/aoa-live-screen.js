@@ -310,6 +310,8 @@
         const target = {serial, workerId};
         state.lastTarget = target;
         state.failing = false;
+        state.framesDecoded = 0;
+        state.timestampUs = 0;
         if (typeof VideoDecoder === 'undefined') {
             state.active = true;
             setStatus('浏览器不支持 WebCodecs，使用截图模式（约1秒刷新）', false);

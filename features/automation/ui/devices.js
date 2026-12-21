@@ -57,7 +57,7 @@ async function loadTestSuitesForAutomation({signal} = {}) {
 
 async function readTestSuitesForAutomation(signal) {
     try {
-        const previousType = qs('automation-test-type')?.value || '';
+        const previousType = normalizeTestType(qs('automation-test-type')?.value || '');
         const previousSuite = qs('automation-test-suite')?.value || '';
         const workerId = selectedWorkerId();
         const endpoint = isLocalAutomationWorker(workerId) ? '/api/test/suites'

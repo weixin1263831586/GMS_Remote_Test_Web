@@ -378,10 +378,10 @@ window.submitExtractSuite = async function submitExtractSuite() {
     const progressPercent = $('suite-progress-percent');
     const progressStatus = $('suite-progress-status');
 
-    try {
-        const archivePath = (archiveInput?.value || '').trim();
-        const folderName = (folderInput?.value || '').trim();
+    const archivePath = (archiveInput?.value || '').trim();
+    const folderName = (folderInput?.value || '').trim();
 
+    try {
         if (!archivePath) {
             showToast('请选择或输入压缩包路径', 'error');
             return;

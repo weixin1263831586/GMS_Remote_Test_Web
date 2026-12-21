@@ -638,7 +638,7 @@ class AutomationApiTests(unittest.TestCase):
         self.assertIn('data-page="automation"', template)
         self.assertIn('id="page-automation"', template)
         self.assertIn('src="/automation"', template)
-        self.assertIn("'automation': 'GMS ATS", template)
+        self.assertIn("'automation': '自动工坊", template)
 
     def test_automation_page_exposes_workflow_controls(self):
         response = asyncio.run(automation_api.automation_page(self.request_for('alice')))

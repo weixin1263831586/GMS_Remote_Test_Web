@@ -13,6 +13,7 @@ import os
 import re
 import shlex
 import time
+import uuid
 import xml.etree.ElementTree as ET
 
 from fastapi import APIRouter, Request
@@ -235,7 +236,7 @@ async def ui_screenshot(req: UiControlRequest, request: Request):
 
     config = runtime.config_manager.load_config()
     safe_serial = re.sub(r"[^A-Za-z0-9_.-]+", "_", serial)[:120] or "device"
-    remote_png = f"/tmp/gms_ui_shot_{safe_serial}_{int(time.time())}.png"
+    remote_png = f"/tmp/gms_ui_shot_{safe_serial}_{int(time.time())}_{uuid.uuid4().hex[:8]}.png"
     # exec-out 把 PNG 二进制写到 stdout；重定向到文件。stderr 丢弃。
     capture_cmd = f"adb -s {shlex.quote(serial)} exec-out screencap -p > {shlex.quote(remote_png)} 2>/dev/null"
 
@@ -248,6 +249,8 @@ async def ui_screenshot(req: UiControlRequest, request: Request):
             "serial": serial,
             "image": "data:image/png;base64," + base64.b64encode(data).decode("ascii"),
         })
+    except ApiError as exc:
+        return exc.to_response()
     except Exception:
         message = record_internal_error(
             logger,
@@ -326,6 +329,8 @@ async def ui_layout(req: UiControlRequest, request: Request):
             "source": "android-cli",
             "elements": _simplify_layout(layout),
         })
+    except ApiError as exc:
+        return exc.to_response()
     except Exception:
         message = record_internal_error(
             logger,
@@ -402,6 +407,8 @@ async def ui_tap(req: UiTapRequest, request: Request):
         if code != 0:
             return error_response(f"tap failed: {(err or out).strip()}", 502)
         return JSONResponse(content={"success": True, "serial": serial, "x": req.x, "y": req.y})
+    except ApiError as exc:
+        return exc.to_response()
     except Exception:
         message = record_internal_error(
             logger,

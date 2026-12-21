@@ -60,6 +60,8 @@ def summarize_stderr(text: str) -> str:
         if len(candidate) > STDERR_SUMMARY_LIMIT:
             break
         tail.insert(0, ln)
+    if not tail and lines:
+        return lines[-1][:STDERR_SUMMARY_LIMIT]
     return "\n".join(tail)[:STDERR_SUMMARY_LIMIT]
 
 

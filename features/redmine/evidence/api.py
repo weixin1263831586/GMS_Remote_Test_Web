@@ -644,9 +644,25 @@ def _stream_tail_window(path, negative_offset: int, limit: int, encoding: str, e
     """
     from collections import deque
 
-    keep = deque(maxlen=max(1, -negative_offset + limit))
+    need = max(1, -negative_offset + limit)
+    keep: deque[str] = deque()
+    kept_chars = 0
     decoder = codecs.getincrementaldecoder(encoding)(errors)
     total_chars = 0
+
+    def _push(chunk: str) -> None:
+        nonlocal kept_chars
+        if len(chunk) >= need:
+            keep.clear()
+            trimmed = chunk[-need:]
+            keep.append(trimmed)
+            kept_chars = len(trimmed)
+            return
+        keep.append(chunk)
+        kept_chars += len(chunk)
+        while len(keep) > 1 and kept_chars - len(keep[0]) >= need:
+            kept_chars -= len(keep.popleft())
+
     with path.open("rb") as fh:
         while True:
             raw = fh.read(_TEXT_WINDOW_CHUNK_BYTES)
@@ -654,12 +670,12 @@ def _stream_tail_window(path, negative_offset: int, limit: int, encoding: str, e
                 tail = decoder.decode(b"", True)
                 if tail:
                     total_chars += len(tail)
-                    keep.append(tail)
+                    _push(tail)
                 break
             text = decoder.decode(raw)
             total_chars += len(text)
             if text:
-                keep.append(text)
+                _push(text)
     joined = "".join(keep)
     kept_base = total_chars - len(joined)
     start = max(0, total_chars + negative_offset)
@@ -1048,6 +1064,16 @@ async def read_evidence_artifact_image(artifact_id: str, request: Request):
     if not mime:
         return _error_response(
             EvidenceError("图片 MIME 类型无法判定；请下载原件人工查看", status_code=422)
+        )
+    raw_size = path.stat().st_size
+    estimated_encoded = ((raw_size + 2) // 3) * 4
+    if estimated_encoded > MCP_IMAGE_MAX_ENCODED_BYTES:
+        return _error_response(
+            EvidenceError(
+                f"图片编码后 {estimated_encoded} 字节，超过 MCP 上限 {MCP_IMAGE_MAX_ENCODED_BYTES}；"
+                "请下载原件查看",
+                status_code=413,
+            ),
         )
     encoded = base64.b64encode(path.read_bytes()).decode("ascii")
     if len(encoded) > MCP_IMAGE_MAX_ENCODED_BYTES:

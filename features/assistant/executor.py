@@ -1033,7 +1033,11 @@ class ActionExecutor:
         )
 
     async def _query_security_audit_logs(self, session, request, params) -> ToolResult:
-        kwargs = {"limit": max(1, min(int(params.get("limit") or 50), 1000))}
+        try:
+            raw_limit = int(params.get("limit") or 50)
+        except (TypeError, ValueError):
+            raw_limit = 50
+        kwargs = {"limit": max(1, min(raw_limit, 1000))}
         if params.get("source"):
             kwargs["source"] = str(params.get("source"))
         if params.get("action_type"):
@@ -1281,7 +1285,7 @@ class ActionExecutor:
             payload = agent._stub_to_dict(issue_stub, f"agent-user-{user['id']}")
             status_name = payload.get("status_name") or ""
             payload["is_resolved"] = 1 if status_name in RESOLVED_STATUSES else 0
-            if not payload.get("assigned_to_name"):
+            if not payload.get("assigned_to_name") and display_names:
                 payload["assigned_to_name"] = display_names[0]
             if payload["is_resolved"] == 0 and detail_refreshed < 30:
                 try:

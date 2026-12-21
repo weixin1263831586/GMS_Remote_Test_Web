@@ -34,7 +34,7 @@
             const cur = state.groupFilter;
             sel.innerHTML = '<option value="">全部分组</option>' +
                 managementGroupsForView().map(g =>
-                    `<option value="${g.id}"${g.id === cur ? ' selected' : ''}>${escapeHtml(g.name)}</option>`
+                    `<option value="${escapeHtml(g.id)}"${g.id === cur ? ' selected' : ''}>${escapeHtml(g.name)}</option>`
                 ).join('');
             if (cur && !managementGroupsForView().some(group => group.id === cur)) {
                 state.groupFilter = '';
@@ -166,17 +166,19 @@
         function mgmtGroupTitleRow(group, count, isUngrouped) {
             const collapsed = state.collapsedGroups.has(group.id);
             const followed = !!group.followed;
-            const toggle = `<span class="device-group-toggle" data-mgmt-toggle="${group.id}" style="cursor:pointer;">${collapsed ? '▶' : '▼'}</span>`;
-            const color = `<span class="device-group-color" style="background:${group.color}"></span>`;
+            const groupIdAttr = escapeHtml(group.id);
+            const colorAttr = escapeHtml(group.color || 'var(--text-muted)');
+            const toggle = `<span class="device-group-toggle" data-mgmt-toggle="${groupIdAttr}" style="cursor:pointer;">${collapsed ? '▶' : '▼'}</span>`;
+            const color = `<span class="device-group-color" style="background:${colorAttr}"></span>`;
             const name = `<span class="device-group-name" title="${GmsUi.escape(group.description || group.name)}">${escapeHtml(group.name)}</span>`;
             const cnt = `<span class="device-group-count">${count}</span>`;
             const followBtn = isUngrouped ? '' :
-                `<button class="btn-xxs${followed ? ' btn-tone-warning' : ''}" data-mgmt-follow="${group.id}" title="关注后主页ADB设备区只显示关注的分组" aria-pressed="${followed}">${followed ? '★ 已关注' : '☆ 关注'}</button>`;
+                `<button class="btn-xxs${followed ? ' btn-tone-warning' : ''}" data-mgmt-follow="${groupIdAttr}" title="关注后主页ADB设备区只显示关注的分组" aria-pressed="${followed}">${followed ? '★ 已关注' : '☆ 关注'}</button>`;
             const ops = isUngrouped ? '' :
                 `<span class="ui-action-group device-group-actions">
                     ${followBtn}
-                    <button class="btn-xxs" data-mgmt-edit="${group.id}">编辑</button>
-                    <button class="btn-xxs" data-mgmt-del="${group.id}">删除</button>
+                    <button class="btn-xxs" data-mgmt-edit="${groupIdAttr}">编辑</button>
+                    <button class="btn-xxs" data-mgmt-del="${groupIdAttr}">删除</button>
                 </span>`;
             return `<tr class="device-group-row" style="background: var(--lighter-bg);">
                 <td colspan="12">

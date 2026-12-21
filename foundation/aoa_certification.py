@@ -169,6 +169,7 @@ def validate_certificate(certificate):
 def matching_case(certificate, context):
     validate_certificate(certificate)
     if (not complete_context(context) or context.get("hid_touch_mode") != "direct"
+            or type(context.get("display_id")) is not int
             or any(context.get(key) != value for key, value in certificate["family"].items())):
         return None
     candidates = [case for case in certificate["cases"] if all(

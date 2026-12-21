@@ -128,23 +128,27 @@ async def check_ssh_sshd(request: Request, device_host: str | None = Query(None,
             device_host=device_host,
         )
 
-    try:
+    def _probe_sshd():
         with DeviceSSHConnection(config) as ssh:
             # 检查是否已安装（先找文件，再查服务）
-            installed = bool(exec_ssh_cmd(ssh, "where sshd.exe 2>nul"))
-            if not installed:
-                installed = bool(exec_ssh_cmd(ssh, "sc query sshd 2>nul | findstr /C:\"RUNNING\" /C:\"STOPPED\""))
+            is_installed = bool(exec_ssh_cmd(ssh, "where sshd.exe 2>nul"))
+            if not is_installed:
+                is_installed = bool(exec_ssh_cmd(ssh, "sc query sshd 2>nul | findstr /C:\"RUNNING\" /C:\"STOPPED\""))
 
-            running = bool(exec_ssh_cmd(ssh, "sc query sshd | findstr /C:\"RUNNING\" 2>nul"))
+            is_running = bool(exec_ssh_cmd(ssh, "sc query sshd | findstr /C:\"RUNNING\" 2>nul"))
+            return is_installed, is_running
 
-            logger.info(f"[SSHD Check] {device_host}: installed={installed}, running={running}")
+    try:
+        installed, running = await asyncio.to_thread(_probe_sshd)
 
-            return JSONResponse(content={
-                'success': True,
-                'installed': installed,
-                'running': running,
-                'install_guide': SSHD_INSTALL_GUIDE if not installed else None
-            })
+        logger.info(f"[SSHD Check] {device_host}: installed={installed}, running={running}")
+
+        return JSONResponse(content={
+            'success': True,
+            'installed': installed,
+            'running': running,
+            'install_guide': SSHD_INSTALL_GUIDE if not installed else None
+        })
     except Exception as _exc:
         import traceback
         logger.warning(f"[SSHD Check] Cannot connect to {device_host}: {traceback.format_exc()}")
@@ -275,9 +279,14 @@ async def ping_route_test(request: Request):
     """测试测试主机和客户端的网络连通性"""
     try:
         # 获取请求数据
-        data = await request.json()
-        test_host_ip = data.get('test_host_ip', '').strip()
-        client_ip = data.get('client_ip', '').strip()
+        try:
+            data = await request.json()
+        except ValueError:
+            return error_response('Invalid JSON body', status_code=400)
+        if not isinstance(data, dict):
+            return error_response('Invalid request body', status_code=400)
+        test_host_ip = str(data.get('test_host_ip') or '').strip()
+        client_ip = str(data.get('client_ip') or '').strip()
 
         # 验证IP格式
         if not _validate_ip_address(test_host_ip) or not _validate_ip_address(client_ip):
@@ -484,6 +493,10 @@ async def connect_vpn(
                     "未发现 VPN 连接。请在 Ubuntu 主机 NetworkManager 中配置 VPN 账号。",
                     status_code=400,
                 )
+            if str(vpn_name).startswith("-"):
+                if ssh:
+                    ssh_manager.return_connection(ssh)
+                return error_response("VPN 名称格式无效", status_code=400)
 
             # The web process runs with NoNewPrivileges and must never invoke
             # sudo.  The connection must be provisioned by the host

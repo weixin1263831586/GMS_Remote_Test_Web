@@ -57,7 +57,7 @@ def largest_dirs_under(root: Path, *, limit: int = 5) -> list[DirectorySize]:
             total = sum(
                 item.stat().st_size
                 for item in child.rglob("*")
-                if item.is_file()
+                if item.is_file() and not item.is_symlink()
             )
         except OSError:
             continue
@@ -169,7 +169,7 @@ def _rmtree_stale_dirs(directory: Path, *, max_age_seconds: float) -> tuple[int,
                 size = sum(
                     item.stat().st_size
                     for item in session_dir.rglob("*")
-                    if item.is_file()
+                    if item.is_file() and not item.is_symlink()
                 )
                 shutil.rmtree(session_dir)
                 freed += size
@@ -215,7 +215,9 @@ def _rmtree_stale_scratch_dirs(directory: Path, *, max_age_seconds: float) -> tu
             continue
         try:
             size = sum(
-                item.stat().st_size for item in entry.rglob("*") if item.is_file()
+                item.stat().st_size
+                for item in entry.rglob("*")
+                if item.is_file() and not item.is_symlink()
             )
             shutil.rmtree(entry)
             freed += size
@@ -269,9 +271,13 @@ def _stage_candidates(
         for run_dir in run_dirs:
             if not run_dir.is_dir() or run_dir.is_symlink():
                 continue
-            for item in run_dir.iterdir():
+            try:
+                items = list(run_dir.iterdir())
+            except OSError:
+                continue
+            for item in items:
                 try:
-                    if not item.is_file() or item.stat().st_mtime > stage_cutoff:
+                    if not item.is_file() or item.is_symlink() or item.stat().st_mtime > stage_cutoff:
                         continue
                     candidates.append({
                         "path": str(item.relative_to(settings.data_root)),
@@ -289,9 +295,13 @@ def _stage_candidates(
     for run_dir in run_dirs:
         if not run_dir.is_dir() or run_dir.is_symlink():
             continue
-        for item in run_dir.iterdir():
+        try:
+            items = list(run_dir.iterdir())
+        except OSError:
+            continue
+        for item in items:
             try:
-                if not item.is_file() or item.stat().st_mtime > stage_cutoff:
+                if not item.is_file() or item.is_symlink() or item.stat().st_mtime > stage_cutoff:
                     continue
                 age_days = (time.time() - item.stat().st_mtime) / 86400
                 candidates.append({

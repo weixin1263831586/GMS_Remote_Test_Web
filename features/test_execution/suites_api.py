@@ -6,6 +6,7 @@ import json
 import logging
 import mimetypes
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -165,8 +166,9 @@ def _normalize_suite_relative_path(path: str | None) -> str:
 
 def _get_suite_root_from_path(suite_path: str, config: dict[str, Any]) -> str:
     raw_path = (suite_path or "").replace("\\", "/").strip().rstrip("/")
-    if not raw_path or not raw_path.startswith("/"):
+    if not raw_path or not raw_path.startswith("/") or ".." in raw_path.split("/"):
         raise ValueError("Invalid test suite path")
+    raw_path = posixpath.normpath(raw_path)
     suite_root = raw_path[:-len("/tools")] if raw_path.endswith("/tools") else raw_path
     suite_root = suite_root.rstrip("/")
     if not suite_root:
@@ -176,6 +178,7 @@ def _get_suite_root_from_path(suite_path: str, config: dict[str, Any]) -> str:
         # fail-closed：套件根未配置时不得放行任意绝对路径（与
         # reports/analysis_api._resolve_suite_log_dir 同一策略）。
         raise ValueError("测试套件根目录未配置，无法访问套件路径")
+    base_path = posixpath.normpath(base_path).rstrip("/") or "/"
     if not (suite_root == base_path or suite_root.startswith(base_path + "/")):
         raise ValueError("Test suite not in configured suites directory")
     return suite_root
@@ -302,8 +305,12 @@ async def search_suite_files(
     except ValueError as e:
         return ApiResponse.error(str(e), status_code=400)
 
+    trimmed_query = query.strip()
+    if not trimmed_query:
+        return ApiResponse.error("Search query cannot be empty", status_code=400)
+
     if os.path.isdir(suite_root):
-        items = await asyncio.to_thread(search_suite_files_local, suite_root, query.strip(), limit)
+        items = await asyncio.to_thread(search_suite_files_local, suite_root, trimmed_query, limit)
         return ApiResponse.success({"suite_path": suite_path, "suite_root": suite_root, "query": query, "items": items, "count": len(items)})
 
     async with runtime.ssh_manager.async_optional_connection(config) as ssh:
@@ -313,7 +320,7 @@ async def search_suite_files(
         script = f"{SUITE_FILE_SEARCH_SCRIPT}"
         cmd = (
             f"python3 -c {shlex.quote(script)} {shlex.quote(suite_root)} {shlex.quote(suite_root)} "
-            f"{shlex.quote(query.strip().lower())} {shlex.quote(str(limit))}"
+            f"{shlex.quote(trimmed_query.lower())} {shlex.quote(str(limit))}"
         )
         search_result = await asyncio.to_thread(
             runtime.ssh_manager.execute_command, ssh, cmd, timeout=60
@@ -323,7 +330,10 @@ async def search_suite_files(
                 search_result.stderr.strip() or search_result.stdout.strip()
                 or "Remote search failed"
             )
-        payload = json.loads(search_result.stdout.strip() or "{}")
+        try:
+            payload = json.loads(search_result.stdout.strip() or "{}")
+        except json.JSONDecodeError as e:
+            raise RuntimeError(f"Remote search response parse failed: {e}") from e
         if not payload.get("success"):
             return ApiResponse.error(payload.get("error", "Search failed"), status_code=400)
         items = payload.get("items") or []

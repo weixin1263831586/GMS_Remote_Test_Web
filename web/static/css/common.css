@@ -35,7 +35,7 @@
 }
 
 :root {
-    --shell-sidebar-width: 120px;
+    --shell-sidebar-width: 110px;
     --transition-fast: all 0.15s ease;
     --transition-normal: all 0.25s ease;
 }
@@ -141,18 +141,19 @@ body {
 }
 
 .sidebar-header {
-    padding: 12px 6px;
+    padding: 12px 4px;
     border-bottom: 1px solid var(--border-color);
     background: var(--primary-gradient);
     position: relative;
     overflow: hidden;
+    text-align: center;
 }
 
 .sidebar-brand {
 
 
     color: var(--text-on-accent);
-    letter-spacing: 0.2px;
+    letter-spacing: 0;
     position: relative;
     z-index: 1;
 }
@@ -332,7 +333,7 @@ body {
 .drag-handle {
     cursor: grab;
     /* A fixed hit area keeps the left gutter compact and independent of fonts. */
-    width: 10px;
+    width: 8px;
     height: 24px;
 
     line-height: 1;
@@ -382,7 +383,7 @@ body {
     display: flex;
     align-items: center;
     gap: 3px;
-    padding: 5px 4px 5px 3px;
+    padding: 5px 3px 5px 2px;
     color: var(--text-secondary);
     text-decoration: none;
 

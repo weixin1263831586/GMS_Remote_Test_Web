@@ -1,5 +1,6 @@
 """User management routes - client info, detection, username, user list."""
 
+import asyncio
 import logging
 from datetime import timedelta
 
@@ -99,10 +100,11 @@ async def detect_client(
     """自动检测客户端用户名"""
     client_ip = get_client_ip(request)
 
-    success, username, error = client_manager.detect_username(
+    success, username, error = await asyncio.to_thread(
+        client_manager.detect_username,
         client_ip,
         req.username,
-        req.password
+        req.password,
     )
 
     if success:
@@ -173,6 +175,8 @@ async def remove_configured_user(request: Request, _elevated=Depends(require_ele
     try:
         body = await request.json()
     except Exception:
+        body = {}
+    if not isinstance(body, dict):
         body = {}
     ip = str(body.get("ip") or "").strip()
     if not ip:

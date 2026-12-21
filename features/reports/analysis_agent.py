@@ -382,7 +382,7 @@ class ReportAnalysisAgent:
 
     def _parse_failures_html(self, html_content: str) -> list[dict[str, str]]:
         test_names = re.findall(r'<td class="testname">([^<]+)</td>', html_content)
-        details_list = re.findall(r'<div class="details">([^<]*(?:<[^>]+>[^<]*</[^>]+>[^<]*)*)</div>', html_content, re.DOTALL)
+        details_list = re.findall(r'<div class="details">(.*?)</div>', html_content, re.DOTALL)
         failures = []
         for index, test_name in enumerate(test_names[:100]):
             message = ""

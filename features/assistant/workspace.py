@@ -36,7 +36,8 @@ def _normalize_workspace_context(raw: dict[str, Any] | None) -> dict[str, Any]:
         if key not in _AGENT_WORKSPACE_FIELDS:
             continue
         if key == "device_ids":
-            context[key] = [str(item)[:384] for item in (value or [])[:32] if str(item).strip()]
+            items = value if isinstance(value, (list, tuple)) else []
+            context[key] = [str(item)[:384] for item in items[:32] if str(item).strip()]
         elif value is not None:
             context[key] = str(value)[:4096]
     if "scope_mode" in raw:

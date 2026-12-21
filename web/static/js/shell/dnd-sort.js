@@ -329,8 +329,10 @@ function editCategory(oldName, evt) {
     input.style.cssText = 'color: var(--text-primary); background: var(--darker-bg); border: 1px solid var(--border-color); border-radius: 4px; padding: 4px 8px; width: 150px;';
 
     // 替换显示
+    let cancelled = false;
     nameSpan.style.display = 'none';
     input.addEventListener('blur', function() {
+        if (cancelled) return;
         const newName = this.value.trim();
         if (newName && newName !== currentName) {
             if (categorizedTools[newName] && newName !== oldName) {
@@ -361,6 +363,7 @@ function editCategory(oldName, evt) {
         if (e.key === 'Enter') {
             this.blur();
         } else if (e.key === 'Escape') {
+            cancelled = true;
             nameSpan.style.display = '';
             input.remove();
         }

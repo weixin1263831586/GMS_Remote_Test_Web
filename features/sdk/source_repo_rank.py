@@ -248,8 +248,8 @@ def rank_repos(
                     best_contribution = contribution
                     best_reason = f"subsystem:{prefix}"
         score += _low_value_penalty(repo_rel)
-        if score > 0:
-            scored.append((repo_rel, round(score, 3), best_reason))
+        if score != 0.0:
+            scored.append((repo_rel, round(score, 3), best_reason if score > 0 else ""))
         else:
             scored.append((repo_rel, 0.0, ""))
     # 稳定排序：得分降序，同分保持原清单顺序（原清单已按字典序）。

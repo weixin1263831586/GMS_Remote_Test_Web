@@ -183,6 +183,13 @@ function departmentSortKey(name) {
   if (m) return [m[1], _DEPT_CN_NUM[m[2]] || 0, m[3]];
   return [name, Infinity, ''];
 }
+function compareDepartmentSortKeys(ka, kb) {
+  for (let i = 0; i < ka.length; i++) {
+    if (ka[i] < kb[i]) return -1;
+    if (ka[i] > kb[i]) return 1;
+  }
+  return 0;
+}
 function departmentOptionsHtml(selectedId, includeAll) {
   const seen = {};
   const departments = [];
@@ -202,9 +209,7 @@ function departmentOptionsHtml(selectedId, includeAll) {
     // “全部部门”置顶；其余按 departmentSortKey 的码点序。
     if (a.id === 'all') return -1;
     if (b.id === 'all') return 1;
-    const ka = departmentSortKey(a.name || a.id);
-    const kb = departmentSortKey(b.name || b.id);
-    return (ka < kb) ? -1 : (ka > kb) ? 1 : 0;
+    return compareDepartmentSortKeys(departmentSortKey(a.name || a.id), departmentSortKey(b.name || b.id));
   }).map(function(p) {
     return '<option value="' + esc(p.id) + '" data-name="' + esc(p.name || p.id) + '"' + (p.id === selectedId ? ' selected' : '') + '>' + esc((p.name || p.id) + (p.source === 'redmine' ? ' / Redmine' : '')) + '</option>';
   }).join('');
@@ -220,11 +225,8 @@ function compareMembers(a, b) {
   const db = b.department && String(b.department).trim();
   if (!!da !== !!db) return da ? -1 : 1;
   if (da) {
-    const ka = departmentSortKey(da), kb = departmentSortKey(db);
-    for (let i = 0; i < ka.length; i++) {
-      if (ka[i] < kb[i]) return -1;
-      if (ka[i] > kb[i]) return 1;
-    }
+    const cmp = compareDepartmentSortKeys(departmentSortKey(da), departmentSortKey(db));
+    if (cmp !== 0) return cmp;
   }
   return String(a.name || a.owner || a.id).trim().localeCompare(
     String(b.name || b.owner || b.id).trim(), 'zh');

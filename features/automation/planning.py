@@ -387,10 +387,11 @@ def bulk_settings(planner, selections: list, principal, changes: dict):
             current = conn.execute('SELECT version,created_by FROM automation_test_plans WHERE id=?', (old['id'],)).fetchone()
             if not current or current['version'] != settings.version or current['created_by'] != principal.resource_owner_id:
                 raise PlanConflictError('A selected plan changed; reload before applying bulk changes')
+        now_text = utc_text(planner.clock())
         for old, settings in updates:
             conn.execute('''UPDATE automation_test_plans SET enabled=?,stop_on_failure=?,schedule_json=?,labels_json=?,
-                next_run_at=?,version=version+1 WHERE id=?''',
-                         (settings.enabled, settings.stop_on_failure, settings.schedule.model_dump_json(),
+                next_run_at=?,updated_at=?,version=version+1 WHERE id=?''',
+                         (int(settings.enabled), int(settings.stop_on_failure), settings.schedule.model_dump_json(),
                           json.dumps(settings.labels, ensure_ascii=False),
-                          settings.schedule.next_after(planner.clock()) if settings.enabled else '', old['id']))
+                          settings.schedule.next_after(planner.clock()) if settings.enabled else '', now_text, old['id']))
     return {'updated': len(updates)}

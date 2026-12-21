@@ -271,7 +271,7 @@ class HostLogParser:
         full_test_match = re.search(r'(\w+(?:/\w+)*?)/(\w+)#\w+[/\w]*', failure_line)
         if full_test_match:
             # 提取完整路径
-            test_path = failure_line[failure_line.find(full_test_match.group(1)):]
+            test_path = failure_line[full_test_match.start():]
             # 提取到fail:或FAILURE:之前的部分
             for marker in [' fail:', ' FAILURE:', '\n']:
                 if marker in test_path:
@@ -301,7 +301,9 @@ class HostLogParser:
             elif '/' in failure_line:
                 parts = failure_line.split('/')
                 if len(parts) >= 2:
-                    test_name = f"{parts[-2].strip()}#{parts[-1].split()[0].strip()}"
+                    tail_tokens = parts[-1].split()
+                    if tail_tokens:
+                        test_name = f"{parts[-2].strip()}#{tail_tokens[0].strip()}"
 
         if 'FAILURE:' in lines[0]:
             parts = lines[0].split('FAILURE:', 1)

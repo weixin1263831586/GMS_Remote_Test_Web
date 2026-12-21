@@ -455,7 +455,9 @@
         async function dcfgDecompileApk(path, pkgName) {
             const context = dcfgCaptureContext();
             if (!dcfgContextIsCurrent(context) || !context.serial || !path) return;
-            const btn = event && event.target ? event.target : null;
+            const btn = this?.tagName === 'BUTTON'
+                ? this
+                : (typeof event !== 'undefined' && event?.target ? event.target : null);
             if (btn) { btn.disabled = true; btn.textContent = '准备中…'; }
             showToast(`正在拉取 ${pkgName || path} 进行反编译…`, 'info');
             try {
@@ -472,17 +474,21 @@
                     if (!transferId || !started.command_id) throw new Error('Worker 未返回文件传输任务');
                     window.GmsWorkspace?.update({artifact_id: transferId}, {source: 'device-apk-export'});
                     const deadline = Date.now() + 6 * 60 * 1000;
+                    let transferCompleted = false;
                     while (Date.now() < deadline) {
                         await new Promise(resolve => window.GmsResources.timeout(resolve, 1000));
                         if (!dcfgContextIsCurrent(context)) return;
                         const status = await apiCall(`/api/cluster/commands/${encodeURIComponent(started.command_id)}`);
                         const command = status.command || {};
-                        if (command.status === 'completed') break;
+                        if (command.status === 'completed') {
+                            transferCompleted = true;
+                            break;
+                        }
                         if (['failed', 'cancelled'].includes(command.status)) {
                             throw new Error(command.error || 'Worker 拉取 APK 失败');
                         }
-                        if (Date.now() >= deadline) throw new Error('Worker 拉取 APK 超时');
                     }
+                    if (!transferCompleted) throw new Error('Worker 拉取 APK 超时');
                     j = await apiCall(
                         `/api/cluster/transfers/${encodeURIComponent(transferId)}/apk-analysis`,
                         'POST'

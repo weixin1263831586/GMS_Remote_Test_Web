@@ -379,6 +379,11 @@ class DeviceManager:
                     '[Device] Local adb server is blocked in kernel state; skipping rockusb loader scan',
                 )
                 return []
+            if local_adb_suppressed():
+                logger.info(
+                    '[Device] Local adb daemon is suppressed by AOA playback; skipping rockusb loader scan',
+                )
+                return []
             try:
                 adb = adb_binary()
             except RuntimeError as exc:
@@ -524,7 +529,8 @@ class DeviceManager:
         if ssh is None:
             ssh = self.ssh_manager.get_connection(config)
             if not ssh:
-                return {'success': False, 'error': 'SSH连接失败'}
+                exec_rec = observe_remote_execution(exec_rec, CommandResult(code=1))
+                return {'success': False, 'error': 'SSH连接失败', **public_remote_execution(exec_rec)}
             created_ssh = True
         else:
             created_ssh = False
@@ -662,7 +668,8 @@ class DeviceManager:
         if ssh is None:
             ssh = self.ssh_manager.get_connection(config)
             if not ssh:
-                return {'success': False, 'error': 'SSH连接失败'}
+                exec_rec = observe_remote_execution(exec_rec, CommandResult(code=1))
+                return {'success': False, 'error': 'SSH连接失败', **public_remote_execution(exec_rec)}
             created_ssh = True
         else:
             created_ssh = False

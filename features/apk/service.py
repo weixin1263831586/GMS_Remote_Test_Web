@@ -890,8 +890,30 @@ def recover_apk_analysis_tasks() -> list[asyncio.Task]:
             execution = claim_apk_analysis_locked(task_id, safe_output, recovery=True)
         if execution is None:
             continue
-        task_handle = asyncio.create_task(run_jadx_analysis(task_id, apk_path, safe_output, execution=execution))
-        runtime.global_state.background_tasks.add(task_handle)
-        task_handle.add_done_callback(runtime.global_state.background_tasks.discard)
+        task_handle = schedule_jadx_analysis(task_id, apk_path, safe_output, execution=execution)
         recovered.append(task_handle)
     return recovered
+
+
+def schedule_jadx_analysis(
+    task_id: str,
+    apk_path: str,
+    output_dir: str,
+    *,
+    execution,
+) -> asyncio.Task:
+    """Start one JADX analysis task in global background_tasks with exception logging."""
+    task_handle = asyncio.create_task(
+        run_jadx_analysis(task_id, apk_path, output_dir, execution=execution)
+    )
+    runtime.global_state.background_tasks.add(task_handle)
+
+    def _finish(done: asyncio.Task) -> None:
+        runtime.global_state.background_tasks.discard(done)
+        if not done.cancelled():
+            exc = done.exception()
+            if exc is not None:
+                logger.error("APK JADX background task %s failed: %s", task_id, type(exc).__name__, exc_info=exc)
+
+    task_handle.add_done_callback(_finish)
+    return task_handle

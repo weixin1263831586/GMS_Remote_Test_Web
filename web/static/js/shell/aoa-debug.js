@@ -60,13 +60,20 @@ function aoaDebugWatch() {
     }, {interval: 2000, scope, signal: scope?.signal});
 }
 
+function _aoaDebugRandomId() {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+    }
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 async function aoaDebugExecute(command, worker, device, onProgress) {
     if (aoaDebugState.pending) throw new Error('上条调试命令结果尚未确认，请结束调试并核对设备状态');
     if (aoaDebugState.id && (aoaDebugState.worker !== worker || aoaDebugState.device !== device)) {
         throw new Error('调试连接已绑定其他设备，请先结束调试');
     }
     if (!aoaDebugState.id) {
-        Object.assign(aoaDebugState, {id: `dbg-${crypto.randomUUID()}`, worker, device});
+        Object.assign(aoaDebugState, {id: `dbg-${_aoaDebugRandomId()}`, worker, device});
     }
     const metadata = aoaHidMetadata();
     const mapping = metadata.calibration?.mapping;
@@ -74,7 +81,7 @@ async function aoaDebugExecute(command, worker, device, onProgress) {
         aoa_commands: aoaPanelState.commands.slice(), wait_adb_seconds: 0,
         aoa_hid_touch_mode: metadata.hid_touch_mode, aoa_hid_settle_seconds: metadata.hid_settle_seconds,
         aoa_hid_session_mode: 'continuous', playback_control_id: aoaDebugState.id,
-        aoa_debug_session_id: aoaDebugState.id, aoa_debug_request_id: crypto.randomUUID(), aoa_debug_command: command};
+        aoa_debug_session_id: aoaDebugState.id, aoa_debug_request_id: _aoaDebugRandomId(), aoa_debug_command: command};
     if (mapping) {
         body.aoa_touch_mapping = mapping;
         body.aoa_source_touch_mapping = mapping;

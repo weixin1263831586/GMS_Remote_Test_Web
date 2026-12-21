@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
 import shutil
 import uuid
@@ -19,8 +18,8 @@ from fastapi.responses import JSONResponse
 
 from features.apk import (
     claim_apk_analysis_locked,
-    run_jadx_analysis,
     safe_join,
+    schedule_jadx_analysis,
 )
 from features.apk import runtime as apk_runtime
 from features.auth import principal_actor_id, require_agent_scope
@@ -182,9 +181,7 @@ async def create_apk_analysis_from_artifact(artifact_id: str, request: Request):
         execution = claim_apk_analysis_locked(task_id, output_dir, source_ref=source_ref)
         if execution is None:
             return _error(EvidenceError("APK 分析执行权领取失败", status_code=409))
-    background = asyncio.create_task(run_jadx_analysis(task_id, target_path, output_dir, execution=execution))
-    apk_runtime.global_state.background_tasks.add(background)
-    background.add_done_callback(apk_runtime.global_state.background_tasks.discard)
+    schedule_jadx_analysis(task_id, target_path, output_dir, execution=execution)
 
     return JSONResponse(
         status_code=202,

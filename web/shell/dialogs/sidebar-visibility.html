@@ -80,7 +80,7 @@
                                     <p><span class="project-guide-flow">选设备 → 设备信息 / 系统操作 / 烧写固件 / 烧写 GSI</span><br>设备操作开始后自动切到“系统日志”。烧写前必须复核设备和镜像路径，过程中不要断电或拔线。</p>
                                 </article>
                                 <article class="project-guide-card">
-                                    <h5>⚙️ GMS ATS 自动化</h5>
+                                    <h5>自动工坊自动化</h5>
                                     <p><span class="project-guide-flow">自动化任务 → 新建任务 → 任务类型 → 测试配置 → 执行确认</span><br>仅测试可跳过编译和烧写；需要更新固件时，选择已有固件或复用用户管理 SDK 配置中与编译服务器匹配的源码目录，按需扫描 Lunch Target；烧写模式限选 1 台本地 USB / USB-IP 设备。预检通过后再创建运行；可按计划配置定时执行、重试上限和资源筛选，在测试计划管理调度，点击任务详情查看阶段与报告入口；报告统一由报告管理及报告分析处理。套件缓存预热归主机集群，日志保留归安全审计。</p>
                                 </article>
                                 <article class="project-guide-card">
@@ -125,7 +125,7 @@
                                     <tr><th>测试界面</th><td>配置并执行 CTS / GTS / VTS / STS；查看系统日志与测试日志。</td><th>设备管理</th><td>查看设备状态、占用关系和远端设备操作入口。</td></tr>
                                     <tr><th>设备串口</th><td>查看 Controller 本机 USB 串口、实时控制台和开机早期日志。</td><th>主机桌面 / 终端</th><td>通过 noVNC 或终端操作当前 Worker 主机。</td></tr>
                                     <tr><th>测试套件</th><td>管理各 Worker 套件，浏览原生 results/logs 和测试结果。</td><th>报告管理 / 分析</th><td>检索已登记报告，分析失败项、Retry、下载或分享结果。</td></tr>
-                                    <tr><th>GMS ATS</th><td>编排构建、设备预留、烧写、测试与报告全流程。</td><th>主机集群</th><td>查看 Worker 在线状态、能力和任务分配；刷新时保留稳定内容。</td></tr>
+                                    <tr><th>自动工坊</th><td>编排构建、设备预留、烧写、测试与报告全流程。</td><th>主机集群</th><td>查看 Worker 在线状态、能力和任务分配；刷新时保留稳定内容。</td></tr>
                                     <tr><th>ADB / USB/IP</th><td>在“本地设备/ADB接入”中管理来源、目标、设备与逐端口接入。</td><th>APK分析 / 私人助理</th><td>恢复 APK 历史任务；通过私人助理规划、确认并跟踪支持的查询和操作。</td></tr>
                                     <tr><th>用户管理</th><td>用户列表、Agent 接入凭据与 SDK 源码配置。</td><th>Redmine / Gerrit</th><td>工单取证、分析结论与代码评审；相关入口按权限展示。</td></tr>
                                     <tr><th>系统架构</th><td>平台分层与拓扑、USB/IP、AOA 恢复和固件烧写链路。</td><th>知识空间 / 外部知识源</th><td>管理个人文档、授权网页、语义索引与 GMS Requirements 同步状态。</td></tr>
@@ -240,17 +240,17 @@
                                     </div>
                                 </article>
                                 <article class="project-guide-example">
-                                    <button type="button" class="project-guide-image-button" data-guide-title="GMS ATS：创建自动化测试任务" data-guide-caption="新建任务分三步：任务类型、测试配置、执行确认。仅测试无需准备固件；可将配置加入定时计划。" data-click="openGuideImageLightbox" data-r0="el"
+                                    <button type="button" class="project-guide-image-button" data-guide-title="自动工坊：创建自动化测试任务" data-guide-caption="新建任务分三步：任务类型、测试配置、执行确认。仅测试无需准备固件；可将配置加入定时计划。" data-click="openGuideImageLightbox" data-r0="el"
                                         data-guide-steps="新建任务，选择任务类型及运行模板。
                                         选择 SDK 源码目录或已有固件。
                                         从当前源码目录选择 Lunch Target。
                                         选择测试主机及设备；烧写限一台设备。
                                         选择套件，预检后启动；在任务列表查看详情。">
-                                        <img src="/static/images/guide/ats-create-run.png" alt="GMS ATS 标注：Profile、源码目录、Lunch Target、Worker 设备和创建运行" loading="lazy">
+                                        <img src="/static/images/guide/ats-create-run.png" alt="自动工坊标注：Profile、源码目录、Lunch Target、Worker 设备和创建运行" loading="lazy">
                                         <span class="project-guide-zoom-hint">🔍 点击放大</span>
                                     </button>
                                     <div class="project-guide-example-header">
-                                        <h5>⑧ GMS ATS</h5>
+                                        <h5>⑧ 自动工坊</h5>
                                         <p>重点标出源码目录与 Lunch Target 的绑定关系，以及运行创建后的监控入口。</p>
                                     </div>
                                 </article>

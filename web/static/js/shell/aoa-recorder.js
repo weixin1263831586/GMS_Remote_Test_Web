@@ -347,14 +347,14 @@ async function aoaHandleCalibrationAppMissing() {
         return false;
     }
     if (!deployment?.id) { showToast('部署发起异常，请查看通知', 'error'); return false; }
-    window.open(deployment.approval_url, '_blank');
+    window.open(deployment.approval_url, '_blank', 'noopener');
     showToast('已发起部署，请在审批页确认；安装完成后将自动重试标定', 'success');
     const deadline = Date.now() + 300000;
     while (Date.now() < deadline) {
         await new Promise(resolve => window.GmsResources.timeout(resolve, 3000));
         let status;
         try {
-            const response = await aoaApi(`/api/devices/deployments/${deployment.id}`);
+            const response = await aoaApi(`/api/devices/deployments/${encodeURIComponent(deployment.id)}`);
             status = response?.deployment?.status;
         } catch (error) { continue; }
         if (status === 'completed') { showToast('标定应用安装完成，正在重试标定…', 'success'); return true; }

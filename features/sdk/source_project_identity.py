@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -25,13 +26,56 @@ from urllib.parse import urlsplit
 def fail(message):
     raise ValueError(message)
 
+def _probe_env():
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    extra = [str(p) for p in (Path.home() / "bin", Path.home() / ".local" / "bin") if p.is_dir()]
+    if extra:
+        current = env.get("PATH", "")
+        env["PATH"] = os.pathsep.join(extra + ([current] if current else []))
+    return env
+
+def find_repo(root):
+    env = _probe_env()
+    found = shutil.which("repo", path=env.get("PATH"))
+    if found:
+        return [found]
+    for candidate in (
+        Path.home() / "bin" / "repo",
+        Path.home() / ".local" / "bin" / "repo",
+        Path("/usr/local/bin/repo"),
+        Path("/usr/bin/repo"),
+        Path("/opt/bin/repo"),
+    ):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return [str(candidate)]
+    embedded = root / ".repo" / "repo" / "repo"
+    try:
+        resolved = embedded.resolve(strict=True)
+    except OSError:
+        resolved = None
+    if resolved and resolved.is_file() and root in resolved.parents:
+        return [sys.executable, str(resolved)]
+    fail("SDK repo command is not installed or not in PATH")
+
+def _command_label(args):
+    if len(args) >= 2 and args[0] == sys.executable and Path(args[1]).name == "repo":
+        return "repo"
+    return Path(args[0]).name
+
 def run(cwd, *args):
-    result = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, check=False,
-                            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+    label = _command_label(args)
+    try:
+        result = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, check=False,
+                                env=_probe_env())
+    except FileNotFoundError:
+        fail("SDK metadata command not found: " + label)
     if result.returncode:
-        fail("SDK metadata command failed: " + args[0])
-    return result.stdout.decode("utf-8", errors="strict")
+        fail("SDK metadata command failed: " + label)
+    try:
+        return result.stdout.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        fail("SDK metadata output is not valid UTF-8")
 
 def git(cwd, *args):
     return run(cwd, "git", "-c", "core.hooksPath=/dev/null", *args).strip()
@@ -73,20 +117,27 @@ def inspect_project(root, multi, project, candidate, names, trusted, selected, l
     if path.is_absolute() or ".." in path.parts or str(path) != relative or any(ord(ch) < 32 for ch in relative):
         fail("Invalid SDK project path")
     worktree = root / path
-    canonical = worktree.resolve(strict=True)
+    try:
+        canonical = worktree.resolve(strict=True)
+    except OSError:
+        fail("SDK project worktree is missing or inaccessible: " + relative)
     if canonical != worktree or (canonical != root and root not in canonical.parents) or relative in paths:
         fail("SDK project path is outside the workspace or ambiguous")
     paths.add(relative)
     if git(worktree, "rev-parse", "--show-toplevel") != str(worktree):
         fail("SDK project is not a Git worktree")
     for option in ("--absolute-git-dir", "--git-common-dir"):
-        git_dir = Path(git(worktree, "rev-parse", "--path-format=absolute", option)).resolve(strict=True)
+        raw_git_dir = git(worktree, "rev-parse", option)
+        try:
+            git_dir = (worktree / raw_git_dir).resolve(strict=True)
+        except OSError as exc:
+            fail(f"SDK project Git metadata is inaccessible ({option}: {type(exc).__name__})")
         if git_dir != root and root not in git_dir.parents:
             fail("SDK project Git metadata is outside the workspace")
     if multi:
         # Use Repo's designated remote, not an arbitrary remote added to
         # the checkout. The returned project and path must also agree.
-        fields = run(root, "repo", "forall", "-e", relative, "-c",
+        fields = run(root, *find_repo(root), "forall", "-e", relative, "-c",
                      'printf "%s\\t%s\\t%s\\n" "$REPO_PROJECT" "$REPO_PATH" "$REPO_REMOTE"').strip().split("\t")
         if len(fields) != 3 or fields[:2] != [manifest_project, relative] or not fields[2]:
             fail("SDK Repo project metadata is inconsistent")
@@ -121,7 +172,8 @@ def inspect_project(root, multi, project, candidate, names, trusted, selected, l
 def verify_observation(root, multi, effective, resolved, projects):
     # Detect changes while reading metadata (including local manifests).
     if multi:
-        if effective != digest(run(root, "repo", "manifest")) or resolved != digest(run(root, "repo", "manifest", "-r")):
+        repo_cmd = find_repo(root)
+        if effective != digest(run(root, *repo_cmd, "manifest")) or resolved != digest(run(root, *repo_cmd, "manifest", "-r")):
             fail("SDK manifest changed during repository resolution")
     elif resolved != sha(git(root, "rev-parse", "HEAD")):
         fail("SDK HEAD changed during repository resolution")
@@ -132,20 +184,25 @@ def verify_observation(root, multi, effective, resolved, projects):
 
 def probe(root, requests):
     root = Path(root)
-    if not root.is_absolute() or root.resolve(strict=True) != root:
+    try:
+        resolved_root = root.resolve(strict=True)
+    except OSError:
+        fail("SDK workspace directory does not exist or is inaccessible")
+    if not root.is_absolute() or resolved_root != root:
         fail("SDK workspace must use its canonical path")
     if not isinstance(requests, dict) or not 1 <= len(requests) <= 10:
         fail("Expected 1 to 10 SDK project identities")
     multi = (root / ".repo" / "manifests").is_dir()
     listing = []
     if multi:
-        for line in run(root, "repo", "list").splitlines():
+        repo_cmd = find_repo(root)
+        for line in run(root, *repo_cmd, "list").splitlines():
             path, sep, project = line.partition(" : ")
             if not sep or not path or not project:
                 fail("Invalid SDK repo list")
             listing.append((path, project))
-        effective = digest(run(root, "repo", "manifest"))
-        resolved = digest(run(root, "repo", "manifest", "-r"))
+        effective = digest(run(root, *repo_cmd, "manifest"))
+        resolved = digest(run(root, *repo_cmd, "manifest", "-r"))
     else:
         effective = resolved = sha(git(root, "rev-parse", "HEAD"))
     projects = []
@@ -158,6 +215,11 @@ def probe(root, requests):
         trusted = sorted({tuple(remote_identity(url)) for url in policy["remote_urls"]})
         selected = policy["repo_path"]
         candidates = [(path, name) for path, name in listing if name in names] if multi else [(".", project)]
+        if multi and not candidates:
+            candidates = [
+                (path, name) for path, name in listing
+                if any(target.endswith("/" + name.strip("/")) for target in names if name.strip("/"))
+            ]
         if selected:
             candidates = [item for item in candidates if item[0] == selected]
         if len(candidates) > 1 and policy.get("discover") is True and len(requests) == 1:
@@ -194,7 +256,7 @@ if __name__ == "__main__":
         print(json.dumps(result, sort_keys=True, separators=(",", ":")))
     except (ValueError, OSError, UnicodeError) as exc:
         # OSError can contain an absolute path; do not return it to clients.
-        sys.exit(str(exc) if type(exc) is ValueError else "SDK metadata is unreadable")
+        sys.exit(str(exc) if type(exc) is ValueError else f"SDK metadata is unreadable ({type(exc).__name__})")
 """
 
 

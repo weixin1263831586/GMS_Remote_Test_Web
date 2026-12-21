@@ -8,7 +8,7 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
 
@@ -115,7 +115,8 @@ def _ensure_wal(connection: sqlite3.Connection, timeout: float) -> None:
         assert last_error is not None
         raise last_error
     finally:
-        connection.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
+        with suppress(sqlite3.Error):
+            connection.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
 
 
 def _apply_connection_policy(
@@ -188,10 +189,12 @@ def connect_readonly(path: Path | str, *, timeout: float = 5) -> Iterator[sqlite
         connection.close()
 
 
-def open_memory_sqlite() -> sqlite3.Connection:
+def open_memory_sqlite(*, foreign_keys: bool = True) -> sqlite3.Connection:
     """Shared in-memory database for registries used from several threads."""
     connection = sqlite3.connect(":memory:", check_same_thread=False)
     connection.row_factory = sqlite3.Row
+    if foreign_keys:
+        connection.execute("PRAGMA foreign_keys=ON")
     return connection
 
 

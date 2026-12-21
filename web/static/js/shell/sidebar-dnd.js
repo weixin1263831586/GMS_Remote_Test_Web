@@ -22,9 +22,14 @@ function applySidebarOrder(nav, order) {
     const items = Array.from(nav.querySelectorAll('.sidebar-item'));
     const itemByPage = new Map(items.map(item => [item.dataset.page, item]));
     const currentPages = getSidebarPages(nav);
-    const currentSet = new Set(currentPages);
-    // 只保留 order 里真实存在的页面
-    const orderedPages = normalizeDeviceConsoleOrder(order.filter(page => itemByPage.has(page)));
+    // 只保留 order 里真实存在且不重复的页面
+    const seen = new Set();
+    const validOrder = order.filter(page => {
+        if (!itemByPage.has(page) || seen.has(page)) return false;
+        seen.add(page);
+        return true;
+    });
+    const orderedPages = normalizeDeviceConsoleOrder(validOrder);
 
     // 排序必须覆盖全部页面，否则保留当前 DOM 顺序。
     const pagesToApply = orderedPages.length === currentPages.length

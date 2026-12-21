@@ -56,10 +56,25 @@ def _inventory(archive: ZipFile):
     return main, entries
 
 
+def _read_bounded(archive: ZipFile, member, limit: int, label: str) -> bytes:
+    try:
+        with archive.open(member) as stream:
+            data = stream.read(limit + 1)
+    except (RuntimeError, zlib.error) as exc:
+        raise CorruptDocumentError(f"invalid {label} payload") from exc
+    if len(data) > limit:
+        raise DocumentTooLargeError(f"{label} exceeds size limit")
+    return data
+
+
 def read_bundle_document(path) -> str:
     with ZipFile(path) as archive:
         main, entries = _inventory(archive)
-        return archive.read(entries[main]).decode("utf-8-sig")
+        raw = _read_bounded(archive, entries[main], MAX_MARKDOWN_BYTES, "Markdown document")
+        try:
+            return raw.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise CorruptDocumentError("Markdown document is not valid UTF-8") from exc
 
 
 def bundle_assets(path) -> list[dict]:
@@ -74,7 +89,4 @@ def read_bundle_asset(path, name: str) -> bytes:
         main, entries = _inventory(archive)
         if not _valid_name(name) or name == main or name not in entries:
             raise KeyError(name)
-        try:
-            return archive.read(entries[name])
-        except (RuntimeError, zlib.error) as exc:
-            raise CorruptDocumentError("invalid Markdown resource payload") from exc
+        return _read_bounded(archive, entries[name], MAX_RESOURCE_BYTES, "Markdown package resource")

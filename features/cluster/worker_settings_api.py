@@ -57,6 +57,8 @@ async def update_worker_config(
         )
     max_jobs = body.get("max_jobs")
     if max_jobs is not None:
+        if isinstance(max_jobs, bool):
+            raise ApiError.malformed_request("max_jobs must be an integer")
         try:
             max_jobs = int(max_jobs)
         except (TypeError, ValueError):

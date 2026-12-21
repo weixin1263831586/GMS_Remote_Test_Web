@@ -169,7 +169,7 @@ class ReportFailureAnalyzer(UniversalAIAnalyzer):
                 except requests.ConnectionError as e:
                     if attempt < max_retries - 1:
                         logger.warning(
-                            f'[{provider_name}] 连接失败，{retry_delay}秒后重试 ({attempt + 1}/{max_retries}): {str(e)[:100]}'
+                            f'[{provider_name}] 连接失败，{retry_delay}秒后重试 ({attempt + 1}/{max_retries}): {redact_sensitive_text(e)[:100]}'
                         )
                         time.sleep(retry_delay)
                         retry_delay *= 2
@@ -209,17 +209,17 @@ class ReportFailureAnalyzer(UniversalAIAnalyzer):
 
                 # 尝试提取推理过程后的最终 JSON
                 thinking_end = content.lower().find('thinking process')
-                if thinking_end > 0:
+                if thinking_end >= 0:
                     after_thinking = content[thinking_end + len('thinking process') :]
                     json_start = after_thinking.find('{')
-                    if json_start > 0:
+                    if json_start >= 0:
                         potential_json = after_thinking[json_start:]
                         json_end = potential_json.rfind('}') + 1
-                        if json_end > json_start:
+                        if json_end > 0:
                             extracted_content = potential_json[:json_end]
                             try:
                                 test_parse = json.loads(extracted_content)
-                                if 'root_cause' in test_parse:
+                                if isinstance(test_parse, dict) and 'root_cause' in test_parse:
                                     content = extracted_content
                                     logger.info(f'[{provider_name}] 成功从推理过程中提取最终 JSON')
                             except Exception:
@@ -385,10 +385,11 @@ class ReportFailureAnalyzer(UniversalAIAnalyzer):
                             start = i
                         depth += 1
                     elif char == '}':
-                        depth -= 1
-                        if depth == 0 and start >= 0:
-                            json_candidates.append((start, i, reasoning[start : i + 1]))
-                            start = -1
+                        if depth > 0:
+                            depth -= 1
+                            if depth == 0 and start >= 0:
+                                json_candidates.append((start, i, reasoning[start : i + 1]))
+                                start = -1
 
             logger.info(f'[AI Parse] 找到 {len(json_candidates)} 个 JSON 候选')
 
@@ -400,10 +401,10 @@ class ReportFailureAnalyzer(UniversalAIAnalyzer):
                 try:
                     parsed = json.loads(json_str)
                     # 验证是否包含预期的字段且格式正确
-                    if all(key in parsed for key in ['root_cause', 'analysis']):
+                    if isinstance(parsed, dict) and all(key in parsed for key in ['root_cause', 'analysis']):
                         # 进一步验证：检查值不是以 "Thinking" 或 "**" 开头（排除思考过程）
-                        root_cause = parsed.get('root_cause', '')
-                        analysis = parsed.get('analysis', '')
+                        root_cause = str(parsed.get('root_cause') or '')
+                        analysis = str(parsed.get('analysis') or '')
 
                         if not (
                             root_cause.startswith('Thinking')
@@ -568,20 +569,30 @@ class ReportFailureAnalyzer(UniversalAIAnalyzer):
                             logger.debug(f'JSON解析策略{i + 1}失败: {str(e)[:100]}')
                         continue
 
-                if parsed is None:
+                if not isinstance(parsed, dict):
                     logger.error(f'所有JSON解析策略都失败，回退到文本解析。原始响应: {response_text[:500]}')
                     logger.error(f'提取的JSON片段: {json_str[:200]}')
                     return self._parse_text_response(response_text)
 
-                if 'root_cause' in parsed and not parsed['root_cause'].startswith('🎯'):
-                    parsed['root_cause'] = f'{EMOJI_TARGET} {parsed["root_cause"]}'
+                if 'root_cause' in parsed:
+                    rc_text = str(parsed['root_cause'] or '')
+                    if not rc_text.startswith('🎯'):
+                        parsed['root_cause'] = f'{EMOJI_TARGET} {rc_text}'
 
-                if 'analysis' in parsed and not parsed['analysis'].startswith('📊'):
-                    parsed['analysis'] = f'{EMOJI_CHART}  {parsed["analysis"]}'
+                if 'analysis' in parsed:
+                    an_text = str(parsed['analysis'] or '')
+                    if not an_text.startswith('📊'):
+                        parsed['analysis'] = f'{EMOJI_CHART}  {an_text}'
 
                 if 'suggestions' in parsed:
+                    raw_suggestions = parsed['suggestions']
+                    if isinstance(raw_suggestions, str):
+                        raw_suggestions = [raw_suggestions]
+                    elif not isinstance(raw_suggestions, list):
+                        raw_suggestions = []
                     parsed['suggestions'] = [
-                        f'{EMOJI_CHECK}  {s}' if not s.startswith('✅') else s for s in parsed['suggestions']
+                        f'{EMOJI_CHECK}  {s}' if not str(s).startswith('✅') else str(s)
+                        for s in raw_suggestions
                     ]
 
                 # 验证必需字段
@@ -646,10 +657,11 @@ class ReportFailureAnalyzer(UniversalAIAnalyzer):
                             start = i
                         depth += 1
                     elif char == '}':
-                        depth -= 1
-                        if depth == 0 and start >= 0:
-                            json_candidates.append((start, i, text[start : i + 1]))
-                            start = -1
+                        if depth > 0:
+                            depth -= 1
+                            if depth == 0 and start >= 0:
+                                json_candidates.append((start, i, text[start : i + 1]))
+                                start = -1
 
             logger.info(f'[AI Parse] 括号匹配找到 {len(json_candidates)} 个候选')
 
@@ -668,14 +680,16 @@ class ReportFailureAnalyzer(UniversalAIAnalyzer):
                         logger.debug(f'[AI Parse] 尝试解析JSON (位置 {start_pos}-{end_pos}, 长度: {len(json_str)})')
                         parsed = json.loads(json_str)
                         # 验证是否包含我们需要的字段
-                        if 'root_cause' in parsed and 'analysis' in parsed:
+                        if isinstance(parsed, dict) and 'root_cause' in parsed and 'analysis' in parsed:
                             logger.info(f'[AI Parse] 从文本中成功提取完整JSON，长度: {len(json_str)}')
 
                             # 确保格式正确
-                            if not parsed['root_cause'].startswith('🎯'):
-                                parsed['root_cause'] = f'🎯 {parsed["root_cause"]}'
-                            if not parsed['analysis'].startswith('📊'):
-                                parsed['analysis'] = f'📊 {parsed["analysis"]}'
+                            rc_text = str(parsed['root_cause'] or '')
+                            if not rc_text.startswith('🎯'):
+                                parsed['root_cause'] = f'🎯 {rc_text}'
+                            an_text = str(parsed['analysis'] or '')
+                            if not an_text.startswith('📊'):
+                                parsed['analysis'] = f'📊 {an_text}'
 
                             return parsed
                     except json.JSONDecodeError as e:

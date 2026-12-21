@@ -641,9 +641,10 @@ setup_local_ssh_key() {
     echo "  ⚠ TOFU: 以下 known_hosts 条目来自网络抓取，安装后请人工核对主机指纹" >&2
     for known_host in "${HOST_IP}" localhost 127.0.0.1; do
         echo "    ${known_host}: $(sudo -H -u "${RUN_USER}" ssh-keyscan -H -T 3 "${known_host}" 2>/dev/null | head -1 | ssh-keygen -lf /dev/stdin 2>/dev/null | awk '{print $2, $4}' || echo '指纹获取失败，请人工核验')" >&2
-        sudo -H -u "${RUN_USER}" ssh-keyscan -H -T 3 "${known_host}" >> "${RUN_HOME}/.ssh/known_hosts" 2>/dev/null || true
+        sudo -H -u "${RUN_USER}" ssh-keyscan -H -T 3 "${known_host}" 2>/dev/null \
+            | sudo -H -u "${RUN_USER}" tee -a "${RUN_HOME}/.ssh/known_hosts" >/dev/null || true
     done
-    sudo -H -u "${RUN_USER}" sh -c "sort -u '${RUN_HOME}/.ssh/known_hosts' -o '${RUN_HOME}/.ssh/known_hosts'"
+    sudo -H -u "${RUN_USER}" sh -c 'sort -u "$1" -o "$1"' _ "${RUN_HOME}/.ssh/known_hosts"
     sudo -H -u "${RUN_USER}" chmod 600 "${RUN_HOME}/.ssh/known_hosts"
 }
 

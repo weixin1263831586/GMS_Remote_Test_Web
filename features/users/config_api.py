@@ -462,17 +462,15 @@ def _validate_static_routes_payload(routes: Any, enabled: Any) -> tuple[list[dic
             return [], False, '路由条目格式错误'
         route = _public_route(entry)
         try:
-            import ipaddress
-
-            ipaddress.ip_network(route['destination'], strict=False)
+            dest_net = ipaddress.ip_network(route['destination'], strict=False)
         except ValueError:
             return [], False, f"无效的目标网段: {route['destination'] or '(空)'}"
         try:
-            import ipaddress
-
-            ipaddress.ip_address(route['gateway'])
+            gw_addr = ipaddress.ip_address(route['gateway'])
         except ValueError:
             return [], False, f"无效的网关地址: {route['gateway'] or '(空)'}"
+        if dest_net.version != gw_addr.version:
+            return [], False, f"目标网段与网关 IP 版本不一致: {route['destination']} -> {route['gateway']}"
         key = (route['destination'], route['gateway'])
         if key in seen:
             continue
@@ -519,7 +517,7 @@ async def update_static_routes_config(
         return ApiError.dependency_unavailable("保存路由配置失败").to_response()
     config_manager.invalidate_cache()
 
-    applied = apply_static_routes({'static_routes': payload})
+    applied = await asyncio.to_thread(apply_static_routes, {'static_routes': payload})
     failed = [item for item in applied if item.get('status') == 'failed']
     return success_response({
         'static_routes': payload,

@@ -351,7 +351,7 @@ async def auto_group_devices(request: Request, req: dict = Body(default={})):
         # 重写本地 Worker 的 key；远端项已经使用友好主机名。
         _named = {}
         for wid, devs in value_to_devices.items():
-            _named[worker_names.get(wid, wid)] = devs
+            _named.setdefault(worker_names.get(wid, wid), []).extend(devs)
         value_to_devices = _named
         if not value_to_devices:
             return _api_success({"groups": []}, "当前无在线设备")

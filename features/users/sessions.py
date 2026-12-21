@@ -11,6 +11,7 @@ import paramiko
 
 from foundation.common_utils import CommonUtils
 from foundation.error_model import record_internal_error
+from foundation.secrets import decrypt_secret
 from foundation.ssh_connection import open_ssh_connection
 
 
@@ -118,8 +119,14 @@ class ClientManager:
             return True, detected_username, None
 
         for cred in self.ssh_credentials:
+            if not isinstance(cred, dict):
+                continue
+            cred_user = str(cred.get('username') or '').strip()
+            cred_password = self._resolve_cred_password(cred)
+            if not cred_user or not cred_password:
+                continue
             try:
-                detected_username = self._ssh_whoami(client_ip, cred['username'], cred['password'])
+                detected_username = self._ssh_whoami(client_ip, cred_user, cred_password)
 
                 self.client_hosts[client_ip] = detected_username
 
@@ -131,7 +138,7 @@ class ClientManager:
                 # 静默会让"客户端一直识别成 unknown"无从排查。
                 logger.debug(
                     "ssh whoami probe failed for client %s with stored credential %s",
-                    client_ip, cred['username'], exc_info=exc,
+                    client_ip, cred_user, exc_info=exc,
                 )
                 continue
 
@@ -141,20 +148,36 @@ class ClientManager:
             local_ip = CommonUtils.extract_ip_from_host(local_server)
             if client_ip == local_ip:
                 for cred in self.ssh_credentials:
+                    if not isinstance(cred, dict):
+                        continue
+                    cred_user = str(cred.get('username') or '').strip()
+                    cred_password = self._resolve_cred_password(cred)
+                    if not cred_user or not cred_password:
+                        continue
                     try:
-                        real_username = self._ssh_whoami(client_ip, cred['username'], cred['password'])
+                        real_username = self._ssh_whoami(client_ip, cred_user, cred_password)
                         return True, real_username, None
                     except Exception as exc:
                         logger.debug(
                             "ssh whoami probe (local server) failed for client %s "
                             "with stored credential %s",
-                            client_ip, cred['username'], exc_info=exc,
+                            client_ip, cred_user, exc_info=exc,
                         )
                         continue
 
         # 客户端用户名不使用 ubuntu_user 默认值。
         # ubuntu_user 只用于服务器端操作，不应该用于客户端身份识别
         return False, '', '无法自动检测用户名'
+
+    @staticmethod
+    def _resolve_cred_password(cred: dict[str, Any]) -> str:
+        encrypted = cred.get('encrypted_password')
+        if encrypted:
+            try:
+                return decrypt_secret(str(encrypted)) or ''
+            except RuntimeError:
+                return ''
+        return str(cred.get('password') or '')
 
     def get_client_id(self, client_ip: str, username: str = 'unknown') -> str:
         """获取客户端ID"""

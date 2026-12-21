@@ -167,6 +167,8 @@ class JenkinsClient:
     def cancel_build(
         self, job_name: str, build_number: str | int
     ) -> dict[str, Any]:
+        if not str(build_number).isdigit():
+            return {"success": False, "error": "Invalid Jenkins build number"}
         response = self.session.post(
             self._job_url(job_name, f"{build_number}/stop"),
             headers=self._crumb_headers(),
@@ -181,7 +183,10 @@ class JenkinsClient:
 
     @staticmethod
     def select_artifact(build: dict[str, Any], artifact_pattern: str) -> dict[str, Any]:
-        pattern = re.compile(artifact_pattern or r".*")
+        try:
+            pattern = re.compile(artifact_pattern or r".*")
+        except re.error as exc:
+            return {"success": False, "error": f"Invalid artifact pattern: {exc}", "pattern": artifact_pattern}
         build_url = str(build.get("url") or "").rstrip("/") + "/"
         for artifact in build.get("artifacts") or []:
             relative_path = str(artifact.get("relativePath") or artifact.get("fileName") or "")

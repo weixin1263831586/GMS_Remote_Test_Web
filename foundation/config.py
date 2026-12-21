@@ -65,7 +65,19 @@ APK_MAX_TASKS = 50  # Retained APK analysis tasks per resource-owner account.
 JADX_TIMEOUT = 600
 # 固件/工具 SCP 传输的单调时钟 deadline（秒）：卡死的传输按 504 收口，
 # 不得永挂。可用 GMS_FIRMWARE_TRANSFER_TIMEOUT 按网络情况调整。
-FIRMWARE_TRANSFER_TIMEOUT = int(env_get('GMS_FIRMWARE_TRANSFER_TIMEOUT', '3600') or '3600')
+def _parse_positive_int_env(name: str, default: int) -> int:
+    raw = str(env_get(name, str(default)) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        logger.warning("Invalid %s=%r; falling back to %d", name, raw, default)
+        return default
+    return value if value > 0 else default
+
+
+FIRMWARE_TRANSFER_TIMEOUT = _parse_positive_int_env('GMS_FIRMWARE_TRANSFER_TIMEOUT', 3600)
 REDMINE_ISSUE_ID_CACHE_MAX_SIZE = 100
 TOOLS_DATA_FILE = str(user_tools_path(PROJECT_ROOT))
 
@@ -653,7 +665,7 @@ class ConfigManager:
                 )
                 if is_same_host:
                     cred = {
-                        **cred,
+                        **{k: v for k, v in cred.items() if k != "password"},
                         "device_host": device_host,
                         "username": username,
                         "host": hostname,

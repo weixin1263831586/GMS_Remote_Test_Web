@@ -208,10 +208,14 @@ def _collect_suite_artifact_candidates_remote(ssh, suite_root: str, max_results:
 
 def _collect_preferred_suite_artifact_candidates_local(suite_root: str, module: str, max_results: int = 20) -> list[dict[str, Any]]:
     candidates = []
-    if not module or not os.path.isdir(suite_root):
+    if not module or "/" in module or "\\" in module or module in {".", ".."} or not os.path.isdir(suite_root):
         return candidates
     seen = set()
-    patterns = [os.path.join(suite_root, "**", f"{module}.apk"), os.path.join(suite_root, "**", f"{module}.jar")]
+    escaped_module = glob.escape(module)
+    patterns = [
+        os.path.join(suite_root, "**", f"{escaped_module}.apk"),
+        os.path.join(suite_root, "**", f"{escaped_module}.jar"),
+    ]
     for pattern in patterns:
         for full_path in glob.glob(pattern, recursive=True):
             if not os.path.isfile(full_path):

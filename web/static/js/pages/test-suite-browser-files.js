@@ -47,11 +47,11 @@ function renderSuiteBreadcrumb(path) {
         retryBtn.addEventListener('click', () => {
             const ts = parts[1] || '';
             // 从套件路径（如 android-gts-14-R1-...）解析测试类型，归一化到
-            // #test-type 下拉框的合法 value（CTS/GSI/GTS/...）。
+            // #test-type 下拉框的合法 value（CTS/CTS-ON-GSI/GTS/...）。
             // 直接用 test_type 字段常因 GTS-root 等变体不匹配而填不进下拉框。
             const suitePath = state.suiteBrowser.selectedSuitePath || '';
             const m = String(suitePath).toLowerCase().match(/android-([a-z]+)/);
-            const typeMap = { cts: 'CTS', gsi: 'GSI', gts: 'GTS', sts: 'STS', vts: 'VTS', apts: 'APTS' };
+            const typeMap = { cts: 'CTS', gsi: 'CTS-ON-GSI', gts: 'GTS', sts: 'STS', vts: 'VTS', apts: 'APTS' };
             const testType = (m && typeMap[m[1]]) || '';
             const selectedSuite = _browserSuitesCache.find(item => item.tools_path === suitePath);
             retryReportWithSuite(ts, testType, suitePath, {
@@ -165,7 +165,7 @@ async function analyzeSuiteLogDir(relPath) {
                     signal: controller.signal
                 });
                 if (!isReportAnalysisActivityCurrent(activity)) return;
-                data = await resp.json();
+                data = await resp.json().catch(() => ({}));
                 if (!resp.ok && data.success !== false) {
                     data = {success: false, error: data.error || '服务端解析失败'};
                 }

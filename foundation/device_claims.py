@@ -1076,6 +1076,9 @@ class DeviceClaimRegistry:
                 )
                 conn.commit()
                 return cursor.rowcount
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 self._close(conn)
 

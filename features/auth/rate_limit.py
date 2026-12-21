@@ -9,15 +9,20 @@ from datetime import timedelta
 from typing import Any
 
 from foundation.runtime_env import env_get
+from foundation.security import parse_int
 from foundation.timestamps import parse_utc, utc_iso_stored, utc_now
 
 
-AUTH_FAILURE_WINDOW_MINUTES = int(
-    env_get("GMS_AUTH_FAILURE_WINDOW_MINUTES", "15"),
+AUTH_FAILURE_WINDOW_MINUTES = max(
+    1, parse_int(env_get("GMS_AUTH_FAILURE_WINDOW_MINUTES", "15"), 15),
 )
-AUTH_BLOCK_MINUTES = int(env_get("GMS_AUTH_BLOCK_MINUTES", "15"))
-AUTH_MAX_ACCOUNT_IP_FAILURES = int(env_get("GMS_AUTH_MAX_FAILURES", "5"))
-AUTH_MAX_IP_FAILURES = int(env_get("GMS_AUTH_MAX_IP_FAILURES", "30"))
+AUTH_BLOCK_MINUTES = max(1, parse_int(env_get("GMS_AUTH_BLOCK_MINUTES", "15"), 15))
+AUTH_MAX_ACCOUNT_IP_FAILURES = max(
+    1, parse_int(env_get("GMS_AUTH_MAX_FAILURES", "5"), 5),
+)
+AUTH_MAX_IP_FAILURES = max(
+    1, parse_int(env_get("GMS_AUTH_MAX_IP_FAILURES", "30"), 30),
+)
 
 
 def initialize_auth_attempt_schema(conn: sqlite3.Connection) -> None:

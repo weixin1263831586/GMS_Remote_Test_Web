@@ -1427,9 +1427,7 @@ class WorkspaceIdentityRegressions(unittest.TestCase):
             "web/static/js/embedded-ui/modal-controller.js",
         }
         # shell.html 中合法的 display 写入目标（非对话框元素）。
-        allowed_display_targets = {
-            "minimized",  # device-config-minimized：最小化停靠栏
-        }
+        allowed_display_targets: set[str] = set()
         non_modal_overlay_words = ("toast", "dismiss", "drawer", "tooltip", "skeleton")
         modal_target_re = re.compile(r"modal", re.IGNORECASE)
         # 只匹配"写入"；(?!=) 排除 `=== ` 比较（读取 display 做判断是合法的）。

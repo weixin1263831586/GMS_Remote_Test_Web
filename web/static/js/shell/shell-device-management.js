@@ -295,31 +295,8 @@
             document.querySelectorAll('[id^="sort-"]').forEach(el => {
                 el.textContent = '↕';
             });
-            document.getElementById(`sort-${field}`).textContent = currentSort.direction === 'asc' ? '↑' : '↓';
-
-            // 排序设备列表
-            const sortedDevices = [...allDevices].sort((a, b) => {
-                let aVal = a[field] || '';
-                let bVal = b[field] || '';
-
-                // 特殊处理source_type、status和battery_level
-                if (field === 'source_type') {
-                    aVal = a.source_type === 'local' ? '0' : '1';
-                    bVal = b.source_type === 'local' ? '0' : '1';
-                } else if (field === 'status') {
-                    aVal = a.status === 'online' ? '0' : '1';
-                    bVal = b.status === 'online' ? '0' : '1';
-                } else if (field === 'battery_level') {
-                    // 电池电量按数值排序
-                    aVal = parseInt(a.battery_level) || 0;
-                    bVal = parseInt(b.battery_level) || 0;
-                    const result = aVal - bVal;
-                    return currentSort.direction === 'asc' ? result : -result;
-                }
-
-                const result = aVal.localeCompare(bVal, undefined, { numeric: true });
-                return currentSort.direction === 'asc' ? result : -result;
-            });
+            const sortIndicator = document.getElementById(`sort-${field}`);
+            if (sortIndicator) sortIndicator.textContent = currentSort.direction === 'asc' ? '↑' : '↓';
 
             // 统一走 filteredDevicesForView（内部已按 currentSort 排序，并应用分组筛选）
             displayDevicesManagement(filteredDevicesForView());

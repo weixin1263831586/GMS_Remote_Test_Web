@@ -385,6 +385,12 @@ async def record(request: Request, body: dict[str, Any]):
     calibration = body.get("calibrate_touch", False)
     if calibration not in (False, True, "after"):
         raise ApiError.invalid_semantics("calibrate_touch must be boolean or after")
+    hid_extra: dict[str, Any] = {}
+    if body.get("metadata"):
+        try:
+            hid_extra["hid_touch_mode"] = profile_hid_options(body["metadata"])["aoa_hid_touch_mode"]
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ApiError.invalid_semantics(str(exc)) from exc
     return await cluster_port.submit_device_action(request, {
         "worker_id": str(body["worker_id"]),
         "devices": [str(body["device"])],
@@ -394,8 +400,7 @@ async def record(request: Request, body: dict[str, Any]):
             "setup_wizard": bool(body.get("setup_wizard")),
             "tv": bool(body.get("tv")),
             "calibrate_touch": calibration,
-            **({"hid_touch_mode": profile_hid_options(body["metadata"])["aoa_hid_touch_mode"]}
-               if body.get("metadata") else {}),
+            **hid_extra,
         },
     })
 
@@ -541,6 +546,7 @@ async def record_stream_ws(websocket: WebSocket, serial: str):
     # pump 被 except 吞掉后数据永不上线（实机复现 8 秒未出画面）。
     sub = session.subscribe(websocket)
     pump_task = None
+    close_code_on_exit: int | None = None
     try:
         await websocket.send_json({"type": "hello", **session.hello()})
         pump_task = asyncio.create_task(session.pump(sub))
@@ -555,7 +561,7 @@ async def record_stream_ws(websocket: WebSocket, serial: str):
                 except (ApiError, HTTPException) as access_error:
                     logger.warning(
                         "stream ws access denied for %s: %s", serial, access_error)
-                    await websocket.close(code=4403)
+                    close_code_on_exit = 4403
                     break
                 checked_at = asyncio.get_running_loop().time()
             try:
@@ -579,6 +585,11 @@ async def record_stream_ws(websocket: WebSocket, serial: str):
             try:
                 await asyncio.gather(pump_task, return_exceptions=True)
             except asyncio.CancelledError:
+                pass
+        if close_code_on_exit is not None:
+            try:
+                await websocket.close(code=close_code_on_exit)
+            except Exception:
                 pass
 
 
