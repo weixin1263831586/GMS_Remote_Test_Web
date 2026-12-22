@@ -121,6 +121,14 @@ class DurableJobs:
         """Return one dispatched Worker command and its result, or None."""
         return self._repository.get_command(command_id)
 
+    def command_events(
+        self, command_id: str, *, after: int = -1, limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        """Return one dispatched Worker command's streamed execution events."""
+        return self._repository.list_command_events(
+            command_id, after=after, limit=limit,
+        )
+
     def correlated_command(
         self, worker_id: str, command_type: str, key: str, value: str,
     ) -> dict[str, Any] | None:

@@ -1,5 +1,7 @@
 """Additional project tool descriptions, shared by model discovery and execution."""
 
+from features.assistant.butler_tools import butler_definitions
+
 
 def definitions():
     return [
@@ -95,4 +97,5 @@ def definitions():
             "is_readonly": True, "is_dangerous": False, "requires_confirm": False,
             "executor_ref": "", "response_type": "list",
         },
+        *butler_definitions(),
     ]

@@ -153,7 +153,7 @@ class BurnErrorSemanticsTests(unittest.TestCase):
         asyncio.run(run())
 
     def test_cleanup_failure_does_not_skip_later_cleanup(self):
-        """A failed upload-lock cleanup still runs the device release callback."""
+        """A failed earlier cleanup step still runs the device release callback."""
         released = []
 
         async def track_release(owner, devices, **_kwargs):
@@ -176,13 +176,13 @@ class BurnErrorSemanticsTests(unittest.TestCase):
             patch.object(firmware_api, "_run_local_firmware_batch", new=fail_batch),
             patch.object(firmware_api, "validate_remote_update_image",
                          return_value=SimpleNamespace(valid=True, message="")),
-            patch("scp.SCPClient"),
-            patch.object(firmware_api.chunk_uploads, "release_burn_lock",
+            patch("features.firmware.upload_transport.upload_via_ssh", return_value=0),
+            patch.object(firmware_api, "release_local_firmware_recovery",
                          side_effect=RuntimeError("cleanup failed")),
-            self.assertRaises(RuntimeError),
         ):
-            self.client.post("/api/burn/firmware?devices=D1",
-                             data={"firmware_path": "/tmp/update.img"})
+            response = self.client.post("/api/burn/firmware?devices=D1",
+                                        data={"firmware_path": "/tmp/update.img"})
+        self.assertEqual(response.status_code, 502)
         self.assertEqual(len(released), 1)
         self.assertEqual(released[0][1], ["D1"])
 
@@ -223,7 +223,9 @@ class BurnErrorSemanticsTests(unittest.TestCase):
                 firmware_api, "validate_remote_update_image",
                 new=lambda *_args: SimpleNamespace(valid=True, message=""),
             ))
-            stack.enter_context(patch("scp.SCPClient"))
+            stack.enter_context(
+                patch("features.firmware.upload_transport.upload_via_ssh", return_value=0)
+            )
             response = self.client.post(
                 "/api/burn/firmware?devices=D1",
                 data={"firmware_path": "/tmp/update.img"},

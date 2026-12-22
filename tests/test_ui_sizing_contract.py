@@ -660,7 +660,7 @@ class UiSizingContractTests(unittest.TestCase):
         ):
             self.assertNotIn(selector, (CSS / name).read_text(encoding="utf-8"))
         markup = (ROOT / "features/automation/ui/page.html").read_text(encoding="utf-8")
-        self.assertEqual(markup.count('class="auto-follow ui-choice-row"'), 2)
+        self.assertEqual(markup.count('class="auto-follow ui-choice-row"'), 4)
         self.assertIn('class="history-report-filter ui-choice-row"', markup)
 
     def test_filter_toolbar_has_one_desktop_geometry(self):

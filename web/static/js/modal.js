@@ -129,6 +129,9 @@ const ModalManager = {
             if (modal.classList.contains('modal')) {
                 modal.style.display = 'none';
             }
+            if (document.activeElement && modal.contains(document.activeElement)) {
+                document.activeElement.blur?.();
+            }
             modal.setAttribute('aria-hidden', 'true');
             modal.removeAttribute('aria-modal');
             modal.inert = false;
@@ -169,6 +172,9 @@ const ModalManager = {
         document.querySelectorAll('.modal.show').forEach(modal => {
             modal.classList.remove('show');
             modal.style.display = 'none';
+            if (document.activeElement && modal.contains(document.activeElement)) {
+                document.activeElement.blur?.();
+            }
             modal.setAttribute('aria-hidden', 'true');
             modal.removeAttribute('aria-modal');
             modal.inert = false;

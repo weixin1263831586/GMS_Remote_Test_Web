@@ -21,14 +21,14 @@ request_correlation: ContextVar[tuple[str, str] | None] = ContextVar('request_co
 _LOG_ID = re.compile(r'[A-Za-z0-9_.:-]{1,128}')
 
 
-def call_in_context(func, /, *args):
+def call_in_context(func, /, *args, **kwargs):
     """Bind the caller's contextvars for one ``run_in_executor`` job.
 
     ``asyncio.to_thread`` already copies the context. ``run_in_executor`` does
     not, so only those call sites use this wrapper.
     """
     context = copy_context()
-    return functools.partial(context.run, func, *args)
+    return functools.partial(context.run, func, *args, **kwargs)
 
 
 @contextmanager

@@ -317,34 +317,23 @@ async function submitFirmwareBurn() {
 
         let uploadResult;
         if (selectedFirmwareFile) {
-            const uploadId = firmwareUploadId;
             const startedAt = parseInt(window.gmsPrivateSessionStorage.getItem('firmwareUploadStartTime') || Date.now());
             notifyOperationResult('固件上传已启动', '固件分片上传任务已开始', 'info', 'firmware-burn');
             addLogEntry(`固件上传任务已启动，设备: ${devices.join(', ')}`, 'success');
 
-            // 提权过期恢复统一在 chunk-upload.js（uploadChunksWithElevationRecovery）。
-            uploadResult = await uploadChunksWithElevationRecovery(
+            const transferSession = await window.uploadViaUnifiedTransfer(
                 selectedFirmwareFile,
-                `/api/burn/firmware?devices=${encodeURIComponent(devices.join(','))}`,
                 {
-                    resume: true,
-                    checkExisting: true,
-                    uploadId,
-                    contentFingerprint: firmwareFingerprint,
-                    extraFormData: {
-                        stage_only: '1',
-                    },
-                    onResume: (status) => {
-                        const progress = status.progress || 0;
-                        const uploadedSize = status.uploaded_size || Math.round((status.chunks_uploaded / status.total_chunks) * selectedFirmwareFile.size);
+                    fingerprint: firmwareFingerprint,
+                    onResume: (session) => {
+                        const uploadedSize = Number(session.uploaded_bytes || 0);
+                        const progress = selectedFirmwareFile.size > 0
+                            ? (uploadedSize / selectedFirmwareFile.size) * 100
+                            : 0;
                         addLogEntry(`检测到已上传分片，继续上传: ${progress.toFixed(1)}% (${formatBytes(uploadedSize)}/${formatBytes(selectedFirmwareFile.size)})`, 'info');
                         showToast('检测到已上传分片，正在续传', 'info');
                     },
-                    onProgress: (progress, uploadedChunks, totalChunks) => {
-                        const uploadedSize = Math.min(
-                            selectedFirmwareFile.size,
-                            Math.round((uploadedChunks / totalChunks) * selectedFirmwareFile.size)
-                        );
+                    onProgress: (progress, uploadedSize) => {
                         persistUploadState(startedAt, progress, uploadedSize);
                         updateUploadProgress(progress, selectedFirmwareFile.name, uploadedSize, selectedFirmwareFile.size);
                     },
@@ -355,26 +344,23 @@ async function submitFirmwareBurn() {
                 }
             );
             cleanupUploadState();
-            if (uploadResult.staged) {
-                updateUploadProgress(
-                    100,
-                    selectedFirmwareFile.name,
-                    selectedFirmwareFile.size,
-                    selectedFirmwareFile.size
-                );
-                addLogEntry('固件已完成可续传暂存，正在启动烧写', 'success');
-                lockDevicesInUI(devices);
-                const finalizeForm = new FormData();
-                finalizeForm.append('finalize_upload', '1');
-                finalizeForm.append('upload_id', uploadId);
-                appendBurnOptions(finalizeForm);
-                notifyOperationResult('固件烧写已启动', '固件暂存完成，烧写任务已开始', 'info', 'firmware-burn');
-                uploadResult = await apiCall(
-                    `/api/burn/firmware?devices=${encodeURIComponent(devices.join(','))}`,
-                    'POST',
-                    finalizeForm
-                );
-            }
+            updateUploadProgress(
+                100,
+                selectedFirmwareFile.name,
+                selectedFirmwareFile.size,
+                selectedFirmwareFile.size
+            );
+            addLogEntry('固件已完成校验暂存，正在启动烧写', 'success');
+            lockDevicesInUI(devices);
+            const burnForm = new FormData();
+            burnForm.append('transfer_id', transferSession.transfer_id);
+            appendBurnOptions(burnForm);
+            notifyOperationResult('固件烧写已启动', '固件上传完成，烧写任务已开始', 'info', 'firmware-burn');
+            uploadResult = await apiCall(
+                `/api/burn/firmware?devices=${encodeURIComponent(devices.join(','))}`,
+                'POST',
+                burnForm
+            );
         } else {
             const formData = new FormData();
             formData.append('firmware_path', firmwarePath);

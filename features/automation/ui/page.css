@@ -474,6 +474,19 @@ table.ui-table.task-table > colgroup > col.task-col-actions { width: 190px; }
     min-width: 0;
     gap: var(--ui-spacing-xs);
 }
+.task-table .task-line > .artifact-download .artifact-download-head {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.task-table .task-line > .artifact-download progress {
+    width: 64px;
+    flex: 0 0 auto;
+}
 .task-table .task-line .test-outcome {
     margin: 0;
     padding-block: 0;
@@ -852,7 +865,11 @@ table.ui-table.task-table > colgroup > col.task-col-actions { width: 190px; }
 
 
 }
-.build-log-pane { min-width: 0; min-height: 0; overflow: hidden; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.build-log-pane { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.build-log-pane > .build-log-toolbar { flex: 0 0 auto; }
+.build-log-pane > .build-log-toolbar[hidden],
+.build-log-pane > .build-log-toolbar:empty { display: none; }
+.build-log-pane > .log-view { flex: 1 1 0; min-height: 0; overflow: auto; }
 .log-view {
     height: auto;
     max-height: 100%;
@@ -1195,12 +1212,67 @@ body.overlay-open { overflow: hidden; }
     color: var(--danger);
 }
 .ats-run-scroll { overflow: auto; padding: var(--ui-spacing-sm); gap: var(--ui-spacing-sm); }
-#automation-live-progress { min-width: 0; overflow: auto; }
+#automation-live-progress { display: grid; gap: var(--ui-spacing-sm); padding: var(--ui-spacing-sm); min-width: 0; overflow: auto; }
+#automation-live-progress:has(> .ui-empty-state:only-child) { padding: 0; }
 #automation-live-progress :is(th, td) { text-align: left; }
+#automation-live-progress .ats-transfer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--ui-spacing-sm); }
+#automation-live-progress .artifact-download { display: grid; gap: 8px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--ui-radius-card); background: var(--panel2); min-width: 0; }
+#automation-live-progress .artifact-download-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; }
+#automation-live-progress .artifact-download-label { font-weight: 600; color: var(--text-primary); }
+#automation-live-progress .artifact-download-meta { color: var(--text-secondary); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+#automation-live-progress .artifact-download-pct { margin-left: auto; color: var(--primary-hover); font-variant-numeric: tabular-nums; }
+#automation-live-progress .artifact-download progress { width: 100%; }
+.artifact-download progress { appearance: none; -webkit-appearance: none; height: 6px; border: 0; border-radius: var(--ui-radius-control); overflow: hidden; background: var(--ui-progress-track-bg); }
+.artifact-download progress::-webkit-progress-bar { background: var(--ui-progress-track-bg); border-radius: var(--ui-radius-control); }
+.artifact-download progress::-webkit-progress-value { background: var(--ui-progress-fill-bg); border-radius: var(--ui-radius-control); }
+.artifact-download progress::-moz-progress-bar { background: var(--ui-progress-fill-bg); border-radius: var(--ui-radius-control); }
+#automation-live-progress .ats-prep-list { display: flex; flex-wrap: wrap; gap: 8px; }
+#automation-live-progress .ats-prep-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel2); font-size: 12.5px; }
 
 /* Keep the run toolbar and secondary tabs outside each log scroller. */
 .ats-run-workspace > :not(.ats-run-view) { flex-shrink: 0; }
-.ats-run-workspace .build-log-pane > .log-view { min-height: 0; height: auto; overflow: auto; }
+.ats-run-workspace .build-log-pane > .log-view,
+#ats-test-log-output { min-height: 0; height: auto; overflow: auto; contain: content; }
+.ats-log-window-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--primary) 8%, var(--panel2)); font-size: 12px; flex-shrink: 0; }
+.ats-event-list { display: flex; flex-direction: column; gap: 0; padding: 6px 10px; overflow: auto; background: var(--darker-bg); flex: 1 1 0; min-height: 0; }
+.ats-event-row { display: grid; grid-template-columns: 11.5em 4em 7.5em minmax(0, 1fr); align-items: baseline; gap: 10px; padding: 6px 8px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); font-size: 13px; }
+.ats-event-row:hover { background: color-mix(in srgb, var(--panel) 65%, transparent); }
+.ats-event-row--heartbeat { opacity: 0.68; }
+.ats-event-row--error { background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.ats-event-row--warning { background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.ats-event-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; }
+.ats-event-payload { font-size: 12px; margin-left: auto; }
+.ats-event-payload > summary { cursor: pointer; color: var(--text-secondary); user-select: none; list-style: none; }
+.ats-event-payload > summary:hover { color: var(--primary-hover); }
+.ats-event-payload[open] { width: 100%; margin-left: 0; }
+.ats-event-payload > pre { margin: 4px 0 0; padding: 6px 8px; max-height: 200px; overflow: auto; border: 1px solid var(--border); border-radius: var(--ui-radius-control); background: var(--panel); }
+.ats-cmd-log-group { border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.ats-cmd-log-group--error { background: color-mix(in srgb, var(--danger) 6%, transparent); }
+.ats-cmd-log-group--warning { background: color-mix(in srgb, var(--warn) 6%, transparent); }
+.ats-cmd-log-head { display: grid; grid-template-columns: 11.5em 4em 7.5em minmax(0, 1fr); align-items: baseline; gap: 10px; padding: 7px 8px; font-size: 13px; cursor: pointer; list-style: none; user-select: none; }
+.ats-cmd-log-head::-webkit-details-marker { display: none; }
+.ats-cmd-log-head:hover { background: color-mix(in srgb, var(--panel) 65%, transparent); }
+.ats-cmd-log-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; }
+.ats-cmd-log-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
+.ats-cmd-log-badge { display: inline-flex; align-items: center; padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel2); color: var(--text-primary); font-size: 11px; white-space: nowrap; }
+.ats-cmd-log-preview { min-width: 0; flex: 1 1 180px; color: var(--text-primary); font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ats-cmd-log-toggle { margin-left: auto; color: var(--primary-hover); font-size: 12px; white-space: nowrap; }
+.ats-cmd-log-group[open] .ats-cmd-log-toggle::before { content: '收起日志 ▴'; }
+.ats-cmd-log-group:not([open]) .ats-cmd-log-toggle::before { content: '展开日志 ▾'; }
+.ats-cmd-log-body { padding: 0 8px 10px 12px; }
+.ats-cmd-log-terminal { margin: 0; padding: 8px 12px; max-height: 360px; overflow: auto; border: 1px solid var(--border); border-radius: var(--ui-radius-control); background: var(--panel); font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; user-select: text; }
+.ats-cmd-log-terminal .log-entry { padding: 1px 0; }
+.ats-cmd-log-terminal .log-entry.log-info { color: var(--text-primary); }
+.ats-cmd-log-terminal .log-entry.log-warning { color: var(--warn); }
+.ats-cmd-log-terminal .log-entry.log-error { color: var(--danger); }
+.ats-raw-evidence > summary { cursor: pointer; color: var(--text-secondary); font-size: 12px; user-select: none; }
+.ats-raw-evidence > summary:hover { color: var(--primary-hover); }
+.ats-test-terminal { flex: 1 1 0; margin: 0; padding: 10px 14px; background: var(--darker-bg); font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; user-select: text; }
+.ats-test-terminal .log-entry { padding: 1px 0; }
+.ats-test-terminal .log-entry.log-info { color: var(--text-primary); }
+.ats-test-terminal .log-entry.log-warning { color: var(--warn); }
+.ats-test-terminal .log-entry.log-error { color: var(--danger); }
+.ats-test-terminal .log-entry.log-success { color: var(--ok); }
 @media (max-width: 980px) {
     #workflow-pane-events { height: 100%; min-height: 0; }
     #workflow-pane-events .ats-run-workspace { height: 100%; }
@@ -1212,27 +1284,65 @@ body.overlay-open { overflow: hidden; }
 .ats-run-overview.ui-workspace-stack:not([hidden]) { flex: 0 0 auto; padding: var(--ui-spacing-sm); }
 .ats-run-workspace .stage-title-block { align-items: center; }
 .ats-trace-layout { display: grid; gap: var(--ui-spacing-sm); min-width: 0; }
-.ats-dispatch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-spacing-sm); padding: var(--ui-spacing-sm); align-items: start; }
-.ats-dispatch-subsection { display: grid; gap: var(--ui-spacing-xs); min-width: 0; padding: var(--ui-spacing-sm); border: 1px solid var(--border); border-radius: var(--ui-radius-card); background: var(--panel2); }
+.ats-dispatch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-spacing-sm); padding: var(--ui-spacing-sm); align-items: stretch; }
+.ats-dispatch-subsection { display: grid; align-content: start; gap: var(--ui-spacing-xs); min-width: 0; padding: var(--ui-spacing-sm); border: 1px solid var(--border); border-radius: var(--ui-radius-card); background: var(--panel2); }
 .ats-dispatch-subsection .ats-trace-fields { padding: 0; }
 .ats-dispatch-subtitle { color: var(--text-primary); }
 .ats-dispatch-commands-block { display: grid; gap: var(--ui-spacing-xs); padding: 0 var(--ui-spacing-sm) var(--ui-spacing-sm); min-width: 0; }
-.ats-command-list { display: grid; gap: var(--ui-spacing-xs); min-width: 0; }
-.ats-command-item { display: grid; gap: var(--ui-spacing-xs); padding: var(--ui-spacing-sm); border: 1px solid var(--border); border-radius: var(--ui-radius-card); background: var(--darker-bg); min-width: 0; }
+.ats-command-list { display: grid; gap: 6px; min-width: 0; }
+.ats-command-item { display: grid; gap: var(--ui-spacing-xs); padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--ui-radius-card); background: var(--darker-bg); min-width: 0; }
+.ats-command-item--single { grid-template-columns: minmax(15em, auto) minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 10px; }
+.ats-command-item--single .ats-command-head { flex-wrap: nowrap; }
+.ats-command-item--single .ats-command-meta { flex-wrap: wrap; gap: 6px; }
+.ats-command-item--single .ats-command-code { padding: 4px 8px; }
+.ats-command-copy { white-space: nowrap; }
 .ats-command-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ui-spacing-xs); min-width: 0; }
 .ats-command-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-spacing-xs); min-width: 0; }
 .ats-command-code { margin: 0; padding: var(--ui-spacing-xs) var(--ui-spacing-sm); border: 1px solid var(--border); border-radius: var(--ui-radius-control); background: var(--panel); white-space: pre-wrap; word-break: break-all; user-select: text; overflow-wrap: anywhere; }
-.ats-trace-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-spacing-sm); align-items: start; }
+.ats-trace-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-spacing-sm); align-items: stretch; }
+.ats-trace-cards > .ui-workspace-panel { display: flex; flex-direction: column; }
 .ats-trace-fields, .ats-content-inset { padding: var(--ui-spacing-sm); }
-.ats-trace-fields { display: grid; gap: var(--ui-spacing-sm); min-width: 0; }
-.ats-trace-fields .ui-detail-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); align-items: baseline; }
+.ats-trace-fields { display: grid; gap: 6px; min-width: 0; }
+.ats-trace-fields .ui-detail-pair { grid-template-columns: minmax(7em, max-content) minmax(0, 1fr); align-items: baseline; gap: 12px; }
+.ats-trace-fields .ui-detail-pair > .ui-meta { white-space: nowrap; }
 .ats-trace-fields .ui-detail-pair > * { min-width: 0; overflow-wrap: anywhere; }
+.ats-trace-cards .ats-trace-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; row-gap: 8px; align-content: start; flex: 1 1 auto; }
+.ats-trace-cards .ats-trace-fields > .ui-detail-pair--full,
+.ats-trace-cards .ats-trace-fields > details,
+.ats-trace-cards .ats-trace-fields > .ui-empty-state { grid-column: 1 / -1; }
+.ats-trace-cards .ats-trace-fields .ui-detail-pair { grid-template-columns: minmax(5.5em, max-content) minmax(0, 1fr); gap: 10px; }
+@media (max-width: 1200px) {
+    .ats-trace-cards .ats-trace-fields { grid-template-columns: minmax(0, 1fr); }
+}
+.ui-panel-heading.ui-workspace-toolbar.ats-run-header { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; }
+.ui-panel-heading.ui-workspace-toolbar.ats-run-header > .stage-title-block { justify-self: start; }
+.ui-panel-heading.ui-workspace-toolbar.ats-run-header > .ats-run-stepper { justify-self: center; max-width: 100%; padding: 0; border: 0; background: transparent; }
+.ui-panel-heading.ui-workspace-toolbar.ats-run-header > .ui-toolbar-actions { justify-self: end; margin-inline-start: 0; }
+@media (max-width: 1280px) {
+    .ui-panel-heading.ui-workspace-toolbar.ats-run-header { grid-template-columns: auto minmax(0, 1fr) auto; }
+}
+@media (max-width: 980px) {
+    .ui-panel-heading.ui-workspace-toolbar.ats-run-header { grid-template-columns: minmax(0, 1fr) auto; }
+    .ui-panel-heading.ui-workspace-toolbar.ats-run-header > .ats-run-stepper { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
+}
+.ats-run-stepper { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--ui-radius-card); background: var(--panel2); }
+.ats-step { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 6px; border: 1px solid var(--border); border-radius: 999px; background: var(--darker-bg); color: var(--text-secondary); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.ats-step:hover { border-color: var(--primary); color: var(--text-primary); }
+.ats-step-index { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 999px; background: var(--panel); font-size: 11px; font-weight: 600; }
+.ats-step--done { border-color: color-mix(in srgb, var(--ok) 45%, transparent); color: var(--text-primary); }
+.ats-step--done .ats-step-index { background: color-mix(in srgb, var(--ok) 20%, transparent); color: var(--ok); }
+.ats-step--active { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--text-primary); font-weight: 600; }
+.ats-step--active .ats-step-index { background: var(--primary); color: #fff; }
+.ats-step--failed { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); font-weight: 600; }
+.ats-step--failed .ats-step-index { background: var(--danger); color: #fff; }
+.ats-step-sep { color: var(--text-secondary); opacity: 0.5; user-select: none; }
 .ats-trace-fields pre { max-height: 40vh; margin: 0; }
 .ats-artifact-details > summary { cursor: pointer; color: var(--primary); }
 .ats-artifact-details > .ats-trace-fields { padding: var(--ui-spacing-xs) 0 0; }
 @media (max-width: 980px) {
     .ats-dispatch-grid,
-    .ats-trace-cards { grid-template-columns: minmax(0, 1fr); }
+    .ats-trace-cards,
+    .ats-command-item--single { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* A Run summary and its content tabs are fixed-height shared toolbar rows.
@@ -1241,6 +1351,25 @@ body.overlay-open { overflow: hidden; }
 #ats-run-summary-fields > .ui-detail-pair { flex: 1 0 auto; }
 .ats-run-tabbar.workspace-header--content { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; height: var(--ui-tab-height); }
 .ats-run-tabbar.workspace-header--content > .workspace-tabs { flex: 0 0 auto; width: auto; max-width: none; }
+.ats-run-tabbar.workspace-header--content > .ats-run-tabbar-error {
+    flex: 0 1 auto;
+    align-self: center;
+    min-width: 0;
+    max-width: min(44vw, 560px);
+    margin: 0;
+    margin-inline-start: auto;
+    padding: 2px 10px;
+    border-radius: var(--ui-radius-sm, 6px);
+    border: 1px solid color-mix(in srgb, var(--danger-color, var(--danger)) 35%, transparent);
+    background: color-mix(in srgb, var(--danger-color, var(--danger)) 10%, transparent);
+    font-size: var(--ui-font-size-xs, 12px);
+    line-height: 1.4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-height: none;
+}
 .ats-run-tabbar.workspace-header--content > .workspace-actions { flex: 1 0 auto; width: auto; min-width: max-content; }
+.ats-run-tabbar.workspace-header--content > .ats-run-tabbar-error:not([hidden]) ~ .workspace-actions { flex: 0 0 auto; margin-inline-start: 0; }
 .ats-run-tabbar .ui-toolbar-actions { flex-wrap: nowrap; margin-inline-start: 0; }
 .ats-run-tabbar .ui-toolbar-search--bounded { flex-grow: 0; }

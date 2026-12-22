@@ -51,3 +51,17 @@ def test_execution_spec_test_type_must_match_suite_family():
             devices=["worker-1:ABC"],
             worker_id="worker-1",
         )
+
+
+@pytest.mark.parametrize("raw_type", ["CTS-ON-GSI", "cts-on-gsi", "cts_on_gsi", "GSI"])
+def test_cts_on_gsi_alias_normalizes_to_gsi(raw_type):
+    canonical = canonicalize_execution_spec(
+        _spec(test_type=raw_type),
+        suite_path="/srv/GMS-Suite/android-cts/tools",
+        suite_type="CTS",
+        devices=["worker-1:ABC"],
+        worker_id="worker-1",
+    )
+    assert canonical["test_type"] == "gsi"
+    argv = build_argv_from_spec(_spec(test_type=raw_type))
+    assert argv[:2] == ["/srv/GMS-Suite/run_GMS_Test_Auto.sh", "gsi"]

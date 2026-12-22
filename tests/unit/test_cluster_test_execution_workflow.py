@@ -433,7 +433,11 @@ class StartClusterTestOperationIdempotencyTests(unittest.TestCase):
                 json.loads(item.body)["data"]
                 for item in results if item.status_code == 200
             ]
-            self.assertTrue(all(r.get("deduplicated") for r in replays[1:]))
+            self.assertEqual(
+                sum(1 for r in replays if not r.get("deduplicated")),
+                1,
+                replays,
+            )
 
     def test_other_owner_operation_id_is_not_replayed(self):
         """operation_id 属于首个 owner：他人同 ID 提交不接管既有任务。"""
@@ -452,10 +456,6 @@ class StartClusterTestOperationIdempotencyTests(unittest.TestCase):
 
             self.assertEqual(first.status_code, 200, first.body)
             self.assertEqual(second.status_code, 409, second.body)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class StartClusterTestTransportPolicyTests(unittest.TestCase):
@@ -574,3 +574,7 @@ class StartClusterTestDispatchRecoveryTests(unittest.TestCase):
                     (job_id,),
                 ).fetchone()
             self.assertIsNotNone(cmd)
+
+
+if __name__ == "__main__":
+    unittest.main()

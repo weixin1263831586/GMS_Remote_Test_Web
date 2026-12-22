@@ -1,4 +1,5 @@
 from contextlib import AbstractContextManager
+from importlib import import_module
 from typing import Any
 
 from fastapi import Query, Request
@@ -45,6 +46,20 @@ async def list_build_jobs(
     from features.build.api import list_build_jobs as _impl
 
     return await _impl(request, status=status, limit=limit)
+
+
+_LAZY_API_EXPORTS = {
+    "build_router": ".api",
+}
+
+
+def __getattr__(name: str):
+    if name not in _LAZY_API_EXPORTS:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module = import_module(_LAZY_API_EXPORTS[name], __name__)
+    value = module.router
+    globals()[name] = value
+    return value
 
 
 __all__ = [

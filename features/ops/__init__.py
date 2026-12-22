@@ -7,6 +7,8 @@ root wires them via :func:`register_ops_ports` at startup, which keeps the
 feature graph acyclic (ADR 0030).
 """
 
+from importlib import import_module
+
 from features.ops.disk_artifacts import cached_disk_artifacts
 from features.ops.service import (
     advancement_paused,
@@ -41,7 +43,23 @@ def register_ops_ports() -> None:
     configure_disk_inventory(cached_disk_artifacts)
 
 
+_LAZY_API_EXPORTS = {
+    "DiskCleanupRequest": ".api",
+    "KillSwitchRequest": ".api",
+}
+
+
+def __getattr__(name: str):
+    if name not in _LAZY_API_EXPORTS:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module(_LAZY_API_EXPORTS[name], __name__), name)
+    globals()[name] = value
+    return value
+
+
 __all__ = [
+    "DiskCleanupRequest",
+    "KillSwitchRequest",
     "advancement_paused",
     "cached_disk_artifacts",
     "get_ops_store",

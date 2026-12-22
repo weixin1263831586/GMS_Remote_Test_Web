@@ -265,8 +265,8 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                     # Fail / pass-rate cells are 130px, the test-type cell is
                     # 190px, and every other semantic cell stays at 150px.
                     expected_widths = (150, 150, 130, 130, 190, 150, 150, 150)
-                    for item, width in zip(metrics["summaryItems"][:-1], expected_widths):
-                        self.assertAlmostEqual(item["width"], width, delta=1, msg=metrics)
+                    for item, cell_width in zip(metrics["summaryItems"][:-1], expected_widths):
+                        self.assertAlmostEqual(item["width"], cell_width, delta=1, msg=metrics)
                         self.assertGreaterEqual(
                             item["width"], item["labelWidth"] + item["valueWidth"], metrics
                         )

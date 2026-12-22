@@ -465,12 +465,19 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
     window.GmsEmbeddedWorkspace?.activateView?.(base);
     for (const key of ['runs', 'plans', 'build', 'ops', 'events']) {
         const el = qs('workflow-pane-' + key);
-        el.classList.toggle('active', key === base);
-        el.setAttribute('aria-hidden', String(key !== base));
+        const hidden = key !== base;
+        if (hidden && document.activeElement && el.contains(document.activeElement)) {
+            document.activeElement.blur?.();
+        }
+        el.classList.toggle('active', !hidden);
+        el.inert = hidden;
+        el.setAttribute('aria-hidden', String(hidden));
     }
     setAtsDialog(target === 'create' ? target : '', {restore: restoring});
     const planning = workflowTabGroupPrimary(target) === 'plans';
     document.querySelector('.ats-actions [data-workflow="create"]').hidden = planning;
+    const globalRefresh = qs('ats-global-refresh');
+    if (globalRefresh) globalRefresh.hidden = target === 'events';
     qs('ats-new-plan').hidden = !planning;
     qs('ats-plan-menu').hidden = !planning;
     document.querySelector('.ats-more-menu').open = false;

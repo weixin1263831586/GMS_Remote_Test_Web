@@ -187,8 +187,12 @@ class AgentTokenServiceMixin:
             ).fetchone()
         if row is None or row["disabled"] or row["revoked_at"]:
             return None
-        if row["expires_at"] and parse_utc(row["expires_at"]) <= utc_now():
-            return None
+        if row["expires_at"]:
+            try:
+                if parse_utc(row["expires_at"]) <= utc_now():
+                    return None
+            except ValueError:
+                return None
         return dict(row)
 
     def get_agent_token_principal(

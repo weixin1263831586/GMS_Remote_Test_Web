@@ -16,7 +16,10 @@ DeviceActionSpec 登记）：复用设备租约/claim/审计，不新建执行�
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import re
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -44,6 +47,35 @@ from .service import profile_store
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/devices/aoa")
+
+_EXAMPLES_DIR = Path(__file__).resolve().parents[3] / "configs" / "examples" / "aoa"
+_SAFE_EXAMPLE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _export_profile_to_examples(profile: dict[str, Any]) -> str:
+    """Export an AOA profile JSON into configs/examples/aoa/<name>.json."""
+    raw_name = str(profile.get("name") or "").strip()
+    safe_stem = _SAFE_EXAMPLE_NAME_RE.sub("_", raw_name).strip("._-")
+    if not safe_stem:
+        raise ApiError.malformed_request("配置名称不包含可用于文件名的字符")
+    _EXAMPLES_DIR.mkdir(parents=True, exist_ok=True)
+    target = (_EXAMPLES_DIR / f"{safe_stem}.json").resolve()
+    if target.parent != _EXAMPLES_DIR.resolve():
+        raise ApiError.malformed_request("无效的配置名称")
+    payload = {
+        "version": 1,
+        "name": raw_name,
+        "wait_adb_seconds": int(profile.get("wait_adb_seconds") or 60),
+        "commands": list(profile.get("commands") or []),
+        "metadata": profile.get("metadata") or {},
+    }
+    tmp = target.with_suffix(".json.tmp")
+    tmp.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    tmp.replace(target)
+    return f"configs/examples/aoa/{target.name}"
 
 
 @router.post("/certifications/verify")
@@ -443,6 +475,31 @@ def create_profile_from_recording(request: Request, body: dict[str, Any]):
         [str(item) for item in commands],
         _int_or_422(body, "wait_adb_seconds"), metadata=body.get("metadata"))
     return {"success": True, "profile": profile}
+
+
+@router.post("/profiles/export-example")
+def export_profile_example(request: Request, body: dict[str, Any]):
+    """单独将当前 AOA 配置导出为 configs/examples/aoa/<name>.json。"""
+    require_human_principal(request)
+    _payload(body, "name", "commands")
+    commands = body.get("commands")
+    if not isinstance(commands, list) or not commands:
+        raise ApiError.malformed_request("commands must be a non-empty list of AOA actions")
+    if len(commands) > aoa_profile.MAX_PROFILE_COMMANDS:
+        raise ApiError.malformed_request(
+            f"commands exceeds {aoa_profile.MAX_PROFILE_COMMANDS} actions")
+    _validate_commands_or_422([str(item) for item in commands])
+    metadata = body.get("metadata")
+    if metadata is not None and not isinstance(metadata, dict):
+        raise ApiError.malformed_request("metadata must be an object")
+    profile = {
+        "name": str(body["name"]).strip(),
+        "commands": [str(item) for item in commands],
+        "wait_adb_seconds": _int_or_422(body, "wait_adb_seconds"),
+        "metadata": metadata or {},
+    }
+    example_path = _export_profile_to_examples(profile)
+    return {"success": True, "example_path": example_path}
 
 
 # 投屏保持期间的租约核对间隔。list_active 会打开写连接并提交过期更新，

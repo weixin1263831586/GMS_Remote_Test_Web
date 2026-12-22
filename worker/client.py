@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import json
 import math
+import os
 import ssl
 import urllib.error
 import urllib.request
@@ -72,23 +73,108 @@ class ControllerClient:
         return result
 
     def download(self, path: str, destination: Path, max_bytes: int | None = None) -> str:
+        """Stream-download with HTTP Range resume, single-pass SHA-256, and atomic replace."""
         import hashlib
 
+        destination = Path(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        part_path = destination.with_name(f".{destination.name}.part")
+        existing = part_path.stat().st_size if part_path.is_file() else 0
+        if max_bytes is not None and existing > max_bytes:
+            existing = 0
+
+        headers = self._headers()
+        if existing > 0:
+            headers["Range"] = f"bytes={existing}-"
+
         request = urllib.request.Request(
-            f"{self.config.controller_url}{path}", headers=self._headers()
+            f"{self.config.controller_url}{path}", headers=headers
         )
-        # 边下边限并单趟计算 SHA-256：半可信 Controller 返回超大响应时在写盘过程中截断，
-        # 同时省去烧写前对数 GB 镜像的二次全盘回读哈希。
-        written = 0
         digest = hashlib.sha256()
-        with self._open(request, timeout=3600) as response, destination.open("wb") as output:
-            while block := response.read(4 * 1024 * 1024):
-                written += len(block)
-                if max_bytes is not None and written > max_bytes:
-                    raise ValueError(f"download exceeds {max_bytes} bytes limit")
-                digest.update(block)
-                output.write(block)
+        with self._open(request, timeout=3600) as response:
+            status = getattr(response, "status", 200)
+            resumed = existing > 0 and status == 206
+            mode = "r+b" if resumed else "wb"
+            written = 0
+            with part_path.open(mode) as output:
+                if resumed:
+                    remaining = existing
+                    while remaining > 0:
+                        prefix = output.read(min(4 * 1024 * 1024, remaining))
+                        if not prefix:
+                            break
+                        digest.update(prefix)
+                        remaining -= len(prefix)
+                    written = existing
+                    output.seek(existing)
+                while block := response.read(4 * 1024 * 1024):
+                    written += len(block)
+                    if max_bytes is not None and written > max_bytes:
+                        raise ValueError(f"download exceeds {max_bytes} bytes limit")
+                    digest.update(block)
+                    output.write(block)
+                output.flush()
+        os.replace(part_path, destination)
         return digest.hexdigest()
+
+    def upload_unified(
+        self,
+        path: Path,
+        *,
+        chunk_size: int = 8 * 1024 * 1024,
+        filename: str = "",
+        source=None,
+    ) -> dict[str, Any]:
+        """Upload a file through the unified 4-endpoint `/api/transfers` protocol (with CAS dedup)."""
+        path = Path(path)
+        digest = hashlib.sha256()
+        size = 0
+        source_context = (
+            contextlib.nullcontext(source) if source is not None
+            else path.open("rb")
+        )
+        with source_context as handle:
+            if source is not None:
+                handle.seek(0)
+            while block := handle.read(chunk_size):
+                size += len(block)
+                digest.update(block)
+            if size <= 0:
+                raise ValueError("cannot upload an empty transfer")
+            file_sha = digest.hexdigest()
+            init_body = json.dumps({
+                "filename": filename or path.name,
+                "size_bytes": size,
+                "chunk_size": chunk_size,
+                "sha256": file_sha,
+            }, separators=(",", ":")).encode()
+            session = self._request_with_worker_header(
+                "POST", "/api/transfers", init_body, "application/json"
+            )
+            if session.get("status") == "completed":
+                return session
+            tid = session["transfer_id"]
+            handle.seek(0)
+            offset = 0
+            while block := handle.read(chunk_size):
+                part_sha = hashlib.sha256(block).hexdigest()
+                self._request_with_worker_header(
+                    "PUT",
+                    f"/api/transfers/{quote(tid, safe='')}/parts/{offset}",
+                    block,
+                    "application/octet-stream",
+                    timeout=300,
+                    extra_headers={"X-Part-SHA256": part_sha},
+                )
+                offset += len(block)
+        complete_body = json.dumps({"sha256": file_sha}, separators=(",", ":")).encode()
+        return self._request_with_worker_header(
+            "POST",
+            f"/api/transfers/{quote(tid, safe='')}/complete",
+            complete_body,
+            "application/json",
+            timeout=3600,
+        )
 
     def heartbeat(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self.request(
@@ -195,35 +281,30 @@ class ControllerClient:
         self,
         transfer_id: str,
         path,
-        chunk_size: int = 4 * 1024 * 1024,
+        chunk_size: int = 8 * 1024 * 1024,
         filename: str = "",
         source=None,
     ):
-        digest = hashlib.sha256()
-        size = 0
-        count = 0
-        source_context = (
-            contextlib.nullcontext(source) if source is not None
-            else path.open("rb")
+        path = Path(path)
+        resolved_name = filename or path.name
+        session = self.upload_unified(
+            path,
+            chunk_size=chunk_size,
+            filename=resolved_name,
+            source=source,
         )
-        with source_context as source_handle:
-            while True:
-                block = source_handle.read(chunk_size)
-                if not block:
-                    break
-                digest.update(block)
-                size += len(block)
-                endpoint = f"/api/cluster/transfers/{quote(transfer_id, safe='')}/chunks/{count}"
-                self._request_with_worker_header("PUT", endpoint, block, "application/octet-stream")
-                count += 1
-        if count == 0:
-            # 传输协议不接受空分块，因此明确拒绝空文件。
-            raise ValueError("cannot upload an empty transfer")
-        payload = json.dumps({"filename": filename or path.name, "size_bytes": size,
-                              "sha256": digest.hexdigest(), "chunk_count": count},
-                             separators=(",", ":")).encode()
-        return self._request_with_worker_header("POST",
-            f"/api/cluster/transfers/{quote(transfer_id, safe='')}/complete", payload, "application/json")
+        payload = json.dumps({
+            "filename": resolved_name,
+            "size_bytes": int(session["size_bytes"]),
+            "sha256": str(session["sha256"]),
+            "unified_transfer_id": str(session["transfer_id"]),
+        }, separators=(",", ":")).encode()
+        return self._request_with_worker_header(
+            "POST",
+            f"/api/cluster/transfers/{quote(transfer_id, safe='')}/complete",
+            payload,
+            "application/json",
+        )
 
     def _request_with_worker_header(
         self,

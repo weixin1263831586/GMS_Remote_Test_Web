@@ -46,13 +46,21 @@ def get_model_by_tool() -> dict[str, type]:
     """Lazy-initialised mapping of tool names to Pydantic request models."""
     global _MODEL_BY_TOOL
     if _MODEL_BY_TOOL is None:
+        from features.automation import (
+            AutomationReservationReleaseRequest,
+            PlanEnabledRequest,
+            TestPlanRequest,
+        )
         from features.devices import (
             ADBForwardStartRequest,
+            BindingUpdate,
+            DecompileRequest,
             DeviceActionRequest,
             DeviceLockRequest,
             DeviceShellRequest,
             UiControlRequest,
             UiTapRequest,
+            UpsertEntryRequest,
             USBIPDisconnectRequest,
             USBIPStartRequest,
             WifiConnectRequest,
@@ -62,6 +70,7 @@ def get_model_by_tool() -> dict[str, type]:
         # features.knowledge 公共面经 __getattr__ 惰性导出请求模型，
         # 不再深引其路由模块内部。
         from features.knowledge import ExternalSearchRequest as _ExternalSearchRequest
+        from features.ops import DiskCleanupRequest, KillSwitchRequest
         from features.system import VNCStartRequest, VPNConnectRequest
         from features.test_execution import (
             SuiteApkAnalyzeRequest,
@@ -96,6 +105,15 @@ def get_model_by_tool() -> dict[str, type]:
             # knowledge external search: 请求体经 ExternalSearchRequest 建模,
             # android_api_level 的范围校验(1-1000)在此生效。
             "android_internals_search": _ExternalSearchRequest,
+            "device_config_decompile_apk": DecompileRequest,
+            "device_override_upsert": UpsertEntryRequest,
+            "serial_binding_update": BindingUpdate,
+            "automation_plan_create": TestPlanRequest,
+            "automation_plan_update": TestPlanRequest,
+            "automation_plan_set_enabled": PlanEnabledRequest,
+            "automation_run_release_reservation": AutomationReservationReleaseRequest,
+            "ops_kill_switch_set": KillSwitchRequest,
+            "ops_disk_cleanup": DiskCleanupRequest,
         }
     return _MODEL_BY_TOOL
 
@@ -232,6 +250,10 @@ _TOOL_PAGES = {
     "build": "automation",
     "sdk": "users",
     "knowledge": "notes",
+    "serial": "devices-console",
+    "ops": "audit",
+    "email": "redmine-agent",
+    "gms": "gms-update-center",
 }
 
 _UNSUPPORTED_DIRECT_TOOLS = {

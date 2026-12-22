@@ -714,3 +714,84 @@ class AutomationOrchestratorTests(unittest.TestCase):
             self.assertEqual(result["status"], "wifi_failed")
             self.assertTrue(json.loads(result["result_json"])["failure_checkpoint"]["reconcile_required"])
 
+    def test_unhandled_stage_exception_backs_off_and_fails_after_limit(self):
+        from features.automation.executors import StubAutomationExecutor
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+
+        class ExplodingTestStart(StubAutomationExecutor):
+            def start_test(self, run):
+                raise RuntimeError("transient 502 from test gateway")
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            run = AutomationRunCreateRequest().to_run_dict("run_exploding_test")
+            run.update(status="testing", current_stage="testing", device_reservation_id="res-1")
+            store.create_run(run)
+            executor = ExplodingTestStart()
+            orch = AutomationOrchestrator(store, executor)
+
+            # Attempts 1 and 2 back off via not_before without failing or raising.
+            for expected_attempt in (1, 2):
+                updated = orch.advance_run(run["id"])
+                self.assertEqual(updated["status"], "testing")
+                self.assertTrue(updated["not_before"])
+                exc_state = json.loads(updated["result_json"])["stage_exception"]
+                self.assertEqual(exc_state["attempts"], expected_attempt)
+                seed_run(store, run["id"], not_before="2000-01-01T00:00:00.000000Z")
+
+            # Attempt 3 trips the circuit breaker and transitions to test_failed.
+            failed = orch.advance_run(run["id"])
+            self.assertEqual(failed["status"], "test_failed")
+            self.assertIn("阶段执行异常", failed["error"])
+            self.assertTrue(json.loads(failed["result_json"])["failure_checkpoint"]["reconcile_required"])
+
+    def test_testing_and_analyzing_retry_on_transient_failure(self):
+        from features.automation.executors import StubAutomationExecutor
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+
+        class FlakyStartAndAnalyze(StubAutomationExecutor):
+            def __init__(self):
+                self.start_calls = 0
+                self.analyze_calls = 0
+
+            def start_test(self, run):
+                self.start_calls += 1
+                if self.start_calls == 1:
+                    return {"success": False, "retry": True, "error": "503 Service Unavailable"}
+                return {"success": True, "running": True, "cluster_job_id": "job-1", "attempt_id": "att-1"}
+
+            def analyze_report(self, run):
+                self.analyze_calls += 1
+                if self.analyze_calls == 1:
+                    return {"success": False, "retry": True, "error": "502 Bad Gateway"}
+                return {"success": True, "summary": "ok"}
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            run = AutomationRunCreateRequest().to_run_dict("run_flaky")
+            run.update(status="testing", current_stage="testing")
+            store.create_run(run)
+            executor = FlakyStartAndAnalyze()
+            orch = AutomationOrchestrator(store, executor)
+
+            first = orch.advance_run(run["id"])
+            self.assertEqual(first["status"], "testing")
+            self.assertTrue(first["not_before"])
+            seed_run(store, run["id"], not_before="2000-01-01T00:00:00.000000Z")
+            second = orch.advance_run(run["id"])
+            self.assertEqual(second["status"], "test_running")
+            self.assertEqual(second["cluster_job_id"], "job-1")
+
+            seed_run(store, run["id"], status="analyzing", current_stage="analyzing", not_before="")
+            analyze_first = orch.advance_run(run["id"])
+            self.assertEqual(analyze_first["status"], "analyzing")
+            self.assertTrue(analyze_first["not_before"])
+            seed_run(store, run["id"], not_before="2000-01-01T00:00:00.000000Z")
+            analyze_second = orch.advance_run(run["id"])
+            self.assertEqual(analyze_second["status"], "reporting")
+
+

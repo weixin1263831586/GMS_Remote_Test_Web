@@ -77,8 +77,12 @@ _CATEGORY_KEYWORDS: dict[str, list[str]] = {
     "gerrit": ["Gerrit", "gerrit", "代码评审", "变更", "change", "review", "提交"],
     "automation": ["ATS", "GMS ATS", "自动化流水线", "自动化任务", "automation"],
     "cluster": ["集群", "cluster", "Worker", "集群任务", "主机集群"],
-    "build": ["构建", "build", "编译任务", "构建任务"],
-    "knowledge": ["知识库", "Wiki", "文档", "知识问答", "knowledge"],
+    "build": ["构建", "build", "编译任务", "构建任务", "编译服务器", "lunch"],
+    "knowledge": ["知识库", "Wiki", "文档", "知识问答", "knowledge", "笔记"],
+    "serial": ["串口", "serial", "ttyUSB", "uart", "串口日志", "串口采集"],
+    "ops": ["运维", "ops", "熔断", "kill switch", "磁盘", "磁盘清理", "告警"],
+    "email": ["邮件", "email", "发邮件", "发件箱", "SMTP", "outbox"],
+    "gms": ["GMS更新", "GMS更新中心", "豁免", "exemption", "Mainline", "安全公告", "SPL", "CVE"],
 }
 
 # 按 API path 模式补充额外关键词

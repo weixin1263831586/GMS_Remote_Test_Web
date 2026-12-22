@@ -2,12 +2,12 @@
 
 import asyncio
 import contextlib
-import json
 import logging
 import os
 import re
 import shutil
 import xml.etree.ElementTree as ET
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, File, Form, Query, Request, UploadFile
@@ -42,7 +42,8 @@ from foundation.files import (
     verified_evidence_file_page,
 )
 from foundation.responses import ApiResponse, error_response
-from foundation.uploads import merge_files_to_path, save_upload_to_path
+from foundation.transfer import get_active_transfer_store
+from foundation.uploads import save_upload_to_path
 
 from . import runtime
 
@@ -50,7 +51,6 @@ from . import runtime
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-MAX_APK_UPLOAD_CHUNKS = 1_000
 SOURCE_SEARCH_MAX_QUERY = 256
 SOURCE_SEARCH_MAX_FILES = 20000
 SOURCE_SEARCH_MAX_SCAN_BYTES = 512 * 1024 * 1024
@@ -84,21 +84,46 @@ def _task_id_in_use(task_id: str) -> bool:
 async def upload_apk(
     request: Request,
     file: UploadFile | None = File(None),
-    chunk_index: int | None = Form(None),
-    total_chunks: int | None = Form(None),
+    transfer_id: str | None = Form(None),
     upload_id: str | None = Form(None),
     file_name: str | None = Form(None),
 ):
-    """Upload APK file for analysis."""
+    """Upload APK file for analysis (direct upload or completed `/api/transfers` blob)."""
     _require_apk_scope(request)
-    if not file:
+    tid = str(transfer_id or '').strip()
+    if not tid and not file:
         return ApiResponse.error('No file provided', status_code=400)
     principal = require_authenticated_user(request)
     owner_id = principal.resource_owner_id
     actor_id = principal.actor_id
 
+    if tid:
+        store = get_active_transfer_store()
+        try:
+            session = store.get_session(tid)
+        except ValueError:
+            return ApiResponse.error('Invalid transfer_id', status_code=400)
+        transfer_owner = (
+            f'user:{principal.username}' if getattr(principal, 'username', None) else ''
+        )
+        if (
+            session is None
+            or not transfer_owner
+            or not session.can_read(transfer_owner)
+            or session.status != 'completed'
+        ):
+            return ApiResponse.error('Transfer session not found or incomplete', status_code=409)
+        if session.size_bytes > runtime.apk_max_file_size:
+            return ApiResponse.error(
+                f'File too large, max {runtime.apk_max_file_size // (1024 * 1024)}MB',
+                status_code=413,
+            )
+        raw_name = file_name or session.filename
+    else:
+        raw_name = file_name or file.filename
+
     try:
-        filename = normalize_apk_filename(file_name or file.filename)
+        filename = normalize_apk_filename(raw_name)
         task_id = normalize_apk_task_id(upload_id)
         task_dir = safe_join(runtime.apk_upload_dir, task_id)
         apk_path = safe_join(task_dir, filename)
@@ -109,114 +134,36 @@ async def upload_apk(
         return ApiResponse.error('Task ID already exists', status_code=409)
 
     os.makedirs(task_dir, exist_ok=True)
-
-    if (chunk_index is None) != (total_chunks is None):
-        return ApiResponse.error('Incomplete chunk parameters', status_code=400)
-
-    if chunk_index is not None and total_chunks is not None:
-        if total_chunks <= 0 or total_chunks > MAX_APK_UPLOAD_CHUNKS or chunk_index < 0 or chunk_index >= total_chunks:
-            return ApiResponse.error('Invalid chunk parameters', status_code=400)
-
-        chunk_path = safe_join(task_dir, f'{filename}.part{chunk_index}')
-        upload_lock = _get_apk_upload_lock(task_id)
-        async with upload_lock:
-            if _task_id_in_use(task_id):
-                return ApiResponse.error('Task ID already exists', status_code=409)
-            metadata_path = safe_join(task_dir, 'upload_metadata.json')
-            metadata = {
-                'filename': filename,
-                'total_chunks': total_chunks,
-                'owner_id': owner_id,
-            }
-            if os.path.exists(metadata_path):
-                try:
-                    with open(metadata_path, encoding='utf-8') as handle:
-                        if json.load(handle) != metadata:
-                            return ApiResponse.error(
-                                'Chunk metadata does not match upload session',
-                                status_code=400,
-                            )
-                except (OSError, json.JSONDecodeError):
-                    return ApiResponse.error(
-                        'Upload session metadata is invalid',
-                        status_code=400,
-                    )
-            else:
-                if os.path.exists(apk_path):
-                    return ApiResponse.error('Upload session ownership could not be verified', status_code=409)
-                with open(metadata_path, 'w', encoding='utf-8') as handle:
-                    json.dump(metadata, handle)
-
-            chunk_paths = [safe_join(task_dir, f'{filename}.part{i}') for i in range(total_chunks)]
-            file_size = os.path.getsize(apk_path) if os.path.isfile(apk_path) else 0
-            if not 0 < file_size <= runtime.apk_max_file_size:
-                cleanup_files([apk_path])
-                try:
-                    await save_upload_to_path(file, chunk_path, runtime.apk_max_file_size)
-                except ValueError as exc:
-                    cleanup_files([chunk_path])
-                    return ApiResponse.error(str(exc), status_code=413)
-
-                present = [path for path in chunk_paths if os.path.isfile(path)]
-                file_size = sum(os.path.getsize(path) for path in present)
-                if file_size > runtime.apk_max_file_size:
-                    cleanup_files([*chunk_paths, metadata_path])
-                    return ApiResponse.error(
-                        f'File too large, max {runtime.apk_max_file_size // (1024 * 1024)}MB',
-                        status_code=413,
-                    )
-                if len(present) < total_chunks:
-                    return ApiResponse.success(
-                        {
-                            'task_id': task_id,
-                            'filename': filename,
-                            'chunk_received': chunk_index + 1,
-                            'total_chunks': total_chunks,
-                            'uploaded': False,
-                        }
-                    )
-                if file_size == 0:
-                    return ApiResponse.error('APK file is empty', status_code=400)
-                await asyncio.to_thread(merge_files_to_path, chunk_paths, apk_path)
-
+    upload_lock = _get_apk_upload_lock(task_id)
+    async with upload_lock:
+        if _task_id_in_use(task_id):
+            return ApiResponse.error('Task ID already exists', status_code=409)
+        with os.scandir(task_dir) as entries:
+            session_has_files = any(entries)
+        if session_has_files:
+            return ApiResponse.error('Upload session directory is not empty', status_code=409)
+        if tid:
             try:
-                create_apk_task(task_id, apk_path, filename, owner_id, actor_id=actor_id)
-            except TaskCapacityError as exc:
-                return ApiResponse.error(str(exc), status_code=429)
-            except ValueError as exc:
-                status = 409 if 'already exists' in str(exc) else 400
-                return ApiResponse.error(str(exc), status_code=status)
-            cleanup_files([*chunk_paths, metadata_path])
-            return ApiResponse.success({'task_id': task_id, 'filename': filename, 'size': file_size, 'uploaded': True})
-    else:
-        upload_lock = _get_apk_upload_lock(task_id)
-        async with upload_lock:
-            if _task_id_in_use(task_id):
-                return ApiResponse.error('Task ID already exists', status_code=409)
-            # Do not allow a single-file request to take over an incomplete
-            # chunk session (including one owned by another authenticated user).
-            metadata_path = safe_join(task_dir, 'upload_metadata.json')
-            if os.path.exists(metadata_path):
-                return ApiResponse.error('Upload session already exists', status_code=409)
-            with os.scandir(task_dir) as entries:
-                session_has_files = any(entries)
-            if session_has_files:
-                return ApiResponse.error('Upload session directory is not empty', status_code=409)
+                await asyncio.to_thread(store.materialize_to, tid, Path(apk_path))
+                file_size = os.path.getsize(apk_path)
+            except FileNotFoundError:
+                return ApiResponse.error('Transfer blob is missing', status_code=409)
+        else:
             try:
                 file_size = await save_upload_to_path(file, apk_path, runtime.apk_max_file_size)
             except ValueError as e:
                 cleanup_files([apk_path])
                 return ApiResponse.error(str(e), status_code=413)
-            try:
-                create_apk_task(task_id, apk_path, filename, owner_id, actor_id=actor_id)
-            except TaskCapacityError as exc:
-                cleanup_files([apk_path])
-                return ApiResponse.error(str(exc), status_code=429)
-            except ValueError as exc:
-                cleanup_files([apk_path])
-                status = 409 if 'already exists' in str(exc) else 400
-                return ApiResponse.error(str(exc), status_code=status)
-        return ApiResponse.success({'task_id': task_id, 'filename': filename, 'size': file_size})
+        try:
+            create_apk_task(task_id, apk_path, filename, owner_id, actor_id=actor_id)
+        except TaskCapacityError as exc:
+            cleanup_files([apk_path])
+            return ApiResponse.error(str(exc), status_code=429)
+        except ValueError as exc:
+            cleanup_files([apk_path])
+            status = 409 if 'already exists' in str(exc) else 400
+            return ApiResponse.error(str(exc), status_code=status)
+    return ApiResponse.success({'task_id': task_id, 'filename': filename, 'size': file_size, 'uploaded': True})
 
 
 @router.post('/api/apk/analyze/{task_id}')

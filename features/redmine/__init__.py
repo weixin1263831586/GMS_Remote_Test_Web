@@ -1,3 +1,4 @@
+from importlib import import_module
 from typing import Any
 
 from fastapi import Path, Query, Request
@@ -95,6 +96,19 @@ async def get_analysis_events_for_assistant(
     from .daily_brief.api import get_issue_analysis_events as implementation
 
     return await implementation(request, run_id, issue_id, after_sequence=after_sequence, limit=limit)
+
+
+_LAZY_API_EXPORTS = {
+    "redmine_reply": ".reply.api",
+}
+
+
+def __getattr__(name: str):
+    if name not in _LAZY_API_EXPORTS:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module(_LAZY_API_EXPORTS[name], __name__), name)
+    globals()[name] = value
+    return value
 
 
 __all__ = [

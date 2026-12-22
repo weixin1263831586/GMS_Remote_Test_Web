@@ -602,32 +602,24 @@ class FrontendIntegrityTests(unittest.TestCase):
         chunks = read_text("web/static/js/uploads/chunk-transfer.js")
         shell = read_shell_bundle()
 
-        self.assertIn("stage_only: '1'", firmware)
-        self.assertIn("finalizeForm.append('finalize_upload', '1')", firmware)
-        self.assertIn("if (uploadResult.staged)", firmware)
-        # Chunks travel on the shared XHR transport (document lifetime, actor
-        # header, timeouts); a document/caller cancellation is never retried.
+        self.assertIn("window.uploadViaUnifiedTransfer(", firmware)
+        self.assertIn("burnForm.append('transfer_id', transferSession.transfer_id)", firmware)
+        # Chunks/uploads use the shared XHR/fetch transport helpers without raw XMLHttpRequest.
         self.assertNotIn("new XMLHttpRequest()", chunks)
         self.assertEqual(chunks.count("window.gmsCreateXhr()"), chunks.count("await window.gmsSendXhr("))
         self.assertGreater(chunks.count("window.gmsCreateXhr()"), 0)
-        self.assertIn("if (signal.aborted || error?.name === 'AbortError')", chunks)
-        self.assertIn("const uploadError = error instanceof Error", chunks)
-        self.assertIn("formData.append('chunk_size', chunkSize)", chunks)
+        self.assertIn("error?.name !== 'AbortError'", chunks)
+        self.assertIn("fetch('/api/transfers'", chunks)
+        self.assertIn("/complete", chunks)
         # Source declares the script path; runtime generates its cache tag.
         self.assertRegex(shell, r'/static/js/chunk-upload\.js"')
         self.assertNotIn("普通固件烧写需要 ADB 设备", firmware)
         self.assertRegex(shell, r'/static/js/pages/firmware-burn\.js')
         # 提权过期（403 elevation_required）时：分片不再整块重试，
         # 烧录页弹出管理员提权后续传，elevation 状态检查失败不 fail-open。
-        self.assertIn("chunkUploadHttpError", chunks)
+        self.assertIn("transferHttpError", chunks)
         self.assertIn("error.elevationRequired", chunks)
-        # Elevation-expiry recovery lives in the transfer module
-        # (uploadChunksWithElevationRecovery); the firmware page only wires
-        # the re-elevation prompt callback, keeping it under its size budget.
-        self.assertIn("uploadChunksWithElevationRecovery", chunks)
-        self.assertIn("elevationRequired", chunks)
         self.assertIn("uploadError?.elevationRequired", chunks)
-        self.assertIn("uploadChunksWithElevationRecovery", firmware)
         self.assertIn("onReElevate", firmware)
         self.assertIn("继续固件上传（管理员验证已过期）", firmware)
         elevation = read_text("web/static/js/pages/auth-elevation.js")

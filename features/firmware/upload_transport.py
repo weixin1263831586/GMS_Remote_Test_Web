@@ -1,4 +1,4 @@
-"""SCP firmware transport with websocket progress reporting."""
+"""Unified SSH firmware transport with websocket progress reporting."""
 
 from __future__ import annotations
 
@@ -10,11 +10,10 @@ import tempfile
 import threading
 import time
 
-import scp
-
 from foundation.error_model import ApiError
 from foundation.log_setup import call_in_context
 from foundation.ssh_connection import open_bulk_sftp_channel, stream_sftp_range
+from foundation.transfer import upload_via_ssh
 
 from . import runtime
 
@@ -43,7 +42,7 @@ def _abort_transport(ssh) -> None:
 
 
 async def scp_put_with_deadline(ssh, local_path: str, remote_path: str) -> None:
-    """Run a bare ``SCPClient.put`` bounded by the configured transfer timeout.
+    """Upload one file over the unified SSH transport bounded by the transfer timeout.
 
     On timeout the SSH transport is closed to abort the blocked worker
     thread and the caller sees ``ApiError.dependency_timeout`` (504); a
@@ -51,31 +50,38 @@ async def scp_put_with_deadline(ssh, local_path: str, remote_path: str) -> None:
     the generic 500.
     """
     timeout_seconds = transfer_timeout_seconds()
-    client = scp.SCPClient(ssh.get_transport())
+    cancel_event = threading.Event()
     loop = asyncio.get_running_loop()
     try:
         await asyncio.wait_for(
-            loop.run_in_executor(None, call_in_context(client.put, local_path, remote_path)),
+            loop.run_in_executor(
+                None,
+                call_in_context(
+                    upload_via_ssh,
+                    ssh,
+                    local_path,
+                    remote_path,
+                    timeout=timeout_seconds,
+                    cancel_event=cancel_event,
+                ),
+            ),
             timeout=timeout_seconds,
         )
     except asyncio.TimeoutError as exc:
+        cancel_event.set()
         _abort_transport(ssh)
         raise ApiError.dependency_timeout(
-            f'SCP transfer timed out after {int(timeout_seconds)}s: {local_path}'
+            f'SSH transfer timed out after {int(timeout_seconds)}s: {local_path}'
         ) from exc
     except asyncio.CancelledError:
+        cancel_event.set()
         _abort_transport(ssh)
         raise
     except Exception as exc:
-        # 传输失败属远端基础设施故障（502）：与下方 upload_error 的映射
-        # 一致；异常细节只进服务端日志，客户端消息保留失败上下文。
-        logger.error('SCP transfer failed: %s', exc)
+        logger.error('SSH transfer failed: %s', exc)
         raise ApiError.upstream_failure(
-            f'SCP transfer failed while uploading {local_path}', service='scp'
+            f'SSH transfer failed while uploading {local_path}', service='ssh'
         ) from exc
-    finally:
-        with contextlib.suppress(Exception):
-            client.close()
 
 
 async def upload_firmware_to_test_host(
@@ -109,7 +115,9 @@ async def upload_firmware_to_test_host(
             }
         progress['last_lock_update'] = percentage
 
-    def upload_progress(_filename, size, sent) -> None:
+    cancel_event = threading.Event()
+
+    def upload_progress(sent: int, size: int) -> None:
         percentage = (sent / size) * 100 if size > 0 else 0.0
         progress['current_percentage'] = percentage
         try:
@@ -118,22 +126,20 @@ async def upload_firmware_to_test_host(
             logger.exception('Failed to update firmware upload progress')
 
     def upload_worker() -> None:
-        client = None
         try:
-            client = scp.SCPClient(ssh.get_transport(), progress=upload_progress)
-            if hasattr(source, 'read'):
-                with contextlib.suppress(Exception):
-                    source.seek(0)
-                client.putfo(source, remote_path, size=file_size)
-            else:
-                client.put(source, remote_path)
+            upload_via_ssh(
+                ssh,
+                source,
+                remote_path,
+                size=file_size,
+                progress_cb=upload_progress,
+                timeout=transfer_timeout_seconds(),
+                cancel_event=cancel_event,
+            )
         except Exception as exc:
             logger.error('Firmware upload error: %s', exc)
             upload_error[0] = str(exc)
         finally:
-            if client:
-                with contextlib.suppress(Exception):
-                    client.close()
             complete.set()
 
     try:
@@ -144,11 +150,12 @@ async def upload_firmware_to_test_host(
 
         last_percentage = 0.0
         last_update_time = time.time()
-        # 单调时钟 deadline：卡死的 SCP 传输按 504 收口（time.time() 会被
+        # 单调时钟 deadline：卡死的传输按 504 收口（time.time() 会被
         # NTP 跳变破坏，deadline 必须用 time.monotonic()）。
         deadline = time.monotonic() + transfer_timeout_seconds()
         while not complete.is_set():
             if time.monotonic() >= deadline:
+                cancel_event.set()
                 _abort_transport(ssh)
                 raise ApiError.dependency_timeout(
                     'Firmware upload to test host timed out'
@@ -169,11 +176,10 @@ async def upload_firmware_to_test_host(
 
         thread.join(timeout=300)
         if thread.is_alive():
-            # SCP 卡死属依赖超时（504），不能落进通用 RuntimeError→500。
+            cancel_event.set()
             raise ApiError.dependency_timeout('Firmware upload to test host timed out')
         if upload_error[0]:
-            # SCP 传输失败属远端基础设施故障（502）。
-            raise ApiError.upstream_failure(f'Upload failed: {upload_error[0]}', service='scp')
+            raise ApiError.upstream_failure(f'Upload failed: {upload_error[0]}', service='ssh')
         await _send_progress(client_id, filename, 100, file_size, file_size)
         await runtime.safe_websocket_send(client_id, {
             'type': 'log_update',

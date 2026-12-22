@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import threading
 import time
@@ -71,6 +72,9 @@ class AgentRequestShim:
 
     async def json(self):
         return dict(self._json_body)
+
+    async def stream(self):
+        yield json.dumps(self._json_body, ensure_ascii=False).encode("utf-8")
 
 
 def expired_session_payload(session_id: str) -> dict[str, Any]:

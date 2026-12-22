@@ -1054,3 +1054,124 @@ class HttpAutomationExecutorTests(unittest.TestCase):
 
         self.assertIs(executor.session, executor.session)
         self.assertEqual(executor.session.verify, "SENTINEL")
+
+    def test_start_test_renews_reservation_and_wraps_transport_errors(self):
+        from types import SimpleNamespace
+
+        from features.automation.executors import HttpAutomationExecutor
+
+        class BrokenSession:
+            def post(self, *args, **kwargs):
+                raise ConnectionError("controller gateway 503")
+
+            def get(self, *args, **kwargs):
+                raise ConnectionError("controller gateway 503")
+
+        executor = HttpAutomationExecutor(base_url="http://controller", session=BrokenSession())
+        run = {
+            "id": "ats_res_check",
+            "status": "testing",
+            "worker_id": "w1",
+            "device_reservation_id": "res-1",
+            "devices_json": '[{"serial":"w1:DEV1"}]',
+            "test_plan_json": '{"worker_id":"w1","test_type":"CTS-ON-GSI","test_suite":"/suite/tools"}',
+            "cluster_job_id": "job-1",
+            "attempt_id": "att-1",
+            "report_timestamp": "2026.12.22_09.00.00",
+        }
+        fake_cluster = SimpleNamespace(config=SimpleNamespace(local_worker_id="w1"))
+        with (
+            patch("features.automation.executors.cluster_port.get_cluster_service", return_value=fake_cluster),
+            patch("features.automation.executors.cluster_port.renew_reservation", return_value=False) as renew,
+        ):
+            expired = executor.start_test(run)
+        renew.assert_called_once_with(fake_cluster, "res-1")
+        self.assertFalse(expired["success"])
+        self.assertIn("Device reservation is missing or expired", expired["error"])
+
+        with (
+            patch("features.automation.executors.cluster_port.get_cluster_service", return_value=fake_cluster),
+            patch("features.automation.executors.cluster_port.renew_reservation", return_value=True),
+        ):
+            retried_start = executor.start_test(run)
+        self.assertFalse(retried_start["success"])
+        self.assertTrue(retried_start["retry"])
+
+        retried_poll = executor.poll_test(run)
+        self.assertFalse(retried_poll["success"])
+        self.assertTrue(retried_poll["retry"])
+
+        retried_collect = executor.collect_report(run)
+        self.assertFalse(retried_collect["success"])
+        self.assertTrue(retried_collect["retry"])
+
+        retried_analyze = executor.analyze_report(run)
+        self.assertFalse(retried_analyze["success"])
+        self.assertTrue(retried_analyze["retry"])
+
+    def test_cancel_testing_without_job_releases_reservation_when_cluster_confirms_none(self):
+        from types import SimpleNamespace
+
+        from features.automation.executors import HttpAutomationExecutor
+
+        session = FakeSession()
+        executor = HttpAutomationExecutor(base_url="http://controller", session=session)
+        run = {
+            "id": "ats_stuck_testing",
+            "status": "testing",
+            "device_reservation_id": "res-stuck",
+        }
+        fake_repo = SimpleNamespace(get_job_by_request_key=lambda key: None)
+        fake_cluster = SimpleNamespace(repository=fake_repo)
+        with (
+            patch("features.automation.executors.cluster_port.get_cluster_service", return_value=fake_cluster),
+            patch.object(executor, "release_resources", return_value={"success": True}) as release,
+        ):
+            cancelled = executor.cancel(run)
+        self.assertTrue(cancelled["success"])
+        self.assertTrue(cancelled["cancelled"])
+        release.assert_called_once_with(run)
+
+    def test_plan_validation_rejects_invalid_execution_spec_up_front(self):
+        from features.automation.plan_models import validate_persisted_execution_plan
+
+        with self.assertRaisesRegex(ValueError, "invalid test_type"):
+            validate_persisted_execution_plan({"test_type": "NOT-A-SUITE"})
+
+        with self.assertRaisesRegex(ValueError, "retry_dir cannot be combined"):
+            validate_persisted_execution_plan({
+                "test_type": "CTS-ON-GSI",
+                "retry_dir": "2026.12.19_16.21.20.429_3876",
+                "test_module": "CtsHardwareTestCases",
+            })
+
+        # Valid CTS-ON-GSI retry plan passes up-front validation.
+        validate_persisted_execution_plan({
+            "test_type": "CTS-ON-GSI",
+            "retry_dir": "2026.12.19_16.21.20.429_3876",
+        })
+
+    def test_dispatch_summary_reads_gsi_recovery_command_id(self):
+        from features.automation.run_history import run_dispatch_overview
+
+        run = {
+            "id": "ats_gsi_trace",
+            "worker_id": "ats-worker-controller",
+            "devices_json": '[{"serial":"rk3588hcq"}]',
+            "test_plan_json": json.dumps({
+                "test_type": "CTS-ON-GSI",
+                "gsi": {
+                    "system_path": "/tmp/system.img",
+                    "recovery_profile": "GSI_RK3588_evb1_A17_dpi320_usb-debug",
+                },
+            }),
+            "result_json": json.dumps({
+                "gsi_receipt": {"command_id": "cmd-gsi-1"},
+                "gsi_recovery": {"command_id": "cmd-gsi-aoa-2", "verified": True},
+            }),
+        }
+        summary = run_dispatch_overview(run)
+        gsi_aoa = next(item for item in summary["commands"] if item["stage"] == "gsi_aoa")
+        self.assertEqual(gsi_aoa["status"], "dispatched")
+        self.assertIn("cmd-gsi-aoa-2", gsi_aoa["detail"])
+

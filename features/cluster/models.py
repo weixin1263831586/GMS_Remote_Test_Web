@@ -253,7 +253,7 @@ class TransferComplete(BaseModel):
     filename: str = Field(min_length=1, max_length=255)
     size_bytes: int = Field(ge=1)
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
-    chunk_count: int = Field(ge=1, le=100000)
+    unified_transfer_id: str = Field(min_length=4, max_length=128)
 
 
 class ReportCopyCreate(BaseModel):

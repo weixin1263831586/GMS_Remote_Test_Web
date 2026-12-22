@@ -47,35 +47,45 @@ def publish_browser_firmware(staged: dict, owner_id: str, kind: str = "firmware"
     if kind not in BROWSER_IMAGE_NAMES:
         raise ValueError("Invalid browser firmware image kind")
     source = Path(staged["path"])
-    if source.suffix.lower() != ".img" or source.stat().st_size <= 0:
+    staged_name = str(staged.get("name") or source.name)
+    if Path(staged_name).suffix.lower() != ".img" or source.stat().st_size <= 0:
         raise ValueError("ATS requires a complete .img firmware image")
-    digest = sha256_file(source)
+    digest = str(staged.get("sha256") or "").strip().lower() or sha256_file(source)
     directory = browser_firmware_upload_root() / _owner_key(owner_id) / digest
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     destination = directory / BROWSER_IMAGE_NAMES[kind]
     if destination.is_symlink():
         raise ValueError("Invalid published firmware path")
     if not destination.exists():
-        if shutil.disk_usage(directory).free < source.stat().st_size:
-            raise ValueError("Controller disk space is insufficient for firmware publication")
-        temporary = None
+        linked = False
         try:
-            with tempfile.NamedTemporaryFile(dir=directory, suffix=".part", delete=False) as output:
-                temporary = Path(output.name)
-                with source.open("rb") as image:
-                    shutil.copyfileobj(image, output, length=1024 * 1024)
-                output.flush()
-                os.fsync(output.fileno())
-            if sha256_file(temporary) != digest:
-                raise ValueError("Firmware publication checksum mismatch")
+            os.link(source, destination)
+            linked = True
+        except FileExistsError:
+            linked = True
+        except OSError:
+            linked = False
+        if not linked:
+            if shutil.disk_usage(directory).free < source.stat().st_size:
+                raise ValueError("Controller disk space is insufficient for firmware publication")
+            temporary = None
             try:
-                os.link(temporary, destination)
-            except FileExistsError:
-                pass
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+                with tempfile.NamedTemporaryFile(dir=directory, suffix=".part", delete=False) as output:
+                    temporary = Path(output.name)
+                    with source.open("rb") as image:
+                        shutil.copyfileobj(image, output, length=1024 * 1024)
+                    output.flush()
+                    os.fsync(output.fileno())
+                if sha256_file(temporary) != digest:
+                    raise ValueError("Firmware publication checksum mismatch")
+                try:
+                    os.link(temporary, destination)
+                except FileExistsError:
+                    pass
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
     if destination.is_symlink() or sha256_file(destination) != digest:
         raise ValueError("Published firmware checksum mismatch")
     return {"artifact_path": str(destination.resolve()), "sha256": digest,
-            "file_name": staged["name"], "size": destination.stat().st_size}
+            "file_name": staged_name, "size": destination.stat().st_size}

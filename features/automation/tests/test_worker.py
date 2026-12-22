@@ -273,8 +273,10 @@ class ActiveStageTimeoutTests(unittest.TestCase):
             )
 
             for run_id, stage in (
+                ("r_dispatch_old", "testing"),
                 ("r_test_old", RUN_STATUS_TEST_RUNNING),
                 ("r_report_old", RUN_STATUS_REPORT_COLLECTING),
+                ("r_analyze_old", "analyzing"),
                 ("r_test_new", RUN_STATUS_TEST_RUNNING),
             ):
                 store.create_run(request.to_run_dict(run_id))
@@ -293,9 +295,14 @@ class ActiveStageTimeoutTests(unittest.TestCase):
             service = _FakeAutomationService(store)
             counts = sweep_active_stage_timeouts(cfg, automation_service=service)
 
-            self.assertEqual(counts, {"test_running": 1, "report_collecting": 1})
+            self.assertEqual(
+                counts,
+                {"testing": 1, "test_running": 1, "report_collecting": 1, "analyzing": 1},
+            )
+            self.assertEqual(store.get_run("r_dispatch_old")["status"], RUN_STATUS_CANCELLED)
             self.assertEqual(store.get_run("r_test_old")["status"], RUN_STATUS_CANCELLED)
             self.assertEqual(store.get_run("r_report_old")["status"], RUN_STATUS_CANCELLED)
+            self.assertEqual(store.get_run("r_analyze_old")["status"], RUN_STATUS_CANCELLED)
             self.assertEqual(store.get_run("r_test_new")["status"], RUN_STATUS_TEST_RUNNING)
 
 

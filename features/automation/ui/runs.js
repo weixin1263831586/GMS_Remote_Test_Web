@@ -106,7 +106,7 @@ function renderTransferProgress(download, label, ariaLabel) {
     if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(done) || done < 0 || done > total) return '';
     const percent = (done * 100 / total).toFixed(1);
     const rate = Number.isFinite(speed) && speed > 0 ? ` · ${resourceBytes(speed)}/s` : '';
-    return `<div class="artifact-download">${esc(label)} ${percent}% · ${resourceBytes(done)} / ${resourceBytes(total)}${rate}<br><progress max="100" value="${percent}" aria-label="${esc(ariaLabel)}"></progress></div>`;
+    return `<div class="artifact-download"><div class="artifact-download-head"><span class="artifact-download-label">${esc(label)}</span><span class="artifact-download-meta">${resourceBytes(done)} / ${resourceBytes(total)}${rate}</span><strong class="artifact-download-pct">${percent}%</strong></div><progress max="100" value="${percent}" aria-label="${esc(ariaLabel)}"></progress></div>`;
 }
 
 function renderArtifactDownload(download) {

@@ -887,6 +887,30 @@ async function aoaSaveRecording() {
     }
 }
 
+async function aoaSaveExampleJson() {
+    if (aoaPanelState.running || !aoaCommandEditFinish()) return;
+    const name = aoaEl('aoa-profile-name')?.value.trim();
+    if (!name || !aoaPanelState.commands.length) {
+        showToast('请填写配置名称，并至少有一条命令', 'warning'); return;
+    }
+    const body = {
+        name,
+        commands: aoaPanelState.commands,
+        wait_adb_seconds: Number(aoaEl('aoa-replay-wait')?.value) || 60,
+        metadata: {...aoaHidMetadata(), calibration: aoaPanelState.calibration ?? aoaHidMetadata().calibration ?? null},
+    };
+    try {
+        const result = await aoaApi('/api/devices/aoa/profiles/export-example', {method: 'POST', body});
+        const msg = `已保存 JSON：${result.example_path}`;
+        showToast(msg, 'success');
+        aoaSetStatus(msg, 'success');
+    } catch (error) {
+        if (typeof isApiRequestCancelled === 'function' && isApiRequestCancelled(error)) return;
+        aoaSetStatus(`保存 JSON 失败：${error.message}`, 'error');
+        showToast(`保存 JSON 失败：${error.message}`, 'warning');
+    }
+}
+
 async function aoaProfileDeleteSelected() {
     const profile = aoaSelectedProfile(); if (!profile) return;
     const ok = await showConfirmDialog('删除 AOA 配置', `确定删除“${profile.name}”？`);

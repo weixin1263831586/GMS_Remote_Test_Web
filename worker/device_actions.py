@@ -99,6 +99,20 @@ def _post_flash_boot_kick() -> Callable[[str], bool] | None:
     return None if _adb_daemon_suppressed() else _adb_reconnect
 
 
+def _adb_boot_completed(serial: str) -> bool:
+    """ADB 可用态下检查 Android 是否已完成启动（sys.boot_completed=1）。"""
+    result = run_local_command(
+        ["adb", "-s", serial, "shell", "getprop", "sys.boot_completed"],
+        timeout=5,
+    )
+    return result.ok and result.stdout.strip() == "1"
+
+
+def _post_flash_boot_completed() -> Callable[[str], bool] | None:
+    """烧写后等待循环的启动完成探测；抑制 adb daemon 时禁用。"""
+    return None if _adb_daemon_suppressed() else _adb_boot_completed
+
+
 # 设备详情缓存：heartbeat 高频调用 probe_devices，但每台设备的详情探测
 # 是一次串行 ADB 往返（超时 3s）。多设备 + ADB 卡顿时会拖过 Controller 的
 # offline 阈值造成假离线。详情（model/Android 版本/电量/SoC）变化缓慢，
@@ -681,13 +695,15 @@ def execute_device_action(
         options = {**options, **recovery_options(options["post_flash_recovery"])}
         wait_for_boot(options["post_flash_recovery"], device_ids,
                       options.get("_validate_fencing"), probe_devices, progress_event_callback,
-                      kick=_post_flash_boot_kick())
+                      kick=_post_flash_boot_kick(),
+                      boot_completed=_post_flash_boot_completed())
     elif action == "aoa_sequence" and options.get("automation_recovery_stage"):
         from .firmware_recovery import wait_for_boot_identity
 
         wait_for_boot_identity(device_ids, str(options.get("usb_port_path") or ""), 60,
                                len(options.get("aoa_commands") or []), options.get("_validate_fencing"),
-                               probe_devices, progress_event_callback, kick=_post_flash_boot_kick())
+                               probe_devices, progress_event_callback, kick=_post_flash_boot_kick(),
+                               boot_completed=_post_flash_boot_completed())
     elif action == "aoa_sequence" and options.get("automation_run_id"):
         # 自动化主 AOA 恢复与恢复阶段面对同样的烧写后枚举竞态：设备正在
         # 重启时按串号探测会缺席，一次缺席不应直接判 aoa_failed。与恢复
@@ -698,7 +714,8 @@ def execute_device_action(
 
         wait_for_boot_identity(device_ids, str(options.get("usb_port_path") or ""), 60,
                                len(options.get("aoa_commands") or []), options.get("_validate_fencing"),
-                               probe_devices, progress_event_callback, kick=_post_flash_boot_kick())
+                               probe_devices, progress_event_callback, kick=_post_flash_boot_kick(),
+                               boot_completed=_post_flash_boot_completed())
     attached = {item["serial"]: item for item in probe_devices()}
     if action == "wake_screen":
         results = []

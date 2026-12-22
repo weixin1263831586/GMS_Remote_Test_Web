@@ -183,8 +183,8 @@ class AutomationService:
         build_plan.pop('patch_resolution', None)
         flash_plan = plan.get('flash') if isinstance(plan.get('flash'), dict) else {}
         firmware_sources(body, build_plan, flash_plan)
-        self._require_patch_authority(build_plan, principal)
-        self._require_partition_authority(plan, principal)
+        self._require_patch_authority(build_plan, principal, elevated=elevated)
+        self._require_partition_authority(plan, principal, elevated=elevated)
         if 'gerrit_keep_patch' in build_plan and not isinstance(build_plan['gerrit_keep_patch'], bool):
             raise ValueError('gerrit_keep_patch must be a boolean')
         if 'gerrit_patch' in build_plan:
@@ -268,8 +268,8 @@ class AutomationService:
             raise ValueError('test_plan.test_type is required')
         flash = plan.get('flash') if isinstance(plan.get('flash'), dict) else {}
         has_build, has_artifact = firmware_sources(body, build, flash)
-        self._require_patch_authority(build, principal)
-        self._require_partition_authority(plan, principal)
+        self._require_patch_authority(build, principal, elevated=elevated)
+        self._require_partition_authority(plan, principal, elevated=elevated)
         # ADR 0012: 与 create 同一 compiler；不可持有→ValueError→路由 409。
         granted_capabilities = automation_granted_capabilities(
             principal, plan, elevated=elevated
@@ -559,6 +559,10 @@ class AutomationService:
         suite_path = str((selected or {}).get('tools_path') or '')
         plan['worker_id'] = worker_id
         plan['test_suite'] = suite_path
+        if not test_mode_skip:
+            from features.automation.plan_models import validate_test_execution_spec
+
+            validate_test_execution_spec(plan, require_suite_path=True)
         body['test_plan'] = plan
 
         if report_stage:
@@ -797,8 +801,8 @@ class AutomationService:
             raise ValueError('Previous run device cleanup is not confirmed; reconcile before rerunning')
         retry_plan, retry_build = run_plan_inputs(json.loads(old['test_plan_json']))
         retry_policy = validate_persisted_execution_plan(retry_plan)
-        self._require_patch_authority(retry_build, principal)
-        self._require_partition_authority(retry_plan, principal)
+        self._require_patch_authority(retry_build, principal, elevated=elevated)
+        self._require_partition_authority(retry_plan, principal, elevated=elevated)
         granted_capabilities = automation_granted_capabilities(
             principal, retry_plan, elevated=elevated
         )
@@ -860,9 +864,15 @@ class AutomationService:
         executor_name: str = 'stub',
         *,
         exclude_ids: set[str] | list[str] | tuple[str, ...] | None = None,
+        chain_instant: bool = False,
     ):
         orch = self.orchestrator(executor_name)
-        result = orch.advance_next(exclude_ids=exclude_ids) if exclude_ids else orch.advance_next()
+        kwargs: dict[str, Any] = {}
+        if exclude_ids:
+            kwargs['exclude_ids'] = exclude_ids
+        if chain_instant:
+            kwargs['chain_instant'] = True
+        result = orch.advance_next(**kwargs)
         self._last_worker_tick_transitioned = getattr(orch, 'last_advance_transitioned', None)
         return result
 
@@ -887,17 +897,17 @@ class AutomationService:
         return actor
 
     @staticmethod
-    def _require_partition_authority(plan, principal):
-        if (plan.get("gsi") or plan.get("bootloader", "keep") != "keep") and (
-                principal is None or principal.role != "admin"):
+    def _require_partition_authority(plan, principal, *, elevated: bool = False):
+        if (plan.get("gsi") or plan.get("bootloader", "keep") != "keep") and not (
+                elevated or (principal is not None and principal.role == "admin")):
             raise ValueError("GSI and Bootloader operations require administrator authorization")
 
     @staticmethod
-    def _require_patch_authority(build: dict[str, Any], principal: CurrentUser | None) -> None:
+    def _require_patch_authority(build: dict[str, Any], principal: CurrentUser | None, *, elevated: bool = False) -> None:
         if 'gerrit_patch' not in build:
             return
         patchset_requests(build['gerrit_patch'])
-        if not principal or principal.role != 'admin':
+        if not (elevated or (principal is not None and principal.role == 'admin')):
             raise ValueError('Gerrit 补丁编译需要平台管理员授权')
         if not build.get('server_id') or not build.get('sdk_source_id'):
             raise ValueError('Gerrit 补丁编译需要 SSH 编译服务器和已登记 SDK')

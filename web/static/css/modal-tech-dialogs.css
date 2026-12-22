@@ -352,9 +352,9 @@
 .tech-dialog .ui-confirm-section { min-width: 0; display: grid; gap: var(--ui-spacing-xs); padding: var(--ui-spacing-sm); border: 1px solid var(--border-color); border-radius: var(--ui-radius-card); }
 .tech-dialog .ui-confirm-heading { color: inherit; }
 .tech-dialog .ui-confirm-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--ui-spacing-sm); }
-.tech-dialog .ui-confirm-field { display: grid; grid-template-columns: minmax(0, 5em) minmax(0,1fr); align-items: start; gap: var(--ui-spacing-xs); min-width: 0; }
+.tech-dialog .ui-confirm-field { display: grid; grid-template-columns: minmax(7em, max-content) minmax(0, 1fr); align-items: start; gap: var(--ui-spacing-xs); min-width: 0; }
 .tech-dialog .ui-confirm-field--full { grid-column: 1 / -1; }
-.tech-dialog .ui-confirm-label { color: var(--text-secondary); overflow-wrap: anywhere; }
+.tech-dialog .ui-confirm-label { color: var(--text-secondary); white-space: nowrap; }
 .tech-dialog .ui-confirm-value, .tech-dialog .ui-confirm-lead { color: var(--text-primary); white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .tech-dialog .ui-confirm-risk { display: grid; gap: var(--ui-spacing-xs); margin: 0; padding: var(--ui-spacing-sm); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 @media (max-width: 570px) {

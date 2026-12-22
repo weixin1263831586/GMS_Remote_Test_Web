@@ -38,7 +38,7 @@
     gap: var(--ui-spacing-xs);
     min-width: 0;
 }
-.aoa-config-name-row { grid-template-columns: 6em minmax(0, 1fr) auto; }
+.aoa-config-name-row { grid-template-columns: 6em minmax(0, 1fr) auto auto; }
 .aoa-config-name-row > label, .aoa-config-name-row > button { white-space: nowrap; }
 .aoa-config-column :is(.aoa-form-grid, .aoa-device-selectors, .aoa-replay-runner) > label > span {
     overflow-wrap: anywhere;

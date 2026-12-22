@@ -85,12 +85,13 @@
             throw error;
         }
     };
-    for (const name of ['uploadFileInChunks', 'uploadFileWithProgress', 'uploadChunksWithElevationRecovery']) {
-        window[name] = async (file, url, options) => {
-            window.GmsApi.requireActiveRequest(options?.signal);
+    for (const name of ['uploadFileWithProgress', 'uploadViaUnifiedTransfer']) {
+        window[name] = async (...args) => {
+            const opts = args[args.length - 1];
+            window.GmsApi.requireActiveRequest(opts?.signal);
             const transfer = await loadTransfer();
-            window.GmsApi.requireActiveRequest(options?.signal);
-            return transfer[name](file, url, options);
+            window.GmsApi.requireActiveRequest(opts?.signal);
+            return transfer[name](...args);
         };
     }
 })();

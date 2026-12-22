@@ -35,6 +35,9 @@
         const top = modals.length - 1;
         modals.forEach((modal, index) => {
             modal.style.zIndex = String(base + index * step);
+            if (index !== top && document.activeElement && modal.contains(document.activeElement)) {
+                document.activeElement.blur?.();
+            }
             modal.inert = index !== top;
             modal.setAttribute('role', modal.getAttribute('role') || 'dialog');
             modal.setAttribute('aria-hidden', index === top ? 'false' : 'true');

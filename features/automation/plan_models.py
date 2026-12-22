@@ -189,6 +189,35 @@ def partition_expected_hashes(plan: dict, state: dict) -> dict:
     return hashes
 
 
+def validate_test_execution_spec(plan: dict, *, require_suite_path: bool = False) -> None:
+    """Validate test execution parameters up front using the shared ExecutionSpec contract."""
+    if str(plan.get("test_mode") or "").strip().lower() == "skip":
+        return
+    test_type = str(plan.get("test_type") or "").strip()
+    retry_dir = str(plan.get("retry_dir") or "").strip()
+    module = str(plan.get("test_module") or (plan.get("modules") or [""])[0] or "").strip()
+    test_case = str(plan.get("test_case") or "").strip()
+    local_server = str(plan.get("local_server") or "").strip()
+    suite_path = str(plan.get("test_suite") or "").strip()
+    if not any((test_type, retry_dir, module, test_case, local_server)) and not require_suite_path:
+        return
+    from foundation.execution_spec import ExecutionSpecError, build_argv_from_spec
+
+    spec = {
+        "test_type": test_type or "cts",
+        "suite_path": suite_path or ("" if require_suite_path else "/GMS-Suite/placeholder/tools"),
+        "module": module,
+        "test_case": test_case,
+        "retry_dir": retry_dir,
+        "devices": ["placeholder-device"],
+        "local_server": local_server,
+    }
+    try:
+        build_argv_from_spec(spec)
+    except ExecutionSpecError as exc:
+        raise ValueError(exc.detail) from exc
+
+
 def validate_persisted_execution_plan(plan: dict) -> RetryPolicy:
     """Use the same execution option contract for new and stored runs."""
     from features.automation.stage_retry import validate_stage_retries
@@ -201,5 +230,6 @@ def validate_persisted_execution_plan(plan: dict) -> RetryPolicy:
     validate_partition_plan(plan)
     validate_stage_retries(plan)
     validate_execution_options(plan)
+    validate_test_execution_spec(plan)
     workflow_wifi_ssid(plan)
     return policy

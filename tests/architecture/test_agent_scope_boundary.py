@@ -57,7 +57,6 @@ AUTH_ONLY_ALLOWLIST: set[tuple[str, str]] = {
     ("features/cluster/commands_api.py", "/workers/{worker_id}/commands/{command_id}/ack"),
     ("features/cluster/commands_api.py", "/workers/{worker_id}/commands/{command_id}/events"),
     ("features/cluster/jobs/api.py", "/jobs/{job_id}/events"),
-    ("features/cluster/transfers/ingest.py", "/transfers/{transfer_id}/chunks/{index}"),
     ("features/cluster/transfers/ingest.py", "/transfers/{transfer_id}/complete"),
     ("features/devices/adb/api.py", "/api/cluster/workers/{worker_id}/adb-proxy/pair-code"),
 }

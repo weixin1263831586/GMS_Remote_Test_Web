@@ -1,9 +1,14 @@
+from importlib import import_module
+
 from fastapi import Query, Request
 from starlette.responses import Response
 
 from features.automation.artifacts import artifact_download_progress, flash_staging_progress
 from features.automation.models import TERMINAL_STATUSES as AUTOMATION_TERMINAL_STATUSES
-from features.automation.models import AutomationRunCreateRequest
+from features.automation.models import (
+    AutomationReservationReleaseRequest,
+    AutomationRunCreateRequest,
+)
 from features.automation.orchestrator import AutomationOrchestrator
 from features.automation.service import AutomationNotFoundError, AutomationService
 from foundation.automation_port import AutomationWorkerStatus, configure_worker_status_provider
@@ -101,12 +106,33 @@ def register_run_system_event_port() -> None:
     )
 
 
+_LAZY_API_EXPORTS = {
+    'automation_api_router': '.api',
+    'automation_plan_router': '.plan_api',
+    'PlanEnabledRequest': '.plan_api',
+    'TestPlanRequest': '.plan_models',
+}
+
+
+def __getattr__(name: str):
+    if name not in _LAZY_API_EXPORTS:
+        raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
+    module = import_module(_LAZY_API_EXPORTS[name], __name__)
+    target = 'router' if name in {'automation_api_router', 'automation_plan_router'} else name
+    value = getattr(module, target)
+    globals()[name] = value
+    return value
+
+
 __all__ = [
     'AUTOMATION_TERMINAL_STATUSES',
     'AutomationNotFoundError',
     'AutomationOrchestrator',
+    'AutomationReservationReleaseRequest',
     'AutomationRunCreateRequest',
     'AutomationService',
+    'PlanEnabledRequest',
+    'TestPlanRequest',
     'artifact_download_progress',
     'automation_dashboard',
     'cancel_automation_run',

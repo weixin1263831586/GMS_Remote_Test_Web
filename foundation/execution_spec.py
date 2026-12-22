@@ -18,6 +18,9 @@ from foundation.test_execution_options import validate_execution_options
 SUITE_MODULE_EXTENSIONS = (".apk", ".jar", ".config", ".xml")
 
 _VALID_TEST_TYPES = {"cts", "gsi", "gts", "gts-root", "gts-interactive", "sts", "vts", "apts"}
+_TEST_TYPE_ALIASES = {
+    "cts-on-gsi": "gsi",
+}
 _SUITE_TEST_TYPES = {
     "cts": {"cts", "gsi"},
     "gts": {"gts", "gts-root", "gts-interactive", "apts"},
@@ -30,9 +33,15 @@ _LOCAL_SERVER_RE = re.compile(
 )
 
 
+def normalize_test_type(test_type: str) -> str:
+    """Normalize UI/API test type aliases (e.g. CTS-ON-GSI -> gsi) to script tokens."""
+    plan = str(test_type or "").strip().lower().replace("_", "-")
+    return _TEST_TYPE_ALIASES.get(plan, plan)
+
+
 def suite_type_for_test(test_type: str) -> str:
     """Return the installed suite family for a test plan."""
-    plan = str(test_type or "").strip().lower().replace("_", "-")
+    plan = normalize_test_type(test_type)
     return next((suite for suite, plans in _SUITE_TEST_TYPES.items() if plan in plans), plan)
 
 
@@ -82,13 +91,15 @@ def canonicalize_execution_spec(
         raise ExecutionSpecError(
             409, "execution_spec devices must match the job's leased devices"
         )
-    test_type = str(canonical.get("test_type") or "").lower()
+    test_type = normalize_test_type(canonical.get("test_type") or "")
     compatible_types = _SUITE_TEST_TYPES.get(str(suite_type or "").lower(), set())
     if compatible_types and test_type not in compatible_types:
         raise ExecutionSpecError(
             409,
             f"execution_spec test_type {test_type} is incompatible with {suite_type}",
         )
+    if test_type:
+        canonical["test_type"] = test_type
     canonical["suite_path"] = suite_path
     canonical["devices"] = leased_serials
     try:
@@ -100,7 +111,7 @@ def canonicalize_execution_spec(
 
 def build_argv_from_spec(spec: dict) -> list[str]:
     """Build a run_GMS_Test_Auto.sh argv from a structured ExecutionSpec."""
-    test_type = str(spec.get("test_type") or "").lower()
+    test_type = normalize_test_type(spec.get("test_type") or "")
     if test_type not in _VALID_TEST_TYPES:
         raise ExecutionSpecError(400, f"invalid test_type in execution_spec: {test_type}")
     suite_path = str(spec.get("suite_path") or "").strip()

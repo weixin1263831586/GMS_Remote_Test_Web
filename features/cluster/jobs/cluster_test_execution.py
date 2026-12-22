@@ -10,7 +10,7 @@ from starlette.responses import Response
 from features.cluster import build_argv_from_spec, get_cluster_service, request_fingerprint
 from foundation.cache import TTLCache
 from foundation.error_model import ApiError
-from foundation.execution_spec import SUITE_MODULE_EXTENSIONS
+from foundation.execution_spec import SUITE_MODULE_EXTENSIONS, normalize_test_type
 from foundation.responses import error_response, success_response
 from foundation.runtime_contracts import TestStartRequest, resolve_test_task_identity
 from foundation.runtime_env import env_get
@@ -210,10 +210,10 @@ def _start_cluster_test_guarded(
                         "redmine_issue_id": request.redmine_issue_id,
                     }.items()
                 ) or list(prior.get("devices") or []) != list(request.devices) or (
-                    request.test_type and request.test_type.lower() != str(
+                    request.test_type and normalize_test_type(request.test_type) != normalize_test_type(
                         (prior.get("execution_spec") or {}).get("test_type")
                         or prior.get("test_type") or ""
-                    ).lower()
+                    )
                 ):
                     return ApiError.conflict(
                         "Idempotency key 已绑定不同参数的既有任务，请更换提交标识或复用原参数",
@@ -268,7 +268,7 @@ def _start_cluster_test_guarded(
     ).get('execution_options_v1'):
         return ApiError.conflict('Update the Worker Agent before using preparations or explicit sharding').to_response()
     execution_spec = {
-        "test_type": (request.test_type or selected_suite["suite_type"]).lower(),
+        "test_type": normalize_test_type(request.test_type or selected_suite["suite_type"]),
         "suite_path": tools_path,
         "module": request.test_module,
         "test_case": request.test_case,

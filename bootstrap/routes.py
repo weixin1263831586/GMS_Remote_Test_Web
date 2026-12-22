@@ -112,6 +112,11 @@ from foundation.config import (
 )
 from foundation.files import FileUtils
 from foundation.processes import run_local_shell_command
+from foundation.transfer import (
+    TransferStore,
+    configure_transfer_protocol,
+    transfer_router,
+)
 
 
 # 解耦 seam（test_feature_dependency_cycles）：knowledge.ask() 需要 assistant
@@ -167,6 +172,7 @@ ALL_ROUTERS = [
     system_source_manage.router,
     terminal.router,
     tests.router,
+    transfer_router,
     users.router,
 ]
 
@@ -196,6 +202,26 @@ def _resolve_device_manager():
 def include_routes(app: FastAPI, templates, services=None) -> None:
     if services is not None:
         cluster.configure_cluster(services.settings.data_root)
+        from features.auth.access import require_authenticated_user_when_auth_required
+        from features.cluster.api import _authenticate as authenticate_cluster_worker
+
+        def _resolve_transfer_owner(request) -> str:
+            worker_id = (request.headers.get("X-GMS-Worker-ID") or "").strip()
+            if worker_id:
+                authenticate_cluster_worker(
+                    worker_id,
+                    request.headers.get("Authorization"),
+                )
+                return f"worker:{worker_id}"
+            user = require_authenticated_user_when_auth_required(request)
+            if user is not None and getattr(user, "username", None):
+                return f"user:{user.username}"
+            return f"client:{get_client_id_from_request(request)}"
+
+        configure_transfer_protocol(
+            auth_resolver=_resolve_transfer_owner,
+            store=TransferStore(services.settings.data_root / "transfers"),
+        )
         configure_config_sections()
         configure_user_dependencies(
             config_manager=config_manager,

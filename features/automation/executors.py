@@ -263,6 +263,16 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
         return {"Authorization": f"Bearer {token}"}
 
     def _json_response(self, response: Any) -> dict[str, Any]:
+        status_code = int(getattr(response, "status_code", 200) or 200)
+        if 400 <= status_code < 500:
+            try:
+                data = response.json()
+            except Exception:
+                response.raise_for_status()
+                return {"success": False, "error": f"HTTP {status_code}", "status_code": status_code}
+            if isinstance(data, dict):
+                error = data.get("error") or data.get("message") or data.get("detail") or f"HTTP {status_code}"
+                return {"success": False, "error": str(error), "status_code": status_code, "response": data}
         response.raise_for_status()
         data = response.json()
         if data.get("success") is False:
@@ -1471,6 +1481,18 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                 worker_id = cluster_port.get_cluster_service().config.local_worker_id
             except (AttributeError, RuntimeError):
                 return {"success": False, "error": "Local Worker is not configured"}
+        reservation_id = str(run.get("device_reservation_id") or "")
+        if reservation_id:
+            try:
+                cluster = cluster_port.get_cluster_service()
+            except (AttributeError, RuntimeError):
+                cluster = None
+            if cluster is not None:
+                try:
+                    if not cluster_port.renew_reservation(cluster, reservation_id):
+                        return {"success": False, "error": "Device reservation is missing or expired"}
+                except Exception as exc:
+                    return {"success": False, "retry": True, "error": f"Failed to renew device reservation: {exc}"}
         redmine = plan.get("redmine") if isinstance(plan.get("redmine"), dict) else {}
         payload = {
             "worker_id": worker_id,
@@ -1484,7 +1506,7 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
             "devices": _run_devices(run),
             "automation_run_id": run.get("id", ""),
             "idempotency_key": run.get("id", ""),
-            "device_reservation_id": run.get("device_reservation_id", ""),
+            "device_reservation_id": reservation_id,
             "build_id": run.get("jenkins_build_number", ""),
             "build_artifact_id": run.get("build_artifact_id", ""),
             "gerrit_change_id": run.get("gerrit_change_id", ""),
@@ -1493,11 +1515,14 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                 plan.get("redmine_issue_id") or redmine.get("issue_id", "")
             ),
         }
-        response = self.session.post(
-            self._url("/api/test/start"), json=payload,
-            headers=self._auth_headers(run), timeout=30,
-        )
-        result = self._json_response(response)
+        try:
+            response = self.session.post(
+                self._url("/api/test/start"), json=payload,
+                headers=self._auth_headers(run), timeout=30,
+            )
+            result = self._json_response(response)
+        except Exception as exc:
+            return {"success": False, "retry": True, "error": f"Failed to start cluster test: {exc}"}
         if result.get("success"):
             if not result.get("cluster_job_id"):
                 return {
@@ -1512,11 +1537,14 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
             run.get("cluster_job_id") or _run_result(run).get("cluster_job_id") or ""
         )
         if cluster_job_id:
-            response = self.session.get(
-                self._url(f"/api/cluster/jobs/{cluster_job_id}"),
-                headers=self._auth_headers(run), timeout=30,
-            )
-            result = self._json_response(response)
+            try:
+                response = self.session.get(
+                    self._url(f"/api/cluster/jobs/{cluster_job_id}"),
+                    headers=self._auth_headers(run), timeout=30,
+                )
+                result = self._json_response(response)
+            except Exception as exc:
+                return {"success": False, "retry": True, "error": f"Cluster job status poll unavailable: {exc}"}
             if not result.get("success"):
                 return result
             job = result.get("response", {}).get("job") or result.get("job") or {}
@@ -1532,18 +1560,27 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
             if status != "completed":
                 return {"success": False, "running": False,
                         "error": job.get("error") or f"cluster test {status}"}
-            reports = self.session.get(
-                self._url("/api/reports/list"),
-                params={
-                    "worker_id": job.get("assigned_worker_id", ""),
+            try:
+                reports = self.session.get(
+                    self._url("/api/reports/list"),
+                    params={
+                        "worker_id": job.get("assigned_worker_id", ""),
+                        "cluster_job_id": cluster_job_id,
+                        "attempt_id": job.get("current_attempt_id", ""),
+                        "automation_run_id": run.get("id", ""),
+                    },
+                    headers=self._auth_headers(run),
+                    timeout=30,
+                )
+                report_data = self._json_response(reports).get("response", {})
+            except Exception:
+                return {
+                    "success": True,
+                    "running": True,
                     "cluster_job_id": cluster_job_id,
                     "attempt_id": job.get("current_attempt_id", ""),
-                    "automation_run_id": run.get("id", ""),
-                },
-                headers=self._auth_headers(run),
-                timeout=30,
-            )
-            report_data = self._json_response(reports).get("response", {})
+                    "report_pending": True,
+                }
             matched = next((report for report in report_data.get("reports", [])
                             if report.get("cluster_job_id") == cluster_job_id
                             and report.get("attempt_id") == job.get("current_attempt_id")
@@ -1582,6 +1619,24 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
             cluster_job_id = str(
                 run.get("cluster_job_id") or _run_result(run).get("cluster_job_id") or ""
             )
+            if not cluster_job_id and status == "testing":
+                # A run stuck in `testing` before start_test() succeeded has no
+                # cluster_job_id yet. Check Cluster DB by idempotency key first
+                # so we never miss a job created right before a crash; if none
+                # exists and the run holds a reservation, release it cleanly.
+                try:
+                    cluster = cluster_port.get_cluster_service()
+                except (AttributeError, RuntimeError):
+                    cluster = None
+                if cluster is not None and run.get("id"):
+                    existing_job = cluster.repository.get_job_by_request_key(str(run["id"]))
+                    if existing_job and existing_job.get("id"):
+                        cluster_job_id = str(existing_job["id"])
+                    elif run.get("device_reservation_id"):
+                        cleanup = self.release_resources(run)
+                        if not cleanup["success"]:
+                            return cleanup
+                        return {"success": True, "cancelled": True}
             if not cluster_job_id:
                 return {"success": False, "error": "Automation run has no correlated Cluster Job to cancel"}
             response = self.session.post(
@@ -1668,11 +1723,14 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                 "automation_run_id": run.get("id", ""),
                 "report_timestamp": report_timestamp,
             }
-            response = self.session.get(
-                self._url("/api/reports/list"), params=params,
-                headers=self._auth_headers(run), timeout=30,
-            )
-            data = self._json_response(response)
+            try:
+                response = self.session.get(
+                    self._url("/api/reports/list"), params=params,
+                    headers=self._auth_headers(run), timeout=30,
+                )
+                data = self._json_response(response)
+            except Exception as exc:
+                return {"success": False, "retry": True, "error": f"Report index query unavailable: {exc}"}
             if not data.get("success"):
                 return data
             reports = data.get("response", {}).get("reports") or data.get("response", {}).get("data", {}).get("reports") or []
@@ -1723,13 +1781,16 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
         report_timestamp = run.get("report_timestamp", "")
         if not report_timestamp:
             return {"success": False, "error": "No report timestamp"}
-        response = self.session.post(
-            self._url("/api/reports/analyze"),
-            data={"mode": "saved", "report_timestamp": report_timestamp},
-            headers=self._auth_headers(run),
-            timeout=300,
-        )
-        return self._json_response(response)
+        try:
+            response = self.session.post(
+                self._url("/api/reports/analyze"),
+                data={"mode": "saved", "report_timestamp": report_timestamp},
+                headers=self._auth_headers(run),
+                timeout=300,
+            )
+            return self._json_response(response)
+        except Exception as exc:
+            return {"success": False, "retry": True, "error": f"Report analysis request failed: {exc}"}
 
     def report_result(self, run: dict[str, Any]) -> dict[str, Any]:
         # 按配置发送完成通知；通知失败不阻断任务完成。

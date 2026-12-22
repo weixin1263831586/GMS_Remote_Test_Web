@@ -102,3 +102,40 @@ def test_stage_retry_configuration_matches_execution_policy():
         assert config["reconcile_on_exhaustion"] == policy.reconcile_on_exhaustion
         validate_stage_retries({"stage_retries": {stage: {"max_attempts": config["max_attempts"],
                                                          "delay_seconds": config["max_delay_seconds"]}}})
+
+
+def test_progressive_backoff_doubles_until_cap():
+    policy = BoundedStageRetryPolicy(6, 10, True, initial_delay_seconds=2)
+    now = datetime(2026, 12, 21, tzinfo=timezone.utc)
+    delays = [
+        (policy.next_at(now, attempts=attempt) - now).total_seconds()
+        for attempt in range(1, 6)
+    ]
+    assert delays == [2, 4, 8, 10, 10]
+    assert policy.next_at(now, attempts=6) is None
+
+
+def test_http_executor_json_response_returns_failure_on_4xx_json():
+    from features.automation.executors import HttpAutomationExecutor
+
+    class _FakeResp:
+        def __init__(self, status_code, body):
+            self.status_code = status_code
+            self._body = body
+
+        def json(self):
+            return self._body
+
+        def raise_for_status(self):
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+    executor = HttpAutomationExecutor()
+    bad_req = executor._json_response(
+        _FakeResp(400, {"success": False, "error": "invalid test_type"})
+    )
+    assert bad_req["success"] is False
+    assert "invalid test_type" in bad_req["error"]
+    assert bad_req["status_code"] == 400
+
+    with pytest.raises(RuntimeError, match="HTTP 503"):
+        executor._json_response(_FakeResp(503, {"success": False, "error": "unavailable"}))

@@ -51,7 +51,11 @@ async function readEvents(runId, signal, open, expectedJobId, view) {
         throw new Error('关联 ATS 任务不存在、不可访问或与集群任务不匹配');
     }
     const changed = selectedRunId !== runId;
-    if (changed) resetRunWorkspace();
+    if (changed) {
+        expandedCommandLogGroups.clear();
+        collapsedCommandLogGroups.clear();
+        resetRunWorkspace();
+    }
     selectedRunId = runId;
     selectedRunRecord = run;
     const requestedView = resolveRunViewRequest(view);
@@ -103,34 +107,116 @@ async function readEvents(runId, signal, open, expectedJobId, view) {
                 await loadBuildLog(jobId, {silent:!open && selectedBuildJobId === jobId, ...(originPane === 'events' ? {signal} : {})});
             }
         }
+        if (selectedRunView === 'testlog') {
+            await loadRunTestLog({signal: originPane === 'events' ? signal : undefined});
+        }
+    }
+}
+
+function shortSuiteLabel(path) {
+    const raw = String(path || '').trim();
+    if (!raw) return '';
+    const parts = raw.replace(/\/+$/, '').split('/').filter(Boolean);
+    if (parts.length >= 3 && parts[parts.length - 1] === 'tools' && /^android-/.test(parts[parts.length - 2])) {
+        return parts[parts.length - 3];
+    }
+    return parts.length > 2 ? parts[parts.length - 1] : raw;
+}
+
+function renderRunStepper(run, trace) {
+    const host = qs('ats-run-stepper');
+    if (!host) return;
+    if (!run) {
+        host.hidden = true;
+        return;
+    }
+    const overview = trace?.dispatch_overview || null;
+    const exec = overview?.execution || {};
+    const test = overview?.test || {};
+    const hasBuild = Boolean(exec.has_build || runHasBuild(run, trace));
+    const hasFlash = exec.flash_mode ? exec.flash_mode !== 'skip' : Boolean(run.flash_command_id || run.artifact_path || hasBuild);
+    const hasAoa = exec.aoa ? exec.aoa.mode === 'user_build_recovery' : Boolean(run.aoa_command_id);
+    const hasGsi = Boolean(exec.gsi || (exec.bootloader && exec.bootloader !== 'keep') || (trace?.result_summary || {}).gsi_receipt);
+    const hasTest = test.test_mode !== 'skip';
+
+    const steps = [
+        ...(hasBuild ? [{key: 'build', label: '固件编译', view: 'build'}] : []),
+        ...(hasFlash ? [{key: 'flash', label: '固件烧写', view: 'timeline'}] : []),
+        ...(hasAoa ? [{key: 'aoa', label: 'AOA 恢复', view: 'timeline'}] : []),
+        ...(hasGsi ? [{key: 'gsi', label: exec.gsi?.recovery_profile ? 'GSI 烧写与 AOA' : 'GSI / Bootloader', view: 'timeline'}] : []),
+        ...(hasTest ? [
+            {key: 'test', label: '执行测试', view: 'testlog'},
+            {key: 'report', label: '归档报告', view: 'report'},
+        ] : []),
+    ];
+    if (!steps.length) {
+        host.hidden = true;
+        return;
+    }
+    const status = String(run.status || '');
+    const stage = String(run.current_stage || status);
+    const failed = FAILURE_STATUSES.has(status) || status.endsWith('_failed');
+    const cancelled = status === 'cancelled';
+    const completed = status === 'completed';
+
+    const stageToStep = value => {
+        if (['jenkins_queued', 'jenkins_building', 'jenkins_failed'].includes(value)) return 'build';
+        if (['artifact_fetching', 'artifact_ready', 'artifact_missing', 'device_reserving', 'flashing', 'flash_verifying', 'flash_failed', 'flash_completed', 'flash_verified'].includes(value)) return 'flash';
+        if (['aoa_recovering', 'aoa_failed'].includes(value)) return 'aoa';
+        if (['gsi_flashing', 'gsi_recovering', 'gsi_failed', 'bootloader_updating', 'bootloader_failed', 'wifi_connecting', 'wifi_failed'].includes(value)) {
+            return steps.some(s => s.key === 'gsi') ? 'gsi' : (steps.some(s => s.key === 'aoa') ? 'aoa' : 'flash');
+        }
+        if (['test_queued', 'testing', 'test_failed'].includes(value)) return 'test';
+        if (['report_collecting', 'reporting', 'report_failed'].includes(value)) return 'report';
+        return steps[0].key;
+    };
+    const activeKey = completed ? '' : stageToStep(stage);
+    const activeIndex = completed ? steps.length : Math.max(0, steps.findIndex(s => s.key === activeKey));
+
+    const markup = steps.map((step, index) => {
+        let state = 'pending';
+        if (completed || index < activeIndex) state = 'done';
+        else if (index === activeIndex) state = failed ? 'failed' : (cancelled ? 'cancelled' : 'active');
+        const glyph = state === 'done' ? '✓' : (state === 'failed' ? '!' : String(index + 1));
+        return `<button type="button" class="ats-step ats-step--${state}" data-click="selectRunView" data-a0="${step.view}" title="点击查看${esc(step.label)}相关视图"><span class="ats-step-index">${glyph}</span><span class="ats-step-label">${esc(step.label)}</span></button>`;
+    }).join('<span class="ats-step-sep" aria-hidden="true">›</span>');
+
+    host.hidden = false;
+    if (host.dataset.markup !== markup) {
+        host.innerHTML = markup;
+        host.dataset.markup = markup;
     }
 }
 
 function renderRunSummary(run, trace) {
     const configuration = trace?.test_configuration || {};
+    const fullSuite = run.test_suite || configuration.test_suite || '';
     const fields = [
-        ['运行 ID', run.id],
+        ['运行 ID', run.id, run.id],
         ['创建者', run.created_by_username || run.created_by],
         ['启动时间', compactTime(run.started_at || run.created_at)],
         ['设备', formatDevices(run.devices_json, run.worker_id)],
         ['主机', run.worker_id],
         ['测试类型', run.test_type || configuration.test_type],
-        ['测试套件', run.test_suite || configuration.test_suite],
+        ['测试套件', shortSuiteLabel(fullSuite), fullSuite],
         ['测试模块', run.test_module || configuration.test_module],
         ['重跑来源', run.retry_of_run_id],
     ];
     const host = qs('ats-run-summary-fields');
-    const markup = fields.filter(([,value], index) => index < 7 || value)
-        .map(([label, value]) => `<div class="ui-detail-pair ui-detail-pair--compact"><span class="ui-meta">${esc(label)}</span><span class="ui-name" title="${esc(value || '—')}">${esc(value || '—')}</span></div>`).join('');
+    const markup = fields.filter(([, value], index) => index < 7 || value)
+        .map(([label, value, title]) => `<div class="ui-detail-pair ui-detail-pair--compact"><span class="ui-meta">${esc(label)}</span><span class="ui-name" title="${esc(title || value || '—')}">${esc(value || '—')}</span></div>`).join('');
     if (host.dataset.markup !== markup) {
         const scrollLeft = host.scrollLeft;
         host.innerHTML = markup;
         host.dataset.markup = markup;
         host.scrollLeft = scrollLeft;
     }
+    renderRunStepper(run, trace);
     const error = qs('ats-run-error');
+    const errorText = run.error ? '失败原因：' + run.error : '';
     error.hidden = !run.error;
-    error.textContent = run.error ? '失败原因：' + run.error : '';
+    error.textContent = errorText;
+    error.title = errorText;
 }
 
 function eventLevelClass(event) {
@@ -144,7 +230,9 @@ function renderLiveProgress(progress) {
     const preparationNames = {stay_awake: '充电时常亮', animations_off: '关闭动画', wifi_on: '启用 Wi-Fi'};
     const stage = selectedRunRecord?.current_stage || selectedRunRecord?.status || '';
     const note = qs('ats-run-progress-note');
-    const preparations = (progress.preparations || []).map(item => `<div>${esc(preparationNames[item.action] || item.action)} · ${esc(item.device)} · ${esc(statusLabel(item.state))}</div>`).join('');
+    const preparations = (progress.preparations || []).length
+        ? `<div class="ats-prep-list">${progress.preparations.map(item => `<span class="ats-prep-chip"><strong>${esc(preparationNames[item.action] || item.action)}</strong><span>${esc(item.device)}</span><span class="ui-meta">${esc(statusLabel(item.state))}</span></span>`).join('')}</div>`
+        : '';
     const moduleState = item => {
         if (!item.stale) return esc(statusLabel(item.state));
         return `${esc(statusLabel(item.state))} <span class="ui-meta" title="日志已超过 ${esc(progress.module_stale_seconds ?? 600)} 秒没有上报该模块">（上报陈旧）</span>`;
@@ -152,7 +240,8 @@ function renderLiveProgress(progress) {
     const modules = (progress.modules || []).map(item => `<tr><td>${esc(item.module)}</td><td>${esc(item.abi || '-')}</td><td>${moduleState(item)}</td><td>${esc(item.passed ?? '-')}</td><td>${esc(item.failed ?? '-')}</td><td>${esc(item.observed_seconds ?? '-')} 秒</td><td>${esc(compactTime(item.last_reported_at))}</td></tr>`).join('');
     const download = renderArtifactDownload(progress.artifact_download);
     const staging = renderArtifactStaging(progress.flash_staging_progress);
-    const observed = Boolean(download || staging || preparations || modules);
+    const transfers = (download || staging) ? `<div class="ats-transfer-grid">${download}${staging}</div>` : '';
+    const observed = Boolean(transfers || preparations || modules);
     note.hidden = !observed;
     note.textContent = observed ? '日志观测，最终结果以归档报告为准。' : '';
     if (selectedRunRecord?.status === 'flashing' && progress.flash_staging_progress?.percent < 100) {
@@ -161,7 +250,7 @@ function renderLiveProgress(progress) {
     const terminal = TERMINAL_STATUSES.has(selectedRunRecord?.status);
     const empty = `<div class="ui-empty-state">${esc(terminal ? '任务已结束，未观测到测试模块进度。' : `当前处于 ${statusLabel(stage)} 阶段，进入测试执行后显示模块进度。`)}</div>`;
     const progressEl = qs('automation-live-progress');
-    const progressMarkup = observed ? download + staging + preparations + (modules ? `<div class="ui-workspace-scroll"><table class="ui-table"><thead><tr><th>模块</th><th>ABI</th><th>状态</th><th>通过</th><th>失败</th><th>观测耗时</th><th>最近上报</th></tr></thead><tbody>${modules}</tbody></table></div>` : '') : empty;
+    const progressMarkup = observed ? transfers + preparations + (modules ? `<div class="ui-workspace-scroll"><table class="ui-table"><thead><tr><th>模块</th><th>ABI</th><th>状态</th><th>通过</th><th>失败</th><th>观测耗时</th><th>最近上报</th></tr></thead><tbody>${modules}</tbody></table></div>` : '') : empty;
     if (progressEl.dataset.markup !== progressMarkup) {
         const scrollTop = progressEl.scrollTop;
         progressEl.innerHTML = progressMarkup;
@@ -214,21 +303,218 @@ function eventLogLine(event) {
     return `${compactTime(event.created_at)} ${eventLevelClass(event).toUpperCase().padEnd(5)} ${String(event.domain || 'automation').padEnd(10)} ${String(stage).padEnd(20)} ${event.message || ''}${detail ? ` | ${detail}` : ''}`;
 }
 
+let runTestLogJobId = '';
+let runTestLogCursor = -1;
+let runTestLogEntries = [];
+let runTestLogArtifacts = [];
+let runTestLogFallbackLoaded = false;
+const RUN_TEST_LOG_MAX_RENDER = 1500;
+let runTestLogSearchTimer = null;
+const expandedCommandLogGroups = new Set();
+const collapsedCommandLogGroups = new Set();
+
+const TIMELINE_MESSAGE_ZH = {
+    'Automation run queued': '自动化任务已进入队列',
+    'Run is queued for firmware build': '已进入固件编译队列',
+    'Firmware build triggered': '已触发固件编译',
+    'Firmware build is still running': '固件编译进行中',
+    'Firmware build completed': '固件编译完成',
+    'Firmware artifact ready': '固件产物已就绪',
+    'Waiting for available device': '等待可用设备',
+    'Device reserved': '目标设备已锁定',
+    'Firmware flash started': '开始烧写完整固件',
+    'Firmware flash completed': '完整固件烧写完成',
+    'Post-flash verification completed': '固件烧写校验完成',
+    'AOA recovery started': '开始执行 AOA 调试恢复',
+    'AOA recovery completed': 'AOA 调试恢复完成',
+    'GSI flash started': '开始烧写 GSI 分区',
+    'GSI flash completed': 'GSI 分区烧写完成',
+    'Test execution queued': '测试任务已排队',
+    'Test execution started': '开始执行测试',
+    'Test execution completed': '测试执行完成',
+    'Automation run completed': '自动化任务执行完成',
+    'Automation run cancelled': '自动化任务已取消',
+};
+
+function localizeTimelineMessage(message) {
+    const text = String(message || '').trim();
+    if (!text) return '-';
+    return TIMELINE_MESSAGE_ZH[text] || text;
+}
+
+function isHeartbeatEvent(event) {
+    if (Number(event?.observation_count || 0) > 1) return true;
+    return /still running|still building|still flashing|still testing/i.test(String(event?.message || ''));
+}
+
+function syncTimelineStageOptions() {
+    const select = qs('events-stage');
+    if (!select) return;
+    const current = select.value;
+    const stages = [...new Set(atsTimelineEvents.map(ev => ev.stage || ev.to_status || ev.to_state || ev.event_type || '').filter(Boolean))];
+    const key = stages.join('|');
+    if (select.dataset.stagesKey === key) return;
+    select.dataset.stagesKey = key;
+    select.innerHTML = '<option value="">全部阶段</option>' + stages.map(s => `<option value="${esc(s)}">${esc(statusLabel(s))}</option>`).join('');
+    if (stages.includes(current)) select.value = current;
+}
+
 function filteredTimelineEvents() {
     const query = String(qs('events-search')?.value || '').trim().toLowerCase();
     const level = qs('events-level')?.value || '';
+    const stageFilter = qs('events-stage')?.value || '';
+    const hideHeartbeat = Boolean(qs('events-hide-heartbeat')?.checked);
     return atsTimelineEvents.filter(event => {
         if (level && eventLevelClass(event) !== level) return false;
-        return !query || eventLogLine(event).toLowerCase().includes(query);
+        const stage = event.stage || event.to_status || event.to_state || event.event_type || '';
+        if (stageFilter && stage !== stageFilter) return false;
+        if (hideHeartbeat && isHeartbeatEvent(event)) return false;
+        if (!query) return true;
+        return eventLogLine(event).toLowerCase().includes(query)
+            || localizeTimelineMessage(event.message).toLowerCase().includes(query);
     });
+}
+
+function formatDurationCompact(startIso, endIso) {
+    const startMs = Date.parse(startIso || '');
+    const endMs = Date.parse(endIso || '');
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return '';
+    const totalSec = Math.round((endMs - startMs) / 1000);
+    if (totalSec < 1) return '';
+    if (totalSec < 60) return `${totalSec}s`;
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return secs ? `${mins}m ${secs}s` : `${mins}m`;
+}
+
+function commandLogGroupLabel(events) {
+    for (const ev of events) {
+        const src = String(ev?.source || '').toLowerCase();
+        const stage = String(ev?.stage || ev?.event_type || '').toLowerCase();
+        const action = String(ev?.payload?.action || ev?.payload?.command_type || '').toLowerCase();
+        const msg = String(ev?.message || '');
+        if (src === 'aoa' || stage.includes('aoa') || action.includes('aoa')
+            || /^\d+\/\d+\s+(?:running|completed|reconnecting)\s+(?:click|swipe|sleep|key|text|tap|shell)/i.test(msg)) {
+            return 'AOA 执行日志';
+        }
+        if (stage.includes('gsi') || action.includes('gsi')) return 'GSI 烧写日志';
+        if (stage.includes('bootloader') || action.includes('bootloader')) return 'Bootloader 日志';
+        if (stage.includes('flash') || action.includes('flash')) return '固件烧写日志';
+        if (stage.includes('wifi') || action.includes('wifi')) return 'Wi-Fi 配置日志';
+    }
+    const first = events[0] || {};
+    const stage = first.stage || first.to_status || first.to_state || first.event_type || 'worker';
+    return `${statusLabel(stage)}日志`;
+}
+
+function buildTimelineRenderItems(events) {
+    const workerCommandIds = new Set();
+    for (const ev of events) {
+        const cmdId = String(ev?.payload?.command_id || '').trim();
+        if (cmdId && String(ev?.domain || '').toLowerCase() === 'worker') {
+            workerCommandIds.add(cmdId);
+        }
+    }
+    const items = [];
+    const groupsByCmd = new Map();
+    for (const ev of events) {
+        const cmdId = String(ev?.payload?.command_id || '').trim();
+        const isWorker = String(ev?.domain || '').toLowerCase() === 'worker';
+        if (cmdId && isWorker) {
+            let group = groupsByCmd.get(cmdId);
+            if (!group) {
+                group = {kind: 'command-log', commandId: cmdId, events: [], heartbeatCount: 0};
+                groupsByCmd.set(cmdId, group);
+                items.push(group);
+            }
+            group.events.push(ev);
+            continue;
+        }
+        if (cmdId && workerCommandIds.has(cmdId) && isHeartbeatEvent(ev)) {
+            const existing = groupsByCmd.get(cmdId);
+            if (existing) existing.heartbeatCount += 1;
+            continue;
+        }
+        items.push({kind: 'event', event: ev});
+    }
+    return items;
+}
+
+function bindCommandLogGroupToggle(target) {
+    if (!target || target.dataset.cmdLogBound === '1') return;
+    target.dataset.cmdLogBound = '1';
+    target.addEventListener('toggle', event => {
+        const details = event.target;
+        if (!(details instanceof HTMLDetailsElement)) return;
+        const cmdId = details.dataset.commandLogId;
+        if (!cmdId) return;
+        if (details.open) {
+            expandedCommandLogGroups.add(cmdId);
+            collapsedCommandLogGroups.delete(cmdId);
+        } else {
+            expandedCommandLogGroups.delete(cmdId);
+            collapsedCommandLogGroups.add(cmdId);
+        }
+    }, true);
+}
+
+function renderCommandLogGroup(group, hasQuery) {
+    const {commandId, events} = group;
+    const first = events[0] || {};
+    const last = events[events.length - 1] || first;
+    let level = 'info';
+    for (const ev of events) {
+        const lvl = eventLevelClass(ev);
+        if (lvl === 'error') { level = 'error'; break; }
+        if (lvl === 'warning') level = 'warning';
+    }
+    const label = commandLogGroupLabel(events);
+    const firstTime = compactTime(first.created_at);
+    const duration = formatDurationCompact(first.created_at, last.created_at);
+    const shortCmd = commandId.length > 20 ? `${commandId.slice(0, 12)}…${commandId.slice(-6)}` : commandId;
+    const latestMsg = localizeTimelineMessage(String(last.message || '-'));
+    const isOpen = hasQuery
+        || expandedCommandLogGroups.has(commandId)
+        || (level === 'error' && !collapsedCommandLogGroups.has(commandId));
+    const linesHtml = events.map(ev => {
+        const lvl = eventLevelClass(ev);
+        const tag = lvl === 'warning' ? 'WARN' : lvl.toUpperCase();
+        const ts = formatRunTestTime(ev.created_at) || compactTime(ev.created_at);
+        const msg = String(ev.message || '-');
+        return `<div class="log-entry log-${lvl}">[${esc(ts)}] [${esc(tag)}] ${esc(msg)}</div>`;
+    }).join('');
+    return `<details class="ats-cmd-log-group ats-cmd-log-group--${level}" data-command-log-id="${esc(commandId)}"${isOpen ? ' open' : ''}>
+        <summary class="ats-cmd-log-head">
+            <span class="event-line-time">${esc(firstTime)}</span>
+            <span class="event-line-level ${level}">${esc(level === 'warning' ? 'WARN' : level.toUpperCase())}</span>
+            <span class="event-line-stage">${esc(label)}</span>
+            <div class="ats-cmd-log-summary">
+                <span class="ats-cmd-log-meta">
+                    <span class="ats-cmd-log-badge">${events.length} 行日志${duration ? ` · ${esc(duration)}` : ''}</span>
+                    <span title="${esc(commandId)}">${esc(shortCmd)}</span>
+                </span>
+                <span class="ats-cmd-log-preview" title="${esc(latestMsg)}">${esc(latestMsg)}</span>
+                <span class="ats-cmd-log-toggle" aria-hidden="true"></span>
+            </div>
+        </summary>
+        <div class="ats-cmd-log-body">
+            <pre class="ats-cmd-log-terminal">${linesHtml}</pre>
+        </div>
+    </details>`;
 }
 
 function renderEventLog() {
     const target = qs('automation-events');
     if (!target) return;
+    bindCommandLogGroupToggle(target);
+    syncTimelineStageOptions();
     const events = filteredTimelineEvents();
+    const hasQuery = Boolean(String(qs('events-search')?.value || '').trim());
     const autoFollow = qs('events-auto-follow')?.checked !== false;
-    const markup = events.length ? events.map(event => {
+    const renderItems = buildTimelineRenderItems(events);
+    const markup = renderItems.length ? renderItems.map(item => {
+        if (item.kind === 'command-log') return renderCommandLogGroup(item, hasQuery);
+        const event = item.event;
         const level = eventLevelClass(event);
         const stage = event.stage || event.to_status || event.to_state || event.event_type || '-';
         const detail = [
@@ -236,15 +522,27 @@ function renderEventLog() {
             pollObservationLabel(event),
             ...eventPayloadDetail(event),
         ].filter(Boolean).join(' · ');
-        const opTitle = event.operation_id ? ` title="${esc('op=' + event.operation_id)}"` : '';
-        return `<div class="event-line">
+        const rawMsg = String(event.message || '-');
+        const displayMsg = localizeTimelineMessage(rawMsg);
+        const msgTitle = rawMsg !== displayMsg ? ` title="${esc(rawMsg)}"` : '';
+        const payload = event.payload && typeof event.payload === 'object' ? event.payload : null;
+        const meaningfulPayload = payload ? Object.fromEntries(
+            Object.entries(payload).filter(([k, v]) => v !== null && v !== undefined && v !== '' && !['from_state', 'to_state'].includes(k))
+        ) : {};
+        const hasPayload = Object.keys(meaningfulPayload).length > 0;
+        const payloadBlock = hasPayload
+            ? `<details class="ats-event-payload"><summary>详情</summary><pre class="ui-log-content">${esc(JSON.stringify(meaningfulPayload, null, 2))}</pre></details>`
+            : '';
+        return `<div class="ats-event-row ats-event-row--${level}${isHeartbeatEvent(event) ? ' ats-event-row--heartbeat' : ''}">
             <span class="event-line-time">${esc(compactTime(event.created_at))}</span>
             <span class="event-line-level ${level}">${esc(level === 'warning' ? 'WARN' : level.toUpperCase())}</span>
-            <span class="event-line-domain">${esc(event.domain || 'automation')}</span>
             <span class="event-line-stage">${esc(statusLabel(stage))}</span>
-            <span class="event-line-message"${opTitle}>${esc(event.message || '-')}${detail ? ` <span class="event-line-detail">| ${esc(detail)}</span>` : ''}</span>
+            <div class="ats-event-main">
+                <span class="event-line-message"${msgTitle}>${esc(displayMsg)}${detail ? ` <span class="event-line-detail">· ${esc(detail)}</span>` : ''}</span>
+                ${payloadBlock}
+            </div>
         </div>`;
-    }).join('') : '<div class="event-log-empty">没有匹配当前筛选条件的日志。</div>';
+    }).join('') : '<div class="event-log-empty">没有匹配当前筛选条件的执行记录。</div>';
     target.classList.remove('muted');
     if (target.dataset.loaded !== '1' || target.dataset.markup !== markup) {
         const wasNearBottom = target.scrollHeight - target.scrollTop - target.clientHeight < 48;
@@ -261,36 +559,211 @@ function renderEventLog() {
     syncTimelineAlertBadge(atsTimelineEvents);
 }
 
+function formatRunTestTime(value) {
+    if (!value) return '';
+    try {
+        return formatLocalTimestamp(value, {precision: 'time'});
+    } catch (_) {
+        const text = String(value);
+        const match = text.match(/(\d{2}:\d{2}:\d{2})/);
+        return match ? match[1] : text;
+    }
+}
+
+function classifyTestLogType(event) {
+    const level = String(event?.level || '').toLowerCase();
+    const source = String(event?.source || '').toLowerCase();
+    const msg = String(event?.message || '');
+    if (level === 'error' || source === 'stderr' || /\b(?:FAILED|ERROR|Exception)\b/.test(msg)) return 'error';
+    if (level === 'warning' || level === 'warn' || /\bWARN(?:ING)?\b/.test(msg)) return 'warning';
+    if (/\bPASSED\b/.test(msg)) return 'success';
+    return 'info';
+}
+
+function formatRunTestLogLine(entry) {
+    return entry.time ? `[${entry.time}] ${entry.message}` : entry.message;
+}
+
+function renderRunTestLogNow() {
+    const container = qs('ats-test-log-output');
+    const bar = qs('ats-test-log-window-bar');
+    if (!container) return;
+    const jobId = selectedRunTrace?.cluster_job_id || '';
+    if (!jobId && !runTestLogEntries.length) {
+        const stage = selectedRunRecord?.current_stage || selectedRunRecord?.status || '';
+        const terminal = TERMINAL_STATUSES.has(selectedRunRecord?.status);
+        container.textContent = terminal
+            ? '本次运行未执行集群测试，无测试终端日志。'
+            : `当前处于 ${statusLabel(stage)} 阶段，进入测试执行后将实时显示测试终端日志。`;
+        if (bar) bar.hidden = true;
+        return;
+    }
+    const query = String(qs('test-log-search')?.value || '').trim().toLowerCase();
+    const filtered = query
+        ? runTestLogEntries.filter(entry => formatRunTestLogLine(entry).toLowerCase().includes(query))
+        : runTestLogEntries;
+    const total = filtered.length;
+    const truncated = total > RUN_TEST_LOG_MAX_RENDER;
+    const visible = truncated ? filtered.slice(total - RUN_TEST_LOG_MAX_RENDER) : filtered;
+    const autoFollow = qs('test-log-auto-follow')?.checked !== false;
+    const wasNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 48;
+
+    if (!visible.length) {
+        container.textContent = runTestLogEntries.length ? '没有匹配的测试日志。' : '测试已启动，等待终端日志输出…';
+    } else {
+        const frag = document.createDocumentFragment();
+        for (const entry of visible) {
+            const div = document.createElement('div');
+            div.className = `log-entry log-${entry.type}`;
+            div.textContent = formatRunTestLogLine(entry);
+            frag.appendChild(div);
+        }
+        container.replaceChildren(frag);
+    }
+    if (bar) {
+        if (truncated) {
+            bar.hidden = false;
+            bar.innerHTML = `<span class="ui-meta">性能优化：已显示最新 <strong>${RUN_TEST_LOG_MAX_RENDER.toLocaleString()}</strong> 行（共 ${total.toLocaleString()} 行${query ? '匹配' : ''}），下载可获取完整日志</span>`;
+        } else {
+            bar.hidden = true;
+        }
+    }
+    if (autoFollow && (wasNearBottom || !container.dataset.loaded)) {
+        requestAnimationFrame(() => { container.scrollTop = container.scrollHeight; });
+    }
+    container.dataset.loaded = '1';
+}
+
+function renderRunTestLog() {
+    if (this?.id === 'test-log-search') {
+        if (runTestLogSearchTimer) { runTestLogSearchTimer(); runTestLogSearchTimer = null; }
+        runTestLogSearchTimer = window.GmsResources.timeout(() => {
+            runTestLogSearchTimer = null;
+            renderRunTestLogNow();
+        }, 160);
+        return;
+    }
+    renderRunTestLogNow();
+}
+
+async function loadRunTestLog({signal} = {}) {
+    const jobId = selectedRunTrace?.cluster_job_id || '';
+    if (!jobId) {
+        renderRunTestLogNow();
+        return;
+    }
+    if (runTestLogJobId !== jobId) {
+        runTestLogJobId = jobId;
+        runTestLogCursor = -1;
+        runTestLogEntries = [];
+        runTestLogFallbackLoaded = false;
+    }
+    try {
+        let pages = 0;
+        while (pages < 4) {
+            const payload = await window.GmsApi.requestJson(
+                `/api/cluster/jobs/${encodeURIComponent(jobId)}/events?after=${encodeURIComponent(String(runTestLogCursor))}&limit=500`,
+                {cache: 'no-store', signal}
+            );
+            if (signal?.aborted || runTestLogJobId !== jobId) return;
+            const events = (payload.events || []).filter(ev => Number(ev.sequence) > runTestLogCursor);
+            if (!events.length) break;
+            for (const ev of events) {
+                runTestLogCursor = Math.max(runTestLogCursor, Number(ev.sequence));
+                const cleaned = String(ev.message || '').replace(/^\[\d{2}:\d{2}:\d{2}\]\s*/, '');
+                if (!cleaned) continue;
+                runTestLogEntries.push({
+                    time: formatRunTestTime(ev.created_at),
+                    type: classifyTestLogType(ev),
+                    message: cleaned,
+                });
+            }
+            if (events.length < 500) break;
+            pages += 1;
+        }
+        // Fallback to archived stdout.log if cluster job events were already pruned
+        if (!runTestLogEntries.length && !runTestLogFallbackLoaded && runTestLogArtifacts.length) {
+            const stdoutArt = runTestLogArtifacts.find(a => a.filename === 'stdout.log') || runTestLogArtifacts[0];
+            if (stdoutArt) {
+                runTestLogFallbackLoaded = true;
+                const resp = await fetch(stdoutArt.url, {cache: 'no-store', credentials: 'same-origin', signal});
+                if (resp.ok && !signal?.aborted && runTestLogJobId === jobId) {
+                    const text = await resp.text();
+                    const normalized = typeof normalizeBuildLogText === 'function' ? normalizeBuildLogText(text) : text;
+                    for (const line of normalized.split('\n')) {
+                        if (!line) continue;
+                        runTestLogEntries.push({
+                            time: '',
+                            type: /\b(?:FAILED|ERROR|Exception)\b/.test(line) ? 'error'
+                                : (/\bWARN(?:ING)?\b/.test(line) ? 'warning'
+                                    : (/\bPASSED\b/.test(line) ? 'success' : 'info')),
+                            message: line,
+                        });
+                    }
+                }
+            }
+        }
+    } catch (_) { /* 轮询失败不中断页面 */ }
+    if (!signal?.aborted && runTestLogJobId === jobId) {
+        renderRunTestLogNow();
+    }
+}
+
+function copyRunTestLog() {
+    const text = runTestLogEntries.map(formatRunTestLogLine).join('\n');
+    if (!text) { toast('当前没有可复制的测试日志'); return; }
+    copyText(text, '测试日志已复制').catch(error => toast(error.message));
+}
+
+function downloadRunTestLog() {
+    const stdoutArt = runTestLogArtifacts.find(a => a.filename === 'stdout.log');
+    if (stdoutArt) {
+        triggerDownload(stdoutArt.url, `${selectedRunId || 'ats-run'}-stdout.log`);
+        return;
+    }
+    const text = runTestLogEntries.map(formatRunTestLogLine).join('\n');
+    if (!text) { toast('当前没有可下载的测试日志'); return; }
+    downloadText(`${selectedRunId || 'ats-run'}-test.log`, text);
+}
+
+async function refreshRunTestLog() {
+    if (!selectedRunId) return;
+    await loadRunTestLog();
+}
+
 async function renderRunLogLinks(trace, signal) {
     const target = qs('run-log-links');
-    if (!target) return;
-    const links = [];
+    const artifacts = [];
     if (trace?.cluster_job_id) {
         try {
             const payload = await window.GmsApi.requestJson(
                 `/api/cluster/jobs/${encodeURIComponent(trace.cluster_job_id)}/artifacts`, {cache: 'no-store', signal}
             );
             (payload.artifacts || []).filter(item => ['stdout.log', 'stderr.log'].includes(item.filename)).forEach(item => {
-                const url = `/api/cluster/jobs/${encodeURIComponent(trace.cluster_job_id)}/artifacts/${encodeURIComponent(item.id)}/download`;
-                links.push(`<a class="log-artifact-link ui-task-artifact" href="${url}">${esc(item.filename)}</a>`);
+                artifacts.push({
+                    id: String(item.id),
+                    filename: item.filename,
+                    url: `/api/cluster/jobs/${encodeURIComponent(trace.cluster_job_id)}/artifacts/${encodeURIComponent(item.id)}/download`,
+                });
             });
         } catch (_) { /* 日志产物入口是增强信息，不阻断时间线 */ }
     }
-    if (!signal?.aborted) {
-        target.innerHTML = links.length ? '<span class="ui-meta">测试输出</span>' + links.join('') : '';
-        qs('ats-timeline-toolbar-home').hidden = !links.length;
+    if (signal?.aborted) return;
+    runTestLogArtifacts = artifacts;
+    if (target) {
+        target.innerHTML = artifacts.map(item => `<a class="log-artifact-link ui-task-artifact" href="${item.url}">${esc(item.filename)}</a>`).join('');
     }
 }
 
 function copyEventLog() {
-    copyText(filteredTimelineEvents().map(eventLogLine).join('\n'), '运行日志已复制')
+    copyText(filteredTimelineEvents().map(eventLogLine).join('\n'), '执行记录已复制')
         .catch(error => toast(error.message));
 }
 
 function downloadEventLog() {
     const content = filteredTimelineEvents().map(eventLogLine).join('\n');
-    if (!content) { toast('当前没有可下载的日志'); return; }
-    downloadText(`${selectedRunId || 'ats-run'}.log`, content);
+    if (!content) { toast('当前没有可下载的执行记录'); return; }
+    downloadText(`${selectedRunId || 'ats-run'}-events.log`, content);
 }
 
 async function refreshSelectedEvents() {
@@ -375,11 +848,25 @@ function resetRunWorkspace() {
     selectedRunTrace = null;
     selectedRunRecord = null;
     atsTimelineEvents = [];
+    runTestLogJobId = '';
+    runTestLogCursor = -1;
+    runTestLogEntries = [];
+    runTestLogArtifacts = [];
+    runTestLogFallbackLoaded = false;
     selectedBuildJobId = '';
     clearBuildLogDisplay('正在读取构建日志…');
     syncTimelineAlertBadge([]);
     qs('events-search').value = '';
     qs('events-level').value = '';
+    if (qs('events-stage')) { qs('events-stage').value = ''; delete qs('events-stage').dataset.stagesKey; }
+    if (qs('events-hide-heartbeat')) qs('events-hide-heartbeat').checked = false;
+    if (qs('test-log-search')) qs('test-log-search').value = '';
+    if (qs('test-log-auto-follow')) qs('test-log-auto-follow').checked = true;
+    if (qs('ats-test-log-window-bar')) qs('ats-test-log-window-bar').hidden = true;
+    if (qs('ats-test-log-output')) {
+        delete qs('ats-test-log-output').dataset.loaded;
+        qs('ats-test-log-output').textContent = '当前尚未进入测试阶段，测试启动后将实时显示测试终端日志。';
+    }
     qs('events-auto-follow').checked = true;
     qs('build-log-search').value = '';
     qs('build-log-auto-follow').checked = true;
@@ -396,6 +883,7 @@ function resetRunWorkspace() {
     qs('ats-run-progress-note').hidden = true;
     qs('ats-run-error').hidden = true;
     qs('ats-run-error').textContent = '';
+    qs('ats-run-error').title = '';
     qs('trace-report').textContent = '尚未生成报告。';
     if (qs('trace-dispatch-state')) qs('trace-dispatch-state').textContent = '';
     if (qs('trace-dispatch-execution')) qs('trace-dispatch-execution').textContent = '-';
@@ -429,23 +917,33 @@ function invalidateUnrelatedBuildLog(jobId) {
 function restoreRunLogActions() {
     const buildActions = qs('ats-build-log-actions');
     const buildHome = qs('ats-build-toolbar-home');
-    if (buildActions.parentElement !== buildHome) buildHome.append(buildActions);
+    if (buildActions && buildHome && buildActions.parentElement !== buildHome) buildHome.append(buildActions);
+    if (buildHome) buildHome.hidden = false;
     const timelineActions = qs('ats-timeline-log-actions');
     const timelineHome = qs('ats-timeline-toolbar-home');
-    if (timelineActions.parentElement !== timelineHome) timelineHome.append(timelineActions);
+    if (timelineActions && timelineHome && timelineActions.parentElement !== timelineHome) timelineHome.append(timelineActions);
+    const testlogActions = qs('ats-testlog-actions');
+    const testlogHome = qs('ats-testlog-toolbar-home');
+    if (testlogActions && testlogHome && testlogActions.parentElement !== testlogHome) testlogHome.append(testlogActions);
     qs('ats-run-tab-actions').hidden = true;
 }
 
 function syncRunLogActions(view, jobId) {
     const host = qs('ats-run-tab-actions');
+    const buildHome = qs('ats-build-toolbar-home');
     const active = view === 'timeline' ? qs('ats-timeline-log-actions')
-        : view === 'build' && jobId ? qs('ats-build-log-actions') : null;
-    if (active?.parentElement === host && host.children.length === 1 && !host.hidden) return;
+        : view === 'testlog' ? qs('ats-testlog-actions')
+            : view === 'build' && jobId ? qs('ats-build-log-actions') : null;
+    if (active?.parentElement === host && host.children.length === 1 && !host.hidden) {
+        if (buildHome) buildHome.hidden = !buildHome.children.length;
+        return;
+    }
     restoreRunLogActions();
     if (active) {
         host.append(active);
         host.hidden = false;
     }
+    if (buildHome) buildHome.hidden = !buildHome.children.length;
 }
 
 function syncRunView() {
@@ -492,6 +990,9 @@ async function selectRunView(view) {
     if (resolved === 'build' && selectedRunTrace?.build_job_id) {
         const jobId = selectedRunTrace.build_job_id;
         await loadBuildLog(jobId, {silent: displayedBuildLogJobId === jobId});
+    }
+    if (resolved === 'testlog') {
+        await loadRunTestLog();
     }
 }
 

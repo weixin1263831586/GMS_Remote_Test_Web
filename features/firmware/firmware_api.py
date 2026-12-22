@@ -1,6 +1,5 @@
 import asyncio
 import contextlib
-import hashlib
 import json
 import logging
 import os
@@ -44,10 +43,10 @@ from foundation.remote_execution import (
 from foundation.responses import error_response, success_response
 from foundation.task_lifecycle import TaskResourceScope
 from foundation.tasks import run_owned_task, run_owned_thread
-from foundation.uploads import upload_temp_root
+from foundation.transfer import get_active_transfer_store
 from foundation.websocket_registry import has_notification_target
 
-from . import chunk_uploads, runtime, task_contract
+from . import runtime, task_contract
 from .api_helpers import DeviceClaimKeepalive as _DeviceClaimKeepalive
 from .api_helpers import (
     adb_proxy_devices as _adb_proxy_devices,
@@ -101,8 +100,6 @@ router = APIRouter()
 
 UPLOAD_PROGRESS_EXPIRATION = 24 * 60 * 60
 _FASTBOOT_OKAY_RE = re.compile(r"\s+OKAY\s+\[\s*[\d.]+s\]$")
-_FIRMWARE_CHUNK_ROOT = upload_temp_root("gms_firmware_uploads")
-MAX_FIRMWARE_CHUNKS = chunk_uploads.MAX_FIRMWARE_CHUNKS
 
 
 def failure_detail(response) -> str:
@@ -383,18 +380,47 @@ async def _agent_approval_preflight_failure(
     return None
 
 
-def _firmware_upload_session_dir(client_id: str, upload_id: str) -> str:
-    return chunk_uploads.upload_session_dir(_FIRMWARE_CHUNK_ROOT, client_id, upload_id)
+def _transfer_principal_id(request: Request, client_id: str = "") -> str:
+    caller = get_authenticated_user(request)
+    if caller is not None and getattr(caller, "username", None):
+        return f"user:{caller.username}"
+    resolved_client = client_id
+    if not resolved_client and callable(runtime.get_client_id_from_request):
+        resolved_client = runtime.get_client_id_from_request(request)
+    return f"client:{resolved_client}"
 
 
-async def _handle_firmware_chunk_upload(form, client_id: str):
-    return await chunk_uploads.handle_chunk_upload(
-        form,
-        client_id,
-        _FIRMWARE_CHUNK_ROOT,
-        runtime.global_state,
-        UPLOAD_PROGRESS_EXPIRATION,
-    )
+def _resolve_unified_firmware_transfer(
+    request: Request,
+    transfer_id: str,
+    *,
+    client_id: str = "",
+) -> tuple[dict | None, str | None]:
+    """Resolve a completed `/api/transfers` CAS blob for firmware burn or ATS publish."""
+    tid = str(transfer_id or "").strip()
+    if not tid:
+        return None, "Missing transfer_id"
+    store = get_active_transfer_store()
+    try:
+        session = store.get_session(tid)
+    except ValueError:
+        return None, "Invalid transfer_id"
+    principal = _transfer_principal_id(request, client_id)
+    if session is None or not session.can_read(principal):
+        return None, "Firmware transfer session not found"
+    if session.status != "completed" or not session.sha256:
+        return None, "Firmware transfer is not complete"
+    try:
+        blob_path = store.resolve_blob_path(session.transfer_id)
+    except FileNotFoundError:
+        return None, "Firmware transfer blob is missing"
+    return {
+        "path": str(blob_path),
+        "name": session.filename,
+        "size": session.size_bytes,
+        "sha256": session.sha256,
+        "upload_id": session.transfer_id,
+    }, None
 
 
 async def _reject_invalid_firmware(
@@ -481,37 +507,20 @@ async def _require_elevated_admin_or_agent_approval(request: Request) -> None:
     return require_elevated_admin(request)
 
 
-async def _handle_browser_firmware_upload(form, owner_id: str, action: str):
-    # Use the common staging engine, but never let these upload-only
-    # sessions flow into physical device burning.
+async def _handle_browser_firmware_upload(request: Request, form, owner_id: str, action: str):
+    # Publish a firmware image already uploaded through `/api/transfers` into
+    # durable account-scoped ATS storage (never triggers physical device burning).
     kind = str(form.get("ats_image_kind") or "firmware")
     if kind not in BROWSER_IMAGE_NAMES:
         return error_response("Invalid browser firmware image kind", 400)
-    # Legacy complete firmware sessions retain their namespace. Partition uploads
-    # must never be published using a different image kind than was staged.
-    client_id = "ats-" + hashlib.sha256(owner_id.encode()).hexdigest()
-    if kind != "firmware":
-        client_id += "-" + kind
-    if action == "stage":
-        if (str(form.get("stage_only") or "") != "1"
-                or form.get("finalize_upload") is not None
-                or (form.get("chunk_index") is None and form.get("check_chunks") is None)):
-            return error_response("Expected an upload-only firmware chunk", 400)
-        if not str(form.get("file_name") or "").lower().endswith(".img"):
-            return error_response("ATS requires a complete .img firmware image", 400)
-        response, _ = await _handle_firmware_chunk_upload(form, client_id)
-        return response if response is not None else error_response("Firmware staging did not complete", 409)
     if action != "publish":
         return error_response("Invalid browser firmware upload action", 400)
-    staged, error = await run_owned_thread(
-        chunk_uploads.load_staged_upload, _FIRMWARE_CHUNK_ROOT, client_id,
-        str(form.get("upload_id") or ""),
+    staged, error = _resolve_unified_firmware_transfer(
+        request,
+        str(form.get("transfer_id") or ""),
     )
     if not staged:
-        return error_response(error or "Firmware upload is not staged", 409)
-    lock = chunk_uploads.acquire_burn_lock(staged)
-    if not lock:
-        return error_response("Firmware publication already in progress", 409)
+        return error_response(error or "Firmware transfer is not staged", 409)
     try:
         result = await run_owned_thread(publish_browser_firmware, staged, owner_id, kind)
         return success_response(data=result)
@@ -520,8 +529,6 @@ async def _handle_browser_firmware_upload(form, owner_id: str, action: str):
     except OSError:
         message = record_internal_error(logger, "发布固件", "Browser firmware publication failed")
         return ApiError.internal(message).to_response()
-    finally:
-        chunk_uploads.release_burn_lock(lock)
 
 
 @router.post("/api/burn/firmware")
@@ -582,7 +589,7 @@ async def burn_firmware(
             return error_response("Browser firmware upload requires a human administrator", 403)
         owner = require_elevated_admin(request)
         return await run_owned_task(_handle_browser_firmware_upload(
-            form, owner.resource_owner_id, str(form.get("ats_upload") or ""),
+            request, form, owner.resource_owner_id, str(form.get("ats_upload") or ""),
         ))
 
     # Accepted uploads and physical burn work must not release their staged
@@ -765,7 +772,6 @@ async def _burn_firmware(
 ):
     client_id = ""
     merged_firmware = None
-    burn_lock_path = None
     downloaded_firmware = None
     burn_succeeded = False
     aoa_recovery = None
@@ -805,25 +811,15 @@ async def _burn_firmware(
         client_id = runtime.get_client_id_from_request(request)
         lock_owner_id = device_fencing_owner_id(request)
 
-        finalize_upload = str(form.get("finalize_upload") or "").strip().lower() in {
-            "1", "true", "yes"
-        }
-        if finalize_upload:
-            upload_id = str(form.get("upload_id") or "").strip()
-            merged_firmware, staged_error = chunk_uploads.load_staged_upload(
-                _FIRMWARE_CHUNK_ROOT,
-                client_id,
-                upload_id,
+        transfer_id = str(form.get("transfer_id") or "").strip()
+        if transfer_id:
+            merged_firmware, staged_error = _resolve_unified_firmware_transfer(
+                request,
+                transfer_id,
+                client_id=client_id,
             )
             if not merged_firmware:
-                return error_response(staged_error or "Firmware upload is not staged", 409)
-            burn_lock_path = chunk_uploads.acquire_burn_lock(merged_firmware)
-            if not burn_lock_path:
-                return error_response("Firmware burn is already being finalized", 409)
-        elif form.get("chunk_index") is not None or form.get("check_chunks") is not None:
-            chunk_response, merged_firmware = await _handle_firmware_chunk_upload(form, client_id)
-            if chunk_response is not None:
-                return chunk_response
+                return error_response(staged_error or "Firmware transfer is not staged", 409)
 
         devices_param = request.query_params.get("devices")
         if devices_param:
@@ -1338,9 +1334,6 @@ async def _burn_firmware(
                             firmware_path=controller_firmware,
                             authorize=_authorize_step(burn, claim_keepalive),
                             on_log=_source_log,
-                            keepalive=lambda: chunk_uploads.refresh_burn_lock(
-                                burn_lock_path
-                            ),
                             claim_id=str(lock_status.get("lease_id") or ""),
                             claim_generation=claim_gen,
                             task_id=burn.execution_id,
@@ -1676,14 +1669,6 @@ async def _burn_firmware(
                 )
             if not retain_recovery:
                 cleanup.defer("local recovery", partial(release_local_firmware_recovery, aoa_recovery))
-        if burn_succeeded and merged_firmware:
-            cleanup.defer("staged upload", partial(chunk_uploads.remove_staged_upload, merged_firmware))
-        cleanup.defer("burn lock", partial(chunk_uploads.release_burn_lock, burn_lock_path))
-        if merged_firmware and client_id:
-            cleanup.defer("upload progress", partial(
-                chunk_uploads.clear_upload_progress, runtime.global_state,
-                client_id, merged_firmware.get("upload_id", ""),
-            ))
         if downloaded_firmware:
             cleanup.defer("downloaded firmware", partial(os.remove, downloaded_firmware))
         if usbip_reconnect_after_finish:

@@ -36,7 +36,7 @@ let atsStatus = restoreAutomationViewValue(
 let selectedRunId = '';
 let selectedRunRecord = null;
 let selectedRunView = 'trace';
-const ATS_RUN_VIEWS = new Set(['trace', 'timeline', 'build', 'report']);
+const ATS_RUN_VIEWS = new Set(['trace', 'timeline', 'build', 'testlog', 'report']);
 const initialRunQuery = new URLSearchParams(location.search);
 const initialRunRestore = initialRunQuery.get('tab') === 'events' ? initialRunQuery.get('run') || '' : '';
 const initialRunView = initialRunQuery.get('view') || '';
@@ -151,6 +151,9 @@ const STATUS_LABELS_ZH = {
     gsi_flashing: 'GSI 镜像烧写中', gsi_verifying: 'GSI 版本校验中', bootloader_preparing: 'Bootloader 准备中', bootloader_verifying: 'Bootloader 校验中',
     post_flash_verifying: '固件校验中', flash_verified: '固件已校验',
     wifi_connecting: '连接 Wi-Fi',
+    flash_firmware: '固件烧写', flash_gsi: 'GSI 烧写', aoa_sequence: 'AOA 恢复',
+    device_action: '设备操作', lock_bootloader: 'Bootloader 锁定', unlock_bootloader: 'Bootloader 解锁',
+    connect_wifi: 'Wi-Fi 连接',
     recovery: '租约恢复', resource_cleanup: '资源清理', transition: '状态流转', poll: '阶段轮询',
     testing: '启动测试', test_running: '测试中',
     report_collecting: '收集报告', analyzing: '分析中',

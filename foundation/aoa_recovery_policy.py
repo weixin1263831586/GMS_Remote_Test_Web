@@ -43,7 +43,9 @@ def recovery_stages(metadata, commands):
     if scene == "manual_only":
         return []
     if scene == "gsi_launcher" or "gsi_compatibility" in metadata:
-        return ["gsi_launcher"] if partition_recovery_compatibility(metadata, commands) else []
+        if "gsi_compatibility" in metadata:
+            partition_recovery_compatibility(metadata, commands)
+        return ["gsi_launcher"]
     return ["firmware_wizard"]
 
 

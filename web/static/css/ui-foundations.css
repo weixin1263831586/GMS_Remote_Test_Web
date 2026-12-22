@@ -39,8 +39,9 @@
 
 /* The shared .page-header-row > .section-title gap (6px) is the only spacing between page icon and label. */
 .page-title-icon { display: inline-flex; align-items: center; justify-content: center; width: 20px; flex: none; margin-right: 0; line-height: 1; }
+img.page-title-icon { width: 20px; height: 18px; object-fit: contain; }
 /* JADX 标题图标使用独立的 16 × 14px 图像尺寸。 */
-img.page-title-icon { width: 16px; height: var(--ui-type-size-page-heading); object-fit: contain; }
+#page-apk-analysis img.page-title-icon { width: 16px; height: var(--ui-type-size-page-heading); }
 .section-title > .ui-icon { margin-inline-end: var(--ui-control-icon-gap); }
 button > .ui-icon { margin-inline-end: var(--ui-control-icon-gap); }
 /* Action-only icons inherit the button tone, not the information icon palette. */

@@ -691,13 +691,61 @@ async def get_automation_run_system_events(
     return {'success': True, 'data': redact_sensitive_data(data)}
 
 
+def _collect_run_command_ids(
+    run: dict[str, Any],
+    run_events: list[dict[str, Any]],
+    system_rows: list[dict[str, Any]],
+) -> list[str]:
+    """Collect unique Worker command IDs associated with an automation run."""
+    ordered: list[str] = []
+    seen: set[str] = set()
+
+    def _add(value: Any) -> None:
+        cmd_id = str(value or '').strip()
+        if cmd_id and cmd_id not in seen:
+            seen.add(cmd_id)
+            ordered.append(cmd_id)
+
+    _add(run.get('flash_command_id'))
+    _add(run.get('aoa_command_id'))
+    try:
+        result_obj = json.loads(run.get('result_json') or '{}')
+    except (TypeError, ValueError):
+        result_obj = {}
+    if isinstance(result_obj, dict):
+        for key in (
+            'flash_receipt', 'flash_staging',
+            'gsi_receipt', 'gsi_aoa_receipt', 'gsi_recovery',
+            'bootloader_receipt', 'bootloader_recovery',
+            'wifi_connection', 'aoa_recovery', 'aoa_result',
+        ):
+            section = result_obj.get(key)
+            if isinstance(section, dict):
+                _add(section.get('command_id'))
+        for container_key in ('stage_checkpoints', 'stage_state'):
+            container = result_obj.get(container_key)
+            if isinstance(container, dict):
+                for entry in container.values():
+                    if isinstance(entry, dict):
+                        _add(entry.get('command_id'))
+    for event in run_events:
+        payload = event.get('payload')
+        if isinstance(payload, dict):
+            _add(payload.get('command_id'))
+    for sys_ev in system_rows:
+        payload = sys_ev.get('payload')
+        if isinstance(payload, dict):
+            _add(payload.get('command_id'))
+    return ordered
+
+
 @router.get('/runs/{run_id}/timeline')
 async def get_automation_run_timeline(
     run_id: str,
     request: Request,
     limit: int = Query(default=1000, ge=1, le=2000),
 ):
-    """Return one correlated timeline across ATS and its Cluster Job."""
+    """Return one correlated timeline across ATS, Worker commands and its Cluster Job."""
     try:
         run = _readable_run(run_id, request)
     except AutomationNotFoundError as exc:
@@ -728,24 +776,86 @@ async def get_automation_run_timeline(
         ).get('items', [])
     except Exception:
         system_rows = []
+    command_ids = _collect_run_command_ids(run, items, system_rows)
+    loaded_command_event_keys: set[tuple[str, int]] = set()
+    if command_ids:
+        try:
+            cluster = get_cluster_service()
+        except Exception:
+            cluster = None
+        if cluster is not None:
+            per_cmd_limit = min(500, effective_limit)
+            for command_id in command_ids:
+                try:
+                    cmd_events = cluster_port.command_events(
+                        cluster, command_id, after=-1, limit=per_cmd_limit,
+                    )
+                except Exception:
+                    cmd_events = []
+                if not cmd_events:
+                    continue
+                try:
+                    cmd_record = cluster_port.command_record(cluster, command_id) or {}
+                except Exception:
+                    cmd_record = {}
+                command_type = str(cmd_record.get('command_type') or '').strip()
+                command_op_id = str(cmd_record.get('operation_id') or '').strip()
+                for ev in cmd_events:
+                    try:
+                        seq = int(ev.get('sequence', 0))
+                    except (TypeError, ValueError):
+                        seq = 0
+                    loaded_command_event_keys.add((command_id, seq))
+                    ev_payload = ev.get('payload') if isinstance(ev.get('payload'), dict) else {}
+                    source = str(ev.get('source') or ev.get('event_type') or 'log').strip()
+                    items.append({
+                        'id': ev.get('id') or seq,
+                        'sequence': seq,
+                        'created_at': ev.get('created_at') or '',
+                        'level': ev.get('level') or 'info',
+                        'domain': 'worker',
+                        'stage': command_type or source or 'device_action',
+                        'event_type': f'worker_log:{source}',
+                        'message': ev.get('message') or '',
+                        'operation_id': command_op_id,
+                        'payload': {
+                            **ev_payload,
+                            'command_id': command_id,
+                            'command_type': command_type or 'device_action',
+                            'worker_id': ev.get('worker_id') or '',
+                            'source': source,
+                            'sequence': seq,
+                        },
+                    })
     for sys_ev in system_rows:
         # 跳过由 automation_run_events 镜像派生的行（dedup_key='event:*'），
         # 仅将跨组件命令、构建回执、租约异常与阶段重试并入统一运行日志。
         if str(sys_ev.get('dedup_key') or '').startswith('event:'):
             continue
         payload = sys_ev.get('payload') if isinstance(sys_ev.get('payload'), dict) else {}
+        source = str(sys_ev.get('source') or 'system')
+        if source.startswith('worker_log:') and payload.get('command_id') and 'sequence' in payload:
+            try:
+                if (str(payload['command_id']), int(payload['sequence'])) in loaded_command_event_keys:
+                    continue
+            except (TypeError, ValueError):
+                pass
         items.append({
             'id': sys_ev.get('id'),
             'created_at': sys_ev.get('created_at') or '',
             'level': sys_ev.get('level') or 'info',
             'domain': sys_ev.get('component') or 'controller',
-            'stage': sys_ev.get('stage') or sys_ev.get('source') or '',
-            'event_type': sys_ev.get('source') or 'system',
+            'stage': sys_ev.get('stage') or source or '',
+            'event_type': source,
             'message': sys_ev.get('message') or '',
             'operation_id': str(payload.get('operation_id') or ''),
             'payload': payload,
         })
-    items.sort(key=lambda item: (str(item.get('created_at') or ''), int(item.get('id') or 0)))
+    items.sort(key=lambda item: (
+        str(item.get('created_at') or ''),
+        int(item.get('id') or 0),
+        int(item.get('sequence') or 0),
+    ))
     observed_stages = list(dict.fromkeys(
         stage for item in items if item.get('domain') == 'automation'
         for stage in (item.get('from_status'), item.get('stage'), item.get('to_status')) if stage

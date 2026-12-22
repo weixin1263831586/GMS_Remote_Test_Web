@@ -264,11 +264,16 @@ def sweep_active_stage_timeouts(
 ) -> dict[str, int]:
     """取消超时可安全中断的 ATS 阶段。"""
     auto_svc = automation_service or _resolve_services()[0]
-    counts = {"test_running": 0, "report_collecting": 0}
+    counts = {"testing": 0, "test_running": 0, "report_collecting": 0, "analyzing": 0}
     if auto_svc is None:
         return counts
 
     stages = (
+        (
+            "testing",
+            int(cfg.get("test_start_timeout_seconds", 600)),
+            "GMS test dispatch timed out",
+        ),
         (
             "test_running",
             int(cfg.get("test_timeout_seconds", cfg.get("stale_run_seconds", 86400))),
@@ -278,6 +283,11 @@ def sweep_active_stage_timeouts(
             "report_collecting",
             int(cfg.get("report_collection_timeout_seconds", 1800)),
             "report collection timed out",
+        ),
+        (
+            "analyzing",
+            int(cfg.get("analysis_timeout_seconds", 900)),
+            "report analysis timed out",
         ),
     )
     for stage, timeout, reason in stages:
@@ -311,7 +321,7 @@ def run_maintenance_sync(
         return {
             "polled_builds": 0,
             "device_timeouts": 0,
-            "stage_timeouts": {"test_running": 0, "report_collecting": 0},
+            "stage_timeouts": {"testing": 0, "test_running": 0, "report_collecting": 0, "analyzing": 0},
             "skipped": True,
         }
 
@@ -365,7 +375,7 @@ def run_maintenance_sync(
     except Exception:
         logger.exception("[AutomationWorker] waiting_device sweep failed")
 
-    stage_timeouts = {"test_running": 0, "report_collecting": 0}
+    stage_timeouts = {"testing": 0, "test_running": 0, "report_collecting": 0, "analyzing": 0}
     try:
         stage_timeouts = sweep_active_stage_timeouts(cfg, automation_service=auto_svc)
     except Exception:
@@ -465,11 +475,14 @@ def advance_runs_sync(
     stayed_ids: set[str] = set()
     try:
         tick_params = inspect.signature(auto_svc.worker_tick).parameters
-        supports_exclude_ids = "exclude_ids" in tick_params or any(
+        has_var_kw = any(
             param.kind == inspect.Parameter.VAR_KEYWORD for param in tick_params.values()
         )
+        supports_exclude_ids = "exclude_ids" in tick_params or has_var_kw
+        supports_chain_instant = "chain_instant" in tick_params
     except (TypeError, ValueError):
         supports_exclude_ids = False
+        supports_chain_instant = False
     while advanced_runs < cap:
         if stop_requested is not None and stop_requested.is_set():
             break
@@ -486,11 +499,12 @@ def advance_runs_sync(
         if stayed_ids and not supports_exclude_ids:
             break
         try:
-            advanced = (
-                auto_svc.worker_tick(cfg["executor"], exclude_ids=stayed_ids)
-                if stayed_ids
-                else auto_svc.worker_tick(cfg["executor"])
-            )
+            tick_kwargs: dict[str, Any] = {}
+            if stayed_ids:
+                tick_kwargs["exclude_ids"] = stayed_ids
+            if supports_chain_instant:
+                tick_kwargs["chain_instant"] = True
+            advanced = auto_svc.worker_tick(cfg["executor"], **tick_kwargs)
         except Exception:
             logger.exception("[AutomationWorker] worker_tick failed")
             break
@@ -559,6 +573,35 @@ async def _tick_once(cfg: dict[str, Any]) -> None:
     }
 
 
+def _next_wake_interval_seconds(default_interval: int) -> float:
+    """Shorten sleep when an active run has an imminent `not_before` retry deadline."""
+    interval = max(1.0, float(default_interval))
+    auto_svc = _resolve_services()[0]
+    if auto_svc is None:
+        return interval
+    try:
+        from features.automation.models import TERMINAL_STATUSES
+        from foundation.timestamps import parse_utc, utc_now
+
+        now = utc_now()
+        soonest = interval
+        for run in auto_svc.list_runs(limit=100):
+            if run.get("status") in TERMINAL_STATUSES:
+                continue
+            not_before = str(run.get("not_before") or "").strip()
+            if not not_before:
+                continue
+            target = parse_utc(not_before)
+            if target is None:
+                continue
+            delta = (target - now).total_seconds()
+            if 0 < delta < soonest:
+                soonest = max(1.0, delta + 0.2)
+        return soonest
+    except Exception:
+        return interval
+
+
 async def _loop() -> None:
     cfg = _load_worker_config()
     logger.info(
@@ -571,6 +614,7 @@ async def _loop() -> None:
         config = _load_worker_config()
         if config["enabled"]:
             await _tick_once(config)
+            return _next_wake_interval_seconds(config["interval_seconds"])
         return config["interval_seconds"]
 
     await run_periodic(tick, interval=cfg["interval_seconds"], error_delay=60,

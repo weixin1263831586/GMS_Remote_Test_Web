@@ -589,11 +589,16 @@ function jumpToPreflightFailure(stageId) {
     requestAnimationFrame(() => jumpTaskField(target.field));
     const lower = String(lastPreflightErrorMessage || '').toLowerCase();
     if (lower.includes('administrator authorization') || lower.includes('管理员授权')) {
-        if (lower.includes('gerrit') || lower.includes('补丁')) {
-            toast('当前为普通用户，Gerrit 补丁编译需要管理员授权；请切换管理员账号或取消勾选补丁');
-        } else {
-            toast('当前为普通用户，GSI 分区烧写 / Bootloader 变更需要管理员授权；请切换管理员账号，或取消分区烧写并保持 Bootloader 状态');
+        const label = (lower.includes('gerrit') || lower.includes('补丁'))
+            ? '授权 Gerrit 补丁编译'
+            : '授权 GSI 分区烧写 / Bootloader 变更';
+        if (typeof window.requestElevatedAccess === 'function') {
+            window.requestElevatedAccess(label).then(granted => {
+                if (granted) toast('管理员提权已生效，请点击「重新预检」');
+            });
+            return;
         }
+        toast(`${label}需要临时管理员提权`);
     } else if (lastPreflightErrorMessage) {
         toast('预检失败项：' + lastPreflightErrorMessage);
     }
@@ -938,12 +943,16 @@ async function createRun() {
         const plan = payload.test_plan || {};
         const flash = preflight.flash_mode !== 'skip';
         const field = (label, value, fullWidth = false) => ({label, value, fullWidth});
-        const selectedDevices = formatDevices(preflight.devices || devices);
+        const selectedDevices = formatDevices(preflight.devices || devices, preflight.worker_id);
         const bootloader = plan.bootloader && plan.bootloader !== 'keep'
             ? (plan.bootloader === 'lock' ? '锁定' : '解锁') : '';
         const environment = Object.entries(plan.build?.parameters?.environment || {})
             .map(([name, value]) => `${name}=${value}`).join('\n');
         const gsi = plan.gsi;
+        const gsiRecoveryLabel = gsi?.recovery_profile
+            ? (Array.from(qs('automation-gsi-recovery-profile')?.options || [])
+                .find(option => option.value === gsi.recovery_profile)?.textContent || gsi.recovery_profile)
+            : '';
         const risks = [
             ...(flash ? ['将锁定单台设备并执行固件烧写；刷机阶段不可取消。'] : []),
             ...(gsi ? ['将执行 GSI 分区烧写，请确认 System / Vendor Boot 及 GKI 配置。'] : []),
@@ -972,7 +981,7 @@ async function createRun() {
                             field('GKI', gsi.gki === false ? '关闭（烧写 boot 分区）' : '开启（烧写 vendor_boot 分区）'),
                         ] : []),
                         ...(gsi.system_fingerprint ? [field('System 指纹', gsi.system_fingerprint, true)] : []),
-                        ...(gsi.recovery_profile ? [field('GSI 后 AOA', gsi.recovery_profile, true)] : []),
+                        ...(gsiRecoveryLabel ? [field('GSI 后 AOA', gsiRecoveryLabel, true)] : []),
                     ] : []),
                     ...(bootloader ? [field('Bootloader', bootloader)] : []),
                 ]},

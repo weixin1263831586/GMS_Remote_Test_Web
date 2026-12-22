@@ -12,18 +12,13 @@ from .shares_api import firmware_share_record_snapshot, list_firmware_shares, re
 
 
 def register_firmware_ports() -> None:
-    """Wire firmware staging reclamation into the ops sweeper (ADR 0030).
-
-    Firmware chunk staging owns the reclamation policy for merged images
-    (retry window, in-flight burn and merge locks); the unattended ops sweep
-    must not walk another feature's staging layout, so it triggers this
-    capability instead. Called once from the composition root.
-    """
+    """Wire unified transfer store reclamation into the ops sweeper (ADR 0030)."""
     from foundation.ops_port import configure_upload_staging_janitor
+    from foundation.transfer import get_active_transfer_store
 
-    from .chunk_uploads import sweep_staging_sessions
-
-    configure_upload_staging_janitor(sweep_staging_sessions)
+    configure_upload_staging_janitor(
+        lambda max_age=24 * 60 * 60: get_active_transfer_store().sweep_stale(max_age)
+    )
 
 
 __all__ = [

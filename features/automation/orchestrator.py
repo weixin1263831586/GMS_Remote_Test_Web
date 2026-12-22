@@ -69,6 +69,57 @@ logger = logging.getLogger(__name__)
 HEARTBEAT_INTERVAL_SECONDS = 20
 HEARTBEAT_FAILURE_LIMIT = 3
 
+# Pure zero-I/O dispatch states: landing on one of these can immediately chain
+# into the next active stage under the same lease when `chain_instant=True`.
+_INSTANT_TRANSITION_STAGES = frozenset({
+    RUN_STATUS_ARTIFACT_READY,
+    RUN_STATUS_DEVICE_LOCKED,
+    RUN_STATUS_FLASH_COMPLETED,
+    RUN_STATUS_FLASH_VERIFIED,
+})
+_MAX_INSTANT_CHAIN_STEPS = 5
+_STAGE_EXCEPTION_LIMIT = 3
+_DEVICE_MUTATING_STAGES = frozenset({
+    RUN_STATUS_FLASHING,
+    RUN_STATUS_AOA_RECOVERING,
+    RUN_STATUS_GSI_FLASHING,
+    RUN_STATUS_GSI_VERIFYING,
+    RUN_STATUS_BOOTLOADER_PREPARING,
+    RUN_STATUS_BOOTLOADER_VERIFYING,
+    RUN_STATUS_WIFI_CONNECTING,
+    RUN_STATUS_TESTING,
+    RUN_STATUS_TEST_RUNNING,
+})
+
+
+def _stage_failure_status(stage: str) -> str:
+    if stage in {RUN_STATUS_JENKINS_QUEUED, RUN_STATUS_JENKINS_BUILDING}:
+        return RUN_STATUS_JENKINS_FAILED
+    if stage in {RUN_STATUS_ARTIFACT_READY, RUN_STATUS_ARTIFACT_FETCHING}:
+        return RUN_STATUS_ARTIFACT_MISSING
+    if stage == RUN_STATUS_AOA_RECOVERING:
+        return RUN_STATUS_AOA_FAILED
+    if stage == RUN_STATUS_WIFI_CONNECTING:
+        return RUN_STATUS_WIFI_FAILED
+    if stage in {
+        RUN_STATUS_FLASHING,
+        RUN_STATUS_FLASH_COMPLETED,
+        RUN_STATUS_POST_FLASH_VERIFYING,
+        RUN_STATUS_FLASH_VERIFIED,
+        RUN_STATUS_GSI_FLASHING,
+        RUN_STATUS_GSI_VERIFYING,
+        RUN_STATUS_BOOTLOADER_PREPARING,
+        RUN_STATUS_BOOTLOADER_VERIFYING,
+    }:
+        return RUN_STATUS_FLASH_FAILED
+    if stage in {RUN_STATUS_TESTING, RUN_STATUS_TEST_RUNNING, RUN_STATUS_REPORT_COLLECTING}:
+        return RUN_STATUS_TEST_FAILED
+    if stage == RUN_STATUS_ANALYZING:
+        return RUN_STATUS_ANALYSIS_FAILED
+    if stage == RUN_STATUS_REPORTING:
+        return RUN_STATUS_REPORTING_FAILED
+    return RUN_STATUS_FAILED
+
 
 def _run_has_build(run: dict[str, Any]) -> bool:
     try:
@@ -98,7 +149,10 @@ class AutomationOrchestrator:
         self.last_advance_transitioned = False
 
     def advance_next(
-        self, *, exclude_ids: set[str] | list[str] | tuple[str, ...] | None = None,
+        self,
+        *,
+        exclude_ids: set[str] | list[str] | tuple[str, ...] | None = None,
+        chain_instant: bool = False,
     ) -> dict[str, Any] | None:
         run = (
             self.store.claim_next_active(issue_fence, exclude_ids=exclude_ids)
@@ -111,7 +165,7 @@ class AutomationOrchestrator:
         before_status = run.get("status")
         before_version = int(run.get("state_version") or 0)
         try:
-            updated = self._advance_with_heartbeat(run)
+            updated = self._advance_with_heartbeat(run, chain_instant=chain_instant)
             self.last_advance_transitioned = bool(
                 updated
                 and (
@@ -163,7 +217,9 @@ class AutomationOrchestrator:
                 "Failed to record automation lease event for %s", run.get("id"), exc_info=True,
             )
 
-    def _advance_with_heartbeat(self, run: dict[str, Any]) -> dict[str, Any]:
+    def _advance_with_heartbeat(
+        self, run: dict[str, Any], *, chain_instant: bool = False,
+    ) -> dict[str, Any]:
         """Keep the run claim alive during long build, upload and analysis calls.
 
         A heartbeat observes a lost claim or stops after repeated renewal
@@ -215,7 +271,29 @@ class AutomationOrchestrator:
         )
         heartbeat.start()
         try:
-            result = self._advance_run(run)
+            current_run = run
+            try:
+                result = self._advance_run(current_run)
+            except Exception as exc:
+                result = self._handle_stage_exception(current_run, exc)
+            steps = 1
+            while (
+                chain_instant
+                and steps < _MAX_INSTANT_CHAIN_STEPS
+                and not claim_lost.is_set()
+                and isinstance(result, dict)
+                and result.get("status") != current_run.get("status")
+                and result.get("status") in _INSTANT_TRANSITION_STAGES
+                and not result.get("not_before")
+                and result.get("lease_owner") == fence_token
+            ):
+                current_run = result
+                try:
+                    result = self._advance_run(current_run)
+                except Exception as exc:
+                    result = self._handle_stage_exception(current_run, exc)
+                    break
+                steps += 1
             if claim_lost.is_set():
                 # The lease was lost while a stage was in flight; the current
                 # row (owned by whoever holds it now) is the authoritative view.
@@ -597,10 +675,12 @@ class AutomationOrchestrator:
             if result.get("running"):
                 if result.get("retry") is True:
                     verify = _run_flash_plan(run).get("verify") or {}
+                    retry_delay = max(1, int(verify.get("retry_delay") or 10))
                     return self._retry_stage(
                         run, result, RUN_STATUS_FLASH_FAILED,
                         max_attempts=max(1, int(verify.get("retries") or 30)),
-                        delay=max(1, int(verify.get("retry_delay") or 10)),
+                        delay=retry_delay,
+                        initial_delay=min(2, retry_delay),
                     )
                 return self._stay(run, "Waiting for post-flash verification", result)
             if result.get("success") is not True or result.get("verified") is not True:
@@ -655,7 +735,13 @@ class AutomationOrchestrator:
 
                     from foundation.timestamps import utc_iso, utc_now
 
-                    updates["not_before"] = utc_iso(utc_now() + timedelta(seconds=10))
+                    prev_receipt = self._result_object(run).get(receipt_key) or {}
+                    poll_attempts = int(prev_receipt.get("dispatch_poll_attempts") or 0) + 1
+                    backoff_seconds = min(10, 2 * (2 ** (poll_attempts - 1)))
+                    updates["result_json"] = self._merged_result_json(
+                        run, {receipt_key: {**result, "dispatch_poll_attempts": poll_attempts}},
+                    )
+                    updates["not_before"] = utc_iso(utc_now() + timedelta(seconds=backoff_seconds))
                 return self._stay(run, "Waiting for device preparation command", result, **updates)
             return self._transition(run, RUN_STATUS_GSI_VERIFYING if gsi else RUN_STATUS_BOOTLOADER_VERIFYING,
                                     "Device preparation command completed", result, **updates)
@@ -684,7 +770,8 @@ class AutomationOrchestrator:
             result = self.executor.verify_partition_environment(run)
             if result.get("retry") is True:
                 return self._retry_stage(run, result, RUN_STATUS_FLASH_FAILED,
-                                         max_attempts=30, delay=10, reconcile_on_exhaustion=True)
+                                         max_attempts=30, delay=10, initial_delay=2,
+                                         reconcile_on_exhaustion=True)
             if result.get("success") is not True or result.get("verified") is not True:
                 return self._fail(run, RUN_STATUS_FLASH_FAILED, result.get("error", "Device identity not verified"),
                                   {**result, "reconcile_required": device_result_unconfirmed(result)})
@@ -710,6 +797,12 @@ class AutomationOrchestrator:
         if status == RUN_STATUS_TESTING:
             result = self.executor.start_test(run)
             if not result.get("success"):
+                if result.get("retry") is True:
+                    return self._retry_stage(
+                        run, result, RUN_STATUS_TEST_FAILED,
+                        max_attempts=3, delay=10, initial_delay=5,
+                        reconcile_on_exhaustion=True,
+                    )
                 return self._fail(run, RUN_STATUS_TEST_FAILED, result.get("error", "test failed"), result)
             return self._transition(
                 run, RUN_STATUS_TEST_RUNNING, "GMS test accepted and running", result,
@@ -720,6 +813,12 @@ class AutomationOrchestrator:
         if status == RUN_STATUS_TEST_RUNNING:
             result = self.executor.poll_test(run)
             if not result.get("success"):
+                if result.get("retry") is True:
+                    return self._retry_stage(
+                        run, result, RUN_STATUS_TEST_FAILED,
+                        max_attempts=6, delay=15, initial_delay=5,
+                        reconcile_on_exhaustion=True,
+                    )
                 return self._fail(run, RUN_STATUS_TEST_FAILED, result.get("error", "test failed"), result)
             if result.get("running"):
                 if result.get("report_pending"):
@@ -774,6 +873,11 @@ class AutomationOrchestrator:
         if status == RUN_STATUS_ANALYZING:
             result = self.executor.analyze_report(run)
             if not result.get("success"):
+                if result.get("retry") is True:
+                    return self._retry_stage(
+                        run, result, RUN_STATUS_ANALYSIS_FAILED,
+                        max_attempts=3, delay=15, initial_delay=5,
+                    )
                 return self._fail(
                     run,
                     RUN_STATUS_ANALYSIS_FAILED,
@@ -1020,6 +1124,7 @@ class AutomationOrchestrator:
     def _retry_stage(
         self, run: dict[str, Any], result: dict[str, Any], failure_status: str,
         *, max_attempts: int | None = None, delay: int | None = None,
+        initial_delay: int | None = None,
         reconcile_on_exhaustion: bool = False,
     ) -> dict[str, Any]:
         """Pace known-safe retries using a checkpoint under the current fence."""
@@ -1034,7 +1139,10 @@ class AutomationOrchestrator:
         if max_attempts is not None or delay is not None:
             if max_attempts is None or delay is None:
                 raise ValueError('Stage retry override requires both budget and delay')
-            policy = BoundedStageRetryPolicy(max_attempts, delay, reconcile_on_exhaustion)
+            policy = BoundedStageRetryPolicy(
+                max_attempts, delay, reconcile_on_exhaustion,
+                initial_delay_seconds=initial_delay,
+            )
         else:
             policy = retry_policy_for(run)
         eligible = policy.next_at(utc_now(), attempts=attempts)
@@ -1066,6 +1174,49 @@ class AutomationOrchestrator:
             dedup_key=f"retry:{run['id']}:{run['status']}:{attempts}",
         )
         return updated
+
+    def _handle_stage_exception(self, run: dict[str, Any], exc: Exception) -> dict[str, Any]:
+        """Contain unhandled stage exceptions with bounded backoff + circuit breaker.
+
+        Without containment, an unhandled exception releases the run claim with
+        no `not_before`, causing the worker loop to retry every 5s indefinitely,
+        burn through device reservation TTL, and starve queued runs behind it.
+        """
+        from datetime import timedelta
+
+        stage = str(run.get("status") or "")
+        detail = str(exc).strip()[:300] or exc.__class__.__name__
+        logger.exception("Unhandled exception while advancing automation run %s in stage %s", run.get("id"), stage)
+        previous = self._result_object(run).get("stage_exception") or {}
+        attempts = int(previous.get("attempts") or 0) if previous.get("stage") == stage else 0
+        attempts += 1
+        if attempts >= _STAGE_EXCEPTION_LIMIT:
+            failure_status = _stage_failure_status(stage)
+            return self._fail(
+                run,
+                failure_status,
+                f"阶段执行异常（连续 {attempts} 次）: {detail}",
+                {
+                    "exception_type": exc.__class__.__name__,
+                    "attempts": attempts,
+                    "reconcile_required": stage in _DEVICE_MUTATING_STAGES,
+                },
+            )
+        backoff_seconds = min(60, 5 * (2 ** (attempts - 1)))
+        deadline = utc_iso(utc_now() + timedelta(seconds=backoff_seconds), timespec="microseconds")
+        checkpoint = {
+            "stage": stage,
+            "attempts": attempts,
+            "error": detail,
+            "next_at": deadline,
+        }
+        return self._stay(
+            run,
+            f"阶段执行异常（{attempts}/{_STAGE_EXCEPTION_LIMIT}），将在 {backoff_seconds}s 后重试: {detail}",
+            checkpoint,
+            not_before=deadline,
+            result_json=self._merged_result_json(run, {"stage_exception": checkpoint}),
+        )
 
     def _stay(
         self, run: dict[str, Any], message: str,

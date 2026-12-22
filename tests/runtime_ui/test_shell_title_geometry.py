@@ -50,7 +50,7 @@ class ShellTitleGeometryTests(RuntimeUiHarness):
                     offsets[page_name]["offset"], offsets["users"]["offset"],
                     msg=f"{page_name} 标题相对页面顶部的偏移应与标准页一致",
                 )
-                self.assertAlmostEqual(
+                self.assertEqual(
                     offsets[page_name]["lineHeight"], offsets["users"]["lineHeight"],
                     msg=f"{page_name} 标题行高应与公共字体规范一致",
                 )

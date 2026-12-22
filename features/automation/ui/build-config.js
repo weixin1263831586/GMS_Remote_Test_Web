@@ -1243,23 +1243,20 @@ async function uploadLocalAutomationFirmware(file, id = 'automation-artifact') {
     try {
         const fingerprint = await window.getFirmwareUploadFingerprint(file);
         if (!active()) return;
-        const uploadId = (kind === 'firmware' ? 'ats-fw-' : 'ats-' + kind + '-') + fingerprint;
-        const staged = await window.uploadChunksWithElevationRecovery(file, '/api/burn/firmware', {
-            chunkSize: 32 * 1024 * 1024, concurrent: 4, resume: true, checkExisting: true,
-            uploadId, contentFingerprint: fingerprint, signal: controller.signal,
-            extraFormData: {stage_only: '1', ats_upload: 'stage', ats_image_kind: kind},
+        const staged = await window.uploadViaUnifiedTransfer(file, {
+            chunkSize: 32 * 1024 * 1024, concurrent: 4, fingerprint, signal: controller.signal,
             onProgress: percentage => {
                 if (active() && hint) hint.textContent = '上传固件：' + file.name + ' · ' + Math.round(percentage) + '%';
             },
             onReElevate: () => window.GmsApi.requestElevation('上传 ATS 固件', controller.signal),
         });
         if (!active()) return;
-        if (!staged?.staged || !staged.upload_complete) throw new Error('固件尚未完成暂存，请重试');
+        if (!staged?.transfer_id || staged.status !== 'completed') throw new Error('固件尚未完成上传校验，请重试');
         if (hint) hint.textContent = '固件已上传，正在校验并发布…';
         const form = new FormData();
         form.append('ats_upload', 'publish');
         form.append('ats_image_kind', kind);
-        form.append('upload_id', uploadId);
+        form.append('transfer_id', staged.transfer_id);
         const published = await api('/api/burn/firmware', {
             method: 'POST', body: form, signal: controller.signal,
         });

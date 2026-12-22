@@ -426,6 +426,23 @@ def _stage_retries_summary(plan: dict[str, Any]) -> dict[str, dict[str, int]]:
     return result
 
 
+def _resolve_aoa_profile_name(profile_ref: str) -> str:
+    ref = str(profile_ref or '').strip()
+    if not ref:
+        return ''
+    try:
+        from features.devices import profile_store
+
+        for item in profile_store().list_profiles('', include_all=True):
+            if item.get('id') == ref or item.get('name') == ref:
+                name = str(item.get('name') or '').strip()
+                if name:
+                    return name
+    except Exception:
+        pass
+    return ref
+
+
 def run_dispatch_overview(
     run: dict[str, Any],
     *,
@@ -467,18 +484,22 @@ def run_dispatch_overview(
     raw_gsi = plan.get('gsi') if isinstance(plan.get('gsi'), dict) else None
     gsi = None
     if raw_gsi:
+        gsi_recovery_ref = str(raw_gsi.get('recovery_profile') or '')
         gsi = {
             'system_path': str(raw_gsi.get('system_path') or ''),
             'vendor_path': str(raw_gsi.get('vendor_path') or ''),
             'vendor_from_build': bool(raw_gsi.get('vendor_from_build')),
             'gki': raw_gsi.get('gki', True) is not False,
             'system_fingerprint': str(raw_gsi.get('system_fingerprint') or ''),
-            'recovery_profile': str(raw_gsi.get('recovery_profile') or ''),
+            'recovery_profile': gsi_recovery_ref,
+            'recovery_profile_name': _resolve_aoa_profile_name(gsi_recovery_ref),
         }
     raw_aoa = plan.get('aoa') if isinstance(plan.get('aoa'), dict) else {}
+    aoa_profile_ref = str(raw_aoa.get('profile') or '')
     aoa = {
         'mode': str(raw_aoa.get('mode') or 'off'),
-        'profile': str(raw_aoa.get('profile') or ''),
+        'profile': aoa_profile_ref,
+        'profile_name': _resolve_aoa_profile_name(aoa_profile_ref),
         'wait_adb_seconds': int(raw_aoa.get('wait_adb_seconds') or 0)
         if str(raw_aoa.get('wait_adb_seconds') or '').isdigit() else 0,
         'run_when_adb_online': bool(raw_aoa.get('run_when_adb_online')),
@@ -516,23 +537,25 @@ def run_dispatch_overview(
         })
     if aoa['mode'] == 'user_build_recovery':
         aoa_cmds = (result_summary.get('aoa_receipt') or {}).get('commands') or []
+        aoa_label = aoa['profile_name'] or aoa['profile'] or '-'
         commands.append({
             'stage': 'aoa',
             'label': 'AOA USB 调试恢复',
             'status': 'dispatched' if run.get('aoa_command_id') else 'planned',
             'command': '\n'.join(str(c) for c in aoa_cmds) if aoa_cmds else (
-                f'aoa_recover profile={aoa["profile"] or "-"} wait_adb={aoa["wait_adb_seconds"] or 60}s'
+                f'aoa_recover profile={aoa_label} wait_adb={aoa["wait_adb_seconds"] or 60}s'
             ),
             'detail': f'命令 ID：{run.get("aoa_command_id")}' if run.get('aoa_command_id') else '',
         })
     if gsi:
         gsi_cmd_id = str((result_summary.get('gsi_receipt') or {}).get('command_id') or '')
+        has_vendor_boot = bool(gsi['vendor_from_build'] or gsi['vendor_path'])
         gsi_parts = [
             'system=' + ('同构建产物' if not gsi['system_path'] else os.path.basename(gsi['system_path'])),
             'vendor=' + ('同构建产物' if gsi['vendor_from_build'] else (
                 os.path.basename(gsi['vendor_path']) if gsi['vendor_path'] else '保持原状'
             )),
-            f'gki={str(gsi["gki"]).lower()}',
+            *([f'gki={str(gsi["gki"]).lower()}'] if has_vendor_boot else []),
         ]
         commands.append({
             'stage': 'gsi',
@@ -541,6 +564,20 @@ def run_dispatch_overview(
             'command': f'flash_gsi ({" · ".join(gsi_parts)})',
             'detail': f'命令 ID：{gsi_cmd_id}' if gsi_cmd_id else '',
         })
+        if gsi['recovery_profile']:
+            gsi_aoa_receipt = result_summary.get('gsi_recovery') or result_summary.get('gsi_aoa_receipt') or {}
+            gsi_aoa_cmds = gsi_aoa_receipt.get('commands') or []
+            gsi_aoa_cmd_id = str(gsi_aoa_receipt.get('command_id') or '')
+            gsi_aoa_label = gsi['recovery_profile_name'] or gsi['recovery_profile']
+            commands.append({
+                'stage': 'gsi_aoa',
+                'label': 'GSI 后 AOA 恢复',
+                'status': 'dispatched' if gsi_aoa_cmd_id else 'planned',
+                'command': '\n'.join(str(c) for c in gsi_aoa_cmds) if gsi_aoa_cmds else (
+                    f'aoa_recover profile={gsi_aoa_label}'
+                ),
+                'detail': f'命令 ID：{gsi_aoa_cmd_id}' if gsi_aoa_cmd_id else '',
+            })
     if bootloader != 'keep':
         bl_cmd_id = str((result_summary.get('bootloader_receipt') or {}).get('command_id') or '')
         commands.append({

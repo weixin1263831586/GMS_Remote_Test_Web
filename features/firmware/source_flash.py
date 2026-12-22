@@ -175,12 +175,15 @@ def sftp_mkdir_chain(sftp, remote_dir: str) -> None:
 
 def sftp_upload(ssh, local_path: str, remote_path: str,
                 remote_dir: str) -> None:
+    from foundation.transfer import upload_via_sftp_pipelined
+
     sftp = open_bulk_sftp_channel(ssh)
     try:
         sftp_mkdir_chain(sftp, remote_dir)
-        sftp.put(local_path, remote_path)
     finally:
         sftp.close()
+    # Remote target uses Windows backslash paths, so use pipelined SFTP directly.
+    upload_via_sftp_pipelined(ssh, local_path, remote_path)
 
 
 def enqueue_task(ssh, queue_dir: str, task_id: str, firmware: str,

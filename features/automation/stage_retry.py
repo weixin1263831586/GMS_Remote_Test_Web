@@ -26,6 +26,7 @@ class BoundedStageRetryPolicy:
     max_attempts: int
     delay_seconds: int
     reconcile_on_exhaustion: bool = False
+    initial_delay_seconds: int | None = None
 
     def __post_init__(self) -> None:
         if type(self.max_attempts) is not int or not 1 <= self.max_attempts <= 60:
@@ -34,11 +35,24 @@ class BoundedStageRetryPolicy:
             raise ValueError("Stage retry delay_seconds must be an integer from 1 to 3600")
         if type(self.reconcile_on_exhaustion) is not bool:
             raise ValueError("Stage retry reconciliation policy must be boolean")
+        if self.initial_delay_seconds is not None and (
+            type(self.initial_delay_seconds) is not int
+            or not 1 <= self.initial_delay_seconds <= self.delay_seconds
+        ):
+            raise ValueError(
+                "Stage retry initial_delay_seconds must be an integer from 1 to delay_seconds"
+            )
+
+    def delay_for(self, attempts: int) -> int:
+        if self.initial_delay_seconds is None:
+            return self.delay_seconds
+        step = max(0, int(attempts) - 1)
+        return min(self.delay_seconds, self.initial_delay_seconds * (2 ** step))
 
     def next_at(self, now: datetime, *, attempts: int) -> datetime | None:
         return next_retry_at(
             now, attempts=attempts, max_attempts=self.max_attempts,
-            delay=self.delay_seconds,
+            delay=self.delay_for(attempts),
         )
 
 

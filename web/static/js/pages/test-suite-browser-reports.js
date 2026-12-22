@@ -323,6 +323,13 @@ window.submitReportCopy = async function submitReportCopy() {
         setReportCopyStatus('同一主机内请选择不同的来源套件和目标套件', 'error');
         return;
     }
+    if (typeof window.requestElevatedAccess === 'function') {
+        const granted = await window.requestElevatedAccess(`拷贝测试报告：${reportName}`);
+        if (!granted) {
+            setReportCopyStatus('已取消管理员验证，未执行拷贝', 'info');
+            return;
+        }
+    }
 
     _reportCopyRunning = true;
     const submit = $('report-copy-submit');
@@ -368,12 +375,9 @@ window.submitReportCopy = async function submitReportCopy() {
         if (submit) submit.textContent = '已完成';
     } catch (error) {
         const message = String(error?.message || '未知错误');
-        const hint = message.includes('来源报告不存在或无权访问')
-            ? `${message}（未纳入本人索引的历史/外部报告需先在左下角开启临时管理员提权，或到「报告管理」重新索引后再拷贝）`
-            : message;
-        setReportCopyStatus(`拷贝失败：${hint}`, 'error');
+        setReportCopyStatus(`拷贝失败：${message}`, 'error');
         if (typeof notifyOperationResult === 'function') {
-            notifyOperationResult('测试报告拷贝失败', hint, 'error', 'report-copy');
+            notifyOperationResult('测试报告拷贝失败', message, 'error', 'report-copy');
         }
         if (submit) submit.textContent = '重新拷贝';
     } finally {

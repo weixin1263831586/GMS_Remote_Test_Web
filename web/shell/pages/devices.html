@@ -203,7 +203,8 @@
                                     <div class="aoa-config-name-row">
                                         <label for="aoa-profile-name">配置名称</label>
                                         <input class="ui-control ui-control--dense" id="aoa-profile-name" type="text" maxlength="120" placeholder="例如：RK3562 Android 16 开启 USB 调试">
-                                        <button class="ui-control ui-control--dense btn-xxs btn-primary" type="button" data-click="aoaSaveRecording" data-aoa-edit aria-label="保存当前命令" title="保存当前命令" data-busy-size="short">保存</button>
+                                        <button class="ui-control ui-control--dense btn-xxs btn-primary" type="button" data-click="aoaSaveRecording" data-aoa-edit aria-label="保存当前命令" title="保存当前命令到数据库" data-busy-size="short">保存</button>
+                                        <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaSaveExampleJson" data-aoa-edit aria-label="保存为 JSON 文件" title="保存为 configs/examples/aoa/*.json" data-busy-size="short">存为JSON</button>
                                     </div>
                                 </div>
                                 <label><span>恢复场景</span><select id="aoa-recovery-scene" class="ui-control ui-control--dense" data-change="aoaRecoverySceneChanged"></select></label>

@@ -289,6 +289,13 @@ def command_record(service: ClusterServiceContract, command_id: str) -> dict[str
     return service.jobs.command(command_id)
 
 
+def command_events(
+    service: ClusterServiceContract, command_id: str, *, after: int = -1, limit: int = 500,
+) -> list[dict[str, Any]]:
+    """Return one Worker command's streamed execution logs and progress events."""
+    return service.jobs.command_events(command_id, after=after, limit=limit)
+
+
 def reservation_record(service: ClusterServiceContract, reservation_id: str) -> dict[str, Any] | None:
     """Return one device reservation, or None when it is unknown."""
     return service.devices.reservation(reservation_id=reservation_id)

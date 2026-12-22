@@ -94,20 +94,9 @@ async def _fake_local_batch(*_args, **_kwargs):
     )
 
 
-class _FakeSCPClient:
-    def __init__(self, *_args, **_kwargs):
-        pass
-
-    def put(self, *_args, **_kwargs):
-        return None
-
-    def close(self):
-        return None
-
-
 def _patched_scp_client():
-    """upgrade_tool 的 SCP 上传走假客户端（真实 scp 需要可用 SSH transport）。"""
-    return patch("scp.SCPClient", _FakeSCPClient)
+    """upgrade_tool 的 SSH 上传走假实现（真实上传需要可用 SSH transport）。"""
+    return patch("features.firmware.upload_transport.upload_via_ssh", return_value=0)
 
 
 class AgentBurnAuthorizationTests(unittest.TestCase):
@@ -577,17 +566,11 @@ class AgentBurnAuthorizationTests(unittest.TestCase):
         self._set_principal(AGENT_ROLE)
         self.prevalidate.return_value = False
         upload_calls = []
-        scp_instantiated = []
+        ssh_upload_calls = []
 
-        class _TrackingSCPClient:
-            def __init__(self, *_args, **_kwargs):
-                scp_instantiated.append(True)
-
-            def put(self, *_args, **_kwargs):
-                scp_instantiated.append("put")
-
-            def close(self):
-                return None
+        def _tracked_ssh_upload(*_args, **_kwargs):
+            ssh_upload_calls.append(True)
+            return 0
 
         async def _tracked_upload(*_args, **_kwargs):
             upload_calls.append(True)
@@ -606,7 +589,10 @@ class AgentBurnAuthorizationTests(unittest.TestCase):
         ), patch(
             "features.firmware.firmware_api._upload_firmware_to_test_host",
             side_effect=_tracked_upload,
-        ), patch("scp.SCPClient", _TrackingSCPClient):
+        ), patch(
+            "features.firmware.upload_transport.upload_via_ssh",
+            side_effect=_tracked_ssh_upload,
+        ):
             response = self.client.post(
                 "/api/burn/firmware?devices=D1&approval_token=garbage-token",
                 data={"firmware_path": firmware_name},
@@ -617,7 +603,7 @@ class AgentBurnAuthorizationTests(unittest.TestCase):
         self.assertIn("审批令牌", body.get("error", ""))
         # 远端写入零次：固件未上传，upgrade_tool 也未推送。
         self.assertEqual(upload_calls, [])
-        self.assertEqual(scp_instantiated, [])
+        self.assertEqual(ssh_upload_calls, [])
         consume.assert_not_called()
         # 预检绑定的是将要上传的本地字节摘要（与远端 sha256sum 一致）。
         self.prevalidate.assert_called_once()

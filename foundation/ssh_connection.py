@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
+import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 
@@ -11,6 +13,12 @@ import paramiko
 from foundation.ssh_pool import close_ssh as close_ssh_resources
 from foundation.ssh_pool import remember_derived_channel
 from foundation.ssh_security import configure_strict_host_keys
+from foundation.transfer.ssh_stream import (
+    NATIVE_SSH_MIN_STREAM_BYTES,
+    NativeSshUnavailableError,
+    SshEndpoint,
+    stream_ssh_file_native,
+)
 from foundation.uploads import (
     DEFAULT_SSH_TRANSFER_PACKET_BYTES,
     DEFAULT_SSH_TRANSFER_READ_BYTES,
@@ -18,8 +26,58 @@ from foundation.uploads import (
 )
 
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_BULK_SFTP_REKEY_BYTES = pow(2, 40)
 DEFAULT_BULK_SFTP_REKEY_PACKETS = pow(2, 40)
+
+_SFTP_FILE_META: weakref.WeakKeyDictionary[object, tuple[SshEndpoint, str]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _extract_ssh_endpoint(args: tuple, kwargs: dict) -> SshEndpoint | None:
+    hostname = str(kwargs.get("hostname") or (args[0] if len(args) >= 1 else "") or "").strip()
+    if not hostname:
+        return None
+    port_raw = kwargs.get("port", args[1] if len(args) >= 2 else 22)
+    try:
+        port = int(port_raw or 22)
+    except (TypeError, ValueError):
+        port = 22
+    username = str(kwargs.get("username") or (args[2] if len(args) >= 3 else "") or "").strip()
+    key_raw = kwargs.get("key_filename")
+    if isinstance(key_raw, str):
+        keys: tuple[str, ...] = (key_raw,) if key_raw.strip() else ()
+    elif isinstance(key_raw, (list, tuple)):
+        keys = tuple(str(item) for item in key_raw if item)
+    else:
+        keys = ()
+    uses_password = bool(kwargs.get("password") or (len(args) >= 4 and args[3]))
+    return SshEndpoint(
+        hostname=hostname,
+        port=port,
+        username=username,
+        key_filename=keys,
+        uses_password=uses_password,
+    )
+
+
+def _bind_bulk_sftp_tracking(sftp, endpoint: SshEndpoint | None) -> None:
+    if endpoint is None or not hasattr(sftp, "open"):
+        return
+    original_open = sftp.open
+
+    def tracked_open(filename, mode="r", bufsize=-1):
+        handle = original_open(filename, mode, bufsize)
+        if "r" in str(mode):
+            with suppress(TypeError):
+                _SFTP_FILE_META[handle] = (endpoint, str(filename))
+        return handle
+
+    with suppress(AttributeError, TypeError):
+        sftp._gms_ssh_endpoint = endpoint
+        sftp.open = tracked_open
 
 
 def open_ssh_connection(*args, **kwargs) -> paramiko.SSHClient:
@@ -30,10 +88,13 @@ def open_ssh_connection(*args, **kwargs) -> paramiko.SSHClient:
     if kwargs.get("password"):
         kwargs.setdefault("allow_agent", False)
         kwargs.setdefault("look_for_keys", False)
+    endpoint = _extract_ssh_endpoint(args, kwargs)
     client = paramiko.SSHClient()
     try:
         configure_strict_host_keys(client)
         client.connect(*args, **kwargs)
+        if endpoint is not None:
+            client._gms_ssh_endpoint = endpoint
         return client
     except BaseException:
         with suppress(Exception):
@@ -151,11 +212,15 @@ def open_bulk_sftp_channel(
             raise
         try:
             remember_derived_channel(ssh, sftp)
+            _bind_bulk_sftp_tracking(sftp, getattr(ssh, "_gms_ssh_endpoint", None))
             return sftp
         except BaseException:
             close_ssh_resources(sftp)
             raise
     return open_sftp_channel(ssh, timeout=timeout)
+
+
+DEFAULT_SSH_READV_BATCH_BYTES = 32 * 1024 * 1024
 
 
 def stream_sftp_range(
@@ -164,38 +229,72 @@ def stream_sftp_range(
     length: int,
     *,
     read_size: int = DEFAULT_SSH_TRANSFER_READ_BYTES,
-    max_concurrent_requests: int = 32,
+    max_concurrent_requests: int = 64,
+    batch_bytes: int = DEFAULT_SSH_READV_BATCH_BYTES,
 ) -> Iterator[bytes]:
     """Stream `[offset, offset + length)` using bounded pipelined reads.
 
-    For real Paramiko ``SFTPFile`` handles, use ``readv()`` per window instead
-    of ``prefetch(file_size=...)``: ``prefetch()`` materializes chunk tables
-    from byte 0 up to ``file_size`` and buffers unboundedly, which breaks
-    parallel high-offset range reads and risks OOM on multi-GiB firmware images.
+    For real Paramiko ``SFTPFile`` handles, feed multi-chunk batches into
+    ``readv()`` instead of calling ``readv([(pos, step)])`` one chunk at a
+    time (which drains the SFTP pipeline on every chunk) or ``prefetch()``
+    (which buffers unboundedly from byte 0 and breaks parallel range reads).
     """
     if length <= 0:
         return
+    # Route A fast path: stream large ranges via native OpenSSH (`ssh -o BatchMode=yes`)
+    # to bypass Paramiko's Python GIL and 32 KiB SFTP packetization (~95-105 MB/s).
+    tracked = _SFTP_FILE_META.get(sftp_file)
+    if (
+        tracked is not None
+        and length >= NATIVE_SSH_MIN_STREAM_BYTES
+        and tracked[0].can_use_native_ssh()
+    ):
+        endpoint, remote_path = tracked
+        try:
+            yield from stream_ssh_file_native(
+                endpoint,
+                remote_path,
+                offset,
+                length,
+                chunk_size=max(64 * 1024, int(read_size)),
+            )
+            return
+        except NativeSshUnavailableError as exc:
+            logger.debug("Native OpenSSH stream unavailable, falling back to SFTP readv: %s", exc)
     step = max(32 * 1024, int(read_size))
     concurrency = max(1, int(max_concurrent_requests))
+    batch_limit = max(step, int(batch_bytes))
     if isinstance(sftp_file, paramiko.SFTPFile) and callable(getattr(sftp_file, "readv", None)):
         pos = offset
         remaining = length
         while remaining > 0:
-            window = min(step, remaining)
-            chunk = next(
+            batch_remaining = min(remaining, batch_limit)
+            batch: list[tuple[int, int]] = []
+            batch_pos = pos
+            while batch_remaining > 0:
+                window = min(step, batch_remaining)
+                batch.append((batch_pos, window))
+                batch_pos += window
+                batch_remaining -= window
+            received_chunks = 0
+            for (_chunk_pos, expected_len), chunk in zip(
+                batch,
                 sftp_file.readv(
-                    [(pos, window)],
+                    batch,
                     max_concurrent_prefetch_requests=concurrency,
                 ),
-                b"",
-            )
-            if not chunk:
-                break
-            pos += len(chunk)
-            remaining -= len(chunk)
-            yield chunk
-            if len(chunk) != window:
-                break
+                strict=False,
+            ):
+                received_chunks += 1
+                if not chunk:
+                    return
+                pos += len(chunk)
+                remaining -= len(chunk)
+                yield chunk
+                if len(chunk) != expected_len:
+                    return
+            if received_chunks < len(batch):
+                return
         return
     if offset > 0 or getattr(sftp_file, "_realpos", 0) != offset:
         sftp_file.seek(offset)

@@ -373,9 +373,9 @@ def test_modal_footer_does_not_reset_shared_button_minimum_width():
         assert f".{role} > *" not in css
         assert f".{role} > :not(button)" in css
     for name in ("common.css", "auth-dialog.css"):
-        assert not re.search(r"\\.auth-submit\\s*\\{", (ROOT / "web/static/css" / name).read_text(encoding="utf-8"))
+        assert not re.search(r"\.auth-submit\s*\{", (ROOT / "web/static/css" / name).read_text(encoding="utf-8"))
     agent = (ROOT / "web/static/css/agent-access.css").read_text(encoding="utf-8")
-    assert not re.search(r"(?m)^\\.agent-access-form-actions\\s*\\{", agent)
+    assert not re.search(r"(?m)^\.agent-access-form-actions\s*\{", agent)
 
 
 def test_footer_decoration_geometry_has_one_owner():

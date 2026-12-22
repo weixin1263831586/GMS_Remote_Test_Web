@@ -455,15 +455,37 @@ async def _write_staged_image(
 
 
 def _copy_controller_file_into(source: Path, target: Path, limit: int) -> dict:
+    size = source.stat().st_size
+    if size <= 0:
+        raise ApiError.malformed_request("GSI image is empty")
+    if size > limit:
+        raise ApiError.payload_too_large("GSI images are too large")
     digest = hashlib.sha256()
     total = 0
-    with source.open("rb") as reader, target.open("wb") as writer:
-        while block := reader.read(4 * 1024 * 1024):
-            total += len(block)
-            if total > limit:
-                raise ApiError.payload_too_large("GSI images are too large")
-            digest.update(block)
-            writer.write(block)
+    # Prefer zero-copy hardlink on the same filesystem to avoid duplicating multi-GB images.
+    linked = False
+    try:
+        if target.exists():
+            target.unlink()
+        os.link(source, target)
+        linked = True
+    except OSError:
+        linked = False
+    if linked:
+        with source.open("rb") as reader:
+            while block := reader.read(4 * 1024 * 1024):
+                total += len(block)
+                if total > limit:
+                    raise ApiError.payload_too_large("GSI images are too large")
+                digest.update(block)
+    else:
+        with source.open("rb") as reader, target.open("wb") as writer:
+            while block := reader.read(4 * 1024 * 1024):
+                total += len(block)
+                if total > limit:
+                    raise ApiError.payload_too_large("GSI images are too large")
+                digest.update(block)
+                writer.write(block)
     if not total:
         raise ApiError.malformed_request("GSI image is empty")
     return {

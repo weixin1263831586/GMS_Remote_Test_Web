@@ -82,6 +82,9 @@ _LAZY_API_EXPORTS = {
     'parse_usbip_port_entries': '.usbip.transaction',
     'validate_pair_grant': '.adb.proxy_security',
     'validate_owned_semantic': '.aoa.mapping_service',
+    'BindingUpdate': '.serial.api',
+    'DecompileRequest': '.configuration.config_explorer_api',
+    'UpsertEntryRequest': '.configuration.config_override_api',
 }
 
 
@@ -106,6 +109,8 @@ __all__ = [
     "ADBForwardStopRequest",
     "ADBProxyPairCodeRequest",
     "AoaCertificationStore",
+    "BindingUpdate",
+    "DecompileRequest",
     "DeviceActionRequest",
     "DeviceLockManager",
     "DeviceLockRequest",
@@ -116,6 +121,7 @@ __all__ = [
     "USBIPStartRequest",
     "UiControlRequest",
     "UiTapRequest",
+    "UpsertEntryRequest",
     "WifiConnectRequest",
     "annotate_cluster_usbip_devices",
     "authorize_semantic_options",

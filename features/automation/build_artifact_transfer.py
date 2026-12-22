@@ -18,15 +18,16 @@ from typing import Any
 from urllib.parse import urlparse
 
 from features.automation.artifacts import open_jenkins_artifact, validate_jenkins_artifact_url
-from foundation.binary_transfer import (
+from foundation.files import EvidenceFileChangedError
+from foundation.runtime_env import env_get
+from foundation.ssh_connection import stream_sftp_range
+from foundation.transfer import (
     RangeCallableSource,
     publish_staged_file,
     remove_stage_artifacts,
     stage_resumable_binary,
     sweep_stale_stage_partials,
 )
-from foundation.files import EvidenceFileChangedError
-from foundation.runtime_env import env_get
 
 
 def _run_jenkins_plan(run: dict[str, Any]) -> dict[str, Any]:
@@ -155,8 +156,16 @@ class BuildArtifactTransferMixin:
                         "SSH build artifact exceeds the ATS size limit"
                     )
                 part = _stage_part_path(target, job_id, artifact_path, int(size))
+                # Route through foundation's unified high-speed SSH stream engine
+                # (native OpenSSH ~95-105 MB/s for key auth, 64-way pipelined SFTP
+                # readv fallback for password auth) while keeping byte-offset resume.
+                range_source = RangeCallableSource(
+                    lambda offset, length: stream_sftp_range(source, offset, length),
+                    size=int(size),
+                    allow_parallel=False,
+                )
                 staged = stage_resumable_binary(
-                    source,
+                    range_source,
                     target_path=target,
                     part_path=part,
                     size=int(size),

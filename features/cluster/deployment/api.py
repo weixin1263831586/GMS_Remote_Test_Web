@@ -39,6 +39,7 @@ from foundation.ssh_security import (
     scan_ssh_host_keys,
     trust_scanned_ssh_host_keys,
 )
+from foundation.transfer import upload_via_ssh
 
 from ..api import service
 from ..config import ClusterConfig
@@ -521,7 +522,7 @@ async def deploy_adb_proxy_source(
                     )
             sftp = open_bulk_sftp_channel(ssh)
             try:
-                sftp.put(str(archive_path), remote_archive)
+                upload_via_ssh(ssh, str(archive_path), remote_archive)
                 write_remote_token_file(sftp, remote_token, token)
             except Exception:
                 remove_remote_files_quietly(sftp, remote_archive, remote_token)
@@ -676,7 +677,7 @@ async def deploy_worker(
             remote_token = _staged_credential_path(f"gms-worker-token-{worker_id}")
             remote_credential = _staged_credential_path(f"gms-worker-gts-{worker_id}.json")
             try:
-                sftp.put(str(archive_path), remote_archive)
+                upload_via_ssh(ssh, str(archive_path), remote_archive)
                 write_remote_token_file(sftp, remote_token, token)
                 write_remote_private_file(
                     sftp, remote_credential, gts_credential.read_bytes()

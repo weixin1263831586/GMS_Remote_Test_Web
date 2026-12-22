@@ -32,29 +32,22 @@ class _FakeSsh:
         return self.transport
 
 
-class _BlockingSCPClient:
-    """put() 永远阻塞，直到测试显式放行（模拟卡死的 SCP 通道）。"""
+class _BlockingUploader:
+    """永远阻塞，直到测试显式放行（模拟卡死的 SSH 传输通道）。"""
 
     release = None  # set per-test
 
-    def __init__(self, *_args, **_kwargs):
-        pass
-
-    def put(self, *_args, **_kwargs):
-        if _BlockingSCPClient.release is not None:
-            _BlockingSCPClient.release.wait(timeout=10)
-        return None
-
-    def putfo(self, *_args, **_kwargs):
-        return self.put()
-
-    def close(self):
-        return None
+    @classmethod
+    def upload(cls, *_args, **_kwargs):
+        if cls.release is not None:
+            cls.release.wait(timeout=10)
+        return 0
 
 
-class _FailingSCPClient(_BlockingSCPClient):
-    def put(self, *_args, **_kwargs):
-        raise RuntimeError("scp channel broken")
+class _FailingUploader:
+    @staticmethod
+    def upload(*_args, **_kwargs):
+        raise RuntimeError("ssh channel broken")
 
 
 class TransferTimeoutConfigTests(unittest.TestCase):
@@ -76,16 +69,19 @@ class TransferTimeoutConfigTests(unittest.TestCase):
 class ScpPutWithDeadlineTests(unittest.TestCase):
     def setUp(self):
         self.ssh = _FakeSsh()
-        _BlockingSCPClient.release = threading.Event()
+        _BlockingUploader.release = threading.Event()
 
     def tearDown(self):
-        if _BlockingSCPClient.release is not None:
-            _BlockingSCPClient.release.set()
+        if _BlockingUploader.release is not None:
+            _BlockingUploader.release.set()
         runtime.configure_runtime()
 
     def test_timeout_closes_transport_and_raises_504(self):
         runtime.configure_runtime(firmware_transfer_timeout=1)
-        with patch("scp.SCPClient", _BlockingSCPClient), self.assertRaises(ApiError) as ctx:
+        with (
+            patch.object(upload_transport, "upload_via_ssh", _BlockingUploader.upload),
+            self.assertRaises(ApiError) as ctx,
+        ):
             asyncio.run(
                 upload_transport.scp_put_with_deadline(
                     self.ssh, "/local/tool", "/remote/tool"
@@ -95,25 +91,25 @@ class ScpPutWithDeadlineTests(unittest.TestCase):
         self.assertTrue(self.ssh.transport.closed)
 
     def test_transport_failure_maps_to_502(self):
-        with patch("scp.SCPClient", _FailingSCPClient), self.assertRaises(ApiError) as ctx:
+        with (
+            patch.object(upload_transport, "upload_via_ssh", _FailingUploader.upload),
+            self.assertRaises(ApiError) as ctx,
+        ):
             asyncio.run(
                 upload_transport.scp_put_with_deadline(
                     self.ssh, "/local/tool", "/remote/tool"
                 )
             )
         self.assertEqual(ctx.exception.code, "UPSTREAM_FAILURE")
-        # 异常细节只进服务端日志；客户端消息保留失败上下文（路径），
-        # 不回显底层异常文本（架构规则：宽带 except 细节不进 API 响应）。
         self.assertIn("/local/tool", ctx.exception.message)
-        self.assertNotIn("scp channel broken", ctx.exception.message)
+        self.assertNotIn("ssh channel broken", ctx.exception.message)
 
     def test_cancelled_put_aborts_transport(self):
         started = threading.Event()
 
-        class _CancellableClient(_BlockingSCPClient):
-            def put(self, *_args, **_kwargs):
-                started.set()
-                return super().put()
+        def cancellable_upload(*_args, **_kwargs):
+            started.set()
+            return _BlockingUploader.upload()
 
         async def exercise():
             task = asyncio.create_task(upload_transport.scp_put_with_deadline(
@@ -126,20 +122,19 @@ class ScpPutWithDeadlineTests(unittest.TestCase):
                     await task
                 self.assertTrue(self.ssh.transport.closed)
             finally:
-                _BlockingSCPClient.release.set()
+                _BlockingUploader.release.set()
 
-        with patch("scp.SCPClient", _CancellableClient):
+        with patch.object(upload_transport, "upload_via_ssh", cancellable_upload):
             asyncio.run(exercise())
 
     def test_success_does_not_close_transport(self):
         calls = []
 
-        class _RecordingClient(_BlockingSCPClient):
-            def put(self, local_path, remote_path):
-                calls.append((local_path, remote_path))
-                return None
+        def recording_upload(_ssh, local_path, remote_path, **_kwargs):
+            calls.append((local_path, remote_path))
+            return 0
 
-        with patch("scp.SCPClient", _RecordingClient):
+        with patch.object(upload_transport, "upload_via_ssh", recording_upload):
             asyncio.run(
                 upload_transport.scp_put_with_deadline(
                     self.ssh, "/local/tool", "/remote/tool"
@@ -152,7 +147,7 @@ class ScpPutWithDeadlineTests(unittest.TestCase):
 class UploadDeadlineTests(unittest.TestCase):
     def setUp(self):
         self.ssh = _FakeSsh()
-        _BlockingSCPClient.release = threading.Event()
+        _BlockingUploader.release = threading.Event()
         runtime.configure_runtime(
             firmware_transfer_timeout=1,
             global_state=SimpleNamespace(
@@ -167,14 +162,14 @@ class UploadDeadlineTests(unittest.TestCase):
         )
 
     def tearDown(self):
-        _BlockingSCPClient.release.set()
+        _BlockingUploader.release.set()
 
     def test_stalled_upload_times_out_with_504_and_aborts_transport(self):
         import tempfile
 
         with (
             tempfile.NamedTemporaryFile(suffix=".img") as firmware,
-            patch("scp.SCPClient", _BlockingSCPClient),
+            patch.object(upload_transport, "upload_via_ssh", _BlockingUploader.upload),
             self.assertRaises(ApiError) as ctx,
         ):
             asyncio.run(

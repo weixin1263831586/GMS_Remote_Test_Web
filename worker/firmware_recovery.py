@@ -61,6 +61,19 @@ _KICK_AFTER_SECONDS = 30
 _KICK_INTERVAL_SECONDS = 45
 _KICK_MAX = 3
 _PROGRESS_INTERVAL_SECONDS = 30
+# 烧写后 U-Boot/Kernel/init 会做 2~3 次 USB 重枚举：仅在连续在位满 5s 后
+# 才上报「Android 已就绪」，避免 0/60 秒假就绪刷屏；对 3s 内瞬时断连（如
+# gadget 切换或 adb reconnect 抖动）给予宽限期，不立即清空稳定计时。
+_READY_DEBOUNCE_SECONDS = 5
+_ABSENT_GRACE_SECONDS = 3
+# 总启动等待（delay，默认 60s）与最短连续稳定保持（20s）双条件门控：
+# 前期重枚举已耗时 30~40s 时，稳定在位满 20s 且总等待满 60s 即可回放，
+# 不必从 0 再盲等一整轮 60s。
+_MIN_SETTLE_SECONDS = 20
+# 当固件 ADB 本身可用（available/device）且已检测到 sys.boot_completed=1 时，
+# 只需短稳 8s 让开机向导/桌面渲染完成即可回放，无需死等 60s。
+_BOOT_COMPLETED_SETTLE_SECONDS = 8
+_BOOT_PROBE_INTERVAL_SECONDS = 5
 
 
 def _boot_blocker_text(device: dict, state: str | None, port: str) -> str:
@@ -91,20 +104,24 @@ def _boot_timeout_error(device_present: bool, state: str | None, port: str,
 
 
 def wait_for_boot(snapshot: dict, device_ids: list[str], validate, probe, on_event=None,
-                  *, kick=None) -> None:
+                  *, kick=None, boot_completed=None) -> None:
     """Require the original serial and port; loader/fastboot is not Android.
 
     ``kick(serial)`` 可选注入：adbd 半死（unresponsive）时重建 adb 传输的
     非破坏性尝试。Worker 侧传 ``_adb_reconnect``；抑制 adb daemon 的会话
     内必须传 None（reconnect 会拉起被压制的 server）。就绪判定不变。
+    ``boot_completed(serial)`` 可选注入：ADB 可用态下查询 ``sys.boot_completed``，
+    为真后短稳即可提前开始回放；抑制 adb daemon 时同样传 None。
     """
     recovery_options(snapshot)
     wait_for_boot_identity(device_ids, snapshot["usb_port_path"], int(snapshot["boot_wait_seconds"]),
-                           len(snapshot["commands"]), validate, probe, on_event, kick=kick)
+                           len(snapshot["commands"]), validate, probe, on_event,
+                           kick=kick, boot_completed=boot_completed)
 
 
 def wait_for_boot_identity(device_ids: list[str], port: str, delay: int, command_count: int,
-                           validate, probe, on_event=None, *, kick=None) -> None:
+                           validate, probe, on_event=None, *, kick=None,
+                           boot_completed=None) -> None:
     """Shared physical identity and Android settling gate for all recovery stages."""
     if not callable(validate) or len(device_ids) != 1 or not port:
         raise RuntimeError("firmware AOA recovery requires one fenced device")
@@ -114,16 +131,20 @@ def wait_for_boot_identity(device_ids: list[str], port: str, delay: int, command
     if on_event:
         on_event({"phase": "waiting_boot", "index": 0, "total": command_count,
                   "command": f"固件已烧写，等待 Android 启动（至少 {delay} 秒）"})
+    ready_debounce = _READY_DEBOUNCE_SECONDS if delay >= 10 else 0
+    min_settle = min(delay, _MIN_SETTLE_SECONDS)
     ready_since = None
+    absent_since = None
     halfdead_since = None
+    boot_completed_at = None
+    last_boot_probe_at = None
     kick_count = 0
     last_kick_at = None
     timeout = 180 + delay
     deadline = time.monotonic() + timeout
     started = deadline - timeout
-    # 事件模型：状态迁移（出现/消失/半死/离线…）即时上报；状态无变化时
-    # 每 30s 一次心跳。初始锚定 absent（烧写后设备必然缺席）——进入时
-    # 不打"已等待 0 秒"噪音；心跳锚点从 started 起算，纯等待也有周期可见性。
+    # 事件模型：去抖后的状态迁移即时上报；状态无变化时每 30s 一次心跳。
+    # 初始锚定 absent（烧写后设备必然缺席），进入时不打"已等待 0 秒"噪音。
     last_situation = "absent"
     last_progress_at = started
     while True:
@@ -158,29 +179,79 @@ def wait_for_boot_identity(device_ids: list[str], port: str, delay: int, command
                     text += "（adb 命令下发失败，adb server 可能不可用）"
                 on_event({"phase": "waiting_boot", "index": 0, "total": command_count,
                           "command": text})
-                last_progress_at = now
+        in_absent_grace = False
         if ready:
+            absent_since = None
             if ready_since is None:
                 ready_since = now
-            if now - ready_since >= delay:
+            if (callable(boot_completed) and state in {"available", "device"}
+                    and delay > _BOOT_COMPLETED_SETTLE_SECONDS):
+                if (boot_completed_at is None
+                        and (last_boot_probe_at is None
+                             or now - last_boot_probe_at >= _BOOT_PROBE_INTERVAL_SECONDS)):
+                    last_boot_probe_at = now
+                    if boot_completed(serial):
+                        boot_completed_at = now
+                        if on_event:
+                            last_situation = "boot_completed"
+                            last_progress_at = now
+                            on_event({
+                                "phase": "waiting_boot", "index": 0, "total": command_count,
+                                "command": (f"Android 启动完成（sys.boot_completed=1），"
+                                            f"稳定 {_BOOT_COMPLETED_SETTLE_SECONDS} 秒后开始回放"),
+                            })
+                if (boot_completed_at is not None
+                        and now - boot_completed_at >= _BOOT_COMPLETED_SETTLE_SECONDS):
+                    return
+            settled_ready = now - ready_since
+            elapsed_total = now - started
+            if settled_ready >= delay or (elapsed_total >= delay and settled_ready >= min_settle):
                 return
         else:
-            ready_since = None
+            boot_completed_at = None
+            last_boot_probe_at = None
+            if ready_since is not None and not device:
+                if absent_since is None:
+                    absent_since = now
+                if now - absent_since < _ABSENT_GRACE_SECONDS:
+                    in_absent_grace = True
+                else:
+                    ready_since = None
+                    absent_since = None
+            else:
+                ready_since = None
+                absent_since = None
         if now >= deadline:
             raise RuntimeError(_boot_timeout_error(bool(device), state, port,
                                                    int(now - started), kick_count))
-        if on_event:
+        if on_event and not in_absent_grace:
             situation = state or "absent"
             elapsed = int(now - started)
+            if ready and now - ready_since < ready_debounce:
+                # 刚闪现不到去抖窗口：暂不上报假就绪，维持心跳可见性。
+                if now - last_progress_at >= _PROGRESS_INTERVAL_SECONDS:
+                    last_progress_at = now
+                    on_event({
+                        "phase": "waiting_boot", "index": 0, "total": command_count,
+                        "command": f"已等待 {elapsed} 秒，等待设备在原 USB 端口 {port} 稳定就绪",
+                    })
+                time.sleep(1)
+                continue
             if situation == "absent":
                 text = (f"设备从原端口 {port} 消失（重枚举中），继续等待"
                         if last_situation != "absent" else
                         f"已等待 {elapsed} 秒，设备尚未回到原 USB 端口 {port}")
             elif ready:
-                text = f"Android 已就绪，保持 {int(now - ready_since)}/{delay} 秒后开始回放"
-                if state == "unresponsive":
+                settled = int(now - ready_since)
+                remaining = max(0, int(max(delay - (now - started), min_settle - (now - ready_since))))
+                if boot_completed_at is not None:
+                    remaining = max(0, int(_BOOT_COMPLETED_SETTLE_SECONDS - (now - boot_completed_at)))
+                    text = f"Android 启动完成，还需约 {remaining} 秒开始回放"
+                elif state == "unresponsive":
                     text = (f"Android 已启动（adbd 半死，回放不依赖 adbd），"
-                            f"保持 {int(now - ready_since)}/{delay} 秒后开始回放")
+                            f"已稳定 {settled} 秒，还需约 {remaining} 秒开始回放")
+                else:
+                    text = f"Android 已就绪，已稳定 {settled} 秒，还需约 {remaining} 秒开始回放"
             else:
                 text = (f"已等待 {elapsed} 秒仍未就绪："
                         f"{_boot_blocker_text(device, state, port)}")
@@ -280,6 +351,9 @@ def validate_manual_gsi_preflash(snapshot, devices, validate, probe, hashes, gki
     declaration = partition_recovery_compatibility(metadata, commands)
     if snapshot.get("gsi_compatibility") != declaration:
         raise ValueError("GSI recovery declaration changed")
+    if declaration is None:
+        validate_preflash(snapshot, devices, validate, probe)
+        return
     evidence = snapshot["base_image_evidence"]
     require_partition_recovery_identity(declaration, base_sha256=evidence["sha256"],
         hashes=hashes, gki=gki, system_fingerprint=declaration["system_fingerprint"])
@@ -305,7 +379,7 @@ def recover_manual_gsi(flash_result, snapshot, devices, validate, execute, on_ev
         serial = _physical_serial(devices, snapshot["usb_port_path"], probe_devices)
         validate()
         fingerprint = _read_fingerprint(serial, run_local_command, "ro.system.build.fingerprint")
-        expected = snapshot["gsi_compatibility"]["system_fingerprint"]
+        expected = (snapshot.get("gsi_compatibility") or {}).get("system_fingerprint") or ""
         if fingerprint:
             result = {**flash_result, "flash_success": True, "stage": "ADB_READY",
                       "aoa_recovery": {"success": True, "adb_recovered": True, "replay_skipped": True}}

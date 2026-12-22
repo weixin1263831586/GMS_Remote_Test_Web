@@ -102,8 +102,13 @@ _SERVICE_AUTHENTICATED_ROUTES = (
         r'^/api/cluster/jobs/[^/]+/artifacts/uploads/[^/]+/complete$'
     )),
     ('PUT', re.compile(r'^/api/cluster/jobs/[^/]+/artifacts/[^/]+$')),
-    ('PUT', re.compile(r'^/api/cluster/transfers/[^/]+/chunks/\d+$')),
     ('POST', re.compile(r'^/api/cluster/transfers/[^/]+/complete$')),
+    ('POST', re.compile(r'^/api/transfers$')),
+    ('GET', re.compile(r'^/api/transfers/[^/]+/status$')),
+    ('POST', re.compile(r'^/api/transfers/[^/]+/grants$')),
+    ('PUT', re.compile(r'^/api/transfers/[^/]+/parts/\d+$')),
+    ('POST', re.compile(r'^/api/transfers/[^/]+/complete$')),
+    ('GET', re.compile(r'^/api/transfers/[^/]+$')),
     ('POST', re.compile(r'^/api/automation/gerrit/webhook$')),
     ('GET', re.compile(r'^/metrics$')),
 )

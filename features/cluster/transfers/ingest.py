@@ -21,8 +21,7 @@ from features.auth import (
     require_agent_scope,
 )
 from foundation.error_model import ApiError
-from foundation.private_config import atomic_binary_output
-from foundation.uploads import UploadSizeLimitError, stream_merge_chunks
+from foundation.transfer.http_protocol import get_active_transfer_store
 
 from ..api import _authenticate, _require_cluster_enabled, service
 from ..config import configured_max_bytes
@@ -47,20 +46,6 @@ def _require_current_worker(worker_id: str, session_id: str, generation: int) ->
     from ..commands_api import _require_worker_session
 
     _require_worker_session(worker_id, session_id, generation)
-
-
-async def _read_limited_body(request: Request, max_bytes: int) -> bytes:
-    chunks: list[bytes] = []
-    total = 0
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > max_bytes:
-            raise ApiError.payload_too_large("invalid transfer chunk size")
-        chunks.append(chunk)
-    body = b"".join(chunks)
-    if not body:
-        raise ApiError.payload_too_large("invalid transfer chunk size")
-    return body
 
 
 @contextmanager
@@ -150,89 +135,6 @@ def create_device_export(
     return {"success": True, "transfer": transfer, "command_id": command["id"]}
 
 
-@router.put("/transfers/{transfer_id}/chunks/{index}")
-async def upload_transfer_chunk(
-    transfer_id: str,
-    index: int,
-    request: Request,
-    worker_id: str = Header(alias="X-GMS-Worker-ID"),
-    authorization: str | None = Header(default=None),
-    worker_session: str = Header(default="", alias="X-GMS-Worker-Session"),
-    worker_generation: int = Header(default=0, alias="X-GMS-Worker-Generation"),
-):
-    _authenticate(worker_id, authorization)
-    _require_current_worker(worker_id, worker_session, worker_generation)
-    transfer = service().repository.get_transfer(transfer_id)
-    if not transfer or transfer["worker_id"] != worker_id:
-        raise ApiError.not_found("transfer not found for worker")
-    if index < 0 or index >= 100000:
-        raise ApiError.malformed_request("invalid chunk index")
-    max_chunk = configured_max_bytes(
-        "GMS_CLUSTER_TRANSFER_CHUNK_BYTES",
-        8 * 1024 * 1024,
-    )
-    body = await _read_limited_body(request, max_chunk)
-    max_bytes = configured_max_bytes(
-        "GMS_CLUSTER_TRANSFER_MAX_BYTES",
-        service().config.transfer_max_bytes,
-    )
-    # 最大 8MB 的落盘 + fsync 级文件操作放线程池，避免占用事件循环（Worker 分块
-    # 上传期间会同时服务其它心跳/轮询/桌面 WebSocket）。
-    return await asyncio.to_thread(
-        _persist_transfer_chunk, transfer_id, worker_id, index, body, max_bytes,
-        worker_session, worker_generation,
-    )
-
-
-def _persist_transfer_chunk(
-    transfer_id: str,
-    worker_id: str,
-    index: int,
-    body: bytes,
-    max_bytes: int,
-    session_id: str,
-    generation: int,
-) -> dict:
-    with _locked_transfer_root(transfer_id) as (_unused_transfer_root, root):
-        _require_current_worker(worker_id, session_id, generation)
-        transfer = service().repository.get_transfer(transfer_id)
-        if not transfer or transfer["worker_id"] != worker_id:
-            raise ApiError.not_found("transfer not found for worker")
-        if transfer["status"] not in {"created", "uploading"}:
-            raise ApiError.conflict("transfer no longer accepts chunks")
-        chunk_dir = root / "chunks"
-        chunk_dir.mkdir(parents=True, exist_ok=True)
-        chunk_path = chunk_dir / f"{index:08d}.part"
-        # 配额按累计字节数 O(1) 维护（.received-bytes 记账文件）。
-        # 逐块全量 glob+stat 在 20GB/4MB 场景是 O(n²)（约 1300 万次 stat）。
-        accounting = root / ".received-bytes"
-        try:
-            received = int(accounting.read_text() or "0")
-        except (OSError, ValueError):
-            # 记账文件丢失/损坏时按磁盘现状重建：统计必须"包含"当前
-            # chunk 在内的全部 .part，与下方 received - previous_size
-            # 的增量公式自洽；排除当前块会重复扣一次。
-            received = sum(
-                path.stat().st_size
-                for path in chunk_dir.glob("*.part")
-            )
-        previous_size = chunk_path.stat().st_size if chunk_path.exists() else 0
-        if received - previous_size + len(body) > max_bytes:
-            raise ApiError.payload_too_large("transfer is too large")
-        temporary = chunk_dir / f".{index:08d}.{uuid.uuid4().hex}.upload"
-        try:
-            temporary.write_bytes(body)
-            os.replace(temporary, chunk_path)
-        finally:
-            temporary.unlink(missing_ok=True)
-        accounting.write_text(str(received - previous_size + len(body)))
-        service().repository.update_transfer(
-            transfer_id, status="uploading",
-            expected_generation=generation, worker_id=worker_id,
-        )
-    return {"success": True, "index": index, "size_bytes": len(body)}
-
-
 @router.post("/transfers/{transfer_id}/complete")
 def complete_transfer(
     transfer_id: str,
@@ -272,37 +174,40 @@ def complete_transfer(
             raise ApiError.conflict("transfer completion does not match stored artifact")
         if transfer["status"] not in {"created", "uploading"}:
             raise ApiError.conflict("transfer cannot be completed from its current state")
-        chunk_dir = root / "chunks"
-        chunks = [chunk_dir / f"{index:08d}.part" for index in range(body.chunk_count)]
-        if set(chunk_dir.glob("*.part")) != set(chunks) or not all(
-            path.is_file() for path in chunks
+        store = get_active_transfer_store()
+        try:
+            unified = store.get_session(body.unified_transfer_id)
+        except ValueError as exc:
+            raise ApiError.malformed_request("invalid unified transfer id") from exc
+        if (
+            unified is None
+            or not unified.can_read(f"worker:{worker_id}")
+            or unified.status != "completed"
         ):
-            raise ApiError.conflict("transfer chunks are incomplete or inconsistent")
+            raise ApiError.conflict("unified transfer is missing or incomplete")
+        if unified.size_bytes > max_bytes:
+            raise ApiError.payload_too_large("transfer is too large")
+        if unified.size_bytes != body.size_bytes or unified.sha256 != body.sha256:
+            raise ApiError.conflict("transfer checksum or size mismatch")
+        _require_current_worker(worker_id, worker_session, worker_generation)
         destination = root / safe_name
-        with atomic_binary_output(destination, sync_file=False) as output:
-            try:
-                total, merged_sha256 = stream_merge_chunks(
-                    chunks, output, chunk_size=1024 * 1024, max_bytes=max_bytes,
-                )
-            except UploadSizeLimitError as exc:
-                raise ApiError.payload_too_large("transfer is too large") from exc
-            if total != body.size_bytes or merged_sha256 != body.sha256:
-                raise ApiError.conflict("transfer checksum or size mismatch")
-            _require_current_worker(worker_id, worker_session, worker_generation)
+        try:
+            store.materialize_to(unified.transfer_id, destination)
+        except FileNotFoundError as exc:
+            raise ApiError.conflict("unified transfer blob is missing") from exc
         transfer = service().repository.update_transfer(
             transfer_id,
             status="completed",
             filename=safe_name,
             relative_path=str(destination.relative_to(transfer_root)),
-            size_bytes=total,
-            sha256=body.sha256,
+            size_bytes=unified.size_bytes,
+            sha256=unified.sha256,
             completed_at=utc_now(),
             expected_generation=worker_generation,
             worker_id=worker_id,
         )
         if not transfer or transfer["status"] != "completed":
             raise ApiError.conflict("stale worker session")
-        shutil.rmtree(chunk_dir, ignore_errors=True)
     return {"success": True, "transfer": transfer}
 
 

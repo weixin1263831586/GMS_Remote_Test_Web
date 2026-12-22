@@ -309,3 +309,86 @@ def test_cluster_command_lifecycle_and_error_log_feed_the_run_stream(tmp_path):
     assert ack['level'] == 'error' and 'flash failed' in ack['message']
     worker_logs = [item for item in captured if item['source'].startswith('worker_log:')]
     assert [item['message'] for item in worker_logs] == ['device disconnected']
+
+
+def test_run_timeline_merges_and_deduplicates_flash_gsi_and_aoa_command_events(
+    service, tmp_path, monkeypatch,
+):
+    from features.cluster.repository import ClusterRepository
+    from features.cluster.service import ClusterService
+
+    cluster_repo = ClusterRepository(tmp_path / 'cluster.sqlite3')
+    cluster_repo.register_worker({
+        'worker_id': 'worker-a', 'name': 'a', 'hostname': 'host-a',
+        'address': '127.0.0.1', 'agent_version': '1', 'capabilities': {},
+    })
+    cluster_service = ClusterService(cluster_repo)
+    monkeypatch.setattr(api, 'automation_service', service)
+    monkeypatch.setattr(api, 'get_cluster_service', lambda: cluster_service)
+
+    configure_run_system_event_recorder(service.record_system_event)
+    try:
+        flash_cmd = cluster_repo.create_command({
+            'worker_id': 'worker-a',
+            'command_type': 'flash_firmware',
+            'actor_id': 'alice',
+            'payload': {'owner_id': 'alice', 'automation_run_id': 'ats_sys_events'},
+        })
+        aoa_cmd = cluster_repo.create_command({
+            'worker_id': 'worker-a',
+            'command_type': 'aoa_sequence',
+            'actor_id': 'alice',
+            'payload': {'owner_id': 'alice', 'automation_run_id': 'ats_sys_events'},
+        })
+        gsi_cmd = cluster_repo.create_command({
+            'worker_id': 'worker-a',
+            'command_type': 'flash_gsi',
+            'actor_id': 'alice',
+            'payload': {'owner_id': 'alice', 'automation_run_id': 'ats_sys_events'},
+        })
+
+        service.store.update_run(
+            'ats_sys_events',
+            flash_command_id=flash_cmd['id'],
+            aoa_command_id=aoa_cmd['id'],
+            result_json=json.dumps({
+                'gsi_receipt': {'command_id': gsi_cmd['id']},
+            }),
+        )
+
+        cluster_repo.append_command_events('worker-a', flash_cmd['id'], [
+            {'sequence': 0, 'event_type': 'log', 'source': 'burn',
+             'level': 'info', 'message': 'upgrade_tool: download firmware 50%'},
+            {'sequence': 1, 'event_type': 'log', 'source': 'burn',
+             'level': 'warning', 'message': 'upgrade_tool: retry usb handshake token=secret123'},
+        ])
+        cluster_repo.append_command_events('worker-a', aoa_cmd['id'], [
+            {'sequence': 0, 'event_type': 'progress', 'source': 'aoa',
+             'level': 'info', 'message': 'AOA step 1/3: unlock screen'},
+        ])
+        cluster_repo.append_command_events('worker-a', gsi_cmd['id'], [
+            {'sequence': 0, 'event_type': 'log', 'source': 'burn',
+             'level': 'info', 'message': 'fastboot: flashing system.img'},
+        ])
+    finally:
+        configure_run_system_event_recorder(None)
+
+    response = asyncio.run(api.get_automation_run_timeline(
+        'ats_sys_events', _request_for('alice'), limit=1000,
+    ))
+    assert response['success'] is True
+    timeline_items = response['data']['items']
+    worker_items = [item for item in timeline_items if item.get('domain') == 'worker']
+    messages = [item['message'] for item in worker_items]
+
+    assert 'upgrade_tool: download firmware 50%' in messages
+    assert 'AOA step 1/3: unlock screen' in messages
+    assert 'fastboot: flashing system.img' in messages
+    # Warning row was mirrored to automation_run_system_events and must not appear twice.
+    retry_items = [item for item in timeline_items if 'retry usb handshake' in item.get('message', '')]
+    assert len(retry_items) == 1
+    assert retry_items[0]['stage'] == 'flash_firmware'
+    assert 'secret123' not in json.dumps(response)
+    assert {item['stage'] for item in worker_items} == {
+        'flash_firmware', 'aoa_sequence', 'flash_gsi',
+    }

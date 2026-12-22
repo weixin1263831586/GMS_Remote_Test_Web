@@ -22,7 +22,6 @@ from starlette.concurrency import run_in_threadpool
 
 from features.auth import require_elevated_admin_when_auth_required
 from features.users import get_client_username_from_request
-from foundation.binary_transfer import RangeCallableSource, stage_resumable_binary
 from foundation.error_model import ApiError
 from foundation.files import EvidenceFileChangedError
 from foundation.private_config import atomic_write_json
@@ -31,6 +30,7 @@ from foundation.runtime_env import env_get
 from foundation.secrets import decrypt_secret, encrypt_secret
 from foundation.ssh_connection import open_bulk_sftp_channel, open_ssh_connection, stream_sftp_range
 from foundation.ssh_pool import close_ssh
+from foundation.transfer import RangeCallableSource, stage_resumable_binary
 
 from . import runtime
 

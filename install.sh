@@ -920,7 +920,7 @@ install_backup_service() {
 
     key_dir="$(dirname "${BACKUP_KEY_FILE}")"
     sudo install -d -o root -g root -m 0700 "${key_dir}" "${BACKUP_DIR}"
-    if [[ ! -s "${BACKUP_KEY_FILE}" ]]; then
+    if ! sudo test -s "${BACKUP_KEY_FILE}"; then
         tmp="$(mktemp)"
         python3 - "${tmp}" <<'PY'
 import base64

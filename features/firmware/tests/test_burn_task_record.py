@@ -278,7 +278,9 @@ class ApiBurnRecordTests(unittest.TestCase):
                 firmware_api, "validate_remote_update_image",
                 new=lambda *_args: SimpleNamespace(valid=True, message=""),
             ))
-            stack.enter_context(patch("scp.SCPClient"))
+            stack.enter_context(
+                patch("features.firmware.upload_transport.upload_via_ssh", return_value=0)
+            )
             response = self.client.post(
                 "/api/burn/firmware?devices=D1",
                 data={"firmware_path": "/tmp/update.img"},
@@ -333,7 +335,9 @@ class ApiBurnRecordTests(unittest.TestCase):
                 firmware_api, "validate_remote_update_image",
                 new=lambda *_args: SimpleNamespace(valid=True, message=""),
             ))
-            stack.enter_context(patch("scp.SCPClient"))
+            stack.enter_context(
+                patch("features.firmware.upload_transport.upload_via_ssh", return_value=0)
+            )
             response = self.client.post(
                 "/api/burn/firmware?devices=D1",
                 data={"firmware_path": "/tmp/update.img"},

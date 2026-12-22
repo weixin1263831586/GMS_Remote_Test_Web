@@ -73,6 +73,10 @@ _CATEGORY_LABELS = {
     "cluster": "主机集群",
     "build": "构建",
     "knowledge": "知识库",
+    "serial": "设备串口",
+    "ops": "运维/告警",
+    "email": "邮件",
+    "gms": "GMS更新",
 }
 
 # ==================== Executor ====================

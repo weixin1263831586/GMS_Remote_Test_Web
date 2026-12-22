@@ -86,15 +86,14 @@ def freeze_gsi_recovery(plan: dict, owner_id: str) -> None:
     freeze_recovery(stage_plan, owner_id, stage="gsi_launcher")
     recovery = stage_plan["aoa"]
     declaration = partition_recovery_compatibility(recovery["metadata"], recovery["commands"])
-    if not declaration:
-        raise ValueError("Choose an owned AOA profile with a GSI compatibility declaration")
-    known = gsi.get("sha256") or {}
-    expected_kinds = set(known) | ({"vendor"} if gsi.get("vendor_from_build") else set())
-    if (set(declaration["sha256"]) != expected_kinds
-            or any(declaration["sha256"].get(key) != value for key, value in known.items())
-            or declaration["gki"] != gsi.get("gki", True)
-            or declaration["system_fingerprint"] != gsi.get("system_fingerprint", "")):
-        raise ValueError("GSI recovery profile does not match the selected partition images")
+    if declaration is not None:
+        known = gsi.get("sha256") or {}
+        expected_kinds = set(known) | ({"vendor"} if gsi.get("vendor_from_build") else set())
+        if (set(declaration["sha256"]) != expected_kinds
+                or any(declaration["sha256"].get(key) != value for key, value in known.items())
+                or declaration["gki"] != gsi.get("gki", True)
+                or declaration["system_fingerprint"] != gsi.get("system_fingerprint", "")):
+            raise ValueError("GSI recovery profile does not match the selected partition images")
     gsi["recovery"] = recovery
 
 
@@ -108,6 +107,8 @@ def validate_gsi_recovery_for_run(run: dict) -> None:
     if not recovery:
         raise ValueError("Post-GSI AOA requires an explicitly selected compatible recovery profile")
     declaration = partition_recovery_compatibility(recovery.get("metadata") or {}, recovery.get("commands") or [])
+    if declaration is None:
+        return
     require_partition_recovery_identity(declaration,
         base_sha256=(state.get("flash_receipt") or {}).get("firmware_sha256"),
         hashes=partition_expected_hashes(plan, state), gki=gsi.get("gki", True),

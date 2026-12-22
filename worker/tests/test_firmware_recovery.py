@@ -254,14 +254,22 @@ def test_boot_wait_does_not_kick_when_device_absent():
 
 
 def test_boot_wait_reports_situation_transitions_immediately():
-    """状态迁移即时上报：出现/消失/半死即刻成行，缺席不打 0 秒噪音。"""
+    """去抖后的状态迁移上报：持续在位满 5s 报就绪，持续消失满 3s 报重枚举，缺席不打 0 秒噪音。"""
     events = []
-    states = iter([[], [device(state="unresponsive")], [],
-                   [device(state="unresponsive")], [device(state="unresponsive")]])
+    states = iter([
+        [],
+        [device(state="unresponsive")],
+        [device(state="unresponsive")],
+        [],
+        [],
+        [device(state="unresponsive")],
+        [device(state="unresponsive")],
+        [device(state="unresponsive")],
+    ])
     probe = Mock(side_effect=lambda: next(states))
     snap = snapshot()
     snap["boot_wait_seconds"] = 60
-    clock = iter([0, 0, 5, 10, 20, 90])
+    clock = iter([0, 0, 5, 10, 11, 15, 20, 26, 90])
     with patch("worker.firmware_recovery.time.monotonic",
                side_effect=lambda: next(clock)), patch(
         "worker.firmware_recovery.time.sleep"):
@@ -270,6 +278,49 @@ def test_boot_wait_reports_situation_transitions_immediately():
     assert not any("已等待 0 秒" in command for command in commands)
     assert any("消失（重枚举中）" in command for command in commands)
     assert sum("adbd 半死" in command for command in commands) == 2
+
+
+def test_boot_wait_debounces_transient_reenumeration_and_grace_window():
+    """烧写初期 1~2s USB 闪现不刷假就绪，就绪后 1~2s 瞬时抖动不清空稳定计时。"""
+    events = []
+    states = iter([
+        [device(state="device")],       # t=3: 闪现 1s
+        [],                             # t=4: 重枚举消失（进入宽限）
+        [],                             # t=7: 持续缺席满 3s，清掉未确认的 ready_since 且不刷消失日志
+        [device(state="device")],       # t=32: 真正稳定出现
+        [device(state="device")],       # t=37: 稳定满 5s -> 首次上报就绪
+        [],                             # t=38: 1s 瞬时抖动（在 3s 宽限期内）
+        [device(state="unresponsive")], # t=39: 回到半死态，不重置 ready_since=32
+        [device(state="unresponsive")], # t=60: elapsed=60>=60 且 settled=28>=20 -> 直接放行
+    ])
+    probe = Mock(side_effect=lambda: next(states))
+    snap = snapshot()
+    snap["boot_wait_seconds"] = 60
+    clock = iter([0, 3, 4, 7, 32, 37, 38, 39, 60])
+    with patch("worker.firmware_recovery.time.monotonic",
+               side_effect=lambda: next(clock)), patch(
+        "worker.firmware_recovery.time.sleep"):
+        wait_for_boot(snap, ["w:ABC"], Mock(), probe, events.append, kick=Mock())
+    commands = [event["command"] for event in events]
+    assert not any("消失（重枚举中）" in command for command in commands)
+    assert sum("Android 已就绪" in command for command in commands) == 1
+    assert sum("adbd 半死" in command for command in commands) == 1
+
+
+def test_boot_wait_exits_early_after_boot_completed_on_adb_device():
+    """ADB 可用态探测到 sys.boot_completed=1 后，短稳 8s 即可提前开始回放。"""
+    events = []
+    boot_completed = Mock(side_effect=[False, True])
+    snap = snapshot()
+    snap["boot_wait_seconds"] = 60
+    clock = iter([0, 10, 15, 23])
+    with patch("worker.firmware_recovery.time.monotonic",
+               side_effect=lambda: next(clock)), patch(
+        "worker.firmware_recovery.time.sleep"):
+        wait_for_boot(snap, ["w:ABC"], Mock(), lambda: [device(state="device")],
+                      events.append, kick=Mock(), boot_completed=boot_completed)
+    assert boot_completed.call_count == 2
+    assert any("sys.boot_completed=1" in event["command"] for event in events)
 
 
 def test_boot_wait_resumes_when_adbd_becomes_ready():
