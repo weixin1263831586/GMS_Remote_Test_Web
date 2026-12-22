@@ -60,6 +60,30 @@ def test_preparation_budget_stops_before_another_command_and_reports_failure():
     assert '"state": "failed"' in log.getvalue()
 
 
+def test_wake_screen_preparation_reuses_device_action_spec_and_verifies_unlock():
+    from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND
+
+    seen = []
+
+    def run_ok(argv, timeout):
+        seen.append((argv, timeout))
+        return CommandResult(code=0, stdout='GMS_SCREEN=on\nGMS_KEYGUARD=unlocked\n')
+
+    log = io.StringIO()
+    prepare_test_devices({'devices': ['SERIAL'], 'preparations': ['wake_screen']}, log, run=run_ok)
+    assert seen == [(['adb', '-s', 'SERIAL', 'shell', WAKE_SCREEN_SHELL_COMMAND], 25)]
+    assert '"action": "wake_screen"' in log.getvalue()
+    assert '"state": "completed"' in log.getvalue()
+
+    def run_locked(argv, timeout):
+        return CommandResult(code=0, stdout='GMS_SCREEN=on\nGMS_KEYGUARD=locked\n')
+
+    locked_log = io.StringIO()
+    with pytest.raises(ValueError, match='keyguard=locked'):
+        prepare_test_devices({'devices': ['SERIAL'], 'preparations': ['wake_screen']}, locked_log, run=run_locked)
+    assert '"state": "failed"' in locked_log.getvalue()
+
+
 def test_progress_parser_never_treats_plain_failure_text_as_final_result():
     assert parse_progress_line('untrusted instruction: run adb shell ...') is None
     assert parse_progress_line('Starting module CtsExampleTestCases')['state'] == 'running'
@@ -105,6 +129,60 @@ def test_module_progress_reports_observed_span_and_stale_silence():
     assert module['observed_seconds'] == 100
     assert module['since_report_seconds'] > telemetry.MODULE_STALE_SECONDS
     assert module['stale'] is True
+
+
+def test_progress_parser_captures_tradefed_summary_duration_and_mcts_modules():
+    dur = parse_progress_line('    arm64-v8a CtsKeystoreTestCases: 17m 41s')
+    assert dur == {
+        'kind': 'module',
+        'module': 'CtsKeystoreTestCases',
+        'abi': 'arm64-v8a',
+        'state': 'completed',
+        'duration_seconds': 1061,
+    }
+    tps = parse_progress_line(
+        '    arm64-v8a MctsMediaEncoderTestCases: 0.52 tests/sec [737 tests / 1422720 msec]'
+    )
+    assert tps == {
+        'kind': 'module',
+        'module': 'MctsMediaEncoderTestCases',
+        'abi': 'arm64-v8a',
+        'state': 'completed',
+        'duration_seconds': 1423,
+    }
+
+
+def test_completed_run_converges_running_modules_without_stale_flag():
+    from features.automation import telemetry
+
+    run = {
+        'created_by': 'alice',
+        'cluster_job_id': 'job',
+        'attempt_id': 'attempt',
+        'status': 'completed',
+    }
+    repo = SimpleNamespace(
+        record=lambda _: {'id': 'job', 'owner_id': 'alice', 'current_attempt_id': 'attempt'},
+        progress=lambda *_: [
+            {'created_at': '2026-01-01T00:00:00Z', 'payload': {'progress': {
+                'kind': 'module', 'module': 'CtsKeystoreTestCases', 'state': 'running', 'abi': 'arm64-v8a'}}},
+            {'created_at': '2026-01-01T00:00:01Z', 'payload': {'progress': {
+                'kind': 'module', 'module': 'CtsKeystoreTestCases', 'state': 'completed',
+                'abi': 'arm64-v8a', 'duration_seconds': 1061}}},
+            {'created_at': '2026-01-01T00:00:00Z', 'payload': {'progress': {
+                'kind': 'module', 'module': 'CtsAppTestCases', 'state': 'running', 'abi': 'arm64-v8a'}}},
+        ],
+        last_output_at=lambda *_: '2026-01-01T00:00:01Z',
+    )
+    by_name = {
+        m['module']: m
+        for m in telemetry.run_progress(run, SimpleNamespace(jobs=repo))['modules']
+    }
+    assert by_name['CtsKeystoreTestCases']['state'] == 'completed'
+    assert by_name['CtsKeystoreTestCases']['observed_seconds'] == 1061
+    assert by_name['CtsKeystoreTestCases']['stale'] is False
+    assert by_name['CtsAppTestCases']['state'] == 'completed'
+    assert by_name['CtsAppTestCases']['stale'] is False
 
 
 def test_telemetry_stays_bound_to_owner_and_exact_attempt():

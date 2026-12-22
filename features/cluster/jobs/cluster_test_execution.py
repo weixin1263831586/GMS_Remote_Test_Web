@@ -145,6 +145,7 @@ def start_cluster_test(request: TestStartRequest, client_id: str, *, actor_id: s
             "worker_id": request.worker_id, "test_type": request.test_type,
             "test_suite": request.test_suite, "test_module": request.test_module,
             "test_case": request.test_case, "retry_dir": request.retry_dir,
+            **({"include_filters": list(request.include_filters)} if request.include_filters else {}),
             "devices": list(request.devices),
             "device_reservation_id": request.device_reservation_id,
             "build_id": request.build_id,
@@ -258,6 +259,12 @@ def _start_cluster_test_guarded(
     module_error = _resolve_test_module(tools_path, request.test_module, request.worker_id)
     if module_error:
         return error_response(module_error, 400)
+    for flt in request.include_filters or []:
+        flt_module = str(flt or "").strip().split()[0] if str(flt or "").strip() else ""
+        if flt_module:
+            flt_error = _resolve_test_module(tools_path, flt_module, request.worker_id)
+            if flt_error:
+                return error_response(flt_error, 400)
     serials = [item.split(":", 1)[1] if item.startswith(f"{request.worker_id}:") else item
                for item in request.devices]
     # argv 只能从 ExecutionSpec 派生：这里与 API 路径共用同一个 builder，
@@ -272,6 +279,7 @@ def _start_cluster_test_guarded(
         "suite_path": tools_path,
         "module": request.test_module,
         "test_case": request.test_case,
+        **({"include_filters": list(request.include_filters)} if request.include_filters else {}),
         "retry_dir": os.path.basename(request.retry_dir.rstrip("/")) if request.retry_dir else "",
         "devices": serials,
         "local_server": request.local_server,
@@ -319,7 +327,12 @@ def _start_cluster_test_guarded(
             + f"原因：{policy['reason']}",
             409,
         )
-    full_suite = not request.retry_dir and not request.test_module and not request.test_case
+    full_suite = (
+        not request.retry_dir
+        and not request.test_module
+        and not request.test_case
+        and not request.include_filters
+    )
     required_memory_gb = (float(env_get("GMS_CTS_FULL_MEMORY_GB", "28"))
                           if full_suite and (request.test_type or selected_suite["suite_type"]).lower() == "cts"
                           else 0)

@@ -227,7 +227,7 @@ function eventLevelClass(event) {
 }
 
 function renderLiveProgress(progress) {
-    const preparationNames = {stay_awake: '充电时常亮', animations_off: '关闭动画', wifi_on: '启用 Wi-Fi'};
+    const preparationNames = {stay_awake: '充电时常亮', animations_off: '关闭动画', wifi_on: '启用 Wi-Fi', wake_screen: '亮屏解锁'};
     const stage = selectedRunRecord?.current_stage || selectedRunRecord?.status || '';
     const note = qs('ats-run-progress-note');
     const preparations = (progress.preparations || []).length
@@ -237,7 +237,7 @@ function renderLiveProgress(progress) {
         if (!item.stale) return esc(statusLabel(item.state));
         return `${esc(statusLabel(item.state))} <span class="ui-meta" title="日志已超过 ${esc(progress.module_stale_seconds ?? 600)} 秒没有上报该模块">（上报陈旧）</span>`;
     };
-    const modules = (progress.modules || []).map(item => `<tr><td>${esc(item.module)}</td><td>${esc(item.abi || '-')}</td><td>${moduleState(item)}</td><td>${esc(item.passed ?? '-')}</td><td>${esc(item.failed ?? '-')}</td><td>${esc(item.observed_seconds ?? '-')} 秒</td><td>${esc(compactTime(item.last_reported_at))}</td></tr>`).join('');
+    const modules = (progress.modules || []).map(item => `<tr><td>${esc(item.module)}</td><td>${esc(item.abi || '-')}</td><td>${moduleState(item)}</td><td>${esc(item.passed ?? '-')}</td><td>${esc(item.failed ?? '-')}</td><td>${item.observed_seconds != null ? `${esc(item.observed_seconds)} 秒` : '-'}</td><td>${esc(compactTime(item.last_reported_at))}</td></tr>`).join('');
     const download = renderArtifactDownload(progress.artifact_download);
     const staging = renderArtifactStaging(progress.flash_staging_progress);
     const transfers = (download || staging) ? `<div class="ats-transfer-grid">${download}${staging}</div>` : '';
@@ -250,7 +250,7 @@ function renderLiveProgress(progress) {
     const terminal = TERMINAL_STATUSES.has(selectedRunRecord?.status);
     const empty = `<div class="ui-empty-state">${esc(terminal ? '任务已结束，未观测到测试模块进度。' : `当前处于 ${statusLabel(stage)} 阶段，进入测试执行后显示模块进度。`)}</div>`;
     const progressEl = qs('automation-live-progress');
-    const progressMarkup = observed ? transfers + preparations + (modules ? `<div class="ui-workspace-scroll"><table class="ui-table"><thead><tr><th>模块</th><th>ABI</th><th>状态</th><th>通过</th><th>失败</th><th>观测耗时</th><th>最近上报</th></tr></thead><tbody>${modules}</tbody></table></div>` : '') : empty;
+    const progressMarkup = observed ? transfers + preparations + (modules ? `<div class="list-table-wrap ats-progress-table-scroll ui-workspace-scroll ui-panel-frame"><table class="ui-table list-table ats-progress-table ui-table--scroll-rows" role="table"><thead><tr><th>模块</th><th>ABI</th><th>状态</th><th>通过</th><th>失败</th><th>观测耗时</th><th>最近上报</th></tr></thead><tbody>${modules}</tbody></table></div>` : '') : empty;
     if (progressEl.dataset.markup !== progressMarkup) {
         const scrollTop = progressEl.scrollTop;
         progressEl.innerHTML = progressMarkup;

@@ -49,7 +49,8 @@ import json, sys, os
 from datetime import datetime, timezone
 
 registry_path, plugin_id, version, root = sys.argv[1:5]
-data = json.load(open(registry_path))
+with open(registry_path, encoding="utf-8") as fh:
+    data = json.load(fh)
 plugins = data.setdefault("plugins", [])
 now = datetime.now(timezone.utc).isoformat()
 entry = next((p for p in plugins if p.get("id") == plugin_id), None)
@@ -66,7 +67,10 @@ entry.update({
 })
 if "installedAt" not in entry:
     entry["installedAt"] = now
-json.dump(data, open(registry_path, "w"), indent=2)
+tmp_path = f"{registry_path}.tmp.{os.getpid()}"
+with open(tmp_path, "w", encoding="utf-8") as fh:
+    json.dump(data, fh, indent=2)
+os.replace(tmp_path, registry_path)
 print(f"registry updated: {plugin_id} -> {version}")
 PY
 fi

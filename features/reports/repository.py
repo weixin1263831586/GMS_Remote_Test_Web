@@ -14,6 +14,10 @@ from typing import Any
 from foundation.config import settings
 from foundation.database import open_write_sqlite
 from foundation.timestamps import utc_iso_offset
+from foundation.tradefed_report_type import (
+    merge_report_test_type,
+    read_tradefed_report_type,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -52,11 +56,6 @@ class TestReportDB:
 
     def _initialize(self) -> None:
         with self.lock, self._open_connection() as conn:
-            try:
-                conn.execute("PRAGMA journal_mode=WAL")
-            except sqlite3.OperationalError as exc:
-                if "locked" not in str(exc).lower():
-                    raise
             conn.execute("PRAGMA synchronous=NORMAL")
             conn.executescript(
                 """
@@ -98,6 +97,51 @@ class TestReportDB:
             )
             conn.commit()
         Path(self.db_path).chmod(0o600)
+        try:
+            self.backfill_report_test_types()
+        except Exception:
+            logger.debug("Skipping report test_type backfill", exc_info=True)
+
+    def backfill_report_test_types(self) -> int:
+        """Upgrade generic CTS/GTS/GSI records from their on-disk test_result.xml headers."""
+        updated = 0
+        with self.lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT report_id, test_type, payload_json
+                FROM reports
+                WHERE UPPER(test_type) IN ('CTS', 'GTS', 'GSI')
+                """
+            ).fetchall()
+            for row in rows:
+                current_type = str(row["test_type"] or "").strip()
+                try:
+                    payload = json.loads(str(row["payload_json"]))
+                except (TypeError, ValueError):
+                    continue
+                result_dir = str(payload.get("result_dir") or "").strip()
+                parsed_type = (
+                    read_tradefed_report_type(Path(result_dir) / "test_result.xml")
+                    if result_dir
+                    else ""
+                )
+                resolved_type = merge_report_test_type(current_type, parsed_type)
+                if not resolved_type or resolved_type == current_type:
+                    continue
+                payload["test_type"] = resolved_type
+                conn.execute(
+                    "UPDATE reports SET test_type=?, payload_json=? WHERE report_id=?",
+                    (
+                        resolved_type,
+                        json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                        str(row["report_id"]),
+                    ),
+                )
+                updated += 1
+            if updated:
+                conn.commit()
+                logger.info("Backfilled test_type for %d existing report(s)", updated)
+        return updated
 
     @staticmethod
     def _canonical_report(report_info: dict[str, Any]) -> dict[str, Any]:

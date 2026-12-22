@@ -1,18 +1,17 @@
 """Upload session confinement and atomic publication, using temporary files only."""
 import io
-from pathlib import Path
 
 import pytest
 
-from features.firmware.chunk_uploads import upload_session_dir
 from foundation.uploads import copy_fileobj_to_path, safe_upload_token
 
 
 @pytest.mark.parametrize('client, upload', [('owner', '.'), ('owner', '..'), ('.', 'u'), ('..', '..')])
-def test_reserved_tokens_cannot_escape_firmware_session_namespace(tmp_path, client, upload):
-    path = Path(upload_session_dir(str(tmp_path), client, upload)).resolve()
+def test_reserved_tokens_cannot_escape_upload_session_namespace(tmp_path, client, upload):
+    path = (tmp_path / safe_upload_token(client) / safe_upload_token(upload)).resolve()
     assert path.is_relative_to(tmp_path)
     assert len(path.relative_to(tmp_path).parts) == 2
+    assert safe_upload_token(client) not in {'.', '..'}
     assert safe_upload_token(upload) not in {'.', '..'}
 
 

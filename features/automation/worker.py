@@ -469,6 +469,13 @@ def advance_runs_sync(
             schedule_tick()
         except Exception:
             logger.exception('[AutomationWorker] plan scheduling failed')
+    try:
+        from features.automation.convergence import ConvergenceService
+
+        if getattr(auto_svc, 'store', None) is not None:
+            ConvergenceService(auto_svc).tick()
+    except Exception:
+        logger.exception('[AutomationWorker] convergence tick failed')
     advanced_runs = 0
     cap = 25
     previous_signature: tuple[str, str] | None = None

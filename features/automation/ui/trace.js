@@ -343,11 +343,15 @@ function renderRunTrace(run, data) {
             : '',
     ]);
     const reportTimestamp = data.report_timestamp || run.report_timestamp;
+    const reportGeneratedAt = data.report_generated_at || run.completed_at || '';
+    const reportDisplayTime = reportTimestamp && !String(reportTimestamp).startsWith('cluster:')
+        ? reportTimestamp
+        : reportGeneratedAt;
     const reportId = data.report_id || run.report_id;
     const reportSummary = data.test_summary || run.test_summary || {};
     const reportRows = [
         `<div class="ui-detail-pair"><span class="ui-meta">用例结果</span><div class="ui-name">${renderTestOutcome(data)}</div></div>`,
-        traceField('报告时间', reportTimestamp ? compactTime(reportTimestamp) : ''),
+        traceField('报告时间', reportDisplayTime ? compactTime(reportDisplayTime) : ''),
         traceField('报告 ID', reportId),
         ...[['用例总数','total'],['通过','passed'],['失败','failed']].map(([label, key]) => traceField(label, reportSummary[key])),
     ].join('');

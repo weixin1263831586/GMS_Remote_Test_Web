@@ -55,6 +55,55 @@ def effective_build_command(parameters: dict[str, Any]) -> str:
     return command
 
 
+_SAFE_BUILD_TARGET_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_DIRECT_MAKE_RE = re.compile(r"^(?:make|m)(?:\s+-j\S*)?$")
+
+
+def apply_incremental_build_strategy(
+    parameters: dict[str, Any],
+    strategy: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Wire convergence incremental build targets & partition hints into build parameters."""
+    updated = dict(parameters or {})
+    if not isinstance(strategy, dict):
+        return updated
+    raw_targets = strategy.get("build_targets") or []
+    targets = [
+        str(t).strip()
+        for t in raw_targets
+        if isinstance(t, str)
+        and str(t).strip()
+        and str(t).strip() != "full_incremental"
+        and _SAFE_BUILD_TARGET_RE.fullmatch(str(t).strip())
+    ]
+    raw_partitions = strategy.get("flash_partitions") or []
+    partitions = [
+        str(p).strip()
+        for p in raw_partitions
+        if isinstance(p, str)
+        and str(p).strip()
+        and str(p).strip() != "full"
+        and _SAFE_BUILD_TARGET_RE.fullmatch(str(p).strip())
+    ]
+    if targets:
+        updated["convergence_build_targets"] = targets
+    if partitions:
+        updated["convergence_flash_partitions"] = partitions
+    command = str(updated.get("build_command") or "").strip()
+    if command and (targets or partitions):
+        if targets and not strategy.get("full_flash_required") and _DIRECT_MAKE_RE.fullmatch(command):
+            command = f"{command} {' '.join(targets)}"
+        env_prefix: list[str] = []
+        if targets and "GMS_CONVERGENCE_BUILD_TARGETS=" not in command:
+            env_prefix.append(f"GMS_CONVERGENCE_BUILD_TARGETS={' '.join(targets)!r}")
+        if partitions and "GMS_CONVERGENCE_FLASH_PARTITIONS=" not in command:
+            env_prefix.append(f"GMS_CONVERGENCE_FLASH_PARTITIONS={','.join(partitions)!r}")
+        if env_prefix:
+            command = f"export {' '.join(env_prefix)} && {command}"
+        updated["build_command"] = command
+    return updated
+
+
 def build_parameters(build: dict[str, Any]) -> dict[str, Any]:
     raw = build.get("parameters") or {}
     if not isinstance(raw, dict):

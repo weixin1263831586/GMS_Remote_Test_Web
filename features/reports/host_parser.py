@@ -108,7 +108,16 @@ class HostLogParser:
     def _extract_test_type(self, log_content: str, log_dir: str) -> str:
         """提取测试类型"""
         dir_name = os.path.basename(log_dir).lower()
-        for suite in ('CTS', 'VTS', 'GTS'):
+        lower_content = log_content.lower()
+        for pattern, label in (
+            (r'cts[-_]on[-_]gsi', 'CTS-ON-GSI'),
+            (r'gts[-_]interactive', 'GTS-INTERACTIVE'),
+            (r'gts[-_]root', 'GTS-ROOT'),
+            (r'\bapts\b', 'APTS'),
+        ):
+            if re.search(pattern, dir_name) or re.search(pattern, lower_content):
+                return label
+        for suite in ('CTS', 'VTS', 'GTS', 'STS'):
             if suite.lower() in dir_name:
                 return suite
         for suite in ('VTS', 'CTS', 'GTS'):

@@ -132,8 +132,22 @@ def build_argv_from_spec(spec: dict) -> list[str]:
     retry_dir = str(spec.get("retry_dir") or "").strip()
     module = str(spec.get("module") or "").strip()
     test_case = str(spec.get("test_case") or "").strip()
-    if retry_dir and (module or test_case):
-        raise ExecutionSpecError(400, "retry_dir cannot be combined with module or test_case")
+    raw_filters = spec.get("include_filters") or []
+    if not isinstance(raw_filters, list):
+        raise ExecutionSpecError(400, "include_filters must be a list in execution_spec")
+    include_filters: list[str] = []
+    for item in raw_filters:
+        token = str(item or "").strip()
+        if not token:
+            continue
+        if len(token) > 512 or token.startswith("-") or any(ord(ch) < 32 for ch in token):
+            raise ExecutionSpecError(400, f"invalid include_filter in execution_spec: {token[:80]}")
+        if token not in include_filters:
+            include_filters.append(token)
+    if len(include_filters) > 200:
+        raise ExecutionSpecError(400, "too many include_filters in execution_spec (max 200)")
+    if retry_dir and (module or test_case or include_filters):
+        raise ExecutionSpecError(400, "retry_dir cannot be combined with module, test_case, or include_filters")
     if test_case and not module:
         raise ExecutionSpecError(400, "test_case requires module in execution_spec")
     if retry_dir:
@@ -146,6 +160,8 @@ def build_argv_from_spec(spec: dict) -> list[str]:
             cmd_parts.append(module)
         if test_case:
             cmd_parts.append(test_case)
+        for flt in include_filters:
+            cmd_parts.extend(["--include-filter", flt])
     devices = spec.get("devices") or []
     serials = _device_serials(list(devices))
     if not serials:

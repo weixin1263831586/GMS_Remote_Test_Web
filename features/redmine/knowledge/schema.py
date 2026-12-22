@@ -47,19 +47,7 @@ class KnowledgeSchemaMixin:
 
     def _open_connection(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = open_write_sqlite(self.db_path)
-        # 与 daily_brief/repository 同规（仓库硬规则：多进程 Web/Worker/CLI
-        # 并发）：WAL 允许读写并行，busy_timeout 把写锁竞争从立即
-        # "database is locked" 变成等待重试。
-        try:
-            conn.execute("PRAGMA journal_mode=WAL")
-        except sqlite3.OperationalError as exc:
-            # 只吞 "locked/busy"（多进程并发建库时的竞争窗口），其余
-            # OperationalError（磁盘/权限/corruption）照常上抛，避免
-            # 掩盖真实故障。
-            if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
-                raise
-        return conn
+        return open_write_sqlite(self.db_path)
 
     def connect(self) -> sqlite3.Connection:
         conn = self._open_connection()

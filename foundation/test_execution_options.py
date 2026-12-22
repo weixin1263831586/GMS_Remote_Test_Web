@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND
+
 
 PREPARATION_TEMPLATES = {
     'stay_awake': {'name': '充电时保持常亮', 'commands': [['shell', 'svc', 'power', 'stayon', 'true']]},
@@ -10,6 +12,11 @@ PREPARATION_TEMPLATES = {
         for key in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale')
     ]},
     'wifi_on': {'name': '启用 Wi-Fi（仅启用，不保证连接指定网络）', 'commands': [['shell', 'svc', 'wifi', 'enable']]},
+    'wake_screen': {
+        'name': '亮屏解锁',
+        'commands': [['shell', WAKE_SCREEN_SHELL_COMMAND]],
+        'timeout_seconds': 25,
+    },
 }
 
 

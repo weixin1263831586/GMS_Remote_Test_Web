@@ -35,6 +35,7 @@ from features.system.metrics import observe_request
 from features.system.security_audit_utils import (
     can_audit_path,
     get_audit_operation,
+    is_automation_readonly_poll,
     sanitize_audit_path,
     should_audit_request,
     summarize_audit_request,
@@ -341,11 +342,13 @@ def create_app(services: AppServices | None = None) -> FastAPI:
             request.headers.get('user-agent', ''),
             path,
         )
-        # 服务认证流量仅在失败时写入安全审计，避免高频轮询撑大日志。
+        # 服务认证流量与内部自动化高频只读轮询仅在失败时写入安全审计，避免撑大日志。
         is_service_path = _is_service_authenticated_path(path, request.method)
-        should_audit = should_audit_request(
-            path, source, request.method,
-        ) and not is_service_path
+        should_audit = (
+            should_audit_request(path, source, request.method)
+            and not is_service_path
+            and not is_automation_readonly_poll(path, request.method, current_user)
+        )
         request_summary = {}
         response_summary = {}
         error_text = None

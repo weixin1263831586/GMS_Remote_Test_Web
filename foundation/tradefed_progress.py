@@ -17,13 +17,35 @@ _START = re.compile(
     re.I,
 )
 _MODULE = re.compile(
-    rf'(?:(?P<abi>{_ABI_PATTERN})\s+)?(?P<module>(?:Cts|Gts|Vts|Sts)[A-Za-z0-9_.-]+)'
+    rf'(?:(?P<abi>{_ABI_PATTERN})\s+)?(?P<module>(?:Cts|Mcts|Gts|Vts|Sts)[A-Za-z0-9_.-]+)'
 )
 # Completion words only count as standalone tokens: a path such as
 # ``.download-completed`` or a flag ``completed=false`` is not a module result.
 _COMPLETE = re.compile(
     r'(?:^|\s)(?:completed|finished|done)(?=\s|$|[:=])|\bpassed\s*[:=]', re.I,
 )
+# Tradefed invocation summary lines report per-module elapsed time / throughput
+# once a module finishes, e.g.:
+#   "    arm64-v8a CtsKeystoreTestCases: 17m 41s"
+#   "    arm64-v8a CtsKeystoreTestCases: 1.84 tests/sec [1953 tests / 1061577 msec]"
+_SUMMARY_DURATION = re.compile(
+    rf'^\s*(?:(?P<abi>{_ABI_PATTERN})\s+)?'
+    rf'(?P<module>(?:Cts|Mcts|Gts|Vts|Sts)[A-Za-z0-9_.-]+):\s+'
+    rf'(?:(?:(?P<hours>\d+)h\s*)?(?:(?P<minutes>\d+)m\s*)?(?P<seconds>\d+)s|'
+    rf'\d+(?:\.\d+)?\s+tests/sec\s+\[(?P<total>\d+)\s+tests\s*/\s*(?P<msec>\d+)\s*msec\])\s*$',
+    re.I,
+)
+
+
+def _summary_duration_seconds(match: re.Match[str]) -> int | None:
+    if match.group('msec') is not None:
+        return max(0, round(int(match.group('msec')) / 1000))
+    if match.group('seconds') is not None:
+        hours = int(match.group('hours') or 0)
+        minutes = int(match.group('minutes') or 0)
+        seconds = int(match.group('seconds') or 0)
+        return hours * 3600 + minutes * 60 + seconds
+    return None
 
 
 def parse_progress_line(line: str) -> dict | None:
@@ -35,6 +57,18 @@ def parse_progress_line(line: str) -> dict | None:
             return None
         if isinstance(value, dict) and value.get('state') in ('running', 'completed', 'failed'):
             return {key: str(value.get(key, ''))[:256] for key in ('action', 'device', 'state')} | {'kind': 'preparation'}
+    summary = _SUMMARY_DURATION.match(line)
+    if summary:
+        result = {
+            'kind': 'module',
+            'module': summary.group('module'),
+            'abi': summary.group('abi') or '',
+            'state': 'completed',
+        }
+        duration_seconds = _summary_duration_seconds(summary)
+        if duration_seconds is not None:
+            result['duration_seconds'] = min(duration_seconds, 10**9)
+        return result
     start = _START.search(line)
     module = _MODULE.search(line)
     if not start and not module:

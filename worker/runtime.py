@@ -506,19 +506,29 @@ class WorkerRuntime:
         """
         if len(argv) < 3 or argv[2].lower() == "retry":
             return
-        module = argv[2]
         suite_tools_path = ""
+        filter_modules: list[str] = []
         for index, item in enumerate(argv):
             if item == "--test-suite" and index + 1 < len(argv):
                 suite_tools_path = argv[index + 1]
-                break
+            elif item == "--include-filter" and index + 1 < len(argv):
+                mod_token = str(argv[index + 1]).strip().split()[0]
+                if mod_token and mod_token not in filter_modules:
+                    filter_modules.append(mod_token)
         if not suite_tools_path:
             return
         from .module_validation import validate_module_name
 
-        error = validate_module_name(module, suite_tools_path)
-        if error:
-            raise ValueError(error)
+        modules_to_check: list[str] = []
+        if not argv[2].startswith("--"):
+            modules_to_check.append(argv[2])
+        for mod_token in filter_modules:
+            if mod_token not in modules_to_check:
+                modules_to_check.append(mod_token)
+        for module in modules_to_check:
+            error = validate_module_name(module, suite_tools_path)
+            if error:
+                raise ValueError(error)
 
     def start_process(self, command: dict[str, Any]) -> dict[str, Any]:
         payload = command.get("payload", {})
@@ -856,20 +866,42 @@ class WorkerRuntime:
 
 
 def prepare_test_devices(spec: dict, log, *, run=run_local_command, clock=time.monotonic) -> None:
-    options = validate_execution_options(spec, device_count=len(spec.get('devices') or []))
+    from foundation.device_action_spec import wake_screen_result
+
+    devices = list(spec.get('devices') or [])
+    options = validate_execution_options(spec, device_count=len(devices))
     started = clock()
+    extra_budget = sum(
+        int(PREPARATION_TEMPLATES[action].get('timeout_seconds') or 0) * max(1, len(devices))
+        for action in options['preparations']
+        if PREPARATION_TEMPLATES[action].get('timeout_seconds')
+    )
+    budget = 20 + extra_budget
     for action in options['preparations']:
-        for serial in spec.get('devices') or []:
+        template = PREPARATION_TEMPLATES[action]
+        cmd_cap = int(template.get('timeout_seconds') or 5)
+        for serial in devices:
             log.write('[GMS_PREP] ' + json.dumps({'action': action, 'device': serial, 'state': 'running'}) + '\n')
             log.flush()
-            for command in PREPARATION_TEMPLATES[action]['commands']:
-                remaining = 20 - (clock() - started)
+            for command in template['commands']:
+                remaining = budget - (clock() - started)
                 if remaining <= 0:
                     log.write('[GMS_PREP] ' + json.dumps({'action': action, 'device': serial, 'state': 'failed'}) + '\n')
                     log.flush()
-                    raise ValueError('Device preparation exceeded its 20 second budget')
-                result = run(['adb', '-s', serial, *command], timeout=max(1, min(5, int(remaining))))
-                if not result.ok:
+                    raise ValueError(f'Device preparation exceeded its {budget} second budget')
+                result = run(['adb', '-s', serial, *command], timeout=max(1, min(cmd_cap, int(remaining))))
+                if action == 'wake_screen':
+                    outcome = wake_screen_result(
+                        serial, result.ok, (result.stdout or result.stderr or '').strip()
+                    )
+                    if not outcome['success']:
+                        log.write('[GMS_PREP] ' + json.dumps({'action': action, 'device': serial, 'state': 'failed'}) + '\n')
+                        log.flush()
+                        raise ValueError(
+                            f"Device preparation wake_screen failed for {serial} "
+                            f"(screen={outcome['screen']}, keyguard={outcome['keyguard']})"
+                        )
+                elif not result.ok:
                     log.write('[GMS_PREP] ' + json.dumps({'action': action, 'device': serial, 'state': 'failed'}) + '\n')
                     log.flush()
                     raise ValueError(f'Device preparation {action} failed for {serial}')

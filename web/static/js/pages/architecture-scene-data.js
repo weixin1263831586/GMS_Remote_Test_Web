@@ -118,9 +118,9 @@ window.ArchitectureSceneData = Object.freeze({
    ['M542 575 V598 H1240 V555','data','启动 / 校验',890,598]
   ],
   legend:[['access','固件输入'],['control','Controller / 调度'],['worker','本地 Worker / 工具'],['channel','Source / AOA'],['resource','物理设备']],
-  boundary:['本地 Worker / Windows Source 是两条整包烧写路径；USB/IP 设备须先交还 Source。','Linux USB/IP 整包烧写不支持；ADB Proxy 不提供 Fastboot / RockUSB。','ATS 准备链：update.img → AOA USB 恢复 → GSI 烧写·校验 → Bootloader 准备·校验；每步都要回执，成功后才释放设备租约。','Loader / MaskROM 重枚举须重识别；烧写结束不等于启动与 ADB 校验成功。'],
+  boundary:['本地 Worker / Windows Source 是两条整包烧写路径；USB/IP 设备须先交还 Source。','大固件传输统一收敛至 /api/transfers（32 MiB 并发 pwrite 分片 + CAS 秒传 + 断点续传 + SHA-256 校验）。','Linux USB/IP 整包烧写不支持；ADB Proxy 不提供 Fastboot / RockUSB。','ATS 准备链：update.img → AOA USB 恢复 → GSI 烧写·校验 → Bootloader 准备·校验；每步都要回执，成功后才释放设备租约。','Loader / MaskROM 重枚举须重识别；烧写结束不等于启动与 ADB 校验成功。'],
   cards:[
-   ['烧写阶段说明','access',[['1','固件选择与校验'],['2','权限、租约及来源确认'],['3','本地 Worker 或 Windows Source'],['4','模式识别 / 镜像写入'],['5','GSI System / Vendor 或 Bootloader 准备'],['6','重启、校验与回执']]],
+   ['烧写阶段说明','access',[['1','/api/transfers 统一分片上传与 CAS 校验'],['2','权限、租约及来源确认'],['3','本地 Worker 或 Windows Source'],['4','模式识别 / 镜像写入'],['5','GSI System / Vendor 或 Bootloader 准备'],['6','重启、校验与回执']]],
    ['执行与所有权','worker',[['本地 USB','Worker / upgrade_tool / Fastboot'],['Windows Source','交还 USB/IP / RKDevTool'],['Linux Source','整包烧写拒绝'],['AOA','按需恢复 / ADB 检查'],['GSI / Bootloader','管理员授权 / 物理 ports 绑定']]],
    ['风险与恢复','risk',[['模式切换','Loader / MaskROM 重枚举'],['设备失联','重新识别稳定设备身份'],['来源烧写','重建 USB/IP 连接'],['验证','真实启动、版本与 ADB 状态']]]
   ]
@@ -156,9 +156,9 @@ window.ArchitectureSceneData = Object.freeze({
    ['M1535 630 H1510 V705 H1322 V668','report','清理归档',1420,705]
   ],
   legend:[['access','任务入口 / 缺陷'],['control','Controller / 套件'],['worker','Worker 执行'],['resource','设备与环境']],
-  boundary:['任务与设备租约、原生工作目录均有明确属主；关键故障与恢复事实经 system_event_port 写入有界脱敏系统日志。','Worker 失联不自动等于任务可跨主机续跑。','原生 results / logs 与 Controller 已登记报告分开；大构建产物摘要由构建机侧后台封存对账，诊断按需进行。','修复应关联 Gerrit 变更和真实的回归验证结果。','固件准备链：预检·构建 update.img → AOA USB 恢复 → GSI System / Vendor 烧写·校验 → Bootloader 准备 / 校验 → 校验 Wi-Fi 连接；需管理员授权。'],
+  boundary:['任务与设备租约、原生工作目录均有明确属主；所有测试命令均由统一 ExecutionSpec 构造；关键故障与恢复事实经 system_event_port 写入有界脱敏系统日志。','Worker 失联不自动等于任务可跨主机续跑。','原生 results / logs 与 Controller 已登记报告分开；大构建产物摘要由构建机侧后台封存对账，诊断按需进行。','修复应关联 Gerrit 变更和真实的回归验证结果；支持智能闭环收敛（失败聚类 → 补丁提案/审批 → 定向复测 → 全量回归 PASS）。','固件准备链：预检·构建 update.img → AOA USB 恢复 → GSI System / Vendor 烧写·校验 → Bootloader 准备 / 校验 → 校验 Wi-Fi 连接；需管理员授权。'],
   cards:[
-   ['闭环阶段','access',[['计划','套件 / 设备 / 用例'],['调度','租约 / 能力预检'],['准备','构建 / AOA / GSI / Bootloader / Wi-Fi'],['执行','Worker 跑 CTS / GTS / VTS / STS'],['分析','原生结果 / 失败项'],['修复','Redmine + Gerrit'],['回归','重跑并归档']]],
+   ['闭环阶段','access',[['计划','套件 / 设备 / ExecutionSpec'],['调度','租约 / 准入与负载均衡'],['准备','构建 / AOA / GSI / Bootloader / Wi-Fi'],['执行','Worker 跑 CTS / GTS / VTS / STS'],['分析','原生结果 / 失败聚类'],['修复','Redmine + Gerrit / 补丁提案与审批'],['收敛回归','定向复测 → 全量回归并归档']]],
    ['角色边界','worker',[['测试工程师','任务配置 / 结果分析'],['Controller','资源、队列、状态'],['Worker','测试、日志、回执'],['开发 / 质量','修复 / 构建 / 验证']]],
    ['关键输出物','risk',[['报告','查看原生结果 / 已登记报告'],['Workdir','原生 Tradefed 结果'],['Redmine','工单证据与状态'],['Gerrit','代码变更与审查'],['知识','经验、规则与配置']]]
   ]

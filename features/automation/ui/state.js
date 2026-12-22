@@ -17,7 +17,7 @@ async function withAtsRead(key, parentSignal, operation) {
 
 const AUTOMATION_WORKFLOW_STORAGE_KEY = 'gms_automation_workflow_pane';
 const AUTOMATION_STATUS_STORAGE_KEY = 'gms_automation_status_filter';
-const AUTOMATION_WORKFLOW_PANES = new Set(['create', 'runs', 'plans', 'build', 'events', 'ops']);
+const AUTOMATION_WORKFLOW_PANES = new Set(['create', 'runs', 'plans', 'convergence', 'build', 'events', 'ops']);
 const AUTOMATION_STATUS_FILTERS = new Set(['', 'queued', 'running', 'testing', 'completed', 'failed', 'cancelled']);
 
 function restoreAutomationViewValue(queryKey, storageKey, allowed, fallback) {

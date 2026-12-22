@@ -76,6 +76,7 @@ def _load_runtime_module(name):
 
 
 cli_inventory = _load_runtime_module("gms_agent.cli_inventory")
+mcp_convergence_tools = _load_runtime_module("mcp_convergence_tools")
 mcp_deployment_tools = _load_runtime_module("mcp_deployment_tools")
 mcp_repair_policy = _load_runtime_module("mcp_repair_policy")
 mcp_debug_tools = _load_runtime_module("mcp_debug_tools")
@@ -1421,6 +1422,41 @@ debug_session_revoke_tool = functools.partial(mcp_debug_tools.debug_session_revo
 debug_action_tool = functools.partial(mcp_debug_tools.debug_action_tool, _call_cli)
 
 
+def _call_convergence_api(method: str, endpoint: str, body: dict | None = None, params: dict | None = None):
+    """Direct Controller API transport for typed convergence MCP tools."""
+    global _sdk_client
+    try:
+        from gms_agent.client import GmsApiError, GmsClient
+
+        if _sdk_client is None:
+            _sdk_client = GmsClient()
+        fresh_token = _fresh_token_file_env().get("GMS_AUTH_TOKEN_FILE")
+        if fresh_token and fresh_token != _sdk_client.token_path:
+            _sdk_client.refresh_token(fresh_token)
+        envelope = _sdk_client.request(method, endpoint, body=body, params=params)
+        return json.dumps(envelope, ensure_ascii=False), False
+    except GmsApiError as error:
+        return json.dumps({
+            "ok": False,
+            "exit_code": error.exit_code,
+            "diagnostics": str(error),
+        }, ensure_ascii=False), True
+    except Exception as exc:
+        return json.dumps({
+            "ok": False,
+            "exit_code": 7,
+            "diagnostics": f"Convergence API request failed: {exc}",
+        }, ensure_ascii=False), True
+
+
+convergence_list_tool = functools.partial(mcp_convergence_tools.convergence_list_tool, _call_convergence_api)
+convergence_status_tool = functools.partial(mcp_convergence_tools.convergence_status_tool, _call_convergence_api)
+convergence_evidence_tool = functools.partial(mcp_convergence_tools.convergence_evidence_tool, _call_convergence_api)
+convergence_propose_patch_tool = functools.partial(mcp_convergence_tools.convergence_propose_patch_tool, _call_convergence_api)
+convergence_full_regression_tool = functools.partial(mcp_convergence_tools.convergence_full_regression_tool, _call_convergence_api)
+convergence_export_patches_tool = functools.partial(mcp_convergence_tools.convergence_export_patches_tool, _call_convergence_api)
+
+
 # Handler identifiers in cli/mcp-tool-schemas.json resolve only through this
 # table: the complete set of callable implementations the registry may bind.
 # An identifier missing here fails at load time; nothing is looked up by name
@@ -1491,6 +1527,12 @@ _ADAPTERS = {
     "debug_session_status_tool": debug_session_status_tool,
     "debug_session_revoke_tool": debug_session_revoke_tool,
     "debug_action_tool": debug_action_tool,
+    "convergence_list_tool": convergence_list_tool,
+    "convergence_status_tool": convergence_status_tool,
+    "convergence_evidence_tool": convergence_evidence_tool,
+    "convergence_propose_patch_tool": convergence_propose_patch_tool,
+    "convergence_full_regression_tool": convergence_full_regression_tool,
+    "convergence_export_patches_tool": convergence_export_patches_tool,
 }
 
 

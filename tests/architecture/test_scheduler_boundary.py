@@ -55,7 +55,6 @@ ALLOWED_LOOPS: dict[tuple[str, str], tuple[str, str, str]] = {
     ("features/auth/websocket_lifecycle.py", "__call__"): (PUMP, "receives frames of one WebSocket until it closes", "features/auth/tests"),
     ("features/auth/websocket_lifecycle.py", "guarded_receive"): (PUMP, "frame receive of one WebSocket session", "features/auth/tests"),
     ("features/devices/aoa/api.py", "record_stream_ws"): (PUMP, "receive side of one AOA record WebSocket; ends with the socket", "features/devices/tests"),
-    ("features/firmware/chunk_uploads.py", "handle_chunk_upload"): (PUMP, "copies one upload body to its staging file", "features/firmware/tests"),
     ("features/firmware/upload_transport.py", "upload_firmware_to_test_host"): (OPERATION_POLL, "reports progress while one upload is in flight", "features/firmware/tests"),
     ("features/firmware/usbip_transport.py", "wait_for_single_rockusb_loader"): (CONDITION, "waits for exactly one rockusb loader", "features/firmware/tests"),
     ("features/firmware/usbip_transport.py", "wait_for_rockusb_loader_exit"): (CONDITION, "waits for the loader device to leave", "features/firmware/tests"),

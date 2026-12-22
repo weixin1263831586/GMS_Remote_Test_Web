@@ -48,6 +48,9 @@ class ClusterService:
         self.offline_seconds = self.config.worker_offline_seconds
         self._watchdog_stop = threading.Event()
         self._watchdog_thread: threading.Thread | None = None
+        self._dispatch_lock = threading.Lock()
+        self._dispatch_seq = 0
+        self._last_selected_seq: dict[str, int] = {}
 
     @property
     def data_root(self) -> Path:
@@ -212,7 +215,9 @@ class ClusterService:
                      in allowed_transports)
             ):
                 devices_by_worker.setdefault(device["worker_id"], []).append(device)
-        candidates: list[tuple[float, str, list[dict[str, Any]]]] = []
+        with self._dispatch_lock:
+            last_selected = dict(self._last_selected_seq)
+        candidates: list[tuple[float, int, int, str, list[dict[str, Any]]]] = []
         for worker in self.list_workers():
             devices = devices_by_worker.get(worker["id"], [])
             if ((worker_id and worker["id"] != worker_id)
@@ -239,13 +244,29 @@ class ClusterService:
             # low disk/memory/capacity is skipped here too, never silently.
             if worker_admission_state(worker)["blocked"]:
                 continue
-            disk_score = min(10.0, float(worker["disk_free_gb"]) / 50)
-            load_score = max(0.0, 10 - float(worker["cpu_percent"]) / 10)
-            score = 40 + min(20, len(devices) * 5) + 20 + disk_score + load_score
-            candidates.append((score, worker["id"], selected))
+            max_jobs = max(1, int(worker.get("max_jobs") or 1))
+            running_jobs = max(0, int(worker.get("running_jobs") or 0))
+            slot_score = max(0.0, (max_jobs - running_jobs) / max_jobs) * 35.0
+            memory_score = min(15.0, float(worker.get("memory_available_gb") or 0.0) / 4.0)
+            disk_score = min(10.0, float(worker.get("disk_free_gb") or 0.0) / 50.0)
+            load_score = max(0.0, 15.0 - float(worker.get("cpu_percent") or 0.0) * 0.15)
+            device_score = min(15.0, len(devices) * 3.0)
+            score = slot_score + memory_score + disk_score + load_score + device_score
+            candidates.append((
+                round(score, 4),
+                -running_jobs,
+                -last_selected.get(worker["id"], 0),
+                worker["id"],
+                selected,
+            ))
         if not candidates:
             raise ValueError("no worker has the requested suite and available devices")
-        _, worker_id, devices = max(candidates, key=lambda item: (item[0], item[1]))
+        _, _, _, worker_id, devices = max(
+            candidates, key=lambda item: (item[0], item[1], item[2], item[3])
+        )
+        with self._dispatch_lock:
+            self._dispatch_seq += 1
+            self._last_selected_seq[worker_id] = self._dispatch_seq
         return worker_id, [item["id"] for item in devices]
 
     def has_command_agent(self, worker_id: str) -> bool:

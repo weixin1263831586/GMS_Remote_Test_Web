@@ -593,7 +593,7 @@ def capture_ats(page) -> None:
         ('1', '.task-wizard-steps'), ('2', '#build-sdk-source'),
         ('3', '#build-lunch-target'), ('4', '#build-command'),
     ])
-    capture(page, 'ats-create-run.png')
+    capture(page, 'automation-create-run.png')
     frame.locator('#workflow-pane-create .modal-close').click()
 
 
@@ -721,7 +721,7 @@ def main() -> None:
                 (capture_usbip, {'usbip-local-device.png'}),
                 (capture_reports, {'report-management.png', 'report-analysis.png'}),
                 (capture_suites, {'test-suites.png'}),
-                (capture_ats, {'ats-create-run.png'}),
+                (capture_ats, {'automation-create-run.png'}),
                 (capture_agent, {'agent-routing.png'}),
                 (capture_cluster, {'cluster-refresh.png'}),
                 (capture_knowledge, {'knowledge-space.png', 'external-knowledge.png'}),

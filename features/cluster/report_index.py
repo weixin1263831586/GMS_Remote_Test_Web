@@ -5,6 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from foundation.cluster_port import get_cluster_service as service
+from foundation.tradefed_report_type import (
+    canonical_report_test_type,
+    merge_report_test_type,
+)
 
 
 def index_cluster_report(job: dict, result_dir: Path, artifact: dict) -> None:
@@ -18,8 +22,14 @@ def index_cluster_report(job: dict, result_dir: Path, artifact: dict) -> None:
     )
 
     request_data = job.get("request") or {}
+    execution_spec = job.get("execution_spec") or {}
     suite_key = job.get("suite_key") or "XTS"
-    test_type = suite_key.split(":", 1)[0].upper()
+    raw_test_type = (
+        request_data.get("test_type")
+        or execution_spec.get("test_type")
+        or suite_key.split(":", 1)[0]
+    )
+    job_test_type = canonical_report_test_type(str(raw_test_type)) or "XTS"
     timestamp = f"cluster-{job['id']}"
     attempt_id = artifact.get("attempt_id") or job.get("current_attempt_id", "")
     owner_id = str(job.get("owner_id") or "")
@@ -27,6 +37,10 @@ def index_cluster_report(job: dict, result_dir: Path, artifact: dict) -> None:
         timestamp,
         owner_id=owner_id,
     ) or {}
+    test_type = merge_report_test_type(
+        str(existing.get("test_type") or ""),
+        job_test_type,
+    )
     artifact_ids = list(existing.get("artifact_ids") or [])
     if artifact.get("id") and artifact["id"] not in artifact_ids:
         artifact_ids.append(artifact["id"])
@@ -83,9 +97,10 @@ def index_cluster_report(job: dict, result_dir: Path, artifact: dict) -> None:
                 "android_version": parsed.android_version,
                 "start_time": parsed.start_time if parsed.start_time != "未知时间" else "",
             })
-            # 默认 GTS 类型不能覆盖任务中已知的测试类型。
-            if parsed.test_type and parsed.test_type.upper() != "GTS":
-                report_info["test_type"] = parsed.test_type.upper()
+            report_info["test_type"] = merge_report_test_type(
+                str(report_info.get("test_type") or ""),
+                parsed.test_type,
+            )
     test_report_db.add_report(report_info)
 
 

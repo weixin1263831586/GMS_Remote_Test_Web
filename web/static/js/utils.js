@@ -79,6 +79,7 @@ const HTML_ENTITIES = Object.freeze({
 function suiteTypeColorKey(value) {
     const type = String(value ?? '').trim().toLowerCase();
     if (type === 'cts-verifier') return 'cts-v';
+    if (type === 'cts-on-gsi' || type === 'gsi') return 'cts';
     if (type === 'gts-root' || type === 'gts-interactive') return 'gts';
     return /^[a-z0-9-]+$/.test(type) ? type : '';
 }

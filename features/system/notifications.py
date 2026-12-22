@@ -58,7 +58,6 @@ class NotificationStore:
 
     def _initialize(self) -> None:
         with self._schema_lock, sqlite_transaction(self._open_connection()) as conn:
-            conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS notifications (

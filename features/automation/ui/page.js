@@ -4,7 +4,7 @@ const ATS_CREATE_MODAL_ID = 'workflow-pane-create';
 const ATS_WIZARD_STEP = Object.freeze({FIRMWARE: 1, TEST: 2, DEVICE: 3, EXECUTE: 4});
 let atsWizardStep = ATS_WIZARD_STEP.FIRMWARE;
 let atsReturnToPlanEditor = false;
-const ATS_DIALOGS = ['create', 'plan-editor', 'plan-import', 'plan-history'];
+const ATS_DIALOGS = ['create', 'plan-editor', 'plan-import', 'plan-history', 'convergence-create', 'convergence-detail'];
 
 for (const key of ATS_DIALOGS) {
     EmbeddedModalController.onDismiss('workflow-pane-' + key, () => closeAtsDialog());
@@ -131,7 +131,7 @@ function renderTaskReview() {
             ] : []),
             ['Bootloader', {keep: '保持当前状态（GSI 烧写按需解锁）', unlock: '解锁设备', lock: '锁定设备'}[qs('automation-bootloader')?.value || 'keep'] || '保持当前状态'],
             ['Wi-Fi 验证', plan.wifi?.ssid || '不连接指定网络'],
-            ...(plan.preparations?.length ? [['测试前准备', plan.preparations.map(action => ({stay_awake: '充电时常亮', animations_off: '关闭系统动画', wifi_on: '启用 Wi-Fi（已有网络）'}[action] || action)).join(' → ')]] : []),
+            ...(plan.preparations?.length ? [['测试前准备', plan.preparations.map(action => ({stay_awake: '充电时常亮', animations_off: '关闭系统动画', wifi_on: '启用 Wi-Fi（已有网络）', wake_screen: '亮屏解锁'}[action] || action)).join(' → ')]] : []),
             ...(plan.wifi?.ssid ? retryFields(['wifi_connecting']) : []),
         ]],
         ['firmware', '固件与构建', kind.value === 'build' ? [
@@ -432,7 +432,7 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
         return;
     }
     if (restoring) {
-        atsBackgroundPane = ['plans', 'ops'].includes(previous) ? previous : 'runs';
+        atsBackgroundPane = ['plans', 'ops', 'convergence'].includes(previous) ? previous : 'runs';
     } else if (target === 'create' && (previous !== 'create' || !EmbeddedModalController.isOpen(ATS_CREATE_MODAL_ID))) {
         atsReturnToPlanEditor = EmbeddedModalController.isOpen('workflow-pane-plan-editor');
         qs('workflow-pane-create-title').textContent = atsReturnToPlanEditor ? '配置计划步骤' : '新建自动化任务';
@@ -440,7 +440,7 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
             details.open = false;
         });
         renderDryrunLinks();
-        atsBackgroundPane = ['plans', 'ops'].includes(previous) ? previous : 'runs';
+        atsBackgroundPane = ['plans', 'ops', 'convergence'].includes(previous) ? previous : 'runs';
         qs('automation-profile').value = '';
         qs('automation-flash-mode').value = 'skip';
         applySelectedProfile({resetFirmwareSource: true});
@@ -451,7 +451,7 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
         invalidateBuildDirectoryReads();
         workflowWifiGeneration += 1;
         atsReturnToPlanEditor = false;
-        atsBackgroundPane = ['plans', 'ops'].includes(target) ? target : 'runs';
+        atsBackgroundPane = ['plans', 'ops', 'convergence'].includes(target) ? target : 'runs';
     }
     if (target !== previous) {
         // Initial dependency prefetch is document-owned, not pane-owned.
@@ -463,8 +463,9 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
     activeWorkflowPane = target;
     const base = target === 'create' ? atsBackgroundPane : target;
     window.GmsEmbeddedWorkspace?.activateView?.(base);
-    for (const key of ['runs', 'plans', 'build', 'ops', 'events']) {
+    for (const key of ['runs', 'plans', 'convergence', 'build', 'ops', 'events']) {
         const el = qs('workflow-pane-' + key);
+        if (!el) continue;
         const hidden = key !== base;
         if (hidden && document.activeElement && el.contains(document.activeElement)) {
             document.activeElement.blur?.();
@@ -475,10 +476,12 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
     }
     setAtsDialog(target === 'create' ? target : '', {restore: restoring});
     const planning = workflowTabGroupPrimary(target) === 'plans';
-    document.querySelector('.ats-actions [data-workflow="create"]').hidden = planning;
+    const converging = target === 'convergence';
+    document.querySelector('.ats-actions [data-workflow="create"]').hidden = planning || converging;
     const globalRefresh = qs('ats-global-refresh');
     if (globalRefresh) globalRefresh.hidden = target === 'events';
     qs('ats-new-plan').hidden = !planning;
+    if (qs('ats-new-convergence')) qs('ats-new-convergence').hidden = !converging;
     qs('ats-plan-menu').hidden = !planning;
     document.querySelector('.ats-more-menu').open = false;
     document.querySelectorAll('.workflow-tab').forEach(tab => {
@@ -504,6 +507,7 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
     if (base === 'runs') { loadDashboard().catch(err => toast(err.message)); loadRuns().catch(err => toast(err.message)); }
     if (target === 'build') loadBuildJobs().catch(err => toast(err.message));
     if (target === 'plans') loadTestPlans().catch(err => toast(err.message));
+    if (target === 'convergence') loadConvergenceSessions().catch(err => toast(err.message));
     if (target === 'ops') Promise.all([loadOpsStatus(), loadOpsEvents()]).catch(err => toast(err.message));
 }
 
@@ -693,7 +697,7 @@ async function loadAtsData(silent, initial, signal) {
         // List and statistics are independent of SDK discovery and remote
         // inventory. Request the active list before warming wizard dependencies.
         await settle([
-            loadDashboard(options), loadRuns(options),
+            loadDashboard(options), loadRuns(options), loadConvergenceSessions(options),
             ...(pane === 'plans' ? [loadTestPlans(options)] : []),
             ...(pane === 'ops' ? [loadOpsEvents(options)] : []),
         ]);
@@ -728,6 +732,7 @@ async function loadAtsData(silent, initial, signal) {
         if (!current()) return;
     }
     if (activeWorkflowPane === 'plans' && (!initial || pane !== 'plans')) await settle([loadTestPlans({signal})]);
+    if (activeWorkflowPane === 'convergence' && (!initial || pane !== 'convergence')) await settle([loadConvergenceSessions({signal})]);
     if (activeWorkflowPane === 'ops' && (!initial || pane !== 'ops')) await settle([loadOpsEvents({signal})]);
     if (!initial && !current()) return;
     if (failures.length) {
@@ -748,7 +753,7 @@ function userIsEditing() {
 let automationRefreshInterval = null;
 let automationRefreshStarted = false;
 async function refreshAutomationActivity(signal) {
-    if (atsInitialFlight || document.documentElement.dataset.initialDataState !== 'settled' || userIsEditing() || document.querySelector('#workflow-pane-plan-editor.show, #workflow-pane-plan-import.show, #workflow-pane-plan-history.show')) return;
+    if (atsInitialFlight || document.documentElement.dataset.initialDataState !== 'settled' || userIsEditing() || document.querySelector('#workflow-pane-plan-editor.show, #workflow-pane-plan-import.show, #workflow-pane-plan-history.show, #workflow-pane-convergence-create.show, #workflow-pane-convergence-detail.show')) return;
     try {
         const pane = activeWorkflowPane;
         const current = () => !signal.aborted && activeWorkflowPane === pane;
@@ -760,6 +765,7 @@ async function refreshAutomationActivity(signal) {
             if (current()) await loadRuns(options);
         }
         if (current() && activeWorkflowPane === 'plans') await loadTestPlans(options);
+        if (current() && activeWorkflowPane === 'convergence') await loadConvergenceSessions(options);
         if (current() && activeWorkflowPane === 'ops') {
             await Promise.all([loadOpsStatus(options), loadOpsEvents(options)]);
         }
@@ -853,7 +859,7 @@ startAtsInitialData();
 // A failed initial load can be retried through the existing Refresh action.
 function startAtsInitialData() {
     if (atsInitialFlight) return atsInitialFlight;
-    const createActions = document.querySelectorAll('.ats-actions [data-workflow="create"], #ats-new-plan, #ats-plan-menu [data-click="openPlanImport"]');
+    const createActions = document.querySelectorAll('.ats-actions [data-workflow="create"], #ats-new-plan, #ats-new-convergence, #ats-plan-menu [data-click="openPlanImport"]');
     const refresh = document.querySelector('.ats-actions [data-click="loadAll"]');
     createActions.forEach(button => { button.disabled = true; });
     if (refresh) refresh.disabled = true;

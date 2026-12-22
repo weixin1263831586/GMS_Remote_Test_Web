@@ -659,15 +659,13 @@ async def burn_firmware_async(
     if form.get("firmware_file") is not None:
         return ApiError.malformed_request(
             "异步烧写不接受 firmware_file 流式上传：请改用 firmware_path，"
-            "或先分块上传再以 finalize_upload 提交"
+            "或先通过 /api/transfers 上传再以 transfer_id 提交"
         ).to_response()
-    finalize_upload = str(form.get("finalize_upload") or "").strip().lower() in {
-        "1", "true", "yes"
-    }
+    transfer_id = str(form.get("transfer_id") or "").strip()
     firmware_path = str(form.get("firmware_path") or "").strip()
-    if not finalize_upload and not firmware_path:
+    if not transfer_id and not firmware_path:
         return ApiError.malformed_request(
-            "firmware_path or finalize_upload is required"
+            "firmware_path or transfer_id is required"
         ).to_response()
 
     devices_param = request.query_params.get("devices") or form.get("devices") or ""
@@ -685,7 +683,7 @@ async def burn_firmware_async(
             device_fencing_owner_id(request),
             actor_id=principal_actor_id(request),
             devices=devices,
-            firmware=firmware_path,
+            firmware=firmware_path or transfer_id,
             erase_flash=erase_flash,
             operation_id=operation_id,
         )
@@ -734,7 +732,7 @@ async def burn_firmware_async(
             "operation_id": operation_id,
             "status": burn.status or task_contract.REQUESTED,
             "devices": devices,
-            "firmware": firmware_path,
+            "firmware": firmware_path or transfer_id,
         },
         message="Firmware burn accepted",
     )

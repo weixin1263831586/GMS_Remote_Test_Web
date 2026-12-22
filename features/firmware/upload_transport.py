@@ -188,6 +188,7 @@ async def upload_firmware_to_test_host(
         })
     except asyncio.CancelledError:
         if not complete.is_set():
+            cancel_event.set()
             _abort_transport(ssh)
         raise
     finally:

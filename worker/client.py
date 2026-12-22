@@ -74,8 +74,6 @@ class ControllerClient:
 
     def download(self, path: str, destination: Path, max_bytes: int | None = None) -> str:
         """Stream-download with HTTP Range resume, single-pass SHA-256, and atomic replace."""
-        import hashlib
-
         destination = Path(destination)
         destination.parent.mkdir(parents=True, exist_ok=True)
         part_path = destination.with_name(f".{destination.name}.part")

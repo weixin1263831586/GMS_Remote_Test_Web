@@ -174,6 +174,7 @@ class TestStartRequest(BaseModel):
     test_type: str = ""
     test_module: str = ""
     test_case: str = ""
+    include_filters: list[str] = Field(default_factory=list, max_length=200)
     retry_dir: str = ""
     test_suite: str = ""
     local_server: str = ""

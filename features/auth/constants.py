@@ -47,6 +47,10 @@ AGENT_SCOPES: dict[str, str] = {
     "build.read": "discover build servers/workspaces/lunch options",
     "build.execute": "create, start, poll and supply passwords for build jobs",
     "build.cancel": "cancel or delete build jobs",
+    # Autonomous convergence loop scopes: read automation runs/evidence and
+    # submit guardrail-checked patch proposals within human-created sessions.
+    "automation.read": "read automation runs, failure triage clusters, and convergence sessions",
+    "automation.convergence": "submit validated patch proposals and drive bounded convergence verification runs",
 }
 
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
@@ -70,6 +74,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         "build.read",  # Build 面向人类操作员开放;agent token 需显式 build.* scope。
         "build.execute",
         "build.cancel",
+        "automation.read",
+        "automation.convergence",
     }),
     "device_operator": frozenset({
         "tests.execute",
@@ -88,6 +94,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         "build.read",
         "build.execute",
         "build.cancel",
+        "automation.read",
+        "automation.convergence",
     }),
     "admin": frozenset({"*"}),
     "worker_service": frozenset({

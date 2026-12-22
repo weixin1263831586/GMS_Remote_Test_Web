@@ -85,12 +85,13 @@ export async function uploadViaUnifiedTransfer(file, options = {}) {
         signal: callerSignal = null,
     } = options;
 
-    const group = new AbortController();
-    const signals = [group.signal];
+    const signals = [];
     if (window.GmsDocumentAbort?.signal) signals.push(window.GmsDocumentAbort.signal);
     if (callerSignal) signals.push(callerSignal);
-    const signal = AbortSignal.any(signals);
-    signal.throwIfAborted();
+    const signal = signals.length > 1
+        ? AbortSignal.any(signals)
+        : (signals[0] || undefined);
+    signal?.throwIfAborted();
 
     const runOnce = async (resumeTransferId) => {
         const initResp = await fetch('/api/transfers', {
@@ -131,7 +132,7 @@ export async function uploadViaUnifiedTransfer(file, options = {}) {
         const uploadPart = async (start, end) => {
             let lastErr = null;
             for (let attempt = 1; attempt <= maxRetries; attempt++) {
-                signal.throwIfAborted();
+                signal?.throwIfAborted();
                 const slice = file.slice(start, end);
                 const putResp = await fetch(`/api/transfers/${encodeURIComponent(tid)}/parts/${start}`, {
                     method: 'PUT',

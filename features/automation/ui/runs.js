@@ -89,9 +89,7 @@ async function readRuns(signal) {
             </td>
             <td class="task-time-cell" title="${esc(run.updated_at || run.created_at || '-')}"><div class="task-line">${esc(compactTime(run.updated_at || run.created_at))}</div></td>
             <td><div class="task-line ui-table-actions">
-                <button type="button" class="btn-xs" data-click="loadEvents" data-a0="${esc(run.id)}" data-busy-size="short">详情</button>
-                ${run.retry_of_run_id ? `<button type="button" class="btn-xs" data-click="loadEvents" data-a0="${esc(run.retry_of_run_id)}" data-busy-size="plain">来源记录</button>` : ''}
-                ${runManagementActions(run)}
+                ${runRowActionsMarkup(run)}
             </div></td>
         </tr>`;
     }).join('');
@@ -300,7 +298,45 @@ async function releaseReconciledReservation(runId) {
     } catch (error) { toast(error.message); }
 }
 
+function runConvergenceAction(run) {
+    const existing = typeof findConvergenceSessionForRun === 'function'
+        ? findConvergenceSessionForRun(run.id)
+        : null;
+    if (existing) {
+        const statusText = typeof convergenceStatusLabel === 'function'
+            ? convergenceStatusLabel(existing.status)
+            : existing.status;
+        return `<button type="button" class="btn-xs btn-tone-info" data-click="openConvergenceForRun" data-a0="${esc(run.id)}" title="查看或管理该任务的智能收敛会话（${esc(statusText)}）" data-busy-size="plain">收敛进度</button>`;
+    }
+    if (run.permissions?.can_manage === true && run.status === 'completed' && Number(run.test_summary?.failed) > 0) {
+        return `<button type="button" class="btn-xs" data-click="openConvergenceForRun" data-a0="${esc(run.id)}" title="基于当前失败用例发起自动诊断、补丁审批与回归验证闭环" data-busy-size="plain">智能收敛</button>`;
+    }
+    return '';
+}
+
+function runRowActionsMarkup(run) {
+    return `<button type="button" class="btn-xs" data-click="loadEvents" data-a0="${esc(run.id)}" data-busy-size="short">详情</button>
+                ${run.retry_of_run_id ? `<button type="button" class="btn-xs" data-click="loadEvents" data-a0="${esc(run.retry_of_run_id)}" data-busy-size="plain">来源记录</button>` : ''}
+                ${runManagementActions(run)}`;
+}
+
+function refreshRunConvergenceButtons() {
+    const list = qs('automation-runs');
+    if (list && Array.isArray(atsRuns) && atsRuns.length) {
+        const byId = new Map(atsRuns.map(run => [run.id, run]));
+        list.querySelectorAll('tr.task-row[data-run-key]').forEach(row => {
+            const run = byId.get(row.dataset.runKey);
+            const actionsHost = row.querySelector('.ui-table-actions');
+            if (run && actionsHost) actionsHost.innerHTML = runRowActionsMarkup(run);
+        });
+    }
+    if (selectedRunRecord && activeWorkflowPane === 'events') {
+        renderRunActions(selectedRunRecord);
+    }
+}
+
 function runManagementActions(run) {
+    const convergenceAction = runConvergenceAction(run);
     const terminalCleanup = run.device_reservation_id && run.resource_cleanup_state !== 'released'
         ? (run.status === 'completed'
             ? `<button type="button" class="btn-xs btn-danger" data-click="releaseRunReservation" data-a0="${esc(run.id)}"  title="核对预约归属与设备命令结束状态后，释放这笔已完成运行的遗留预约" data-busy-size="plain">释放预约</button>`
@@ -309,13 +345,13 @@ function runManagementActions(run) {
                 : '')
         : '';
     return `${run.permissions?.can_manage !== true
-                    ? '<span class="muted" title="仅运行创建者或管理员可操作">只读</span>'
+                    ? `${convergenceAction}<span class="muted" title="仅运行创建者或管理员可操作">只读</span>`
                     : TERMINAL_STATUSES.has(run.status)
-                    ? `<button type="button" class="btn-xs" data-click="retryRun" data-a0="${esc(run.id)}"  title="使用原配置重跑全链路（构建→烧写→测试）；区别于失败用例自动 Retry，这里会重新构建和烧写" data-busy-size="long">重新执行</button>
+                    ? `${convergenceAction}<button type="button" class="btn-xs" data-click="retryRun" data-a0="${esc(run.id)}"  title="使用原配置重跑全链路（构建→烧写→测试）；区别于失败用例自动 Retry，这里会重新构建和烧写" data-busy-size="long">重新执行</button>
                        ${terminalCleanup}`
                     : ['flashing', 'gsi_flashing', 'gsi_verifying', 'bootloader_preparing', 'bootloader_verifying', 'aoa_recovering', 'wifi_connecting'].includes(run.status)
-                    ? '<button type="button" class="btn-xs danger" disabled title="设备操作完成前不能安全中止" data-busy-size="long">设备操作中不可取消</button>'
-                    : `<button type="button" class="btn-xs danger" data-click="cancelRun" data-a0="${esc(run.id)}"  data-busy-size="short">取消</button>`}`;
+                    ? `${convergenceAction}<button type="button" class="btn-xs danger" disabled title="设备操作完成前不能安全中止" data-busy-size="long">设备操作中不可取消</button>`
+                    : `${convergenceAction}<button type="button" class="btn-xs danger" data-click="cancelRun" data-a0="${esc(run.id)}"  data-busy-size="short">取消</button>`}`;
 }
 function renderRunActions(run) {
     const host = qs('ats-run-actions');

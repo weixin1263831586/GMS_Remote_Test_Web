@@ -55,6 +55,53 @@
 <script src="/static/js/dialog-frame.js"></script>
 
 <section class="workflow-surface ui-page-edge">
+    <section id="workflow-pane-convergence" class="workflow-pane" aria-hidden="true">
+        <div class="task-main-layout ui-workspace-stack">
+            <div id="convergence-stats" class="dashboard-stats"></div>
+            <section class="panel stage-panel ui-workspace-panel ui-panel-unframed">
+                <div class="stage-pane">
+                    <form class="ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter ats-list-toolbar" aria-label="智能收敛筛选" data-submit="applyConvergenceFilters" data-prevent>
+                        <input id="convergence-search-filter" class="ui-toolbar-search--grow" type="search" maxlength="100" aria-label="搜索收敛会话" placeholder="搜索会话名称 / ID / 基线运行 ID">
+                        <select class="ui-toolbar-select--regular" id="convergence-status-filter" aria-label="收敛状态" data-change="applyConvergenceFilters">
+                            <option value="">全部状态</option>
+                            <option value="awaiting_triage">待诊断/提议补丁</option>
+                            <option value="awaiting_approval">待人工审批</option>
+                            <option value="verifying">定向验证中</option>
+                            <option value="ready_full_regression">待全量回归</option>
+                            <option value="full_regression">全量回归中</option>
+                            <option value="converged">已收敛 PASS</option>
+                            <option value="halted">已熔断停止</option>
+                        </select>
+                        <button type="submit" class="primary">筛选</button>
+                        <button type="button" data-click="resetConvergenceFilters" data-busy-size="plain">重置筛选</button>
+                    </form>
+                    <div class="list-table-wrap task-table-scroll ui-workspace-scroll ui-panel-frame">
+                        <table class="ui-table list-table">
+                            <thead>
+                                <tr>
+                                    <th>会话名称 / ID</th>
+                                    <th>基线任务</th>
+                                    <th>状态</th>
+                                    <th>失败变化</th>
+                                    <th>补丁与轮次</th>
+                                    <th>Flaky 隔离</th>
+                                    <th>更新时间</th>
+                                    <th>操作</th>
+                                </tr>
+                            </thead>
+                            <tbody id="convergence-session-list"></tbody>
+                        </table>
+                        <div id="convergence-list-empty" class="ui-empty-state">
+                            <div data-list-loading data-loading-orbit="正在加载智能收敛会话…" data-loading-orbit-stage></div>
+                            <span id="convergence-list-empty-message" hidden></span>
+                            <button type="button" id="convergence-empty-create" data-click="openConvergenceCreateModal" hidden data-busy-size="plain">新建收敛会话</button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </div>
+    </section>
+
     <section id="workflow-pane-plans" class="workflow-pane" aria-hidden="true">
         <div class="task-main-layout ui-workspace-stack">
             <section class="panel stage-panel ui-workspace-panel ui-panel-unframed">
@@ -127,6 +174,8 @@
                 <div id="ats-independent-build-host" class="ats-run-view"><div id="ats-shared-build-log" class="build-log-pane">
                     <div id="ats-build-toolbar-home" class="build-log-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider">
                         <div id="ats-build-log-actions" class="ui-log-actions ui-toolbar-actions">
+                            <button type="button" data-click="jumpBuildLogEdge" data-a0="top" data-busy-size="short" title="跳转到构建日志顶部（必要时自动加载完整日志）">顶部</button>
+                            <button type="button" data-click="jumpBuildLogEdge" data-a0="bottom" data-busy-size="short" title="跳转到构建日志底部">底部</button>
                             <input id="build-log-search" class="ui-toolbar-search--bounded ui-control ui-control--dense" type="search" placeholder="搜索构建日志" aria-label="搜索构建日志" data-input="renderBuildLog">
                             <label class="auto-follow ui-choice-row"><input id="build-log-auto-follow" type="checkbox" checked> 跟随最新</label>
                             <button type="button" data-click="copyBuildLog" data-busy-size="short">复制</button>
@@ -134,7 +183,6 @@
                             <button type="button" data-click="refreshSelectedBuildLog" data-busy-size="plain">刷新日志</button>
                         </div>
                     </div>
-                    <div id="build-log-window-bar" class="ats-log-window-bar" hidden></div>
                     <pre id="build-log" class="log-view ui-log-content ui-task-detail-content ui-scroll--stable">选择构建任务查看日志。</pre>
                 </div></div>
             </div>
@@ -585,6 +633,7 @@
                                 <label class="ui-choice-row"><input type="checkbox" value="stay_awake" data-change="changePreparation" data-r0="el">充电时常亮</label>
                                 <label class="ui-choice-row"><input type="checkbox" value="animations_off" data-change="changePreparation" data-r0="el">关闭系统动画</label>
                                 <label class="ui-choice-row"><input type="checkbox" value="wifi_on" data-change="changePreparation" data-r0="el">启用 Wi-Fi（已有网络）</label>
+                                <label class="ui-choice-row" title="唤醒选中设备屏幕并退出普通滑动锁屏；安全锁屏仍需认证"><input type="checkbox" value="wake_screen" data-change="changePreparation" data-r0="el">亮屏解锁</label>
                             </div>
                         </div>
                         <div class="inline-field ats-subsection-divider">
@@ -835,6 +884,69 @@
     <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button type="button" data-click="closeAtsDialog" data-busy-size="short">取消</button><button type="button" id="task-wizard-back" data-click="moveTaskWizardStep" data-a0="-1" disabled data-busy-size="plain">上一步</button><button type="button" id="task-wizard-next" class="primary" data-click="moveTaskWizardStep" data-a0="1" data-busy-size="plain">下一步</button><button type="button" id="automation-add-plan-step" data-task-final hidden data-click="addCurrentRunToPlan" data-busy-size="long">加入定时计划</button><button type="button" data-task-final hidden id="automation-create-run" class="primary create-run-button" data-click="createRun" data-busy-size="long">预检并启动</button></div>
   </div>
 </div>
+<div id="workflow-pane-convergence-create" class="modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="convergence-create-title">
+  <div class="modal-content modal-l tech-dialog">
+    <div class="modal-header tech-dialog-header">
+      <div class="tech-dialog-title-group"><h2 id="convergence-create-title" class="tech-dialog-title">新建智能收敛会话</h2></div>
+      <div class="tech-dialog-window-actions"><button type="button" class="tech-dialog-close" data-click="closeAtsDialog" aria-label="关闭">×</button></div>
+    </div>
+    <div class="modal-body">
+      <div class="ui-form-grid ui-form-grid--wide">
+        <div class="modal-form-row"><label for="convergence-name">会话名称</label><input id="convergence-name" class="ui-control" type="text" maxlength="160" placeholder="例如：RK3588 Android15 CTS 收敛"></div>
+        <div class="modal-form-row"><label for="convergence-base-run">基线自动化任务</label><select id="convergence-base-run" class="ui-control"></select></div>
+        <div class="modal-form-row"><label for="convergence-max-iterations">最大迭代轮次</label><input id="convergence-max-iterations" class="ui-control" type="number" min="1" max="50" value="8"></div>
+        <div class="modal-form-row"><label for="convergence-max-stagnant">连续停滞熔断轮次</label><input id="convergence-max-stagnant" class="ui-control" type="number" min="1" max="20" value="3"></div>
+      </div>
+      <div class="modal-form-row convergence-form-gap"><label for="convergence-allowed-prefixes">自动放行目录白名单（逗号分隔，留空则全部走人工审批）</label><input id="convergence-allowed-prefixes" class="ui-control" type="text" placeholder="例如：frameworks/, hardware/rockchip/"></div>
+      <div class="ui-choice-row convergence-choice-row">
+        <label><input id="convergence-auto-approve" type="checkbox"> 白名单目录内自动放行</label>
+        <label><input id="convergence-anti-cheat" type="checkbox" checked> 开启防作弊护栏（禁止改测试用例/SELinux permissive）</label>
+        <label><input id="convergence-incremental-map" type="checkbox" checked> 开启增量编译与最小分区刷写映射</label>
+      </div>
+    </div>
+    <div class="modal-buttons tech-dialog-actions">
+      <button type="button" data-click="closeAtsDialog">取消</button>
+      <button type="button" id="convergence-create-submit" class="primary" data-click="submitConvergenceCreate">创建会话</button>
+    </div>
+  </div>
+</div>
+
+<div id="workflow-pane-convergence-detail" class="modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="convergence-detail-title">
+  <div class="modal-content modal-xl tech-dialog">
+    <div class="modal-header tech-dialog-header">
+      <div class="tech-dialog-title-group"><h2 id="convergence-detail-title" class="tech-dialog-title">收敛工作台</h2></div>
+      <div class="tech-dialog-window-actions"><button type="button" class="tech-dialog-close" data-click="closeAtsDialog" aria-label="关闭">×</button></div>
+    </div>
+    <div class="modal-body convergence-detail-body">
+      <div id="convergence-detail-summary" class="ui-panel-frame convergence-summary-card"></div>
+      <section class="ui-panel-frame convergence-section-card">
+        <div class="ui-panel-heading"><strong>失败聚类（Triage Evidence）</strong></div>
+        <table class="ui-table list-table"><thead><tr><th>Cluster ID</th><th>模块</th><th>用例数</th><th>归一化错误签名 / 类提示</th></tr></thead><tbody id="convergence-clusters-body"></tbody></table>
+      </section>
+      <section id="convergence-proposal-section" class="ui-panel-frame convergence-section-card">
+        <div class="ui-panel-heading"><strong>提交修复补丁提案</strong></div>
+        <div class="ui-form-grid ui-form-grid--wide convergence-sub-gap">
+          <div class="modal-form-row"><label for="convergence-patch-summary">补丁摘要</label><input id="convergence-patch-summary" class="ui-control" type="text" placeholder="简要说明根因修复内容"></div>
+          <div class="modal-form-row"><label for="convergence-patch-phase">验证范围</label><select id="convergence-patch-phase" class="ui-control"><option value="targeted">定向复测失败用例（快速）</option><option value="module_regression">模块回归</option><option value="full_regression">全量回归</option></select></div>
+        </div>
+        <div class="modal-form-row convergence-sub-gap"><label for="convergence-patch-diff">Unified Diff 补丁</label><textarea id="convergence-patch-diff" class="ui-control" rows="6" placeholder="--- a/frameworks/...&#10;+++ b/frameworks/...&#10;@@ -1,3 +1,4 @@"></textarea></div>
+        <div class="convergence-sub-gap"><button type="button" id="convergence-proposal-submit" class="primary" data-click="submitConvergenceProposal">校验并提交补丁</button></div>
+      </section>
+      <section class="ui-panel-frame convergence-section-card">
+        <div class="ui-panel-heading"><strong>迭代历史与审批</strong></div>
+        <table class="ui-table list-table"><thead><tr><th>轮次</th><th>阶段</th><th>状态</th><th>补丁摘要</th><th>Run-to-Run Diff</th><th>审批 / 决策</th></tr></thead><tbody id="convergence-iterations-body"></tbody></table>
+      </section>
+      <pre id="convergence-export-output" class="ui-panel-frame convergence-export-pre" hidden></pre>
+    </div>
+    <div class="modal-buttons tech-dialog-actions">
+      <button type="button" data-click="refreshConvergenceDetail">刷新状态</button>
+      <button type="button" id="convergence-full-regression-btn" data-click="triggerConvergenceFullRegression">触发全量回归</button>
+      <button type="button" id="convergence-export-btn" data-click="exportConvergencePatches">导出补丁序列</button>
+      <button type="button" class="primary" data-click="closeAtsDialog">关闭</button>
+    </div>
+  </div>
+</div>
+
     <script src="/static/js/utils.js"></script>
     <script src="/static/js/embedded-ui/task-progress.js"></script>
     <script src="/static/js/chunk-upload.js"></script>
@@ -851,6 +963,7 @@
     <script src="/automation/build-jobs.js"></script>
     <script src="/automation/run-launch.js"></script>
     <script src="/automation/plans.js"></script>
+    <script src="/automation/convergence.js"></script>
     <script src="/automation/ops-panel.js"></script>
     <script src="/automation/trace.js"></script>
     <script src="/automation/page.js"></script>

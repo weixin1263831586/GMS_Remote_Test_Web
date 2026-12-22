@@ -49,6 +49,7 @@ from foundation.responses import error_response
 from foundation.runtime_env import env_get
 from foundation.security import secrets_equal
 
+from .convergence_api import router as convergence_router
 from .models import AutomationReservationReleaseRequest
 from .orchestrator import cleanup_state
 from .plan_api import router as plans_router
@@ -64,6 +65,7 @@ from .runtime import get_automation_service
 
 router = APIRouter(prefix='/api/automation')
 router.include_router(plans_router)
+router.include_router(convergence_router)
 page_router = APIRouter()
 
 automation_service = get_automation_service()
@@ -159,7 +161,7 @@ def automation_ui_asset(ui_asset: str):
         'grf-config.js', 'build-config.js', 'build-env.js', 'build-jobs.js', 'events.js', 'runs.js',
         'run-launch.js', 'trace.js',
         'patch-utils.js', 'view-restore.js', 'plans.js',
-        'ops-panel.js',
+        'ops-panel.js', 'convergence.js',
     }:
         # 与 redmine/gerrit 资产路由同语义（foundation.error_model 统一
         # envelope），不用裸 HTTPException。
@@ -958,6 +960,13 @@ async def get_automation_run_trace(
                 or (result_summary.get('retry_origin') or {}).get('firmware_sha256') or ''
             ),
             'report_timestamp': run.get('report_timestamp') or '',
+            'report_generated_at': (
+                (result_summary.get('report') or {}).get('created_at')
+                or (result_summary.get('report_receipt') or {}).get('created_at')
+                or ((cluster_job or {}).get('completed_at') if run.get('report_timestamp') or run.get('report_id') else '')
+                or (run.get('completed_at') if run.get('report_timestamp') or run.get('report_id') else '')
+                or ''
+            ),
             'report_id': run.get('report_id') or '',
             'result_summary': result_summary,
         }),

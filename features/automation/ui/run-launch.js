@@ -474,7 +474,7 @@ function movePreparation(index, delta) {
 function renderPreparationOrder() {
     const container = qs('automation-preparation-order');
     if (!container) return;
-    const labels = {stay_awake: '充电时常亮', animations_off: '关闭系统动画', wifi_on: '启用 Wi-Fi'};
+    const labels = {stay_awake: '充电时常亮', animations_off: '关闭系统动画', wifi_on: '启用 Wi-Fi', wake_screen: '亮屏解锁'};
     container.innerHTML = atsPreparationOrder.map((action, index) => `<div role="listitem"><span>${index + 1}. ${esc(labels[action] || action)}</span><div class="ui-action-group"><button type="button" class="ui-control ui-control--dense" data-busy-size="short" data-click="movePreparation" data-a0="${index}" data-a1="-1" aria-label="上移${esc(labels[action] || action)}" ${index ? '' : 'disabled'}>上移</button><button type="button" class="ui-control ui-control--dense" data-busy-size="short" data-click="movePreparation" data-a0="${index}" data-a1="1" aria-label="下移${esc(labels[action] || action)}" ${index === atsPreparationOrder.length - 1 ? 'disabled' : ''}>下移</button></div></div>`).join('');
 }
 

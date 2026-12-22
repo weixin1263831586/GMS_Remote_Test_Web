@@ -197,7 +197,6 @@ class DailyBriefRepository:
 
     def _init_db(self) -> None:
         with self._lock, closing(self._open_connection()) as conn, conn:
-            conn.execute("PRAGMA journal_mode=WAL")
             # 跨进程 schema 迁移必须持有 SQLite 写锁：Web/worker/systemd/CLI
             # 可能并发初始化同一库，进程内 _lock 覆盖不了 TOCTOU（并发
             # ALTER TABLE 会以 duplicate column name 失败）。先 BEGIN IMMEDIATE

@@ -89,10 +89,7 @@ class ClusterRepository(
         # Self-heal parent dir so a runtime data/ clear-out doesn't turn
         # every cluster request into a 500 ("unable to open database file").
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = open_write_sqlite(self.db_path)
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("PRAGMA journal_mode=WAL")
-        return conn
+        return open_write_sqlite(self.db_path)
 
     def connect(self) -> sqlite3.Connection:
         conn = self._open_connection()

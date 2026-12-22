@@ -156,6 +156,12 @@ class ReportAnalysisAgentTests(unittest.TestCase):
             ('suite_name="GTS" suite_plan="gts_interactive"', 'GTS-INTERACTIVE'),
             ('suite_name="GTS-INTERACTIVE"', 'GTS-INTERACTIVE'),
             ('suite_name="CTS" suite_plan="gts-interactive"', 'CTS'),
+            ('suite_name="CTS" suite_plan="cts-on-gsi" suite_variant="CTS_ON_GSI"', 'CTS-ON-GSI'),
+            ('suite_name="CTS" suite_plan="cts-on-gsi-exclude"', 'CTS-ON-GSI'),
+            ('suite_name="CTS" suite_plan="retry" suite_variant="CTS_ON_GSI"', 'CTS-ON-GSI'),
+            ('suite_name="CTS" suite_plan="cts"', 'CTS'),
+            ('suite_name="GTS" suite_plan="apts"', 'APTS'),
+            ('suite_name="GTS" suite_plan="cts-on-gsi"', 'GTS'),
         )
         with TemporaryDirectory() as tmp:
             for index, (xml_header, expected) in enumerate(cases):

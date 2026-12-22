@@ -286,11 +286,38 @@ class AuditNoisePathTests(unittest.TestCase):
             "/api/cluster/jobs/job-abc123",
             "/api/cluster/jobs/job-abc123/events",
             "/api/cluster/commands/cmd-abc123",
+            "/api/ops/status",
+            "/api/automation/runs",
+            "/api/automation/runs/ats_1321221dc91f",
+            "/api/automation/runs/ats_1321221dc91f/events",
+            "/api/automation/runs/ats_1321221dc91f/trace",
+            "/api/automation/runs/ats_1321221dc91f/progress",
+            "/api/build/jobs/bld-123/logs",
         ):
             self.assertFalse(
                 should_audit_request(path, "web", "GET"),
                 f"polling path should be skipped: {path}",
             )
+
+    def test_automation_agent_readonly_polling_helper(self):
+        from types import SimpleNamespace
+
+        from features.system.security_audit_utils import is_automation_readonly_poll
+
+        auto_user = SimpleNamespace(authority_type="agent_token", actor_id="automation:ats_123")
+        human_user = SimpleNamespace(authority_type="user", actor_id="usr_123")
+        self.assertTrue(
+            is_automation_readonly_poll("/api/cluster/jobs/job-abc123", "GET", auto_user)
+        )
+        self.assertFalse(
+            is_automation_readonly_poll("/api/cluster/jobs/job-abc123", "POST", auto_user)
+        )
+        self.assertFalse(
+            is_automation_readonly_poll("/api/test/start", "POST", auto_user)
+        )
+        self.assertFalse(
+            is_automation_readonly_poll("/api/cluster/jobs/job-abc123", "GET", human_user)
+        )
 
     def test_write_and_non_web_sources_still_audited(self):
         from features.system.security_audit_utils import should_audit_request

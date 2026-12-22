@@ -12,6 +12,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from features.build.convergence_patch import (
+    normalize_convergence_patches,
+    prepare_convergence_patch_build,
+)
 from features.build.discovery import (
     discover_lunch_options as _discover_lunch_options,
 )
@@ -215,6 +219,8 @@ class BuildService:
         expected_patch_compatibility: dict | None = None,
         require_vendor_boot: bool = False,
         gerrit_keep_patch: bool | None = None,
+        convergence_patches: list[dict[str, Any]] | None = None,
+        convergence_keep_patch: bool = False,
     ) -> dict[str, Any]:
         req = BuildJobCreateRequest(**(request or {}))
         if not req.owner.strip():
@@ -223,6 +229,9 @@ class BuildService:
             raise ValueError("Build job requires an explicit acting principal")
         if gerrit_keep_patch is not None and not isinstance(gerrit_keep_patch, bool):
             raise ValueError("gerrit_keep_patch must be a boolean")
+        conv_patches = normalize_convergence_patches(convergence_patches)
+        if conv_patches and not req.automation_run_id:
+            raise ValueError("Convergence patches require an authorized ATS run")
         patches = patch_identities(gerrit_patch) if gerrit_patch is not None else []
         # Preserve the old one-object storage identity for already queued jobs.
         # All execution and receipt validation use the ordered list.
@@ -242,7 +251,8 @@ class BuildService:
                 **({"gerrit_patch": patch} if patch else {}),
                 **({"gerrit_workspace_mode": "in_place", "gerrit_keep_patch": gerrit_keep_patch} if use_in_place else {}),
                 **({"require_vendor_boot": True} if require_vendor_boot else {}),
-            }) if patch or require_vendor_boot else "",
+                **({"convergence_patches": conv_patches, "convergence_keep_patch": bool(convergence_keep_patch)} if conv_patches else {}),
+            }) if patch or require_vendor_boot or conv_patches else "",
         }
         existing = self.store.find_automated_job(identity)
         if existing is not None:
@@ -286,8 +296,8 @@ class BuildService:
             server,
             start,
             owner=req.owner,
-            workspace=prepared.workspace if (not patch or use_in_place) else "",
-            exclusive_workspace=use_in_place,
+            workspace=prepared.workspace if (not patch or use_in_place or conv_patches) else "",
+            exclusive_workspace=use_in_place or bool(conv_patches),
         )
 
         # Workspace provenance is pinned before the job exists: an SDK source
@@ -298,6 +308,9 @@ class BuildService:
         )
         if require_vendor_boot:
             manifest_pin["require_vendor_boot"] = True
+        if conv_patches:
+            manifest_pin["convergence_patches"] = conv_patches
+            manifest_pin["convergence_keep_patch"] = bool(convergence_keep_patch)
         job_id = self.new_job_id()
         workspace = prepared.workspace
         if patch:
@@ -598,6 +611,7 @@ class BuildService:
         manifest = json.loads(job.get("manifest_json") or "{}")
         patch = manifest.get("gerrit_patch")
         in_place_patch = manifest.get("gerrit_workspace_mode") == "in_place"
+        conv_patches = manifest.get("convergence_patches") or []
         backend = self._backend(server)
         with self._launch_lock(job_id) as owns_launch:
             if not owns_launch:
@@ -606,7 +620,7 @@ class BuildService:
                 job_id, server_id=server["id"],
                 max_concurrent=int(server.get("max_concurrent_jobs") or 1),
                 remote_workspace=job["remote_workspace"] if patch else prepared.workspace,
-                exclusive_workspace=in_place_patch,
+                exclusive_workspace=in_place_patch or bool(conv_patches),
             )
             if claimed is None:
                 return self._decorate_job(self.store.get_job(job_id))
@@ -650,6 +664,14 @@ class BuildService:
                         prepared = prepare_patch_build(
                             server, template, parameters, prepared, job_root, manifest,
                         )
+                conv_patches = manifest.get("convergence_patches") or []
+                if conv_patches:
+                    prepared = prepare_convergence_patch_build(
+                        prepared,
+                        conv_patches,
+                        job_id=job_id,
+                        keep_patch=bool(manifest.get("convergence_keep_patch", False)),
+                    )
                 bound = self.store.update_job(
                     job_id, expected_status=JOB_RUNNING,
                     expected_generation=claimed.get("attempt_generation"),

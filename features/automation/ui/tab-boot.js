@@ -5,7 +5,7 @@
 (function () {
   const tabs = Array.from(document.querySelectorAll('header .workflow-tab[data-workflow]'));
   if (!tabs.length) return;
-  const panes = new Set(['create', 'runs', 'plans', 'build', 'events', 'ops']);
+  const panes = new Set(['create', 'runs', 'plans', 'convergence', 'build', 'events', 'ops']);
   const modalPanes = new Set(['create']);
   let initial = '';
   try {

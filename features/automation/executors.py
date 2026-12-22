@@ -27,6 +27,7 @@ from features.automation.build_artifact_transfer import (
     _run_jenkins_plan,
 )
 from features.automation.build_inputs import (
+    apply_incremental_build_strategy,
     build_parameters,
     effective_build_command,
     resolve_build_patchsets,
@@ -313,6 +314,18 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                 build_params = build_parameters(build_plan)
                 if build_params.get("clean_mode") == "make_clean" and build_params.get("build_command"):
                     build_params["build_command"] = effective_build_command(build_params)
+                incremental_strategy = _run_test_plan(run).get("convergence_incremental_strategy")
+                if isinstance(incremental_strategy, dict):
+                    build_params = apply_incremental_build_strategy(build_params, incremental_strategy)
+                conv_patches = build_plan.get("convergence_patches")
+                conv_options = (
+                    {
+                        "convergence_patches": conv_patches,
+                        "convergence_keep_patch": bool(build_plan.get("convergence_keep_patch", False)),
+                    }
+                    if isinstance(conv_patches, list) and conv_patches
+                    else {}
+                )
                 job = get_build_service().create_job(
                     {
                         "server_id": build_plan.get("server_id", ""),
@@ -340,6 +353,7 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                     **({"require_vendor_boot": True}
                        if (_run_test_plan(run).get("gsi") or {}).get("vendor_from_build") else {}),
                     **patch_options,
+                    **conv_options,
                 )
                 return {
                     "success": True,
@@ -1001,6 +1015,11 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
 
                 declaration = (firmware_compatibility((plan.get("aoa") or {}).get("metadata") or {},
                     plan["aoa"]["commands"]) if self.aoa_enabled(run) else None)
+                conv_partitions = [
+                    str(p).strip()
+                    for p in (flash_plan.get("convergence_partitions") or [])
+                    if str(p).strip() and str(p).strip() != "full"
+                ]
                 stage_fields = {
                     "worker_id": worker_id,
                     "devices": ",".join(devices),
@@ -1008,6 +1027,7 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                     "automation_run_id": run["id"],
                     **({"expected_sha256": expected_sha256} if expected_sha256 else {}),
                     **({"aoa_firmware_sha256": declaration["sha256"]} if declaration else {}),
+                    **({"convergence_partitions": ",".join(conv_partitions)} if conv_partitions else {}),
                 }
                 # Same-host local Worker fast-path: let Cluster link/stage the
                 # verified Controller file directly without streaming multi-GB
@@ -1494,11 +1514,35 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                 except Exception as exc:
                     return {"success": False, "retry": True, "error": f"Failed to renew device reservation: {exc}"}
         redmine = plan.get("redmine") if isinstance(plan.get("redmine"), dict) else {}
+        include_filters: list[str] = []
+        raw_target_cases = plan.get("convergence_target_cases") or []
+        raw_modules = plan.get("modules") or []
+        if isinstance(raw_target_cases, list) and len(raw_target_cases) > 1:
+            for item in raw_target_cases:
+                text = str(item or "").strip()
+                if not text:
+                    continue
+                if "::" in text:
+                    mod_part, case_part = text.split("::", 1)
+                    flt = f"{mod_part.strip()} {case_part.strip()}".strip()
+                else:
+                    flt = text
+                if flt and flt not in include_filters:
+                    include_filters.append(flt)
+        elif isinstance(raw_modules, list) and len(raw_modules) > 1:
+            for mod in raw_modules:
+                mod_name = str(mod or "").strip()
+                if mod_name and mod_name not in include_filters:
+                    include_filters.append(mod_name)
+
+        test_module = "" if include_filters else (plan.get("test_module") or (raw_modules or [""])[0])
+        test_case = "" if include_filters else plan.get("test_case", "")
         payload = {
             "worker_id": worker_id,
             "test_type": plan.get("test_type", ""),
-            "test_module": plan.get("test_module") or (plan.get("modules") or [""])[0],
-            "test_case": plan.get("test_case", ""),
+            "test_module": test_module,
+            "test_case": test_case,
+            **({"include_filters": include_filters} if include_filters else {}),
             "retry_dir": plan.get("retry_dir", ""),
             "test_suite": plan.get("test_suite", ""),
             **validate_execution_options(plan),

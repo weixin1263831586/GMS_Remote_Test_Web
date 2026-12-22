@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from contextlib import closing
 from pathlib import Path
 
@@ -13,11 +12,6 @@ def initialize_auth_schema(db_path: Path) -> None:
     """Create and migrate authentication tables."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(open_write_sqlite(db_path)) as conn, conn:
-        try:
-            conn.execute("PRAGMA journal_mode=WAL")
-        except sqlite3.OperationalError as exc:
-            if "locked" not in str(exc).lower():
-                raise
         # Schema 读取与迁移全程持 BEGIN IMMEDIATE 写锁（与
         # features/redmine/daily_brief/repository.py 同一约定）：
         # Web/Worker/CLI 多进程并发初始化时，先拿写锁再读 schema、

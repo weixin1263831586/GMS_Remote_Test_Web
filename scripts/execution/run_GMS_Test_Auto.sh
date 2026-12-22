@@ -36,6 +36,7 @@ RUN_STARTED_EPOCH=0
 RETRY_FAIL="false"
 COPY_TO_REMOTE="false"
 PROCESS_GROUP_ID=""  # 进程组ID，用于多用户隔离
+INCLUDE_FILTERS=()
 
 # 工具函数
 log() { echo -e "$*" | tee -a "$LOG_FILE"; }
@@ -53,6 +54,7 @@ cat <<EOF
 
 可选参数:
   --device-args ARGS        设备参数, 格式：[-s DEVICE1] 或 [--shard-count 2 -s DEVICE1 -s DEVICE2...]
+  --include-filter FILTER   Tradefed 定向过滤（可重复，格式: MODULE 或 "MODULE CLASS#METHOD"）
   --no-retry                禁用失败自动重试
   --copy-remote             测试结果拷贝到远端
   --pgid ID                 进程组ID，用于多用户隔离（内部使用）
@@ -125,6 +127,14 @@ parse_args() {
             --copy-remote)
                 COPY_TO_REMOTE="true"
                 log "✅ 启用结果拷贝到远程"
+                shift
+                ;;
+            --include-filter)
+                shift
+                if [[ $# -eq 0 ]]; then
+                    die "--include-filter 缺少过滤参数"
+                fi
+                INCLUDE_FILTERS+=("$1")
                 shift
                 ;;
             --pgid)
@@ -258,6 +268,12 @@ run_tradefed() {
             if [[ -n "$Test_Case" ]]; then
                 command+=(-t "$Test_Case")
             fi
+        fi
+        if (( ${#INCLUDE_FILTERS[@]} > 0 )); then
+            local filter_item
+            for filter_item in "${INCLUDE_FILTERS[@]}"; do
+                command+=(--include-filter "$filter_item")
+            done
         fi
     fi
     local -a device_args=()

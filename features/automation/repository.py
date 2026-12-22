@@ -205,9 +205,11 @@ class AutomationStore:
                 self._ensure_column(conn, "automation_runs", column, definition)
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_automation_runs_source_key ON automation_runs(source_key) WHERE source_key != ''")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_automation_runs_history ON automation_runs(created_by, created_at DESC, id DESC)")
+            from .convergence_store import initialize_convergence_schema
             from .plan_store import initialize_plan_schema
 
             initialize_plan_schema(conn)
+            initialize_convergence_schema(conn)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS automation_run_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,

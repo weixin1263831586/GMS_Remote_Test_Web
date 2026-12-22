@@ -55,6 +55,8 @@ AUDIT_WEB_READONLY_NOISE_PATHS = {
     '/api/cluster/status',
     '/api/cluster/workers',
     '/api/automation/worker/status',
+    '/api/automation/runs',
+    '/api/ops/status',
 }
 AUDIT_WEB_READONLY_NOISE_PREFIXES = (
     '/api/favicon/',
@@ -65,6 +67,16 @@ AUDIT_WEB_READONLY_NOISE_PATTERNS = (
     re.compile(r'^/api/cluster/jobs/[^/]+$'),
     re.compile(r'^/api/cluster/jobs/[^/]+/events$'),
     re.compile(r'^/api/cluster/commands/[^/]+$'),
+    re.compile(r'^/api/automation/runs/[^/]+(?:/(?:events|trace|progress|logs))?$'),
+    re.compile(r'^/api/build/jobs/[^/]+(?:/logs)?$'),
+)
+# 自动化执行器内部（authority_type=agent_token 且 actor_id=automation:*）
+# 每 5 秒轮询一次任务/命令状态，只读 GET/HEAD 200 不进常规审计，失败仍记录。
+AUDIT_AUTOMATION_POLL_PATTERNS = (
+    re.compile(r'^/api/cluster/jobs/[^/]+$'),
+    re.compile(r'^/api/cluster/jobs/[^/]+/events$'),
+    re.compile(r'^/api/cluster/commands/[^/]+$'),
+    re.compile(r'^/api/build/jobs/[^/]+$'),
 )
 AUDIT_PAGE_VIEW_SKIP_PAGES = {'security-audit'}
 
@@ -123,6 +135,21 @@ def should_audit_request(path: str, source: str, method: str) -> bool:
             return False
 
     return True
+
+
+def is_automation_readonly_poll(path: str, method: str, current_user: Any) -> bool:
+    """Return True for high-frequency read-only status polls by internal automation tokens."""
+    if method.upper() not in {'GET', 'HEAD'} or current_user is None:
+        return False
+    authority = str(getattr(current_user, 'authority_type', '') or '')
+    actor = str(
+        getattr(current_user, 'actor_id', '')
+        or getattr(current_user, 'username', '')
+        or ''
+    )
+    if authority != 'agent_token' or not actor.startswith('automation:'):
+        return False
+    return any(pattern.fullmatch(path) for pattern in AUDIT_AUTOMATION_POLL_PATTERNS)
 
 
 def get_audit_operation(path: str, method: str) -> str:

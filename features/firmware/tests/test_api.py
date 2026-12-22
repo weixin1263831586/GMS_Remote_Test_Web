@@ -1,4 +1,3 @@
-import asyncio
 import os
 import threading
 import unittest
@@ -214,36 +213,34 @@ class FirmwareApiTests(unittest.TestCase):
         self.assertEqual(released, [("id-codex", ["D1"])])
 
     def test_invalid_staged_firmware_is_rejected_before_loader(self):
+        from foundation.transfer import TransferStore
+
         fake_ssh = FakeSshManager("__GMS_REMOTE_FILE_MISSING__\n")
         runtime.configure_runtime(ssh_manager=fake_ssh)
 
-        with TemporaryDirectory() as tmp, patch(
-            "features.firmware.firmware_api._FIRMWARE_CHUNK_ROOT",
-            tmp,
-        ), patch(
-            "features.firmware.firmware_api.validate_local_update_image",
-            return_value=firmware_api.FirmwareValidationResult(
-                valid=False,
-                message="固件预检失败，设备尚未重启：Loader 哈希校验失败。",
-            ),
-        ):
-            session = Path(
-                firmware_api._firmware_upload_session_dir(
-                    "codex@127.0.0.1",
-                    "invalid-loader",
+        with TemporaryDirectory() as tmp:
+            store = TransferStore(Path(tmp))
+            session = store.ingest_bytes_stream(
+                iter([b"firmware"]),
+                owner_id="user:codex",
+                filename="update.img",
+                size_bytes=8,
+            )
+            with patch.object(
+                firmware_api,
+                "get_active_transfer_store",
+                return_value=store,
+            ), patch(
+                "features.firmware.firmware_api.validate_local_update_image",
+                return_value=firmware_api.FirmwareValidationResult(
+                    valid=False,
+                    message="固件预检失败，设备尚未重启：Loader 哈希校验失败。",
+                ),
+            ):
+                response = self.client.post(
+                    "/api/burn/firmware?devices=D1",
+                    data={"transfer_id": session.transfer_id},
                 )
-            )
-            session.mkdir(parents=True)
-            (session / "upload_metadata.json").write_text(
-                '{"file_name":"update.img","total_chunks":1,"file_size":8}',
-                encoding="utf-8",
-            )
-            (session / "staged-update.img").write_bytes(b"firmware")
-
-            response = self.client.post(
-                "/api/burn/firmware?devices=D1",
-                data={"finalize_upload": "1", "upload_id": "invalid-loader"},
-            )
 
         self.assertEqual(response.status_code, 422)
         self.assertIn("设备尚未重启", response.json()["error"])
@@ -283,140 +280,6 @@ class FirmwareApiTests(unittest.TestCase):
             error,
             "Vendor boot image not found: /home/hcq/GMS-Suite/vendor_boot-debug.img",
         )
-
-    def test_firmware_chunk_upload_can_resume_without_locking_devices(self):
-        lock_calls = []
-
-        async def record_lock(**kwargs):
-            lock_calls.append(kwargs)
-            return ["D1"], None
-
-        runtime.configure_runtime(lock_firmware_devices=record_lock)
-
-        with TemporaryDirectory() as tmp, patch("features.firmware.firmware_api._FIRMWARE_CHUNK_ROOT", tmp):
-            response = self.client.post(
-                "/api/burn/firmware?devices=D1",
-                data={
-                    "chunk_index": "0",
-                    "total_chunks": "2",
-                    "upload_id": "upload-1",
-                    "file_name": "update.img",
-                    "file_size": "8", "chunk_size": "4",
-                },
-                files={"file": ("update.img", b"1234")},
-            )
-
-            self.assertEqual(response.status_code, 200)
-            payload = response.json()
-            self.assertTrue(payload["success"])
-            self.assertFalse(payload["upload_complete"])
-            self.assertEqual(payload["chunks_uploaded"], 1)
-            self.assertEqual(lock_calls, [])
-
-            resume = self.client.post(
-                "/api/burn/firmware?devices=D1",
-                data={
-                    "check_chunks": "1",
-                    "total_chunks": "2",
-                    "upload_id": "upload-1",
-                    "file_name": "update.img",
-                    "file_size": "8", "chunk_size": "4",
-                },
-            )
-            resume_payload = resume.json()
-            self.assertEqual(resume_payload["uploaded_chunks"], [0])
-            self.assertEqual(resume_payload["chunks_uploaded"], 1)
-            self.assertEqual(resume_payload["total_chunks"], 2)
-            self.assertEqual(resume_payload["progress"], 50.0)
-            self.assertEqual(resume_payload["uploaded_size"], 4)
-            self.assertEqual(resume_payload["total_size"], 8)
-
-    def test_failed_chunk_merge_releases_merge_lock(self):
-        async def save_chunk(_upload, path, _max_size=None):
-            Path(path).write_bytes(b'1234')
-            return 4
-
-        with (
-            TemporaryDirectory() as tmp,
-            patch('features.firmware.firmware_api._FIRMWARE_CHUNK_ROOT', tmp),
-            patch(
-                'features.firmware.chunk_uploads.save_upload_to_path',
-                side_effect=save_chunk,
-            ),
-            patch(
-                'features.firmware.chunk_uploads.merge_files_to_path',
-                side_effect=OSError('disk full'),
-            ),
-        ):
-            with self.assertRaisesRegex(OSError, 'disk full'):
-                asyncio.run(
-                    firmware_api._handle_firmware_chunk_upload(
-                        {
-                            'upload_id': 'failed-merge', 'file_name': 'update.img',
-                            'chunk_index': '0',
-                            'total_chunks': '1', 'file_size': '4',
-                            'chunk_size': '4',
-                            'file': object(),
-                        },
-                        'client',
-                    )
-                )
-
-            lock_path = firmware_api._firmware_upload_session_dir(
-                'client', 'failed-merge'
-            )
-            from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
-
-            descriptor = try_acquire_sync_lock(Path(lock_path) / ".merge.lock")
-            self.assertIsNotNone(descriptor)
-            release_sync_lock(descriptor)
-
-    def test_firmware_chunk_upload_rejects_changed_session_metadata(self):
-        with TemporaryDirectory() as tmp, patch(
-            'features.firmware.firmware_api._FIRMWARE_CHUNK_ROOT',
-            tmp,
-        ):
-            first = self.client.post(
-                '/api/burn/firmware?devices=D1',
-                data={
-                    'chunk_index': '0', 'total_chunks': '2',
-                    'upload_id': 'upload-1', 'file_name': 'update.img',
-                    'file_size': '8', 'chunk_size': '4',
-                },
-                files={'file': ('update.img', b'1234')},
-            )
-            changed = self.client.post(
-                '/api/burn/firmware?devices=D1',
-                data={
-                    'chunk_index': '1', 'total_chunks': '3',
-                    'upload_id': 'upload-1', 'file_name': 'other.img',
-                    'file_size': '12', 'chunk_size': '4',
-                },
-                files={'file': ('other.img', b'5678')},
-            )
-
-            self.assertEqual(first.status_code, 200)
-            self.assertEqual(changed.status_code, 400)
-            self.assertIn('metadata', changed.json()['error'])
-
-    def test_firmware_chunk_check_rejects_excessive_chunk_count(self):
-        with TemporaryDirectory() as tmp, patch(
-            'features.firmware.firmware_api._FIRMWARE_CHUNK_ROOT',
-            tmp,
-        ):
-            response = self.client.post(
-                '/api/burn/firmware?devices=D1',
-                data={
-                    'check_chunks': '1',
-                    'total_chunks': str(firmware_api.MAX_FIRMWARE_CHUNKS + 1),
-                    'upload_id': 'upload-1',
-                    'file_name': 'update.img',
-                    'file_size': '8',
-                    'chunk_size': '4',
-                },
-            )
-
-            self.assertEqual(response.status_code, 400)
 
     def test_create_firmware_share_persists_remote_record(self):
         with TemporaryDirectory() as tmp:
