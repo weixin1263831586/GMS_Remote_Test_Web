@@ -39,6 +39,7 @@ from foundation.ssh_security import (
     scan_ssh_host_keys,
     trust_scanned_ssh_host_keys,
 )
+from foundation.tasks import start_daemon_thread
 from foundation.transfer import upload_via_ssh
 
 from ..api import service
@@ -200,12 +201,11 @@ async def reconfigure_local_worker_software(
         }
         _LOCAL_SOFTWARE_TASKS[task_id] = task
         _LOCAL_SOFTWARE_ACTIVE_TASK = task_id
-    threading.Thread(
-        target=_run_local_software_task,
-        args=(task_id,),
+    start_daemon_thread(
+        _run_local_software_task,
+        task_id,
         name="LocalSoftwareReconfigure",
-        daemon=True,
-    ).start()
+    )
     return {"success": True, "accepted": True, "task": dict(task)}
 
 

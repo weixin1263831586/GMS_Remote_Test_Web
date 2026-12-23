@@ -105,11 +105,11 @@ async def list_files(
                 return error_response('Path is not a directory', status_code=400)
             except PermissionError:
                 return error_response('Permission denied', status_code=403)
-            return JSONResponse(content={
-                'success': True,
-                'path': path,
-                'files': files,
-            })
+            return success_response(
+                message=None,
+                path=path,
+                files=files,
+            )
 
         def _list_remote_files():
             with ssh_manager.optional_connection(config) as ssh:
@@ -159,11 +159,11 @@ async def list_files(
 
         files.sort(key=lambda x: (x['type'] != 'directory', x['name'].lower()))
 
-        return JSONResponse(content={
-            'success': True,
-            'path': path,
-            'files': files
-        })
+        return success_response(
+            message=None,
+            path=path,
+            files=files,
+        )
     except Exception:
         logger.exception("Error listing files")
         return error_response('Internal server error', status_code=500)

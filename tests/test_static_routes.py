@@ -53,8 +53,8 @@ def test_apply_adds_missing_routes(mock_matches, mock_replace):
     results = static_routes.apply_static_routes(config)
     assert [r['status'] for r in results] == ['ok', 'ok']
     assert mock_replace.call_count == 2
-    mock_replace.assert_any_call('10.10.10.0/24', '172.16.14.1')
-    mock_replace.assert_any_call('10.10.10.29/32', '172.16.14.1')
+    mock_replace.assert_any_call('10.10.10.0/24', '172.16.14.1', ipv6=False)
+    mock_replace.assert_any_call('10.10.10.29/32', '172.16.14.1', ipv6=False)
 
 
 @mock.patch.object(static_routes, '_replace_route')

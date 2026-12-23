@@ -5,12 +5,12 @@ import hashlib
 import html
 import logging
 import os
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
-    JSONResponse,
     PlainTextResponse,
     Response,
 )
@@ -44,7 +44,7 @@ from foundation.config import PROJECT_ROOT, config_manager
 from foundation.device_locks import device_lock_manager
 from foundation.error_model import ApiError, record_internal_error
 from foundation.files import FileUtils
-from foundation.responses import error_response
+from foundation.responses import error_response, success_response
 from foundation.ssh_connection import acquire_ssh_async
 from foundation.timestamps import utc_iso
 
@@ -186,8 +186,10 @@ async def download_skills_zip(
         # skill 源位于 agent/gms-remote-test/skill/，打包时以
         # gms-remote-test/ 为 arcname 根，保持旧下载语义（解压出
         # gms-remote-test/ 目录）不变。
-        result = FileUtils.create_zip_from_multiple_directories(
-            {skills_dir: skill_name}, zip_filename
+        result = await asyncio.to_thread(
+            FileUtils.create_zip_from_multiple_directories,
+            {skills_dir: skill_name},
+            zip_filename,
         )
 
         if result is None:
@@ -231,7 +233,7 @@ async def download_skills_zip(
 # Enterprise build servers often cannot reach
 # github.com, so the installer prefers a jq binary served by the Controller
 # itself over the GitHub fallback. Integrity is double-checked: the endpoint
-# only serves the pinned file pinned path, and the installer verifies the
+# only serves the pinned file path, and the installer verifies the
 # SHA-256 it receives in the X-GMS-SHA256 header before installing.
 # Implementation lives in features/system/jq_binary.py (api.py size budget).
 
@@ -242,10 +244,10 @@ async def download_jq_binary(request: Request):
     return await jq_binary.serve(request)
 
 
-# ==================== Agent Package Registry (Phase 3) ====================
+# ==================== Agent Package Registry ====================
 # The Controller is the single production distribution source for the GMS
-# Agent Runtime; implementation lives in agent_package_registry.py (size
-# budget). Endpoints:
+# Agent Runtime; implementation lives in features/system/agent_package/registry.py.
+# Endpoints:
 #   GET /api/agent/install                                 bootstrap installer
 #   GET /api/agent/install.sh                              one-line curl|bash installer
 #   GET /api/agent/ca.crt                                  Controller CA (install.sh TOFU source)
@@ -294,27 +296,54 @@ ARCHITECTURE_TOPOLOGIES = {
 }
 
 
+_ARCHITECTURE_RENDER_CACHE: dict[str, tuple[tuple[Any, ...], str]] = {}
+
+
+def _render_architecture_page_sync(architecture_file: str) -> str | None:
+    if not os.path.exists(architecture_file):
+        return None
+    config = config_manager.load_config()
+    ui_defaults = config.get("ui_defaults") or {}
+    build_server = str(ui_defaults.get("architecture_build_server") or "未配置")
+
+    mtimes: list[Any] = [os.path.getmtime(architecture_file), build_server]
+    topology_paths: dict[str, str] = {}
+    for placeholder, source_name in ARCHITECTURE_TOPOLOGIES.items():
+        topology_file = os.path.join(PROJECT_ROOT, 'docs', 'architecture', source_name)
+        topology_paths[placeholder] = topology_file
+        try:
+            mtimes.append(os.path.getmtime(topology_file))
+        except OSError:
+            mtimes.append(None)
+
+    cache_key = tuple(mtimes)
+    cached = _ARCHITECTURE_RENDER_CACHE.get(architecture_file)
+    if cached is not None and cached[0] == cache_key:
+        return cached[1]
+
+    with open(architecture_file, encoding='utf-8') as f:
+        content = f.read()
+    if "{{BUILD_SERVER_LABEL}}" in content:
+        content = content.replace("{{BUILD_SERVER_LABEL}}", html.escape(build_server))
+    for placeholder, source_name in ARCHITECTURE_TOPOLOGIES.items():
+        marker = f"{{{{{placeholder}}}}}"
+        if marker not in content:
+            continue
+        with open(topology_paths[placeholder], encoding='utf-8') as source:
+            content = content.replace(marker, render_topology(source.read(), source_name=source_name))
+
+    _ARCHITECTURE_RENDER_CACHE[architecture_file] = (cache_key, content)
+    return content
+
+
 @router.get("/templates/architecture.html")
 async def get_architecture(request: Request):
     """获取系统架构页，提供八个本地架构视图及规范拓扑占位符渲染。"""
     architecture_file = os.path.join(PROJECT_ROOT, 'web', 'templates', 'architecture.html')
-    if os.path.exists(architecture_file):
-        with open(architecture_file, encoding='utf-8') as f:
-            content = f.read()
-        if "{{BUILD_SERVER_LABEL}}" in content:
-            config = config_manager.load_config()
-            ui_defaults = config.get("ui_defaults") or {}
-            build_server = str(ui_defaults.get("architecture_build_server") or "未配置")
-            content = content.replace("{{BUILD_SERVER_LABEL}}", html.escape(build_server))
-        for placeholder, source_name in ARCHITECTURE_TOPOLOGIES.items():
-            marker = f"{{{{{placeholder}}}}}"
-            if marker not in content:
-                continue
-            topology_file = os.path.join(PROJECT_ROOT, 'docs', 'architecture', source_name)
-            with open(topology_file, encoding='utf-8') as source:
-                content = content.replace(marker, render_topology(source.read(), source_name=source_name))
+    content = await asyncio.to_thread(_render_architecture_page_sync, architecture_file)
+    if content is not None:
         return browser_session_page(request, content)
-    return JSONResponse(status_code=404, content={"error": "Architecture diagram not found"})
+    return error_response("Architecture diagram not found", status_code=404)
 
 
 # ==================== API Docs ====================
@@ -323,19 +352,16 @@ async def get_api_docs(request: Request):
     """Return the complete OpenAPI route inventory with curated metadata."""
     try:
         api_docs = build_api_catalog(request.app.openapi())
-        return JSONResponse(
-            content={
-                "success": True,
-                "apis": api_docs,
-                "total": len(api_docs),
-                "documented": sum(bool(item["documented"]) for item in api_docs),
-                "source": "openapi",
-            },
-            headers={
-                "Cache-Control": "no-cache, no-store, must-revalidate",
-                "X-Content-Type-Options": "nosniff"
-            }
+        resp = success_response(
+            message=None,
+            apis=api_docs,
+            total=len(api_docs),
+            documented=sum(bool(item["documented"]) for item in api_docs),
+            source="openapi",
         )
+        resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        return resp
     except Exception:
         message = record_internal_error(logger, "读取 API 文档", "Error getting API docs")
         return ApiError.internal(message).to_response()

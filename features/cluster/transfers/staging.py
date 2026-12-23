@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import re
@@ -26,6 +27,7 @@ from fastapi.responses import FileResponse
 
 from features.auth import (
     CurrentUser,
+    get_authenticated_user,
     machine_has_permission,
     principal_actor_id,
     principal_owner_id,
@@ -36,6 +38,7 @@ from foundation.aoa_recovery_policy import require_firmware_digest
 from foundation.error_model import ApiError
 from foundation.files import controller_artifact_roots, sha256_file
 from foundation.firmware_flash_policy import validate_staged_firmware_options
+from foundation.transfer import get_active_transfer_store
 
 from ..api import _authenticate, _require_cluster_enabled, service
 from ..config import configured_max_bytes
@@ -113,6 +116,37 @@ def _stage_local_firmware_source(
     return actual_size, sha256_file(target)
 
 
+def _resolve_stage_transfer_principal(request: Request) -> str:
+    caller = get_authenticated_user(request)
+    if caller is not None and getattr(caller, "username", None):
+        return f"user:{caller.username}"
+    owner = str(principal_owner_id(request) or "").strip()
+    if owner.startswith(("user:", "client:", "worker:")):
+        return owner
+    if owner:
+        return f"client:{owner}"
+    host = request.client.host if request.client else ""
+    return f"client:{host}"
+
+
+def _resolve_unified_stage_transfer(request: Request, transfer_id: str, limit: int):
+    store = get_active_transfer_store()
+    try:
+        session = store.get_session(transfer_id)
+    except ValueError as exc:
+        raise ApiError.malformed_request("invalid transfer_id") from exc
+    principal = _resolve_stage_transfer_principal(request)
+    if session is None or not session.can_read(principal):
+        raise ApiError.not_found("firmware transfer session not found")
+    if session.status != "completed" or not session.sha256:
+        raise ApiError.conflict("firmware transfer is not complete")
+    if session.size_bytes <= 0:
+        raise ApiError.malformed_request("firmware image is empty")
+    if session.size_bytes > limit:
+        raise ApiError.payload_too_large("firmware image is too large")
+    return store, session
+
+
 @router.post("/firmware/stage")
 async def stage_worker_firmware(
     request: Request,
@@ -126,6 +160,7 @@ async def stage_worker_firmware(
     expected_sha256: str = Form(default="", pattern=r"^(?:[a-f0-9]{64})?$"),
     erase_flash: bool = Form(default=False),
     firmware_file: UploadFile | None = File(default=None),
+    transfer_id: str = Form(default=""),
     controller_source_path: str = Form(default=""),
 ):
     # ADR 0012: a machine capability principal holding firmware.stage may
@@ -171,11 +206,23 @@ async def stage_worker_firmware(
                 "sha256": (existing.get("payload") or {}).get("sha256", ""),
                 "deduplicated": True,
             }
+    transfer_id_value = transfer_id.strip()
     source_path_value = controller_source_path.strip()
-    if firmware_file is None and not source_path_value:
-        raise ApiError.malformed_request("firmware_file or controller_source_path is required")
+    if firmware_file is None and not transfer_id_value and not source_path_value:
+        raise ApiError.malformed_request("firmware_file, transfer_id, or controller_source_path is required")
+    limit = configured_max_bytes(
+        "GMS_CLUSTER_FIRMWARE_MAX_BYTES", service().config.firmware_max_bytes
+    )
+    transfer_store = None
+    transfer_session = None
+    if firmware_file is None and transfer_id_value:
+        transfer_store, transfer_session = _resolve_unified_stage_transfer(
+            request, transfer_id_value, limit,
+        )
     if firmware_file is not None:
         raw_name = Path(firmware_file.filename or "firmware.img").name
+    elif transfer_session is not None:
+        raw_name = Path(transfer_session.filename or "firmware.img").name
     else:
         raw_name = Path(source_path_value).name or "firmware.img"
     filename = re.sub(
@@ -194,9 +241,6 @@ async def stage_worker_firmware(
     directory = _firmware_root() / stage_id
     directory.mkdir(parents=True, exist_ok=False)
     target = directory / filename
-    limit = configured_max_bytes(
-        "GMS_CLUSTER_FIRMWARE_MAX_BYTES", service().config.firmware_max_bytes
-    )
     try:
         if firmware_file is not None:
             digest = hashlib.sha256()
@@ -211,6 +255,19 @@ async def stage_worker_firmware(
             if not total:
                 raise ApiError.malformed_request("firmware image is empty")
             staged_sha256 = digest.hexdigest()
+        elif transfer_session is not None and transfer_store is not None:
+            try:
+                await asyncio.to_thread(
+                    transfer_store.materialize_to, transfer_session.transfer_id, target,
+                )
+            except FileNotFoundError as exc:
+                raise ApiError.conflict("firmware transfer blob is missing") from exc
+            total = target.stat().st_size
+            if total <= 0:
+                raise ApiError.malformed_request("firmware image is empty")
+            if total > limit:
+                raise ApiError.payload_too_large("firmware image is too large")
+            staged_sha256 = transfer_session.sha256
         else:
             total, staged_sha256 = _stage_local_firmware_source(
                 worker_id, source_path_value, target, limit,

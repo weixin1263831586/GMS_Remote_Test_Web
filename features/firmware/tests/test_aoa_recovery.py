@@ -4,7 +4,7 @@ from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from features.firmware import firmware_api, runtime
+from features.firmware import burn_helpers, firmware_api, runtime
 
 from .test_burn_error_semantics import BurnErrorSemanticsTests as _BurnFixture
 
@@ -35,7 +35,7 @@ class FirmwareAoaRouteTests(unittest.TestCase):
             stack.enter_context(patch.object(firmware_api, "validate_local_firmware_recovery"))
             stack.enter_context(patch.object(firmware_api, "release_local_firmware_recovery"))
             stack.enter_context(patch.object(firmware_api, "_scp_put_with_deadline", new=AsyncMock()))
-            stack.enter_context(patch.object(firmware_api, "_remote_sha256", new=AsyncMock(return_value="b" * 64)))
+            stack.enter_context(patch.object(burn_helpers, "_remote_sha256", new=AsyncMock(return_value="b" * 64)))
             stack.enter_context(patch.object(firmware_api, "_prepare_usbip_firmware_routes",
                                             new=AsyncMock(return_value=([], ""))))
             stack.enter_context(patch.object(firmware_api, "_device_flash_protocols", return_value={"D1": "rockusb-loader"}))

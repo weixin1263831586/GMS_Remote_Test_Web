@@ -269,12 +269,12 @@ async def _read_selected_member(report, report_timestamp, relative, candidate, r
         else "application/json" if file_ext == ".json"
         else "text/plain"
     )
-    return JSONResponse(content={
-        "success": True,
-        "content": output,
-        "content_type": content_type,
-        "truncated": truncated,
-    })
+    return success_response(
+        message=None,
+        content=output,
+        content_type=content_type,
+        truncated=truncated,
+    )
 
 
 def _directory_response(report, report_timestamp, result_files, log_files, *,
@@ -296,15 +296,15 @@ def _directory_response(report, report_timestamp, result_files, log_files, *,
         item["file"] = item.get("relative_path", "")
         safe_files.append(item)
     if not directory_paged:
-        return JSONResponse(content={
-            "success": True,
-            "files": safe_files,
-            "coverage": {
+        return success_response(
+            message=None,
+            files=safe_files,
+            coverage={
                 "source_complete": source_complete,
                 "response_complete": complete,
                 "next_directory_offset": None if complete else 0,
             },
-        })
+        )
 
     # Bind subsequent pages to the selected report and the ordered
     # directory metadata. Individual evidence reads still validate the
@@ -326,11 +326,11 @@ def _directory_response(report, report_timestamp, result_files, log_files, *,
     if directory_offset > total:
         raise ApiError.malformed_request("directory_offset exceeds the number of members")
     end = min(directory_offset + directory_limit, total)
-    return JSONResponse(content={
-        "success": True,
-        "files": safe_files[directory_offset:end],
-        "directory_sha256": directory_sha256,
-        "coverage": {
+    return success_response(
+        message=None,
+        files=safe_files[directory_offset:end],
+        directory_sha256=directory_sha256,
+        coverage={
             "source_complete": source_complete,
             "response_complete": source_complete and directory_offset == 0 and end == total,
             "start": directory_offset,
@@ -338,7 +338,7 @@ def _directory_response(report, report_timestamp, result_files, log_files, *,
             "total_files": total,
             "next_directory_offset": end if end < total else None,
         },
-    })
+    )
 
 
 def _decorate_report_for_client(
@@ -881,15 +881,13 @@ async def report_failure_summary(
         parsed = await _asyncio.to_thread(_parse)
         if parsed is None:
             return error_response("Unable to parse test_result.xml", 422)
-        return JSONResponse(
-            content={
-                "success": True,
-                "report_timestamp": report.get("timestamp"),
-                "report_name": report.get("report_name"),
-                "failed": parsed["failed_total"],
-                "truncated": parsed["truncated"],
-                "cases": parsed["cases"],
-            }
+        return success_response(
+            message=None,
+            report_timestamp=report.get("timestamp"),
+            report_name=report.get("report_name"),
+            failed=parsed["failed_total"],
+            truncated=parsed["truncated"],
+            cases=parsed["cases"],
         )
     except Exception as e:
         logger.error(

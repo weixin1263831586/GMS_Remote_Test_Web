@@ -1,4 +1,4 @@
-"""Daily Brief 快照构建（Phase 2/5/6）。
+"""Daily Brief 快照构建。
 
 单一事实来源：直接调用 ``RedmineAgentDB.get_workload_statistics()`` 的
 ``lists["waiting_my_reply"]`` / ``lists["no_reply_3_days"]``，本模块不做
@@ -254,7 +254,7 @@ def detect_delta(
     previous_issues: list[dict[str, Any]],
     current_issues: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Delta refresh 比较（Phase 8/30/31）。
+    """Delta refresh 比较。
 
     返回需要重新分析的 issue（新增或 fingerprint 变化）与不再待处理的
     issue（no_longer_pending）。缺 fingerprint 的旧记录一律视为变化。

@@ -603,13 +603,14 @@ class FrontendIntegrityTests(unittest.TestCase):
         shell = read_shell_bundle()
 
         self.assertIn("window.uploadViaUnifiedTransfer(", firmware)
-        self.assertIn("burnForm.append('transfer_id', transferSession.transfer_id)", firmware)
+        self.assertIn("uploadedTransferId = transferSession.transfer_id;", firmware)
+        self.assertIn("burnForm.append('transfer_id', uploadedTransferId)", firmware)
         # Chunks/uploads use the shared XHR/fetch transport helpers without raw XMLHttpRequest.
         self.assertNotIn("new XMLHttpRequest()", chunks)
         self.assertEqual(chunks.count("window.gmsCreateXhr()"), chunks.count("await window.gmsSendXhr("))
         self.assertGreater(chunks.count("window.gmsCreateXhr()"), 0)
         self.assertIn("error?.name !== 'AbortError'", chunks)
-        self.assertIn("fetch('/api/transfers'", chunks)
+        self.assertIn("window.GmsApi.requestRaw('/api/transfers'", chunks)
         self.assertIn("/complete", chunks)
         # Source declares the script path; runtime generates its cache tag.
         self.assertRegex(shell, r'/static/js/chunk-upload\.js"')

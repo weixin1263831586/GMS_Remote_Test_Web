@@ -14,8 +14,8 @@ from functools import lru_cache
 from pathlib import Path
 
 from foundation.config import config_manager
-from foundation.database import open_write_sqlite
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
+from foundation.sqlite_store import SqliteStore
 
 
 MAX_CORPUS = 30000
@@ -242,11 +242,24 @@ def semantic_coverage(total: int, indexed: int, *, corpus_complete: bool = True)
             "coverage_complete": complete, "indexed": indexed, "total": total}
 
 
+class _VectorDbStore(SqliteStore):
+    _REQUIRED_TABLES = frozenset({"vectors"})
+    _FILE_MODE = 0o600
+    _TIMEOUT = 5.0
+
+    def _apply_schema(self, conn) -> None:
+        conn.execute("""CREATE TABLE IF NOT EXISTS vectors (
+            namespace TEXT NOT NULL, model TEXT NOT NULL, token TEXT NOT NULL,
+            dimensions INTEGER NOT NULL, vector BLOB NOT NULL,
+            PRIMARY KEY(namespace,model,token))""")
+
+
 class VectorIndex:
     """Store vectors only; callers supply the current authorized revision's manifest."""
 
     def __init__(self, path: Path):
         self.path = Path(path)
+        self._store: _VectorDbStore | None = None
 
     @contextmanager
     def sync_lock(self, namespace):
@@ -260,16 +273,9 @@ class VectorIndex:
                 release_sync_lock(descriptor)
 
     def _connect(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        # Restrict newly created derived databases, including owner-scoped vectors.
-        fd = os.open(self.path, os.O_CREAT | os.O_WRONLY, 0o600)
-        os.close(fd)
-        conn = open_write_sqlite(self.path, timeout=5)
-        conn.execute("""CREATE TABLE IF NOT EXISTS vectors (
-            namespace TEXT NOT NULL, model TEXT NOT NULL, token TEXT NOT NULL,
-            dimensions INTEGER NOT NULL, vector BLOB NOT NULL,
-            PRIMARY KEY(namespace,model,token))""")
-        return conn
+        if self._store is None:
+            self._store = _VectorDbStore(self.path)
+        return self._store._connect()
 
     @staticmethod
     def _manifest(tokens):

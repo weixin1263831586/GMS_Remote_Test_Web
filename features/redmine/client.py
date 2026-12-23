@@ -206,7 +206,8 @@ class RedmineClient:
                 if response.status not in (200, 206):
                     body = await response.text(errors="ignore")
                     raise RuntimeError(f"Redmine attachment download failed: HTTP {response.status} - {body[:300]}")
-                with open(destination, "wb") as target:
+                target = await asyncio.to_thread(open, destination, "wb")
+                try:
                     async for chunk in response.content.iter_chunked(1024 * 1024):
                         if not chunk:
                             continue
@@ -215,7 +216,9 @@ class RedmineClient:
                                 f"Redmine attachment download exceeded {MAX_ATTACHMENT_BYTES} bytes"
                             )
                         total += len(chunk)
-                        target.write(chunk)
+                        await asyncio.to_thread(target.write, chunk)
+                finally:
+                    await asyncio.to_thread(target.close)
                 break
         return total
 

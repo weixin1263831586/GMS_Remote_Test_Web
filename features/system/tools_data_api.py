@@ -12,7 +12,6 @@ import urllib.parse
 from pathlib import Path
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
 
 from features.auth import require_human_principal_when_auth_required
 from features.users import owner_id_from_request
@@ -20,7 +19,7 @@ from foundation.config import TOOLS_DATA_FILE
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
 from foundation.private_config import write_private_json
-from foundation.responses import error_response
+from foundation.responses import error_response, success_response
 from foundation.timestamps import parse_utc, utc_iso
 
 
@@ -135,7 +134,7 @@ async def save_user_tools(request: Request):
 
         if _save_user_tools_entry(all_tools_data, client_id, tools_data, request):
             logger.info(f"[ToolsData] Saved tools data for {client_id}")
-            return JSONResponse(content={'success': True})
+            return success_response(message=None)
         else:
             return ApiError.dependency_unavailable('Failed to save tools data').to_response()
 
@@ -165,11 +164,11 @@ async def load_user_tools(request: Request):
 
         logger.info(f"[ToolsData] Loaded tools data for {client_id}, last_updated: {last_updated}")
 
-        return JSONResponse(content={
-            'success': True,
-            'tools': tools,
-            'last_updated': last_updated
-        })
+        return success_response(
+            message=None,
+            tools=tools,
+            last_updated=last_updated,
+        )
 
     except OSError:
         logger.exception("[ToolsData] Storage error in load_user_tools")
@@ -242,12 +241,12 @@ async def sync_user_tools(request: Request):
 
         logger.info(f"[ToolsData] Synced tools data for {client_id}, source: {source}")
 
-        return JSONResponse(content={
-            'success': True,
-            'tools': merged_tools,
-            'source': source,
-            'last_updated': last_updated
-        })
+        return success_response(
+            message=None,
+            tools=merged_tools,
+            source=source,
+            last_updated=last_updated,
+        )
 
     except OSError:
         logger.exception("[ToolsData] Storage error in sync_user_tools")

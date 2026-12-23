@@ -10,7 +10,7 @@ from foundation.cache import TTLCache
 from foundation.config import config_manager
 from foundation.error_model import ApiError
 from foundation.networking import get_client_ip
-from foundation.responses import error_response
+from foundation.responses import error_response, success_response
 from foundation.security import secrets_equal
 from foundation.ssh import SSHD_INSTALL_GUIDE
 
@@ -21,6 +21,7 @@ from .access import (
     require_role,
 )
 from .agent_api import router as agent_api_router
+from .constants import ROLE_PERMISSIONS, CurrentUser
 from .request_security import (
     authentication_required,
     bootstrap_token_matches,
@@ -29,8 +30,6 @@ from .request_security import (
 )
 from .service import (
     AUTH_COOKIE_NAME,
-    ROLE_PERMISSIONS,
-    CurrentUser,
     auth_service,
     is_client_form_username,
 )
@@ -257,7 +256,7 @@ async def auth_elevation_reset(request: Request):
     token = request.cookies.get(AUTH_COOKIE_NAME)
     auth_service.clear_elevation(token)
     request.state.is_elevated = False
-    return JSONResponse(content={"success": True, "elevated": is_elevated(request)})
+    return success_response(message=None, elevated=is_elevated(request))
 
 
 @router.post("/elevate")
@@ -520,7 +519,7 @@ async def auth_logout(request: Request):
     token = request.cookies.get(AUTH_COOKIE_NAME)
     if token:
         auth_service.revoke_session(token)
-    response = JSONResponse(content={"success": True})
+    response = success_response(message=None)
     response.delete_cookie(
         AUTH_COOKIE_NAME,
         path="/",

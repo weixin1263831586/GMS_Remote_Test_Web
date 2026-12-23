@@ -44,6 +44,7 @@ from foundation.browser_assets import business_asset_response
 from foundation.cache import TTLCache
 from foundation.error_model import ApiError
 from foundation.outbound import UnsafeOutboundURL
+from foundation.processes import start_async_process, terminate_process_tree
 from foundation.responses import error_response
 from foundation.timestamps import utc_iso
 
@@ -373,7 +374,7 @@ async def check_gerrit_connectivity(request: Request):
     async def _run(cmd: list[str], timeout: float = 8.0) -> tuple[int, str]:
         """Run a command on the web host, returning (exit_code, combined_output)."""
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await start_async_process(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -383,8 +384,7 @@ async def check_gerrit_connectivity(request: Request):
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         except asyncio.TimeoutError:
-            proc.kill()
-            await proc.communicate()
+            await terminate_process_tree(proc)
             return 124, "timeout"
         text = (stdout.decode("utf-8", errors="ignore") + stderr.decode("utf-8", errors="ignore")).strip()
         return proc.returncode if proc.returncode is not None else 1, text
@@ -765,6 +765,7 @@ _PAGE_ASSET_TYPES = {
     "tab-boot.js": "application/javascript",
     "page.js": "application/javascript",
     "render.js": "application/javascript",
+    "page.css": "text/css",
 }
 
 

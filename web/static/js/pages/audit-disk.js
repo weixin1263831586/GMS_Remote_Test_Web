@@ -42,42 +42,40 @@ function selectDiskArtifact(id, explicit = true) {
     document.querySelectorAll('#audit-disk-table-body tr[data-artifact-id]').forEach(row => {
         row.setAttribute('aria-selected', String(row.dataset.artifactId === diskArtifactAuditState.selectedId));
     });
-    // Long values occupy a full row; short independent metrics share a row.
     const basicFacts = [
-        ['产物类型', item.name],
-        ['扫描范围', item.scope],
-        ['审计状态', diskAuditStatusText(item)],
-        ['清理机制', item.cleanup],
-        ['参考阈值', Number(item.age_days || 0) + ' 天'],
+        ['当前分类', item.name],
+        ['范围 / 状态', item.scope + ' · ' + diskAuditStatusText(item)],
+        ['清理策略', item.cleanup + '（参考 ' + Number(item.age_days || 0) + ' 天）'],
     ];
     const usageFacts = [
-        ['已统计大小', formatDiskArtifactBytes(item.bytes), true],
-        ['文件 / 目录', Number(item.files || 0).toLocaleString('zh-CN') + ' / ' +
-            Number(item.directories || 0).toLocaleString('zh-CN'), true],
-        ['超龄参考', formatDiskArtifactBytes(item.aged_bytes) + ' / ' +
-            Number(item.aged_files || 0).toLocaleString('zh-CN') + ' 个文件'],
-        ['7 / 30 / 90 天未修改', [item.older_7d_bytes, item.older_30d_bytes,
+        ['已统计大小', formatDiskArtifactBytes(item.bytes) + '（' +
+            Number(item.files || 0).toLocaleString('zh-CN') + ' 文件 / ' +
+            Number(item.directories || 0).toLocaleString('zh-CN') + ' 目录）'],
+        ['超龄参考', formatDiskArtifactBytes(item.aged_bytes) + '（' +
+            Number(item.aged_files || 0).toLocaleString('zh-CN') + ' 文件）'],
+        ['7 / 30 / 90 天', [item.older_7d_bytes, item.older_30d_bytes,
             item.older_90d_bytes].map(formatDiskArtifactBytes).join(' / ')],
     ];
-    const factHtml = ([label, value, half = false]) =>
-        (half ? '<div class="audit-disk-fact-half">' : '<div>') +
-        '<span>' + escapeHtml(label) + '</span><strong title="' +
-        escapeJsAttr(value) + '">' + escapeHtml(value) + '</strong></div>';
-    const sectionHtml = title =>
-        '<p class="audit-disk-section-title">' + escapeHtml(title) + '</p>';
+    const factHtml = ([label, value]) =>
+        '<div><span title="' + escapeJsAttr(label) + '">' + escapeHtml(label) +
+        '</span><strong title="' + escapeJsAttr(value) + '">' +
+        escapeHtml(value) + '</strong></div>';
     const breakdown = Array.isArray(item.breakdown) ? item.breakdown : [];
     const fileTypeFacts = breakdown.length ?
-        sectionHtml('文件类型占用（前 6 项）') +
+        '<div class="audit-disk-divider" aria-hidden="true"></div>' +
         '<div class="audit-disk-breakdown-grid">' +
         breakdown.slice(0, 6).map(entry => factHtml([
             entry.type + ' · ' + Number(entry.files || 0).toLocaleString('zh-CN') + ' 个',
             formatDiskArtifactBytes(entry.bytes),
         ])).join('') + '</div>' : '';
-    const description = escapeHtml(item.description || '') +
-        (item.note ? '<span> · ' + escapeHtml(item.note) + '</span>' : '');
     detail.innerHTML = basicFacts.map(factHtml).join('') +
-        sectionHtml('占用统计') + usageFacts.map(factHtml).join('') + fileTypeFacts +
-        (description ? '<p class="audit-disk-description">' + description + '</p>' : '');
+        '<div class="audit-disk-divider" aria-hidden="true"></div>' +
+        usageFacts.map(factHtml).join('') + fileTypeFacts;
+    const detailNote = $('audit-disk-detail-note');
+    if (detailNote) {
+        const parts = [item.description, item.note].filter(Boolean);
+        detailNote.textContent = parts.length ? parts.join(' · ') : '暂无补充说明。';
+    }
 }
 
 function showDiskArtifactAuditGate(tbody) {
@@ -101,6 +99,10 @@ function showDiskArtifactAuditGate(tbody) {
     const detail = $('audit-disk-detail');
     if (detail) {
         detail.innerHTML = '<div><span>提示</span><strong>请先完成管理员提权</strong></div>';
+    }
+    const detailNote = $('audit-disk-detail-note');
+    if (detailNote) {
+        detailNote.textContent = '管理员提权后可查看磁盘产物策略与占用明细。';
     }
     setDiskAuditRefreshState(false, '需要管理员提权');
     tbody.setAttribute('aria-busy', 'false');

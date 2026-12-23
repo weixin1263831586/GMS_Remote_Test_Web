@@ -5,7 +5,6 @@ import tempfile
 from urllib.parse import urljoin, urlparse
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
 
 from features.auth import (
     require_authenticated_user,
@@ -30,7 +29,7 @@ from foundation.outbound import (
 )
 from foundation.outbound_aiohttp import pinned_http_session
 from foundation.redaction import redact_sensitive_text
-from foundation.responses import error_response
+from foundation.responses import error_response, success_response
 from foundation.uploads import safe_upload_target_path
 
 from .analysis_agent import ReportScanIncompleteError
@@ -336,12 +335,15 @@ async def analyze_report_from_url(request: Request):
                         if not original_issue_id:
                             original_issue_id = extracted_issue_id
 
-                    with open(temp_file_path, "wb") as f:
+                    f = await asyncio.to_thread(open, temp_file_path, "wb")
+                    try:
                         async for chunk in response.content.iter_chunked(262144):
                             downloaded_size += len(chunk)
                             if downloaded_size > MAX_REPORT_URL_DOWNLOAD_BYTES:
                                 return error_response("Report download is too large", 413)
-                            f.write(chunk)
+                            await asyncio.to_thread(f.write, chunk)
+                    finally:
+                        await asyncio.to_thread(f.close)
 
                     logger.info(f"[Report Analysis] Download complete: {downloaded_size} bytes")
                     temp_file_path, filename = _rename_downloaded_report_if_needed(temp_file_path, real_filename, content_type)
@@ -350,11 +352,6 @@ async def analyze_report_from_url(request: Request):
 
             logger.info("[Report Analysis] Analyzing staged report")
             result = await _analyze_report_file(temp_file_path, temp_dir)
-            if result:
-                logger.info(f"[Report Analysis] Analysis complete - failures: {len(result.get('failures', []))}")
-            else:
-                logger.warning("[Report Analysis] Empty analysis result")
-
             # 解析为空 ≠ 服务器错误：文件下载成功但不是有效的测试报告
             # （HTML/非报告 XML/空内容等）。返回 422 让前端提示「不是有效报告」，
             # 而不是误导性的 500。
@@ -364,6 +361,7 @@ async def analyze_report_from_url(request: Request):
                     f"无法解析报告「{filename}」：不是有效的测试报告（test_result.xml/zip）",
                     status_code=422,
                 )
+            logger.info(f"[Report Analysis] Analysis complete - failures: {len(result.get('failures', []))}")
 
             report_name = filename
 
@@ -399,7 +397,7 @@ async def analyze_report_from_url(request: Request):
                             REDMINE_ISSUE_ID_CACHE.popitem(last=False)
                         REDMINE_ISSUE_ID_CACHE[attachment_id_for_cache] = original_issue_id
 
-            return JSONResponse(content={"success": True, "data": result, "filename": filename, "mode": "url"})
+            return success_response(data=result, message=None, filename=filename, mode="url")
 
     except ReportScanIncompleteError as exc:
         return error_response(str(exc), 413)
@@ -417,7 +415,7 @@ async def get_redmine_config(request: Request):
     require_authenticated_user(request)
     try:
         redmine_config = _request_redmine_config_manager(request).get_redmine_config()
-        return JSONResponse(content={"success": True, "data": redmine_config})
+        return success_response(data=redmine_config, message=None)
     except ValueError as e:
         return error_response(str(e), status_code=404)
     except Exception:
@@ -479,7 +477,12 @@ async def extract_redmine_attachment(request: Request):
             await client.close()
 
         logger.info("[Redmine Extract] Found attachment ID: %s", first_attachment.id)
-        return JSONResponse(content={"success": True, "attachment_url": attachment_url, "filename": first_attachment.filename, "attachment_id": first_attachment.id})
+        return success_response(
+            message=None,
+            attachment_url=attachment_url,
+            filename=first_attachment.filename,
+            attachment_id=first_attachment.id,
+        )
 
     except Exception as e:
         logger.error("[Redmine Extract] Failed: %s", redact_sensitive_text(e))

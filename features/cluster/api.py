@@ -80,15 +80,15 @@ def service() -> ClusterService:
 def cluster_page(request: Request):
     ui_dir = Path(__file__).with_name("ui")
     html = (ui_dir / "page.html").read_text(encoding="utf-8")
-    html = html.replace("{{CLUSTER_CSS}}", (ui_dir / "page.css").read_text(encoding="utf-8"))
     html = html.replace("{{DEFAULT_MAX_JOBS}}", str(ClusterConfig.load().default_max_jobs))
     return browser_session_page(request, html)
 
 
 @page_router.get("/cluster/{ui_asset}", include_in_schema=False)
 def cluster_ui_asset(ui_asset: str):
-    """Cluster 页面脚本统一路由（CSP 收紧后禁止 inline <script>）。
+    """Cluster 页面静态资源统一路由（CSP 收紧后禁止 inline <script>/<style>）。
 
+    - page.css: 页面主样式；
     - tab-boot.js: CSP 安全的头部脚本，首帧绘制前选择正确 Tab；
     - page.js: 入口 chunk（事件接线与初始化，最后加载）；
     - state.js: 顶层状态与共享助手（最先加载）；开头含 embedded-workspace
@@ -99,6 +99,7 @@ def cluster_ui_asset(ui_asset: str):
       page.html 按 script 顺序引用，拼接语义等价拆分前单文件。
     """
     if ui_asset not in {
+        "page.css",
         "page.js", "tab-boot.js", "modal-controller.js",
         "state.js", "jobs.js", "workers.js", "dash-charts.js",
         "dash-render.js", "library.js", "management.js",
@@ -106,7 +107,8 @@ def cluster_ui_asset(ui_asset: str):
         # 与 redmine/gerrit 资产路由同语义（foundation.error_model 统一
         # envelope），不用裸 HTTPException。
         raise ApiError.not_found("cluster ui asset not found")
-    return business_asset_response(f"/cluster/{ui_asset}", "application/javascript")
+    media_type = "text/css; charset=utf-8" if ui_asset.endswith(".css") else "application/javascript"
+    return business_asset_response(f"/cluster/{ui_asset}", media_type)
 
 
 @router.post("/workers/register")

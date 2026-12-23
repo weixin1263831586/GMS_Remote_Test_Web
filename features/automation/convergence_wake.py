@@ -15,11 +15,11 @@ import shlex
 import subprocess
 import threading
 import time
-import urllib.error
-import urllib.parse
 import urllib.request
 from typing import Any
 
+from foundation.outbound import open_outbound, resolve_outbound_target
+from foundation.processes import start_detached_process
 from foundation.runtime_env import env_get
 
 
@@ -46,6 +46,17 @@ def build_wake_payload(session: dict[str, Any], *, event: str) -> dict[str, Any]
             "gms_rt_convergence_read_source",
             "gms_rt_convergence_propose_patch",
         ]
+    scope_modules: list[str] = []
+    for cluster in clusters[:5]:
+        mod = str(cluster.get("module") or "").strip()
+        if mod and mod not in scope_modules:
+            scope_modules.append(mod)
+    accepted_artifacts: dict[str, Any] = {
+        "baseline_run_id": str(session.get("baseline_run_id") or session.get("latest_run_id") or ""),
+        "latest_report_id": str(session.get("latest_report_id") or ""),
+        "verified_modules": list(session.get("verified_modules") or []),
+        "reuse_rule": "Reuse accepted baseline/report artifacts; do not rerun verified modules.",
+    }
     return {
         "event": event,
         "session_id": str(session.get("id") or ""),
@@ -58,6 +69,21 @@ def build_wake_payload(session: dict[str, Any], *, event: str) -> dict[str, Any]
         "latest_report_id": str(session.get("latest_report_id") or ""),
         "evidence_endpoint": f"/api/automation/convergence/sessions/{session.get('id', '')}/evidence",
         "recommended_mcp_sequence": next_sequence,
+        "orchestration": {
+            "scope_modules": scope_modules,
+            "forbidden_zones": [
+                "cts/",
+                "vts/",
+                "gts/",
+                "sts/",
+                "test_suite_assertions",
+                "setenforce 0",
+                "@Ignore",
+            ],
+            "accepted_artifacts": accepted_artifacts,
+            "merge_channel": "convergence_patch_proposal_api",
+            "state_file_hint": ".orchestration/STATE.md",
+        },
         "clusters_preview": [
             {
                 "cluster_id": c.get("cluster_id", ""),
@@ -70,14 +96,9 @@ def build_wake_payload(session: dict[str, Any], *, event: str) -> dict[str, Any]
     }
 
 
-def _validate_webhook_url(url: str) -> str:
+def _resolve_webhook_target(url: str):
     cleaned = str(url or "").strip()
-    if not cleaned:
-        return ""
-    parsed = urllib.parse.urlparse(cleaned)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise ValueError(f"Invalid wake_webhook_url: {cleaned}")
-    return cleaned
+    return resolve_outbound_target(cleaned)
 
 
 class ConvergenceWakeDispatcher:
@@ -186,14 +207,14 @@ class ConvergenceWakeDispatcher:
 
     def _post_webhook(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
         try:
-            validated_url = _validate_webhook_url(url)
+            target = _resolve_webhook_target(url)
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             headers = {"Content-Type": "application/json"}
             token = str(env_get("GMS_CONVERGENCE_WAKE_TOKEN", "") or "").strip()
             if token:
                 headers["Authorization"] = f"Bearer {token}"
-            req = urllib.request.Request(validated_url, data=body, headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=self._http_timeout_seconds) as resp:
+            req = urllib.request.Request(target.url, data=body, headers=headers, method="POST")
+            with open_outbound(req, target, timeout=self._http_timeout_seconds) as resp:
                 code = int(getattr(resp, "status", 200))
                 return {"channel": "webhook", "ok": 200 <= code < 300, "status_code": code}
         except Exception as exc:
@@ -211,12 +232,12 @@ class ConvergenceWakeDispatcher:
             child_env["GMS_CONVERGENCE_EVENT"] = str(payload.get("event") or "")
             child_env["GMS_CONVERGENCE_STATUS"] = str(payload.get("status") or "")
             child_env["GMS_CONVERGENCE_PAYLOAD_JSON"] = json.dumps(payload, ensure_ascii=False)
-            proc = subprocess.Popen(
+            proc = start_detached_process(
                 argv,
-                env=child_env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                start_new_session=True,
+                name="convergence_wake",
+                env=child_env,
             )
             return {"channel": "command", "ok": True, "pid": proc.pid}
         except Exception as exc:

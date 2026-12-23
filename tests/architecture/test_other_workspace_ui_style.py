@@ -12,9 +12,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SHELL = ROOT / "web" / "shell"
 CSS = ROOT / "web" / "static" / "css"
 PAGES = (
-    "test", "desktop", "terminal", "users", "devices-console",
+    "test", "desktop", "terminal", "users", "devices", "devices-console",
     "reports", "report-analysis", "apk-analysis", "test-suites", "api-docs",
-    "architecture", "websites", "tools", "security-audit", "gms-assistant",
+    "architecture", "websites", "tools", "security-audit", "agent", "gms-assistant",
     "automation", "cluster", "gerrit-dashboard", "redmine-agent", "notes",
 )
 
@@ -27,9 +27,6 @@ def test_only_other_pages_opt_in() -> None:
         classes = re.search(r'\bclass="([^"]+)"', root.group())
         assert classes is not None, page
         assert {"container", "page-content", "page-ui-rework"} <= set(classes[1].split()), page
-    for page in ("agent", "devices"):
-        source = (SHELL / "pages" / f"{page}.html").read_text(encoding="utf-8")
-        assert "page-ui-rework" not in source, page
 
 
 def test_shell_style_bundle_keeps_all_links_adjacent() -> None:

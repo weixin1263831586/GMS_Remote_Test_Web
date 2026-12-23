@@ -6,9 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>RedmineAgent</title>
   <link rel="stylesheet" href="/static/css/theme.css">
-  <style>
-{{REDMINE_CSS}}
-  </style>
+  <link rel="stylesheet" href="/redmine-agent/assets/page.css">
   <link rel="stylesheet" href="/redmine-agent/assets/case-library.css">
   <link rel="stylesheet" href="/redmine-agent/assets/daily-brief-session.css">
   <link rel="stylesheet" href="/static/css/loading-orbit.css">
@@ -91,7 +89,7 @@
       <div class="settings-field-row">
         <label for="settingRedmineApiKey"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg>Redmine API Key（可选）</label>
         <input type="password" class="password-input-secret" id="settingRedmineApiKey" placeholder="可替代账号密码；留空则不修改">
-        <div class="settings-field-help" id="settingRedmineCredentialStatus">正在检查当前账号的 Redmine 凭据状态…</div>
+        <div class="settings-field-help" id="settingRedmineCredentialStatus" data-ui-type-size="compact">正在检查当前账号的 Redmine 凭据状态…</div>
       </div>
 <div class="settings-action-row"><p role="status"></p><button type="submit">保存 Redmine 凭据</button></div>
 </fieldset>
@@ -102,19 +100,19 @@
       <div class="settings-field-row">
         <label class="setting-checkbox-row"><input type="checkbox" data-daily-brief-setting="enabled"><span>启用每日晨报</span></label>
         <input type="time" data-daily-brief-setting="trigger_time" aria-label="晨报触发时间" value="00:00" required aria-describedby="dailyBriefTriggerTimeHelp">
-        <div class="settings-field-help" id="dailyBriefTriggerTimeHelp">按 Controller 服务器本地时间每天触发；默认凌晨 00:00。</div>
+        <div class="settings-field-help" id="dailyBriefTriggerTimeHelp" data-ui-type-size="compact">按 Controller 服务器本地时间每天触发；默认凌晨 00:00。</div>
       </div>
       <div class="settings-field-row">
         <label class="setting-checkbox-row"><input type="checkbox" data-daily-brief-setting="delta_enabled"><span>启用晨报增量刷新</span></label>
         <input type="time" data-daily-brief-setting="delta_trigger_time" aria-label="增量刷新时间" value="06:00" required aria-describedby="dailyBriefDeltaTriggerTimeHelp">
-        <div class="settings-field-help" id="dailyBriefDeltaTriggerTimeHelp">仅分析凌晨晨报之后有变化的事项；按 Controller 服务器本地时间每天触发，默认 06:00。</div>
+        <div class="settings-field-help" id="dailyBriefDeltaTriggerTimeHelp" data-ui-type-size="compact">仅分析凌晨晨报之后有变化的事项；按 Controller 服务器本地时间每天触发，默认 06:00。</div>
       </div>
       <div class="settings-field-row">
         <label><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg>取证 Agent Profile</label>
         <select data-daily-brief-setting="agent_profile" aria-label="取证 Agent Profile" aria-describedby="dailyBriefProfileHelp">
           <option value="">正在读取本机 kkagent Profile…</option>
         </select>
-        <div class="settings-field-help" id="dailyBriefProfileHelp">仅列出 gms-agent profile list 中的 kkagent Profile；多个 Profile 必须明确选择。</div>
+        <div class="settings-field-help" id="dailyBriefProfileHelp" data-ui-type-size="compact">仅列出 gms-agent profile list 中的 kkagent Profile；多个 Profile 必须明确选择。</div>
       </div>
       <div class="settings-field-row">
         <label><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg>分析模型</label>

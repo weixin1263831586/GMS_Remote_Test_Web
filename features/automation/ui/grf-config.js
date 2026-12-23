@@ -117,6 +117,17 @@ function renderVendorLunchOptions(items = [], preferred = '') {
     }
 }
 
+function resetGrfVendorLunchSelection() {
+    vendorLunchOptions = [];
+    vendorLunchDiscoveryRequest += 1;
+    const input = qs('build-vendor-lunch-target');
+    if (input) {
+        input.value = '';
+        input.hidden = true;
+    }
+    renderVendorLunchOptions([], '');
+}
+
 function onVendorLunchSelectChange() {
     const select = qs('build-vendor-lunch-select');
     const input = qs('build-vendor-lunch-target');
@@ -195,6 +206,7 @@ function onVendorSdkSourceChange() {
     const select = qs('build-vendor-sdk-source');
     const wsInput = qs('build-vendor-workspace');
     const selected = select?.selectedOptions?.[0];
+    resetGrfVendorLunchSelection();
     if (select?.value === '__manual__') {
         if (wsInput) {
             wsInput.hidden = false;

@@ -53,6 +53,7 @@ def get_model_by_tool() -> dict[str, type]:
         )
         from features.devices import (
             ADBForwardStartRequest,
+            ADBForwardStopRequest,
             BindingUpdate,
             DecompileRequest,
             DeviceActionRequest,
@@ -99,6 +100,7 @@ def get_model_by_tool() -> dict[str, type]:
             "desktop_validate": VNCStartRequest,
             "vpn_connect": VPNConnectRequest,
             "adb_forward_start": ADBForwardStartRequest,
+            "adb_forward_stop": ADBForwardStopRequest,
             "usbip_connect": USBIPStartRequest,
             "usbip_disconnect": USBIPDisconnectRequest,
             "burn_gsi": GSIBurnRequest,

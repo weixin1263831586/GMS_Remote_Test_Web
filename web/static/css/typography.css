@@ -13,11 +13,14 @@
   --ui-type-font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
     "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", sans-serif;
   --ui-type-font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  --ui-type-font-log: Consolas, "SFMono-Regular", "JetBrains Mono", "Cascadia Mono",
+    "Liberation Mono", Menlo, "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", monospace;
   /* xterm measures and renders cells with this same explicit monospace stack. */
   --ui-type-font-terminal: "DejaVu Sans Mono", "Liberation Mono", Consolas, "Courier New", monospace;
   --ui-type-size-compact: 11px; /* compact status / diagram annotations */
   --ui-type-size-small: 12px;   /* actions, tables, forms, auxiliary copy */
   --ui-type-size-body: var(--ui-type-size-small); /* body and dialog descriptions */
+  --ui-type-size-log: 13px;    /* log viewers: crisper glyph hinting on desktop DPI */
   --ui-type-size-card: 14px;    /* card titles */
   --ui-type-size-section: 15px; /* section titles */
   --ui-type-size-dialog: 16px;  /* modal titles */

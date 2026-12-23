@@ -6,6 +6,7 @@ import pytest
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 
 from features.assistant.route_invocation import enforce_route_dependencies
+from foundation.error_model import ApiError
 from foundation.routing_introspection import flatten_app_routes
 
 
@@ -23,7 +24,7 @@ async def test_unmounted_module_router_cannot_authorize_an_app_call(monkeypatch,
     app = FastAPI()
     request = SimpleNamespace(app=app) if source == 'request' else SimpleNamespace()
     monkeypatch.setattr(route_invocation, '_get_global_app_routes', lambda: flatten_app_routes(app))
-    with pytest.raises(HTTPException) as rejected:
+    with pytest.raises(ApiError) as rejected:
         await enforce_route_dependencies(
             SimpleNamespace(router=router), endpoint, request, api_path='/unmounted', method='GET',
         )
@@ -78,7 +79,7 @@ async def test_endpoint_identity_cannot_replace_the_requested_http_method(monkey
     app.include_router(router)
     request = SimpleNamespace(app=app) if source == 'request' else SimpleNamespace()
     monkeypatch.setattr(route_invocation, '_get_global_app_routes', lambda: flatten_app_routes(app))
-    with pytest.raises(HTTPException) as rejected:
+    with pytest.raises(ApiError) as rejected:
         await enforce_route_dependencies(
             SimpleNamespace(router=router), endpoint, request,
             api_path='/resource' if source != 'module' else '', method='POST',
@@ -92,7 +93,7 @@ async def test_unregistered_function_fails_closed_without_importing_global_app(m
 
     global_routes = Mock(side_effect=AssertionError('no app discovery without a route path'))
     monkeypatch.setattr(route_invocation, '_get_global_app_routes', global_routes)
-    with pytest.raises(HTTPException) as rejected:
+    with pytest.raises(ApiError) as rejected:
         await enforce_route_dependencies(SimpleNamespace(), lambda: None, None)
     assert rejected.value.status_code == 404
     global_routes.assert_not_called()

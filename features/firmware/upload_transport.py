@@ -13,6 +13,7 @@ import time
 from foundation.error_model import ApiError
 from foundation.log_setup import call_in_context
 from foundation.ssh_connection import open_bulk_sftp_channel, stream_sftp_range
+from foundation.tasks import start_daemon_thread
 from foundation.transfer import upload_via_ssh
 
 from . import runtime
@@ -53,6 +54,10 @@ async def scp_put_with_deadline(ssh, local_path: str, remote_path: str) -> None:
     cancel_event = threading.Event()
     loop = asyncio.get_running_loop()
     try:
+        local_size = os.path.getsize(local_path)
+    except OSError:
+        local_size = None
+    try:
         await asyncio.wait_for(
             loop.run_in_executor(
                 None,
@@ -61,6 +66,7 @@ async def scp_put_with_deadline(ssh, local_path: str, remote_path: str) -> None:
                     ssh,
                     local_path,
                     remote_path,
+                    size=local_size,
                     timeout=timeout_seconds,
                     cancel_event=cancel_event,
                 ),
@@ -145,8 +151,7 @@ async def upload_firmware_to_test_host(
     try:
         update_global(0.0, 0)
         await _send_progress(client_id, filename, 0, file_size, 0)
-        thread = threading.Thread(target=upload_worker, daemon=True)
-        thread.start()
+        thread = start_daemon_thread(upload_worker, name="firmware-ssh-upload")
 
         last_percentage = 0.0
         last_update_time = time.time()

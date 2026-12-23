@@ -302,7 +302,7 @@ def test_route_probe_and_review_login_reuse_shared_modal_ui():
         assert "#route-check-dialog " + suffix not in layout
         assert "#route-check-dialog " + suffix not in cases
     assert "#review-login-modal .modal-content" not in review
-    assert 'class="modal-content modal-xs tech-dialog"' in support
+    assert 'class="modal-content modal-xs tech-dialog tech-dialog--review-login"' in support
     assert 'class="modal-body modal-stack"' in support
     assert 'form="review-login-form"' in support
     assert support.index("/static/js/modal-lifecycle.js") < support.index("/static/js/modal.js")

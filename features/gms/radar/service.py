@@ -11,7 +11,7 @@ from foundation.config import settings
 from foundation.error_model import ApiError
 from foundation.process_sync import hold_sync_lock, release_sync_lock, try_acquire_sync_lock
 from foundation.redaction import redact_sensitive_text
-from foundation.tasks import run_periodic
+from foundation.tasks import run_periodic, start_background_task, start_daemon_thread
 from foundation.timestamps import parse_utc
 
 from . import scanning
@@ -50,9 +50,12 @@ class RadarService:
             if run_id is None:
                 return None
             try:
-                self.worker = threading.Thread(target=self._run_reserved, args=(run_id, descriptor),
-                                               name='gms-update-radar', daemon=True)
-                self.worker.start()
+                self.worker = start_daemon_thread(
+                    self._run_reserved,
+                    run_id,
+                    descriptor,
+                    name='gms-update-radar',
+                )
             except Exception:
                 self.store.finish(run_id, 'failed', {'errors': {'radar': '无法启动扫描线程'}}, [])
                 self.store.mark_email(run_id, 'failed', '扫描未启动')
@@ -166,7 +169,11 @@ def start_radar():
     service = get_service()
     service.closing.clear()
     service.store.recover()
-    return asyncio.create_task(service.watch(), name='gms-update-radar-scheduler')
+    return start_background_task(
+        service.watch(),
+        name='gms-update-radar-scheduler',
+        logger=logger,
+    )
 
 
 async def stop_radar(task):

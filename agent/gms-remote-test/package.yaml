@@ -13,7 +13,7 @@
 # The release tool changes only this declaration. sync_package.py derives
 # scripts/VERSION, the compatibility CLI marker and client manifests.
 name: gms-remote-test
-version: 0.22.123
+version: 0.22.125
 description: >-
   GMS Remote Test agent runtime: gms-rt CLI, MCP server and the operational
   Skill for device inventory, CTS/GTS/VTS/STS execution, durable jobs,

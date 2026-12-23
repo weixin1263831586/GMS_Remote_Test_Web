@@ -29,27 +29,34 @@ logger = logging.getLogger(__name__)
 
 # Shared review-page login shell used by deployment/debug approval routes;
 # request data stays behind authenticated APIs.
-LOGIN_ASSETS = '''<link rel="stylesheet" href="/static/css/ui-foundations.css">
+LOGIN_ASSETS = '''<link rel="stylesheet" href="/static/css/theme.css">
+<link rel="stylesheet" href="/static/css/ui-foundations.css">
 <link rel="stylesheet" href="/static/css/form-controls.css">
 <link rel="stylesheet" href="/static/css/modal-tech.css">
 <link rel="stylesheet" href="/static/css/modal-tech-dialogs.css">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css">
+<script src="/static/js/embedded-ui/resource-registry.js" defer></script>
+<script src="/static/js/shell/act-bridge.js" defer></script>
+<script src="/static/js/password-controls.js" defer></script>
 <script src="/static/js/utils.js" defer></script>
+<script src="/static/js/dialog-frame.js" defer></script>
 <script src="/static/js/modal-lifecycle.js" defer></script>
 <script src="/static/js/modal.js" defer></script>
 <script src="/static/js/embedded-ui/detail-list.js" defer></script>
 <script src="/static/js/pages/device-review-login.js" defer></script>'''
 
-LOGIN_PANEL = '''<div id="review-login-modal" class="modal" aria-hidden="true" aria-labelledby="review-login-title">
-<section class="modal-content modal-xs tech-dialog" tabindex="-1">
-<div class="modal-header tech-dialog-header"><div class="tech-title-group"><h2 id="review-login-title" class="modal-title">登录审批账号</h2></div></div>
+LOGIN_PANEL = '''<div id="review-login-modal" class="modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="review-login-title">
+<section class="modal-content modal-xs tech-dialog tech-dialog--review-login" tabindex="-1">{{MODAL_PERIMETER}}
+<div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 id="review-login-title" class="modal-title">登录审批账号</h2></div><button type="button" id="review-login-close" class="modal-close" aria-label="关闭">&times;</button>{{MODAL_HEADER_RULE}}</div>
 <form id="review-login-form" class="modal-body modal-stack">
 <p id="review-login-message" class="tech-intro">请登录发起申请的 Agent 所属平台账号后查看和批准请求。</p>
 <label for="review-login-username">申请 Agent 所属平台账号</label>
 <input id="review-login-username" name="username" placeholder="平台用户名或 SSH用户@客户端IP" autocomplete="username" autofocus required>
 <label for="review-login-password">密码</label>
-<input id="review-login-password" name="password" type="password" autocomplete="current-password" required>
+<span class="password-input-wrap"><input id="review-login-password" name="password" type="password" autocomplete="current-password" required><button type="button" class="password-visibility-toggle" data-click="togglePasswordVisibility" data-r0="el" aria-controls="review-login-password" aria-label="显示密码" title="显示密码"></button></span>
 <p id="review-login-error" role="alert"></p>
 </form><div class="modal-actions tech-dialog-actions">
+<span class="tech-footer-decoration" aria-hidden="true"></span>
 <button id="review-login-cancel" type="button" data-busy-size="plain">暂不登录</button>
 <button id="review-login-submit" class="btn-primary" form="review-login-form" type="submit" data-busy-size="long">登录并返回审批</button>
 </div></section></div>'''

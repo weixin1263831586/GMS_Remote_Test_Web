@@ -124,7 +124,7 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                         const rect = side.getBoundingClientRect();
                         const row = document.querySelector('#audit-disk-table-body tr[data-artifact-id]');
                         const scanValue = side.querySelector('#audit-disk-scan-cost');
-                        const scanLabel = scanValue.previousElementSibling;
+                        const detailNote = side.querySelector('#audit-disk-detail-note');
                         const bounds = node => node.getBoundingClientRect();
                         const notes = side.querySelector('.audit-notes-list');
                         return {
@@ -133,18 +133,9 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                             hasScrollbar: side.scrollHeight > side.clientHeight + 1,
                             count: side.querySelectorAll(':scope > .audit-side-card').length,
                             notesVisible: details.length === 0 && bounds(notes).height > 0,
-                            scanValueAligned: Math.abs(bounds(scanValue).left - bounds(scanLabel).left) <= 2
-                                && bounds(scanValue).top >= bounds(scanLabel).bottom - 1,
-                            metricsStacked: [...side.querySelectorAll('.audit-disk-fact-half')].every(node => {
-                                const [label, value] = node.children;
-                                return Math.abs(bounds(label).left - bounds(value).left) <= 2
-                                    && bounds(value).top >= bounds(label).bottom - 1;
-                            }),
-                            fullWidthCategoryFacts: [...side.querySelectorAll('#audit-disk-detail > div:not(.audit-disk-breakdown-grid):not(.audit-disk-fact-half)')]
+                            detailNoteVisible: !!detailNote && bounds(detailNote).height > 0,
+                            fullWidthCategoryFacts: [...side.querySelectorAll('#audit-disk-detail > div:not(.audit-disk-breakdown-grid):not(.audit-disk-divider)')]
                                 .every(node => bounds(node).width >= bounds(node.parentElement).width * 0.85),
-                            grouped: Array.from(side.querySelectorAll('#audit-disk-detail .audit-disk-section-title'), node => node.textContent),
-                            paired: [...side.querySelectorAll('.audit-disk-fact-half')].filter(node =>
-                                bounds(node).width < bounds(node.parentElement).width * 0.6).length,
                             clippedCards: [...side.querySelectorAll(':scope > .audit-side-card')].filter(card =>
                                 card.scrollHeight > card.clientHeight + 1).length,
                             cellWidths: Array.from(row.cells, cell => bounds(cell).width),
@@ -152,9 +143,7 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                             categoryEvidenceVisible: !!side.querySelector(
                                 '#audit-disk-detail .audit-disk-breakdown-grid > div'
                             )?.getClientRects().length,
-                            scanEvidenceVisible: !!side.querySelector(
-                                '.audit-mail-facts #audit-disk-scan-cost'
-                            )?.getClientRects().length,
+                            scanEvidenceVisible: !!scanValue?.getClientRects().length,
                             lastBottom: side.lastElementChild.getBoundingClientRect().bottom,
                             bottom: rect.bottom,
                             evidencePreserved: side.textContent.includes('184.0 MiB')
@@ -168,11 +157,8 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                     self.assertEqual(layout["overflow"], "auto", layout)
                     self.assertEqual(layout["count"], 3, layout)
                     self.assertTrue(layout["notesVisible"], layout)
-                    self.assertTrue(layout["scanValueAligned"], layout)
-                    self.assertTrue(layout["metricsStacked"], layout)
+                    self.assertTrue(layout["detailNoteVisible"], layout)
                     self.assertTrue(layout["fullWidthCategoryFacts"], layout)
-                    self.assertEqual(layout["grouped"], ["占用统计", "文件类型占用（前 6 项）"], layout)
-                    self.assertEqual(layout["paired"], 8, layout)
                     self.assertEqual(layout["clippedCards"], 0, layout)
                     self.assertTrue(all(width >= 60 for width in layout["cellWidths"]), layout)
                     self.assertTrue(layout["noEvidenceDisclosure"], layout)

@@ -20,10 +20,12 @@ ENTRYPOINTS = (
     "features/devices/ui/page.html",
     "features/gerrit/ui/page.html",
     "features/redmine/ui/page.html",
+    "features/redmine/ui/settings.html",
     "features/gms/ui/page.html",
     "features/gms/radar/ui/page.html",
     "features/devices/deployment/api.py",
     "features/devices/debug/api.py",
+    "features/system/gms_assistant_proxy.py",
 )
 
 
@@ -64,8 +66,6 @@ _SPECIAL_TABLE_RULES = {
         "#page-test.page-ui-rework .input-table td:last-child",
     },
     "web/shell/components/head.html": {".project-guide-map th, .project-guide-map td"},
-    # These selectors target interactive controls, not cells. Touch sizes differ.
-    "features/cluster/ui/page.html": {"td button,td select,td input"},
 }
 _EXTERNAL_MAIL_STYLES = {
     "web/static/js/pages/api-docs.js": {"padding:4px 12px 4px 0;color:#666;", "padding:4px 0;"},
@@ -291,8 +291,9 @@ class UiSizingContractTests(unittest.TestCase):
         for path in ENTRYPOINTS:
             with self.subTest(path=path):
                 source = (ROOT / path).read_text(encoding="utf-8")
-                self.assertEqual(source.count("/static/css/ui-sizing.css"), 1)
-                self.assertEqual(source.count("/static/css/typography.css"), 1)
+                expected = max(1, source.lower().count("<!doctype html>"))
+                self.assertEqual(source.count("/static/css/ui-sizing.css"), expected)
+                self.assertEqual(source.count("/static/css/typography.css"), expected)
 
     def test_geometry_cache_version_is_consistent_between_ui_roots(self):
         # All local document roots derive the same content version at render time.
@@ -301,9 +302,11 @@ class UiSizingContractTests(unittest.TestCase):
         versions = {}
         for path in ENTRYPOINTS:
             source = (ROOT / path).read_text(encoding="utf-8")
+            expected = max(1, source.lower().count("<!doctype html>"))
             matches = re.findall(r'/static/css/ui-sizing\.css\?v=([a-zA-Z0-9_-]+)', version_browser_assets(source))
             with self.subTest(path=path):
-                self.assertEqual(len(matches), 1)
+                self.assertEqual(len(matches), expected)
+                self.assertEqual(len(set(matches)), 1)
             versions[path] = matches[0]
         self.assertEqual(len(set(versions.values())), 1, versions)
 
@@ -312,7 +315,7 @@ class UiSizingContractTests(unittest.TestCase):
 
         Shared helpers derive their digest from actual content, never source tags.
         """
-        roots = (*ENTRYPOINTS, "features/redmine/ui/settings.html")
+        roots = ENTRYPOINTS
         names = {
             "shell/ui-primitives.js", "utils.js", "password-controls.js",
             "shell/act-bridge.js", "dialog-frame.js", "dialog-prompts.js",

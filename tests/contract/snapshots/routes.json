@@ -313,6 +313,84 @@
   },
   {
     "methods": [
+      "POST"
+    ],
+    "path": "/api/automation/convergence/runs/{run_id}/triage"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/automation/convergence/sessions"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/automation/convergence/sessions"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/automation/convergence/sessions/{session_id}"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/automation/convergence/sessions/{session_id}/cancel"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/automation/convergence/sessions/{session_id}/evidence"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/automation/convergence/sessions/{session_id}/export-patches"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/automation/convergence/sessions/{session_id}/full-regression"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/automation/convergence/sessions/{session_id}/iterations/{iteration_id}/approve"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/automation/convergence/sessions/{session_id}/iterations/{iteration_id}/reject"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/automation/convergence/sessions/{session_id}/proposals"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/automation/convergence/sessions/{session_id}/source"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/automation/convergence/sessions/{session_id}/wake"
+  },
+  {
+    "methods": [
       "GET"
     ],
     "path": "/api/automation/dashboard"
@@ -495,6 +573,12 @@
     "methods": [
       "POST"
     ],
+    "path": "/api/automation/runs/{run_id}/resume"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
     "path": "/api/automation/runs/{run_id}/retry"
   },
   {
@@ -598,6 +682,12 @@
       "GET"
     ],
     "path": "/api/build/jobs/{job_id}/log/download"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/build/jobs/{job_id}/log/stream"
   },
   {
     "methods": [
@@ -928,12 +1018,6 @@
       "POST"
     ],
     "path": "/api/cluster/transfers/{transfer_id}/apk-analysis"
-  },
-  {
-    "methods": [
-      "PUT"
-    ],
-    "path": "/api/cluster/transfers/{transfer_id}/chunks/{index}"
   },
   {
     "methods": [
@@ -1420,6 +1504,12 @@
       "POST"
     ],
     "path": "/api/devices/aoa/profiles"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/devices/aoa/profiles/export-example"
   },
   {
     "methods": [
@@ -3577,6 +3667,42 @@
   },
   {
     "methods": [
+      "POST"
+    ],
+    "path": "/api/transfers"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/transfers/{transfer_id}"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/transfers/{transfer_id}/complete"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/transfers/{transfer_id}/grants"
+  },
+  {
+    "methods": [
+      "PUT"
+    ],
+    "path": "/api/transfers/{transfer_id}/parts/{offset}"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/transfers/{transfer_id}/status"
+  },
+  {
+    "methods": [
       "GET"
     ],
     "path": "/api/usbip/assignments"
@@ -3759,6 +3885,12 @@
     "methods": [
       "GET"
     ],
+    "path": "/devices-console/page.css"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
     "path": "/devices-console/page.js"
   },
   {
@@ -3837,6 +3969,12 @@
       "GET"
     ],
     "path": "/gms-update-radar"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/gms-update-radar/page.css"
   },
   {
     "methods": [

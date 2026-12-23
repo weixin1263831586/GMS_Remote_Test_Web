@@ -34,6 +34,7 @@ from foundation.cluster_port import (
 )
 from foundation.error_model import ApiError, record_internal_error
 from foundation.security import is_safe_device_id
+from foundation.tasks import start_daemon_thread
 
 from .. import runtime
 from ..debug.identity import inspect_apk, installed_identity, invalidate_installed_identity
@@ -427,8 +428,7 @@ def execution_lease(repository, request_id, execution_token=None, *, approval=Fa
             except Exception:
                 return  # The next fenced step must fail closed.
 
-    thread = threading.Thread(target=heartbeat, daemon=True)
-    thread.start()
+    thread = start_daemon_thread(heartbeat, name=f"deployment-lease-{request_id}")
     try:
         yield
         renew()

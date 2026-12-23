@@ -11,8 +11,9 @@ from starlette.requests import HTTPConnection
 from foundation.security import bearer_token
 
 from .authority import is_machine_principal
+from .constants import AGENT_ROLE, CurrentUser
 from .request_security import authentication_required
-from .service import AGENT_ROLE, AUTH_COOKIE_NAME, CurrentUser, auth_service
+from .service import AUTH_COOKIE_NAME, auth_service
 
 
 def _has_bearer_scheme(authorization: str | None) -> bool:

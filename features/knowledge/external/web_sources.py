@@ -14,8 +14,9 @@ from features.kkagent import model_catalog_fingerprint
 from features.retrieval import fuse_rankings
 from foundation.cache import TTLCache
 from foundation.config import config_manager, settings
-from foundation.database import open_sqlite, open_write_sqlite
+from foundation.database import connect_readonly
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
+from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import as_utc, parse_utc, utc_iso, utc_now
 
 from .base import KnowledgeHit, ProviderStatus, SourceAnchor, search_terms
@@ -106,28 +107,44 @@ def index_path():
     return Path(settings.data_root) / "knowledge/external/web_documents.sqlite3"
 
 
+class _WebKnowledgeStore(SqliteStore):
+    _REQUIRED_TABLES = frozenset({"clauses"})
+    _TIMEOUT = 10.0
+    _BEGIN_IMMEDIATE_SCHEMA = False
+
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
+        conn.executescript(_SCHEMA)
+        WebKnowledgeProvider._migrate_citations(conn)
+
+
 class WebKnowledgeProvider:
     source_id = SOURCE
 
     def __init__(self, path: Path | None = None):
         self.path = path
+        self._store_path: str | None = None
+        self._store: _WebKnowledgeStore | None = None
 
     def _path(self):
         return self.path or index_path()
+
+    def _write_store(self, path: Path) -> _WebKnowledgeStore:
+        key = str(path.resolve())
+        if self._store is None or self._store_path != key:
+            self._store = _WebKnowledgeStore(path)
+            self._store_path = key
+        return self._store
 
     @contextmanager
     def _db(self, *, write=False):
         path = self._path()
         if write:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            conn = open_write_sqlite(path, timeout=10)
+            conn = self._write_store(path)._connect()
+            with closing(conn), conn:
+                yield conn
         else:
-            conn = open_sqlite(path, timeout=5, readonly=True)
-        with closing(conn), conn:
-            if write:
-                conn.executescript(_SCHEMA)
-                self._migrate_citations(conn)
-            yield conn
+            with connect_readonly(path, timeout=5) as conn:
+                yield conn
 
     @staticmethod
     def _migrate_citations(conn):

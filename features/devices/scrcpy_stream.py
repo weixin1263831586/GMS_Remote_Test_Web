@@ -40,7 +40,7 @@ from typing import Any
 from foundation.command_result import CommandResult
 from foundation.error_model import ApiError
 from foundation.processes import run_local_command, start_detached_process, stop_detached_process
-from foundation.tasks import run_periodic_sync
+from foundation.tasks import run_periodic_sync, start_daemon_thread
 
 
 logger = logging.getLogger(__name__)
@@ -150,13 +150,20 @@ def _ensure_reaper() -> None:
             for session in to_stop:
                 session.stop()
 
-        _reaper_thread = threading.Thread(
-            target=run_periodic_sync,
-            kwargs=dict(tick=reap, interval=30, initial_delay=30,
-                        logger=logger, name="scrcpy stream reaper", stop_event=stop_event),
-            name="scrcpy-stream-reaper", daemon=True,
+        def _reap_loop() -> None:
+            run_periodic_sync(
+                reap,
+                interval=30,
+                initial_delay=30,
+                logger=logger,
+                name="scrcpy stream reaper",
+                stop_event=stop_event,
+            )
+
+        _reaper_thread = start_daemon_thread(
+            _reap_loop,
+            name="scrcpy-stream-reaper",
         )
-        _reaper_thread.start()
 
 
 def _adb(serial: str, *args: str, timeout: int = 15) -> CommandResult:
@@ -348,9 +355,10 @@ class ScrcpySession:
         self.stopped.clear()
         self.first_byte.clear()
         self.started_at = time.time()
-        self.relay_thread = threading.Thread(
-            target=self._relay_loop, name=f"scrcpy-relay-{self.serial}", daemon=True)
-        self.relay_thread.start()
+        self.relay_thread = start_daemon_thread(
+            self._relay_loop,
+            name=f"scrcpy-relay-{self.serial}",
+        )
 
     # ---- 中继：纯帧流透明转发给全部 WS 订阅者 ----
 

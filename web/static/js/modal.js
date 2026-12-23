@@ -105,6 +105,7 @@ const ModalManager = {
             this._focusOrigins.set(modalId, (restoring && ModalLifecycle.minimizedOrigin(modalId)) || origin);
         }
         modal.setAttribute('role', modal.getAttribute('role') || 'dialog');
+        modal.setAttribute('aria-modal', modal.getAttribute('aria-modal') || 'true');
         modal.setAttribute('aria-hidden', 'false');
         this._addActiveModal(modalId);
         this._syncModalStack();

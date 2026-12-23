@@ -67,9 +67,11 @@ def run(cwd, *args):
     try:
         result = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, check=False,
-                                env=_probe_env())
+                                env=_probe_env(), timeout=30)
     except FileNotFoundError:
         fail("SDK metadata command not found: " + label)
+    except subprocess.TimeoutExpired:
+        fail("SDK metadata command timed out: " + label)
     if result.returncode:
         fail("SDK metadata command failed: " + label)
     try:

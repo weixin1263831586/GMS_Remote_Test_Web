@@ -101,7 +101,7 @@ window.GmsDevicePresentation = (() => {
         // 徽章在上、锁定人在下（与"主机 / Worker"列同款 ui-name 字号，
         // 未占用时不渲染空行）。
         const holder = device.locked_by
-            ? `<span class="ui-name inventory-host" title="${text(tooltip || device.locked_by)}">${text(device.locked_by)}</span>`
+            ? `<span class="ui-name inventory-host inventory-occupancy-holder" title="${text(tooltip || device.locked_by)}">${text(device.locked_by)}</span>`
             : '';
         const sourceLine = sourceHint
             ? `<span class="ui-meta inventory-host" title="${text(tooltip || sourceHint)}">${text(sourceHint.split(' · ')[0])}</span>`

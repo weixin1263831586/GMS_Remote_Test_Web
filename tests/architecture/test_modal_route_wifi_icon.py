@@ -18,7 +18,7 @@ def test_route_dialogs_reuse_wifi_icon():
     route = vpn[vpn.index("async function checkRouting("):]
     assert icon in route
     assert 'class="tech-title-glyph"' in route
-    assert '<h3 class="modal-title">检查路由连通性</h3>' in gerrit
+    assert '<h2 id="routeCheckModalTitle" class="modal-title">检查路由连通性</h2>' in gerrit
     assert '<h3>📡 检查路由连通性</h3>' not in gerrit
     assert icon in gerrit[gerrit.index('<div id="routeCheckModal"'):]
 

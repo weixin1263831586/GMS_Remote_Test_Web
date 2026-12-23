@@ -1,8 +1,8 @@
 """Failure triage, patch guardrails, diffing, flaky detection, and incremental build mapping.
 
-Pure domain logic shared by Phase 1 (triage & anti-cheat validation),
-Phase 2 (run-to-run diffing & convergence decisions), and Phase 3
-(modified-path incremental build/flash mapping & flaky quarantine).
+Pure domain logic for failure triage & anti-cheat validation, run-to-run diffing
+& convergence decisions, and modified-path incremental build/flash mapping &
+flaky quarantine.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ _FORBIDDEN_ADDED_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("security_check_bypass", re.compile(r"\b(?:checkCallingOrSelfPermission|enforceCallingPermission)\b.*//.*(?:bypass|skip|hack)", re.IGNORECASE)),
 )
 
-# Phase 3: Android SDK path prefixes -> minimal incremental build & flash mapping.
+# Android SDK path prefixes -> minimal incremental build & flash mapping.
 _PATH_PARTITION_RULES: tuple[tuple[tuple[str, ...], str, str, str], ...] = (
     (
         ("kernel/", "common/", "drivers/", "arch/"),
@@ -450,7 +450,7 @@ def validate_patch_proposal(
 
 
 def plan_incremental_strategy(touched_files: list[str] | None) -> dict[str, Any]:
-    """Phase 3: Map touched SDK file paths to minimal incremental build & flash targets."""
+    """Map touched SDK file paths to minimal incremental build & flash targets."""
     files = [str(f or "").strip().lstrip("/") for f in (touched_files or []) if str(f or "").strip()]
     if not files:
         return {
@@ -592,7 +592,7 @@ def detect_flaky_cases(
     *,
     flip_threshold: int = 2,
 ) -> list[str]:
-    """Phase 3: Identify cases whose pass/fail state oscillates across iterations."""
+    """Identify cases whose pass/fail state oscillates across iterations."""
     if len(iteration_failure_history) < 3 or flip_threshold < 1:
         return []
 

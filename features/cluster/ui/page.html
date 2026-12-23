@@ -1,38 +1,19 @@
 <!doctype html>
 <html class="ui-workspace-viewport" lang="zh-CN" data-ui-type-root="cluster" data-refresh-workspace="cluster" data-refresh-query="tab"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>主机集群</title><link rel="stylesheet" href="/static/css/theme.css">
-<style>{{CLUSTER_CSS}}</style><style>body{overflow-x:hidden}main{max-width:100%}.grid>div{min-width:0}.table-wrap{max-width:100%}.command-box{min-width:0}.command-box code{min-width:0}.section-head-copy{display:flex;align-items:baseline;gap:var(--ui-spacing-sm);min-width:0;white-space:nowrap}.section-head-copy h2,.section-head-copy p{margin:0}.section-head-copy p{color:var(--muted);overflow:hidden;text-overflow:ellipsis}.refresh-action{background:var(--light-bg);border-color:var(--border-light);color:var(--text-primary)}.compact-filter{min-width:170px}.worker-delete{margin-left:6px;color:var(--danger-color);border-color:var(--ui-danger-border)}.worker-config{margin-left:4px;color:var(--muted);border-color:var(--border-light)}.meta>span{white-space:nowrap}.host-tests{margin-top:9px;padding-top:8px;border-top:1px solid var(--border-color);line-height:1.7}.host-warning{margin-top:7px;color:var(--warning-color);}.muted{opacity:.65}@media(max-width:900px){.section-head-copy{white-space:normal;flex-wrap:wrap;gap:3px 8px}.section-head{align-items:flex-start;flex-wrap:wrap}}</style><link rel="stylesheet" href="/static/css/ui-foundations.css">
+<link rel="stylesheet" href="/cluster/page.css"><link rel="stylesheet" href="/static/css/ui-foundations.css">
 <link rel="stylesheet" href="/static/css/workspace-tabs.css">
 <link rel="stylesheet" href="/static/css/loading-orbit.css">
-    <link rel="stylesheet" href="/static/css/ui-sizing.css">
-    <link rel="stylesheet" href="/static/css/typography.css">
-</head>
-<body class="ui-standalone-controls ui-form--touch" data-default-max-jobs="{{DEFAULT_MAX_JOBS}}"><style>
-main>section:first-child{border:0;border-radius:0;padding:0}
-@media(max-width:1200px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:700px){.cards{grid-template-columns:1fr}}
-button:disabled{cursor:not-allowed;opacity:.5}
-#library th:nth-child(1),#library td:nth-child(1){max-width:320px;overflow:hidden;text-overflow:ellipsis}
-#library th:nth-child(5),#library td:nth-child(5){min-width:380px;width:380px}
-#suites-table th:nth-child(1),#suites-table td:nth-child(1){min-width:120px;width:120px}
-#suites-table th:nth-child(2),#suites-table td:nth-child(2){min-width:80px;width:80px}
-#suites-table th:nth-child(3),#suites-table td:nth-child(3){min-width:80px;width:80px}
-#library td:nth-child(5) input{width:100%;min-width:360px}
-#library td:nth-child(6){min-width:340px}
-.deploy-progress{min-width:0;max-width:20ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}
-.deploy-progress:empty{display:none}
-.input-action{min-width:0;max-width:100%}
-.input-action{display:flex;align-items:center;gap:var(--ui-spacing-xs)}
-.input-action>input{flex:1 1 auto}
-.input-action>button,.input-action>.inline-checkbox{flex-shrink:0}
-.inline-checkbox{display:inline-flex !important;align-items:center;gap:4px;white-space:nowrap;color:var(--muted);cursor:pointer}
-@media(max-width:560px){.actions{flex-wrap:wrap}.compact-filter{width:100%;min-width:0}}
-</style>
 <link rel="stylesheet" href="/static/css/modal.css">
 <link rel="stylesheet" href="/static/css/modal-tech.css">
 <link rel="stylesheet" href="/static/css/form-controls.css">
 <script src="/static/js/password-controls.js" defer></script>
 <link rel="stylesheet" href="/static/css/modal-tech-dialogs.css">
 <link rel="stylesheet" href="/static/css/modal-tech-cases.css">
+    <link rel="stylesheet" href="/static/css/ui-sizing.css">
+    <link rel="stylesheet" href="/static/css/typography.css">
+</head>
+<body class="ui-standalone-controls ui-form--touch" data-default-max-jobs="{{DEFAULT_MAX_JOBS}}">
 <main class="cluster-main">
   <section id="cluster-toolbar" class="cluster-toolbar">
     <header class="dash-tabs-row workspace-header">
@@ -130,14 +111,14 @@ button:disabled{cursor:not-allowed;opacity:.5}
     </section>
   </div>
 </main>
-<div id="onboarding" class="modal-backdrop" hidden><section class="onboarding-modal modal-content modal-xl tech-dialog tech-dialog--cluster-onboarding"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span><div class="section-head tech-dialog-header"><div><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#server"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title">添加测试主机</h2></div></div><button id="close-onboarding" class="modal-close" type="button" aria-label="关闭">×</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
+<div id="onboarding" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="onboarding-title" hidden><section class="onboarding-modal modal-content modal-xl tech-dialog tech-dialog--cluster-onboarding">{{MODAL_PERIMETER}}<div class="section-head tech-dialog-header"><div><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#server"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 id="onboarding-title" class="modal-title">添加测试主机</h2></div></div><button id="close-onboarding" class="modal-close" type="button" aria-label="关闭">×</button>{{MODAL_HEADER_RULE}}</div>
   <div class="modal-body"><div class="onboarding-grid tech-form-grid"><div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#server"></use></svg></span><label for="new-worker-id">Worker 名称 / ID</label><input id="new-worker-id" placeholder="ATS Worker 01（自动转为 ats-worker-01）"></div><div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#terminal"></use></svg></span><label for="new-worker-host">SSH 主机</label><input id="new-worker-host" placeholder="user@192.168.1.100"></div><div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#link"></use></svg></span><label for="controller-url">Controller URL</label><input id="controller-url"></div><div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#folder"></use></svg></span><label for="suite-root">套件目录</label><input id="suite-root" value="~/GMS-Suite"></div><div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg></span><label for="worker-token">Worker Token</label><span class="input-action"><input id="worker-token" type="text" autocomplete="off"><button type="button" id="generate-token" data-click="generateWorkerToken" data-busy-size="plain">自动生成</button></span></div><div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#lock"></use></svg></span><label for="worker-password">SSH 密码</label><span class="input-action"><span class="password-input-wrap"><input id="worker-password" type="password" autocomplete="new-password" placeholder="也可使用免密 SSH"><button type="button" class="password-visibility-toggle" data-click="togglePasswordVisibility" data-r0="el" aria-controls="worker-password" aria-label="显示密码" title="显示密码"></button></span><label class="inline-checkbox"><input id="save-worker-password" type="checkbox"> 保存密码</label></span></div></div>
   <div class="command-box"><code id="deploy-command"></code></div>
   <pre id="deploy-error" class="host-warning" hidden></pre>
   <p class="hint">自动部署会把 JDK 和 Google 原生 Platform-Tools（adb/fastboot）安装到目标账号的 ~/Software，aapt/aapt2 需通过 Android Build-Tools 单独配置；目标账号需支持免密 sudo（或填写 SSH 密码）。密码默认只用于本次请求，勾选后才保存为主机终端凭据。</p></div>
   <div class="modal-actions tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button id="copy-deploy">复制命令</button><button id="auto-deploy" class="primary" data-busy-size="plain">自动部署</button></div>
 </section></div>
-<div id="worker-config-modal" class="modal-backdrop" hidden><section class="onboarding-modal compact modal-content modal-s tech-dialog tech-dialog--cluster-worker-config modal-pin modal-pin-compact"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span><div class="section-head tech-dialog-header"><div><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title">Worker 配置</h2></div><p id="config-worker-name">—</p></div><button id="close-config-modal" class="modal-close" type="button" aria-label="关闭">×</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
+<div id="worker-config-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="worker-config-title" hidden><section class="onboarding-modal compact modal-content modal-s tech-dialog tech-dialog--cluster-worker-config modal-pin modal-pin-compact">{{MODAL_PERIMETER}}<div class="section-head tech-dialog-header"><div><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 id="worker-config-title" class="modal-title">Worker 配置</h2></div><p id="config-worker-name">—</p></div><button id="close-config-modal" class="modal-close" type="button" aria-label="关闭">×</button>{{MODAL_HEADER_RULE}}</div>
   <div class="modal-body"><div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="config-max-jobs">最大并发任务 (max_jobs)</label><input id="config-max-jobs" type="number" min="1" max="32" step="1" placeholder="{{DEFAULT_MAX_JOBS}}"></div>
   <p class="hint">配置将在 Agent 内即时生效；有测试运行时不允许修改。</p>
   <pre id="config-error" class="host-warning" hidden></pre></div>

@@ -110,7 +110,7 @@ def _firmware_root() -> Path:
 
 def _online_worker(worker_id: str) -> dict:
     worker = service().repository.get_worker(worker_id)
-    if not worker or worker.get("status") not in {"online", "busy"}:
+    if not worker or worker.get("status") not in {"online", "busy", "draining"}:
         raise ApiError.conflict(
             "worker is not online",
             next_actions=({"action": "Wait for the Worker Agent to reconnect and retry"},),

@@ -19,6 +19,7 @@ from foundation.artifact_commit import (
     reconcile_published_directory,
 )
 from foundation.errors import TaskCapacityError
+from foundation.processes import start_async_process
 from foundation.responses import ApiResponse
 from foundation.runtime_env import env_get
 from foundation.task_lifecycle import (
@@ -32,6 +33,7 @@ from foundation.task_lifecycle import (
 )
 from foundation.task_mirror import bound_task_registry
 from foundation.task_registry import TaskExecution, TaskRegistryError
+from foundation.tasks import start_background_task
 from foundation.uploads import safe_upload_target_path
 
 from . import runtime
@@ -652,7 +654,7 @@ async def run_jadx_analysis(task_id: str, apk_path: str, output_dir: str, *, exe
             '-Pdex-input.verify-checksum=no',
             apk_path,
         ]
-        process = await asyncio.create_subprocess_exec(
+        process = await start_async_process(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -903,17 +905,14 @@ def schedule_jadx_analysis(
     execution,
 ) -> asyncio.Task:
     """Start one JADX analysis task in global background_tasks with exception logging."""
-    task_handle = asyncio.create_task(
-        run_jadx_analysis(task_id, apk_path, output_dir, execution=execution)
-    )
-    runtime.global_state.background_tasks.add(task_handle)
-
     def _finish(done: asyncio.Task) -> None:
         runtime.global_state.background_tasks.discard(done)
-        if not done.cancelled():
-            exc = done.exception()
-            if exc is not None:
-                logger.error("APK JADX background task %s failed: %s", task_id, type(exc).__name__, exc_info=exc)
 
-    task_handle.add_done_callback(_finish)
+    task_handle = start_background_task(
+        run_jadx_analysis(task_id, apk_path, output_dir, execution=execution),
+        name=f"apk-jadx-{task_id}",
+        logger=logger,
+        on_done=_finish,
+    )
+    runtime.global_state.background_tasks.add(task_handle)
     return task_handle

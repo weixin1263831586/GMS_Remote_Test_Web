@@ -1132,10 +1132,16 @@ def execute_device_action(
 
 def _run_with_output_stream(
     argv: list[str], *, timeout: int, on_output: Callable[[str, bool], None] | None,
+    use_pty: bool = False,
 ) -> CommandResult:
     if on_output is None:
         return run_local_command(argv, timeout=timeout)
-    return run_local_stream(argv, timeout=timeout, on_line=lambda line: on_output(line, False))
+    return run_local_stream(
+        argv,
+        timeout=timeout,
+        on_line=lambda line: on_output(line, False),
+        use_pty=use_pty,
+    )
 
 
 def _loader_listing_error(listed: CommandResult, count: int | None) -> str:
@@ -1186,7 +1192,22 @@ def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
     tool = Path(env_get("GMS_WORKER_UPGRADE_TOOL", str(bundled))).resolve()
     if not tool.is_file() or not os.access(tool, os.X_OK):
         raise RuntimeError("upgrade_tool is not installed on this Worker")
+    def _emit(message: str) -> None:
+        if callable(on_output):
+            on_output(message, False)
+
+    if attached[serial].get("state") not in {"rockusb-loader", "loader", "maskrom"}:
+        _emit(f"[{serial}] 正在预检固件镜像...")
+        sfi = run_local_command([str(tool), "SFI", str(firmware)], timeout=60)
+        if not sfi.ok:
+            from foundation.common_utils import strip_ansi_codes
+
+            detail = strip_ansi_codes(sfi.output or "").strip()
+            raise RuntimeError(
+                f"firmware validation failed before reboot: {detail}" if detail else "firmware validation failed before reboot"
+            )
     if attached[serial].get("state") == "fastboot":
+        _emit(f"[{serial}] 设备处于 Fastboot 模式，正在重启回到 ADB...")
         run_local_command(["fastboot", "-s", serial, "reboot"], timeout=30)
         deadline = time.monotonic() + 120
         while True:
@@ -1204,16 +1225,24 @@ def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
                 )
             time.sleep(2)
     if attached[serial].get("state") not in {"rockusb-loader", "loader", "maskrom"}:
+        _emit(f"[{serial}] 正在执行 adb reboot loader，切换设备进入烧写模式...")
         reboot = run_local_command(["adb", "-s", serial, "reboot", "loader"], timeout=30)
         if not reboot.ok:
             raise RuntimeError((reboot.stderr or reboot.stdout or "failed to enter loader").strip())
     # 固定 argv 调用 Worker 本机 rkdeveloptool，无 shell；tool 为服务端
     # 解析的本地工具路径，非用户自由输入。
+    _emit(f"[{serial}] 正在等待 RockUSB Loader 设备就绪...")
     _wait_until_single_loader(tool)
+    _emit(f"[{serial}] Loader 设备已就绪，开始调用 upgrade_tool 烧写固件: {firmware.name}")
     completed = _run_with_output_stream([str(tool), "uf", str(firmware)], timeout=1800,
-                                        on_output=on_output)
-    return {"device": serial, "success": completed.ok,
-            "exit_code": completed.code, "output": completed.output[-20000:]}
+                                        on_output=on_output, use_pty=True)
+    from foundation.common_utils import strip_ansi_codes
+
+    clean_output = strip_ansi_codes(completed.output or "")
+    confirmed = completed.ok and not remote_work_unconfirmed(completed)
+    return {"device": serial, "success": confirmed,
+            "exit_code": completed.code, "output": clean_output[-20000:],
+            **_unconfirmed_exit(completed)}
 
 
 def flash_gsi(config: WorkerConfig, system_img: Path | None, vendor_img: Path | None,

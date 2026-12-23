@@ -21,6 +21,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from features.system.host.ssh import ssh_manager
 from foundation.ssh_pool import close_ssh
+from foundation.tasks import start_daemon_thread
 
 from ...state import global_state
 
@@ -383,6 +384,4 @@ def start_terminal_output_pump(
                 except (WebSocketDisconnect, ConnectionError, KeyError):
                     pass
 
-    thread = threading.Thread(target=run, daemon=True, name=thread_name)
-    thread.start()
-    return thread
+    return start_daemon_thread(run, name=thread_name)

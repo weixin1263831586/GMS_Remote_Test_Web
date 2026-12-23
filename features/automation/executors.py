@@ -11,9 +11,6 @@ from pathlib import Path
 from typing import Any
 
 from features.automation.artifacts import (
-    controller_artifact_roots as _controller_artifact_roots,  # noqa: F401
-)
-from features.automation.artifacts import (
     flash_staging_progress_callback,
     hash_stream_and_rewind,
 )

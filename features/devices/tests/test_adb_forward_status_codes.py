@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from starlette.requests import Request
 
@@ -32,28 +32,31 @@ class _JSONBody:
 
 
 class AdbForwardStartStatusTests(unittest.TestCase):
-    def _start(self, exc: Exception | None = None, manager_result: dict | None = None):
-        body = adb_forward_api.ADBForwardStartRequest(
-            device_host="127.0.0.1",
+    def _start(
+        self,
+        exc: Exception | None = None,
+        service_result: dict | None = None,
+        *,
+        include_workers: bool = True,
+    ):
+        body = (
+            adb_forward_api.ADBForwardStartRequest(
+                source_worker_id="worker-src",
+                target_worker_id="worker-dst",
+                devices=["DEV001"],
+            )
+            if include_workers
+            else adb_forward_api.ADBForwardStartRequest(device_host="127.0.0.1")
         )
         request = Request({"type": "http", "method": "POST", "headers": []})
         request.state.current_user = CurrentUser(id='admin', username='admin', role='admin')
         request.state.auth_method = 'session'
         request.state.is_elevated = True
-        with (
-            patch.object(
-                adb_forward_api.adb_forward_manager,
-                "config_manager",
-            ) as fake_config,
-            patch.object(
-                adb_forward_api.adb_forward_manager, "start_forward"
-            ) as fake_start,
-        ):
-            fake_config.load_config.return_value = {"device_host": "127.0.0.1"}
-            if exc is not None:
-                fake_start.side_effect = exc
-            else:
-                fake_start.return_value = manager_result or {}
+        connect_mock = AsyncMock(
+            side_effect=exc if exc is not None else None,
+            return_value=service_result or {"success": True},
+        )
+        with patch.object(adb_forward_api.adb_proxy_service, "connect", new=connect_mock):
             response = asyncio.run(adb_forward_api.start_adb_forward(request, body))
 
         if isinstance(response, _JSONBody):
@@ -69,11 +72,9 @@ class AdbForwardStartStatusTests(unittest.TestCase):
         )
         self.assertEqual(status, 502)
 
-    def test_manager_failure_maps_to_502(self):
-        status = self._start(
-            manager_result={"success": False, "error": "SSH 隧道启动失败"}
-        )
-        self.assertEqual(status, 502)
+    def test_missing_worker_ids_returns_400_after_legacy_tunnel_retirement(self):
+        status = self._start(include_workers=False)
+        self.assertEqual(status, 400)
 
     def test_unexpected_error_stays_500(self):
         status = self._start(exc=TypeError("'NoneType' object is not subscriptable"))

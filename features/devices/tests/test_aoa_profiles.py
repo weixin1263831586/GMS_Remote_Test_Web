@@ -296,7 +296,7 @@ def test_recovery_scene_candidates_preserve_legacy_and_isolate_gsi(tmp_path):
     assert recovery_stages({}, ["home"]) == ["firmware_wizard"]
     assert recovery_stages({"recovery_scene": "firmware_wizard"}, ["home"]) == ["firmware_wizard"]
     draft = {"recovery_scene": "gsi_launcher", "recovery_group": "RK3588"}
-    assert recovery_stages(draft, ["home"]) == []
+    assert recovery_stages(draft, ["home"]) == ["gsi_launcher"]
     with pytest.raises(ValueError, match="not eligible"):
         require_recovery_scene(draft, ["home"], "firmware_wizard")
     declaration = {

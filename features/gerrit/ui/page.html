@@ -5,97 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Gerrit 看板</title>
   <link rel="stylesheet" href="/static/css/theme.css">
-  <style>
-    :root { color-scheme: dark; --bg:var(--dark-bg); --panel:var(--card-bg); --panel2:var(--light-bg); --border:var(--border-color); --text:var(--text-primary); --muted:var(--text-secondary); --primary:var(--primary-color); --ok:var(--success-color); --warn:var(--warning-color); --bad:var(--danger-color); --surface:var(--light-bg); --accent:var(--lighter-bg); }
-    * { box-sizing:border-box; }
-    /* The embedded header is outside every vertical scroll owner. */
-    body { margin:0; background:var(--page-background); color:var(--text); display:flex; flex-direction:column; min-height:0; }
-    body > main { overflow:hidden; }
-    body > .conn-banner { flex:0 0 auto; }
-
-    input { min-width:260px; }
-    /* Redmine 同构：筛选与操作按钮整体右对齐聚在 Tab 行右侧，按钮组
-       以左边框分隔。查询工具行是静态搬移（#profile 选项由 init 填充），
-       个人/部门控件随数据渲染重建，值保留链在各自构造函数里。 */
-    /* 右对齐聚簇内的输入限宽，避免把 Tab 行挤爆（Redmine searchInput 同款）。 */
-    #query { width:clamp(180px, 24vw, 320px); min-width:180px; }
-    #queryBtn:disabled { cursor:wait; opacity:.7; }
-    #owner { width:clamp(180px, 18vw, 260px); min-width:180px; }
-    .tab-content { display:none; }
-    .tab-content.active { display:block; }
-    #tab-query.active { display:flex; flex-direction:column; }
-    #tab-query { overflow:hidden; }
-    /* 首帧页签由 tab-boot.js 决定：page.js 执行前面板与头部页签一致，
-       避免 HTML 默认的个人看板先闪一下；page.js 切换后删除该属性。 */
-    html[data-gerrit-initial-tab] .tab-content { display:none !important; }
-    html[data-gerrit-initial-tab="personal"] #tab-personal,
-    html[data-gerrit-initial-tab="department"] #tab-department { display:block !important; }
-    html[data-gerrit-initial-tab="query"] #tab-query { display:flex !important; }
-    .stats-grid { grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); }
-    .clickable-stat { cursor:pointer; transition:transform .15s,box-shadow .15s; }
-    .clickable-stat:hover { transform:translateY(-2px); box-shadow:var(--shadow-md); }
-    :root { --ui-select-add-min-width: 180px; }
-    .list-section h2 { margin:0 0 var(--ui-spacing-sm); }
-    .dept-section-head { display:flex; align-items:baseline; gap:var(--ui-spacing-sm); margin-bottom:var(--ui-spacing-sm); flex-wrap:wrap; }
-    .dept-section-head h2 { margin:0; }
-    .list-section { margin-bottom:var(--ui-spacing-lg); }
-    .list-section[id] { scroll-margin-top:var(--ui-spacing-sm); }
-    table { width:100%; border-collapse:collapse; min-width:820px; }
-    th,td { border-bottom:1px solid var(--border); text-align:left; }
-    a { color:var(--primary-light); text-decoration:none;  }
-    .muted { color:var(--muted);  line-height:1.6; }
-    .wrap { overflow:auto; }
-    /* A bounded native table uses the shared scrollbar lane and header theme.
-       Keep the header attached to its own scroll host, not the document. */
-    #tab-query .wrap > table > thead > tr > th { position:sticky; top:0; z-index:2; }
-    .change-title { max-width:420px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .change-title a { margin-right:8px; }
-    .change-title--actions { display:flex; align-items:center; gap:var(--ui-spacing-xs); max-width:none; overflow:visible; }
-    .change-title--actions > span { min-width:0; flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; }
-    .change-title--actions > .ui-table-actions { flex:none; }
-    .error { color:var(--danger-color); }
-    .status-line { margin-bottom:var(--ui-spacing-sm); }
-    .status-line:empty { display:none; }
-    .conn-banner { display:none; align-items:center; gap:12px; flex-wrap:wrap; margin:12px 16px 0; padding:10px 14px; border-radius: var(--ui-radius-card); border:1px solid var(--ui-danger-border); background:var(--ui-danger-bg); color:var(--danger-color);  }
-    .conn-banner.show { display:flex; }
-    .conn-banner.ok { border-color:color-mix(in srgb, var(--success-color) 45%, var(--border-color)); background:color-mix(in srgb, var(--success-color) 12%, var(--card-bg)); color:var(--success-color); }
-    .conn-banner .conn-msg { flex:1; min-width:200px; line-height:1.5; }
-    .conn-banner .conn-detail { color:var(--muted);  margin-top:2px; white-space:pre-line; }
-    .conn-banner button { flex-shrink:0; }
-    #routeCheckModal .modal-body { display:block; }
-    @media (max-width:800px) {  input { min-width:180px; width:100%; } .header-toolbar { flex-wrap:wrap; } .ui-dashboard .header-toolbar .filter-bar, .ui-dashboard .header-toolbar .btn-group { flex-wrap:wrap; } }
-
-/* Agent/Device Inventory design alignment for isolated iframe documents.
-   Scope: only color, surfaces, controls and tables; do not change tab geometry,
-   JS data hooks, canvas/terminal, modal visibility or scroll ownership. */
-:root {
-    --panel-2: var(--light-bg);
-    --panel-3: var(--lighter-bg);
-    --line: var(--border-color);
-    --line-strong: var(--border-light);
-    --blue: var(--primary-color);
-    --primary-hover: var(--primary-light);
-    --green: var(--success-color);
-    --yellow: var(--warning-color);
-    --red: var(--danger-color);
-    --danger: var(--danger-color);
-}
-:where(button):not(:disabled) { transition: color .15s, background-color .15s, border-color .15s; }
-:where(select, input, textarea):not(:where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))):focus-visible {
-    outline: 2px solid var(--primary); outline-offset: 2px;
-}
-:where(section, .panel, .card, .stat-card, .table-wrap) {
-    border-color: var(--border); box-shadow: none;
-}
-:where(td) { border-color: var(--border); }
-
-/* Gerrit 保留已有各视图/列表/对话框交互，只对齐公共视觉。 */
-
-:where(.wrap, .dept-table-wrap) {
-    background: var(--panel); border-color: var(--border); border-radius: var(--ui-radius-card); box-shadow: none;
-}
-
-</style>
+  <link rel="stylesheet" href="/gerrit-dashboard/page.css">
 <link rel="stylesheet" href="/static/css/loading-orbit.css">
 <link rel="stylesheet" href="/static/css/ui-foundations.css">
 <link rel="stylesheet" href="/static/css/modal.css">
@@ -162,12 +72,12 @@
     <div class="wrap ui-panel-frame ui-workspace-scroll" role="region" aria-label="Gerrit 查询结果" tabindex="0"><table class="ui-table"><thead><tr><th>变更</th><th>项目</th><th>分支</th><th>状态</th><th>Owner</th><th>更新时间</th></tr></thead><tbody id="rows"></tbody></table></div>
   </section>
 </main>
-<div id="settingsModal" class="modal">
-  <div class="modal-content modal-l tech-dialog tech-dialog--gerrit-settings"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
+<div id="settingsModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+  <div class="modal-content modal-l tech-dialog tech-dialog--gerrit-settings">{{MODAL_PERIMETER}}
     <div class="modal-header tech-dialog-header">
-      <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title">Gerrit 连接设置</h2></div>
+      <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 id="settingsModalTitle" class="modal-title">Gerrit 连接设置</h2></div>
       <button type="button" class="modal-close" aria-label="关闭" data-click="hideSettings">&times;</button>
-    <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
+    {{MODAL_HEADER_RULE}}</div>
     <div class="modal-body modal-grid">
       <div class="form-grid tech-form-grid tech-form-grid--six">
         <div class="field full tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#server"></use></svg></span><label for="settingBaseUrl">REST 地址</label><input id="settingBaseUrl" placeholder="从 config.json 读取"></div>
@@ -189,9 +99,9 @@
     </div>
   </div>
 </div>
-<div id="addPersonalModal" class="modal">
-  <div class="modal-content modal-s tech-dialog tech-dialog--gerrit-personal"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
-    <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#user"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title">添加成员</h2></div><button type="button" class="modal-close" aria-label="关闭" data-click="hideAddPersonalModal">&times;</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
+<div id="addPersonalModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="addPersonalModalTitle">
+  <div class="modal-content modal-s tech-dialog tech-dialog--gerrit-personal">{{MODAL_PERIMETER}}
+    <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#user"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 id="addPersonalModalTitle" class="modal-title">添加成员</h2></div><button type="button" class="modal-close" aria-label="关闭" data-click="hideAddPersonalModal">&times;</button>{{MODAL_HEADER_RULE}}</div>
     <div class="modal-body modal-grid">
       <div class="form-grid tech-form-grid">
         <div class="field tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="addPersonalName">显示名</label><input id="addPersonalName" placeholder="例如：张三"></div>
@@ -202,9 +112,9 @@
     <div class="modal-actions tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button class="secondary" data-click="hideAddPersonalModal" data-busy-size="short">取消</button><button data-click="savePersonalProfile" data-busy-size="short">保存</button></div>
   </div>
 </div>
-<div id="addDepartmentModal" class="modal">
-  <div class="modal-content modal-s tech-dialog tech-dialog--gerrit-department"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
-    <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#users"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title">添加部门看板</h2></div><button type="button" class="modal-close" aria-label="关闭" data-click="hideAddDepartmentModal">&times;</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
+<div id="addDepartmentModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="addDepartmentModalTitle">
+  <div class="modal-content modal-s tech-dialog tech-dialog--gerrit-department">{{MODAL_PERIMETER}}
+    <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#users"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 id="addDepartmentModalTitle" class="modal-title">添加部门看板</h2></div><button type="button" class="modal-close" aria-label="关闭" data-click="hideAddDepartmentModal">&times;</button>{{MODAL_HEADER_RULE}}</div>
     <div class="modal-body modal-grid">
       <div class="form-grid tech-form-grid">
         <div class="field tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#user"></use></svg></span><label for="addDepartmentName">部门名称</label><input id="addDepartmentName" placeholder="例如：系统一部"></div>
@@ -215,16 +125,16 @@
     <div class="modal-actions tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button class="secondary" data-click="hideAddDepartmentModal" data-busy-size="short">取消</button><button data-click="saveDepartmentProfile" data-busy-size="short">保存</button></div>
   </div>
 </div>
-<div id="addDepartmentOwnerModal" class="modal">
-  <div class="modal-content modal-s tech-dialog tech-dialog--gerrit-owner"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
-    <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#user"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title">添加部门成员</h2></div><button type="button" class="modal-close" aria-label="关闭" data-click="hideAddDepartmentOwnerModal">&times;</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
+<div id="addDepartmentOwnerModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="addDepartmentOwnerModalTitle">
+  <div class="modal-content modal-s tech-dialog tech-dialog--gerrit-owner">{{MODAL_PERIMETER}}
+    <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#user"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 id="addDepartmentOwnerModalTitle" class="modal-title">添加部门成员</h2></div><button type="button" class="modal-close" aria-label="关闭" data-click="hideAddDepartmentOwnerModal">&times;</button>{{MODAL_HEADER_RULE}}</div>
     <div class="modal-body modal-grid"><div class="field tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#user"></use></svg></span><label for="addDepartmentOwnerValue">Owner 邮箱/账号</label><input id="addDepartmentOwnerValue" placeholder="name@rock-chips.com"></div></div>
     <div class="modal-actions tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button class="secondary" data-click="hideAddDepartmentOwnerModal" data-busy-size="short">取消</button><button data-click="saveDepartmentOwner" data-busy-size="short">保存</button></div>
   </div>
 </div>
-<div id="trendStartModal" class="modal">
-  <div class="modal-content modal-m tech-dialog tech-dialog--gerrit-trend-range"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
-    <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#clock"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 id="trendStartModalTitle" class="modal-title">设置统计日期范围</h2></div><button type="button" class="modal-close" aria-label="关闭" data-click="hideTrendStartModal">&times;</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
+<div id="trendStartModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="trendStartModalTitle">
+  <div class="modal-content modal-m tech-dialog tech-dialog--gerrit-trend-range">{{MODAL_PERIMETER}}
+    <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#clock"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 id="trendStartModalTitle" class="modal-title">设置统计日期范围</h2></div><button type="button" class="modal-close" aria-label="关闭" data-click="hideTrendStartModal">&times;</button>{{MODAL_HEADER_RULE}}</div>
     <div class="modal-body modal-grid">
       <div class="form-grid tech-form-grid">
         <div class="field tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#clock"></use></svg></span><label for="trendStartDateInput">开始日期</label><input type="date" id="trendStartDateInput"></div>
@@ -234,15 +144,15 @@
     <div class="modal-actions tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button class="secondary" data-click="clearTrendStartDate" data-busy-size="short">清空</button><button data-click="saveTrendStartDate" data-busy-size="long">保存并刷新</button></div>
   </div>
 </div>
-<div id="trendDetailModal" class="modal">
-  <div class="modal-content modal-xl tech-dialog tech-dialog--gerrit-trend-detail modal-pin"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
-    <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 id="trendDetailTitle" class="modal-title">提交明细</h2></div><button type="button" class="modal-close" aria-label="关闭" data-click="hideModal" data-a0="trendDetailModal">&times;</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
+<div id="trendDetailModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="trendDetailTitle">
+  <div class="modal-content modal-xl tech-dialog tech-dialog--gerrit-trend-detail modal-pin">{{MODAL_PERIMETER}}
+    <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 id="trendDetailTitle" class="modal-title">提交明细</h2></div><button type="button" class="modal-close" aria-label="关闭" data-click="hideModal" data-a0="trendDetailModal">&times;</button>{{MODAL_HEADER_RULE}}</div>
     <div class="modal-body modal-grid" id="trendDetailBody"><div class="muted">加载中…</div></div>
   </div>
 </div>
-<div id="routeCheckModal" class="modal">
-  <div class="modal-content modal-s tech-dialog tech-dialog--gerrit-route"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
-    <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#wifi"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h3 class="modal-title">检查路由连通性</h3></div><span class="tech-header-ticks" aria-hidden="true"></span><button class="modal-close" data-click="hideModal" data-a0="routeCheckModal">&times;</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
+<div id="routeCheckModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="routeCheckModalTitle">
+  <div class="modal-content modal-s tech-dialog tech-dialog--gerrit-route">{{MODAL_PERIMETER}}
+    <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#wifi"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 id="routeCheckModalTitle" class="modal-title">检查路由连通性</h2></div><span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="hideModal" data-a0="routeCheckModal">&times;</button>{{MODAL_HEADER_RULE}}</div>
     <div class="modal-body modal-grid" id="routeCheckBody"><div class="muted">正在探测 Gerrit 服务器可达性…</div></div>
   </div>
 </div>

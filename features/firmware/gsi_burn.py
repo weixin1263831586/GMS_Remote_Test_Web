@@ -28,7 +28,7 @@ from foundation.remote_execution import (
     observe_remote_execution,
     public_remote_execution,
 )
-from foundation.responses import error_response
+from foundation.responses import error_response, success_response
 from foundation.ssh_connection import sftp_session
 from foundation.ssh_executor import ssh_executor
 from foundation.task_lifecycle import TaskResourceScope
@@ -397,7 +397,7 @@ async def _burn_gsi(req: GSIBurnRequest, request: Request):
                     if has_notification_target(runtime.global_state, client_id):
                         with contextlib.suppress(Exception):
                             await runtime.safe_websocket_send(client_id, {"type": "firmware_burn_complete", "devices": online_devices, "success": True})
-                    return JSONResponse(content={"success": True, "message": "GSI burn completed successfully", "results": results})
+                    return success_response(message="GSI burn completed successfully", results=results)
                 else:
                     failed_results = [r for r in results if not r.get("success")]
                     failure_summary = "; ".join(

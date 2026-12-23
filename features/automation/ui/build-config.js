@@ -776,7 +776,7 @@ function renderBuildPasswordPrompt() {
         backdrop.setAttribute('aria-labelledby', 'build-password-title');
         backdrop.innerHTML = `
             <div class="modal-content modal-xs password-dialog tech-dialog tech-dialog--build-password">${window.DialogFrameMarkup.perimeter}
-                <div class="modal-header tech-dialog-header">${window.DialogFrameMarkup.headerRule}<div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#lock"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 id="build-password-title" class="modal-title">编译服务器 SSH 密码</h2></div></div>
+                <div class="modal-header tech-dialog-header">${window.DialogFrameMarkup.headerRule}<div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#lock"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 id="build-password-title" class="modal-title">编译服务器 SSH 密码</h2></div><button type="button" class="modal-close" id="build-password-close" aria-label="关闭">&times;</button></div>
                 <div class="modal-body">
                     <span class="password-input-wrap"><input id="build-password-input" type="password" autocomplete="current-password" placeholder="请输入密码"><button type="button" class="password-visibility-toggle" data-click="togglePasswordVisibility" data-r0="el" aria-controls="build-password-input" aria-label="显示密码" title="显示密码"></button></span>
                 </div>
@@ -803,6 +803,7 @@ function renderBuildPasswordPrompt() {
         backdrop.addEventListener('click', event => {
             if (event.target === backdrop) finish('');
         });
+        backdrop.querySelector('#build-password-close').onclick = () => finish('');
         backdrop.querySelector('#build-password-cancel').onclick = () => finish('');
         backdrop.querySelector('#build-password-ok').onclick = () => finish(input.value);
         backdrop.addEventListener('keydown', event => {
@@ -1039,6 +1040,8 @@ function invalidateLunchOptions(message = '选择 SDK 来源后自动读取 Lunc
     lunchOptionsContext = '';
     setBuildControlBusy('build-lunch-refresh', false);
     renderLunchOptions([]);
+    const systemLunchInput = qs('build-system-lunch-input');
+    if (systemLunchInput) systemLunchInput.value = '';
     setBuildFieldStatus('build-lunch-status', message);
 }
 
@@ -1046,6 +1049,9 @@ async function handleBuildServerChange() {
     invalidateRunPreflight();
     clearBuildPatchSelection();
     invalidateBuildDirectoryReads();
+    if (typeof resetGrfVendorLunchSelection === 'function') {
+        resetGrfVendorLunchSelection();
+    }
     pendingBuildWorkspace = '';
     pendingBuildLunchTarget = '';
     discoveredBuildWorkspaces = [];

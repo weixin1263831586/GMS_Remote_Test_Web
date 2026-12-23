@@ -10,7 +10,7 @@ from typing import Any
 from features.redmine.config import config_manager
 from features.redmine.service import RedmineService
 from foundation.runtime_env import env_get
-from foundation.tasks import WallClockTrigger, run_periodic
+from foundation.tasks import WallClockTrigger, run_periodic, start_background_task
 from foundation.timestamps import local_clock, local_zone
 
 
@@ -100,7 +100,7 @@ def start_redmine_agent_scheduler(
     global _task
     if _task and not _task.done():
         return _task
-    _task = asyncio.create_task(_loop(service))
+    _task = start_background_task(_loop(service), name="redmine-agent-scheduler", logger=logger)
     sc = _load_scheduler_config()
     logger.info(
         "[RedmineAgentScheduler] started (scan at %02d:%02d, window=%dh, max=%d)",

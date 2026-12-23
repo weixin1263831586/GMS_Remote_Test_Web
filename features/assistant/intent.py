@@ -86,7 +86,7 @@ _NAV_ALIASES: dict[str, str] = {
     "常用工具": "tools", "工具下载": "tools", "下载工具": "tools",
     "审计": "security-audit", "安全审计": "security-audit",
     "gms助手": "gms-assistant",
-    "gms ats": "automation", "ats": "automation", "自动化": "automation", "自动化测试": "automation",
+    "gms ats": "automation", "ats": "automation", "自动工坊": "automation", "自动化": "automation", "自动化测试": "automation",
     "gms自动化": "automation", "自动化链路": "automation",
     "主机集群": "cluster", "集群": "cluster", "cluster": "cluster", "worker": "cluster",
     "redmine": "redmine-agent", "redmine看板": "redmine-agent", "部门看板": "redmine-agent",

@@ -136,7 +136,7 @@ class BurnErrorSemanticsTests(unittest.TestCase):
                 patch.object(firmware_api, "get_authenticated_user", return_value=None),
                 patch.object(firmware_api, "_burn_firmware", new=accepted),
             ):
-                task = asyncio.create_task(firmware_api.burn_firmware(request, help=False, h=None))
+                task = asyncio.create_task(firmware_api.burn_firmware(request, help=False))
                 try:
                     await asyncio.wait_for(entered.wait(), 2)
                     task.cancel()

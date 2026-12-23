@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.device_claims import DeviceClaimRegistry
+from foundation.tasks import start_daemon_thread
 from foundation.timestamps import parse_utc, utc_now
 
 from .admission import (
@@ -93,12 +94,10 @@ class ClusterService:
                         )
                     continue
 
-        self._watchdog_thread = threading.Thread(
-            target=monitor,
+        self._watchdog_thread = start_daemon_thread(
+            monitor,
             name="ClusterWorkerWatchdog",
-            daemon=True,
         )
-        self._watchdog_thread.start()
 
     def stop_watchdog(self) -> None:
         self._watchdog_stop.set()

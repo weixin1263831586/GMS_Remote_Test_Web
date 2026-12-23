@@ -1,4 +1,4 @@
-"""Agent Package Registry endpoints (Phase 3).
+"""Agent Package Registry endpoints.
 
 The Controller becomes the single production distribution source for the
 GMS Agent Runtime. The GitHub repo stays the development source; enterprise

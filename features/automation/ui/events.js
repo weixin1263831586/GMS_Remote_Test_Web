@@ -124,9 +124,9 @@ function shortSuiteLabel(path) {
 }
 
 function formatElapsedDuration(startIso, endIso = null) {
-    const startMs = typeof startIso === 'number' ? startIso : (startIso ? Date.parse(String(startIso)) : NaN);
+    const startMs = typeof startIso === 'number' ? startIso : (startIso ? parseTimestampMillis(String(startIso)) : NaN);
     if (!Number.isFinite(startMs)) return '';
-    const endMs = endIso == null ? Date.now() : (typeof endIso === 'number' ? endIso : Date.parse(String(endIso)));
+    const endMs = endIso == null ? Date.now() : (typeof endIso === 'number' ? endIso : parseTimestampMillis(String(endIso)));
     if (!Number.isFinite(endMs)) return '';
     const totalSec = Math.max(0, Math.floor((endMs - startMs) / 1000));
     const hours = Math.floor(totalSec / 3600);
@@ -145,7 +145,7 @@ function computeStepDurations(run, steps, stageToStep) {
     const lastSeen = {};
     const events = Array.isArray(atsTimelineEvents) ? atsTimelineEvents : [];
     for (const ev of events) {
-        const ts = ev?.created_at ? Date.parse(String(ev.created_at)) : NaN;
+        const ts = ev?.created_at ? parseTimestampMillis(String(ev.created_at)) : NaN;
         if (!Number.isFinite(ts)) continue;
         const st = String(ev.stage || ev.to_status || ev.to_state || '');
         if (!st || ['queued', 'created'].includes(st)) continue;
@@ -156,7 +156,7 @@ function computeStepDurations(run, steps, stageToStep) {
     }
     const terminal = TERMINAL_STATUSES.has(run.status);
     const runEndMs = terminal
-        ? Date.parse(String(run.completed_at || run.finished_at || run.updated_at || ''))
+        ? parseTimestampMillis(String(run.completed_at || run.finished_at || run.updated_at || ''))
         : Date.now();
     const effectiveEndMs = Number.isFinite(runEndMs) ? runEndMs : Date.now();
 
@@ -280,7 +280,7 @@ function renderRunStepper(run, trace) {
         let liveStartMs = stepStarts[step.key];
         if (!isReused && !duration && state === 'active') {
             const fallbackStart = trace?.result_summary?.stage_started_at || run.started_at || run.created_at;
-            liveStartMs = fallbackStart ? Date.parse(String(fallbackStart)) : NaN;
+            liveStartMs = fallbackStart ? parseTimestampMillis(String(fallbackStart)) : NaN;
             duration = formatElapsedDuration(liveStartMs);
         }
         const liveAttr = isLiveRun && state === 'active' && Number.isFinite(liveStartMs)
@@ -316,7 +316,7 @@ function renderRunSummary(run, trace) {
     const endTs = isTerminal
         ? (run.completed_at || run.finished_at || run.updated_at || null)
         : null;
-    const startMs = startTs ? Date.parse(String(startTs)) : NaN;
+    const startMs = startTs ? parseTimestampMillis(String(startTs)) : NaN;
     const elapsedText = formatElapsedDuration(startTs, endTs) || '—';
     const resumeOrigin = run.resume_origin?.source_run_id
         ? run.resume_origin
@@ -557,8 +557,8 @@ function filteredTimelineEvents() {
 }
 
 function formatDurationCompact(startIso, endIso) {
-    const startMs = Date.parse(startIso || '');
-    const endMs = Date.parse(endIso || '');
+    const startMs = parseTimestampMillis(startIso || '');
+    const endMs = parseTimestampMillis(endIso || '');
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return '';
     const totalSec = Math.round((endMs - startMs) / 1000);
     if (totalSec < 1) return '';
@@ -872,7 +872,7 @@ async function loadRunTestLog({signal} = {}) {
             const stdoutArt = runTestLogArtifacts.find(a => a.filename === 'stdout.log') || runTestLogArtifacts[0];
             if (stdoutArt) {
                 runTestLogFallbackLoaded = true;
-                const resp = await fetch(stdoutArt.url, {cache: 'no-store', credentials: 'same-origin', signal});
+                const resp = await window.GmsApi.requestRaw(stdoutArt.url, {cache: 'no-store', credentials: 'same-origin', signal, background: true});
                 if (resp.ok && !signal?.aborted && runTestLogJobId === jobId) {
                     const text = await resp.text();
                     const normalized = window.GmsLogViewer.normalizeChunk(text);

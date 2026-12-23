@@ -18,7 +18,6 @@ on:
       - tests/runtime_ui/test_knowledge_source_status.py
       - restart_services.sh
       - install.sh
-      - .github/workflows/audit-transport-validation.yml
       - tools/scripts/maintenance/reparse_pdf_documents.py
       - .github/workflows/onprem-pdf-decoder.yml
   workflow_dispatch:

@@ -110,7 +110,11 @@ async function aoaExecuteRecorderInput(input, {refresh = true, pace = true} = {}
             const calibration = result.touch_calibration;
             aoaPanelState.calibration = calibration;
             const key = `gms-aoa-calibration:${target.workerId}:${target.device}`;
-            try { localStorage.setItem(key, JSON.stringify(result.touch_calibration)); } catch (_) { /* storage unavailable */ }
+            try {
+                if (typeof window.gmsWritePrivateStorage === 'function') {
+                    window.gmsWritePrivateStorage(key, JSON.stringify(result.touch_calibration));
+                }
+            } catch (_) { /* storage unavailable */ }
             aoaRenderCalibration();
             // 标定成功时同步持久化到 Controller（aoa_calibrations 表，owner
             // 隔离）：跨页面/跨会话可复用，不再只依赖 localStorage 临时状态。
@@ -128,7 +132,11 @@ async function aoaExecuteRecorderInput(input, {refresh = true, pace = true} = {}
                     calibration.save_error = error.message;
                     showToast(`标定已实测，但保存失败：${error.message}。请重新保存标定。`, 'warning');
                 }
-                try { localStorage.setItem(key, JSON.stringify(calibration)); } catch (_) { /* storage unavailable */ }
+                try {
+                    if (typeof window.gmsWritePrivateStorage === 'function') {
+                        window.gmsWritePrivateStorage(key, JSON.stringify(calibration));
+                    }
+                } catch (_) { /* storage unavailable */ }
                 if (target.workerId === aoaEl('aoa-record-worker')?.value
                         && target.device === aoaEl('aoa-record-device')?.value
                         && (calibration.context?.hid_touch_mode || 'direct') === aoaHidMetadata().hid_touch_mode) {
@@ -146,7 +154,12 @@ async function aoaExecuteRecorderInput(input, {refresh = true, pace = true} = {}
     } catch (error) {
         if (/recalibrat|calibration_context|display configuration/i.test(error.message)) {
             aoaPanelState.calibration = null;
-            try { localStorage.removeItem(`gms-aoa-calibration:${target.workerId}:${target.device}`); } catch (_) { /* storage unavailable */ }
+            const calKey = `gms-aoa-calibration:${target.workerId}:${target.device}`;
+            try {
+                if (typeof window.gmsRemovePrivateStorage === 'function') {
+                    window.gmsRemovePrivateStorage(calKey);
+                }
+            } catch (_) { /* storage unavailable */ }
             aoaRenderCalibration();
         }
         aoaSetStatus(`操作失败：${error.message}`, 'error');

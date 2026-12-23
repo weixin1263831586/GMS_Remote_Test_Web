@@ -12,6 +12,7 @@ from features.auth import require_permission_when_auth_required
 from foundation.adb_binary import adb_binary
 from foundation.error_model import ApiError, record_internal_error
 from foundation.novnc import novnc_url
+from foundation.responses import success_response
 from foundation.security import sanitize_device_ids
 
 from . import runtime
@@ -328,23 +329,20 @@ async def show_device_screens(req: DeviceActionRequest, request: Request):
             new_devices = [d for d in devices if d not in existing_devices]
 
             if not new_devices:
-                return JSONResponse(
-                    content={
-                        "success": True,
-                        "message": f"All {len(devices)} devices already being mirrored",
-                        "results": [
-                            {
-                                "device": d,
-                                "started": False,
-                                "already_running": True,
-                            }
-                            for d in devices
-                        ],
-                        "vnc_sessions": [
-                            {"device": d, "message": "Already running"} for d in devices
-                        ],
-                        "note": "All devices already being mirrored",
-                    }
+                return success_response(
+                    message=f"All {len(devices)} devices already being mirrored",
+                    results=[
+                        {
+                            "device": d,
+                            "started": False,
+                            "already_running": True,
+                        }
+                        for d in devices
+                    ],
+                    vnc_sessions=[
+                        {"device": d, "message": "Already running"} for d in devices
+                    ],
+                    note="All devices already being mirrored",
                 )
 
             positions = DeviceUtils.calculate_window_positions(

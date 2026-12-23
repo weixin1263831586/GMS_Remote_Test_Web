@@ -49,7 +49,11 @@
                 row.append(node('span', 'ui-task-stage-name', stage.label));
                 const duration = node('span', 'ui-meta', elapsed(stage.elapsed_seconds));
                 if (stage.state === 'running' && window.GmsLiveClock) {
-                    const parsedStart = stage.started_at ? Date.parse(String(stage.started_at)) : NaN;
+                    const parsedStart = stage.started_at
+                        ? (typeof parseTimestampMillis === 'function'
+                            ? parseTimestampMillis(String(stage.started_at))
+                            : new Date(String(stage.started_at)).getTime())
+                        : NaN;
                     const startMs = Number.isFinite(parsedStart)
                         ? parsedStart
                         : window.GmsLiveClock.startMsFromElapsed(stage.elapsed_seconds);

@@ -56,7 +56,7 @@ from foundation.task_mirror import (
     summarize_task_outbox,
 )
 from foundation.task_registry import TaskRegistryError
-from foundation.tasks import run_owned_task
+from foundation.tasks import run_owned_task, start_background_task
 
 from . import runtime
 from .suite_archives import extract_archive_local_with_progress
@@ -866,9 +866,13 @@ def cleanup_old_suite_tasks():
 
 
 def schedule_suite_task(coroutine) -> asyncio.Task:
-    task = asyncio.create_task(coroutine)
+    task = start_background_task(
+        coroutine,
+        name="suite-task",
+        logger=logger,
+        on_done=runtime.global_state.background_tasks.discard,
+    )
     runtime.global_state.background_tasks.add(task)
-    task.add_done_callback(runtime.global_state.background_tasks.discard)
     return task
 
 

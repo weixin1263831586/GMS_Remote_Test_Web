@@ -56,6 +56,11 @@ def radar_script():
     return business_asset_response("/gms-update-radar/page.js", "application/javascript")
 
 
+@router.get('/gms-update-radar/page.css')
+def radar_style():
+    return business_asset_response("/gms-update-radar/page.css", "text/css")
+
+
 @router.get('/api/gms-update-radar/status')
 def status(request: Request, response: Response, _user=READ):
     # The capability is session-specific; do not cache it across account changes.

@@ -18,7 +18,7 @@ INLINE_HANDLER_RE = re.compile(
     r'mouseover|mouseout)=["\']'
     r'([^"\']+)["\']'
 )
-ID_RE = re.compile(r'\bid=["\']([^"\']+)["\']')
+ID_RE = re.compile(r'(?<![\w-])id=["\']([^"\']+)["\']')
 SCRIPT_SRC_RE = re.compile(r'<script\b[^>]*\bsrc=["\']([^"\']+)["\']', re.IGNORECASE)
 SHELL_INCLUDE_RE = re.compile(r"\{%\s*include\s+['\"]([^'\"]+)['\"]\s*%\}")
 

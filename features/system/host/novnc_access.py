@@ -9,37 +9,16 @@ import threading
 from datetime import timedelta
 
 from features.auth import CurrentUser, auth_service
-from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.database import sqlite_transaction
 from foundation.runtime_env import env_get
+from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import utc_iso, utc_now
 
 
-def _hash(value: str) -> str:
-    return hashlib.sha256(str(value or "").encode("utf-8")).hexdigest()
+class _NoVNCGrantStore(SqliteStore):
+    _REQUIRED_TABLES = frozenset({"novnc_access_grants"})
 
-
-class NoVNCAccessService:
-    """Persist noVNC grants in the authentication database.
-
-    Every grant is bound to one authenticated browser session, one user, and
-    one Worker.  Keeping grants in SQLite avoids process-local token state while
-    their deliberately short lifetime limits replay exposure.
-    """
-
-    def __init__(self) -> None:
-        self._lock = threading.RLock()
-
-    @staticmethod
-    def _ttl_seconds() -> int:
-        try:
-            configured = int(env_get("GMS_NOVNC_TOKEN_TTL_SECONDS", "120"))
-        except ValueError:
-            configured = 120
-        return min(300, max(30, configured))
-
-    def _connect(self) -> sqlite3.Connection:
-        auth_service.initialize()
-        conn = open_write_sqlite(auth_service.db_path)
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS novnc_access_grants (
@@ -59,7 +38,44 @@ class NoVNCAccessService:
             ON novnc_access_grants(user_id, worker_id, expires_at)
             """
         )
-        return conn
+
+
+def _hash(value: str) -> str:
+    return hashlib.sha256(str(value or "").encode("utf-8")).hexdigest()
+
+
+class NoVNCAccessService:
+    """Persist noVNC grants in the authentication database.
+
+    Every grant is bound to one authenticated browser session, one user, and
+    one Worker.  Keeping grants in SQLite avoids process-local token state while
+    their deliberately short lifetime limits replay exposure.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._store_path: str | None = None
+        self._store: _NoVNCGrantStore | None = None
+
+    @staticmethod
+    def _ttl_seconds() -> int:
+        try:
+            configured = int(env_get("GMS_NOVNC_TOKEN_TTL_SECONDS", "120"))
+        except ValueError:
+            configured = 120
+        return min(300, max(30, configured))
+
+    def _get_store(self) -> _NoVNCGrantStore:
+        current_path = str(auth_service.db_path)
+        with self._lock:
+            if self._store is None or self._store_path != current_path:
+                auth_service.initialize()
+                self._store = _NoVNCGrantStore(auth_service.db_path)
+                self._store_path = current_path
+            return self._store
+
+    def _connect(self) -> sqlite3.Connection:
+        return self._get_store()._connect()
 
     def issue(self, user: CurrentUser, session_token: str, worker_id: str) -> tuple[str, str]:
         if not session_token:

@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
-import os
 import secrets
 import sqlite3
 import threading
@@ -13,28 +12,19 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
-from foundation.database import connect_readonly, open_write_sqlite
+from foundation.database import connect_readonly
 from foundation.runtime_env import env_get
+from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import utc_iso_stored, utc_now
 from foundation.websocket_registry import websocket_registry
 
 from .agent_enrollment import AgentTokenEnrollmentMixin
 from .agent_tokens import AgentTokenServiceMixin
 from .approval_tokens import ApprovalTokenServiceMixin
-from .constants import (  # noqa: F401  (re-exported for back-compat)
-    AGENT_ROLE,
-    AGENT_SCOPES,
-    APPROVAL_TOKEN_TTL_SECONDS,
-    DEFAULT_AGENT_TOKEN_DAYS,
-    ROLE_PERMISSIONS,
-    CurrentUser,
-)
+from .constants import CurrentUser
 from .rate_limit import AuthRateLimitMixin
 from .schema import initialize_auth_schema
-from .timestamps import (  # noqa: F401  (re-exported for back-compat)
-    RECENT_ACTIVITY_WINDOW,
-    seen_recently,
-)
+from .timestamps import seen_recently
 
 
 AUTH_COOKIE_NAME = "gms_session"
@@ -91,6 +81,14 @@ ELEVATION_MINUTES = _positive_env_int("GMS_ADMIN_ELEVATION_MINUTES", 30)
 # 二次认证状态绑定当前会话，并随会话失效或重新登录清除。
 
 
+class _AuthSqliteStore(SqliteStore):
+    _REQUIRED_TABLES = frozenset({"platform_users", "platform_sessions", "platform_auth_attempts"})
+    _BEGIN_IMMEDIATE_SCHEMA = False
+
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
+        initialize_auth_schema(self.db_path)
+
+
 class AuthService(
     AgentTokenServiceMixin, AgentTokenEnrollmentMixin, ApprovalTokenServiceMixin, AuthRateLimitMixin
 ):
@@ -100,48 +98,29 @@ class AuthService(
         self.db_path = db_path or (settings.data_root / "platform_auth.sqlite3")
         self._lock = threading.RLock()
         self._initialized = False
-        self._verified_schema_identity: tuple[int, int, int, int] | None = None
+        self._store: _AuthSqliteStore | None = None
+
+    def _get_store(self) -> _AuthSqliteStore:
+        with self._lock:
+            if self._store is None or self._store.db_path != self.db_path:
+                self._store = _AuthSqliteStore(self.db_path)
+                self._initialized = True
+            return self._store
 
     def initialize(self) -> None:
         with self._lock:
             initialize_auth_schema(self.db_path)
             self._initialized = True
-            self._verified_schema_identity = None
+            if self._store is not None and self._store.db_path == self.db_path:
+                self._store._verified_schema_identity = None
 
     def _ensure_initialized(self) -> None:
         if not self._initialized:
             self.initialize()
 
-    def _schema_identity(self, conn: sqlite3.Connection) -> tuple[int, int, int, int] | None:
-        try:
-            info = self.db_path.stat()
-        except OSError:
-            return None
-        if info.st_size == 0:
-            return None
-        schema_version = int(conn.execute("PRAGMA schema_version").fetchone()[0])
-        return (os.getpid(), info.st_dev, info.st_ino, schema_version)
-
     def _connect(self) -> sqlite3.Connection:
         self._ensure_initialized()
-        # Recreate the schema if data/ was removed after startup.
-        if not self.db_path.parent.is_dir():
-            self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = open_write_sqlite(self.db_path)
-        identity = self._schema_identity(conn)
-        if identity is not None and identity == self._verified_schema_identity:
-            return conn
-        existing_tables = {str(row[0]) for row in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table'"
-        ).fetchall()}
-        if not self._REQUIRED_TABLES.issubset(existing_tables):
-            conn.close()
-            self.initialize()
-            conn = open_write_sqlite(self.db_path)
-            identity = self._schema_identity(conn)
-        if identity is not None:
-            self._verified_schema_identity = identity
-        return conn
+        return self._get_store()._connect()
 
     def users_exist(self) -> bool:
         with closing(self._connect()) as conn:

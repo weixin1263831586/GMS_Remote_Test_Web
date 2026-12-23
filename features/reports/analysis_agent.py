@@ -19,6 +19,10 @@ from foundation.archives import (
     copy_archive_member,
     safe_extract_member_path,
 )
+from foundation.log_slicing import (
+    dedupe_log_error_entries,
+    extract_device_fatal_blocks,
+)
 from foundation.processes import run_checked_command
 from foundation.task_lifecycle import TaskResourceScope
 
@@ -402,14 +406,7 @@ class ReportAnalysisAgent:
                 logger.debug("Failed to read %s log %s: %s", log_type, path, exc)
                 continue
             errors.extend(self._extract_log_errors(content, log_type))
-        unique = []
-        seen = set()
-        for error in errors:
-            key = re.sub(r"\s+", " ", error).strip()
-            if key and key not in seen:
-                seen.add(key)
-                unique.append(key[:800])
-        return {"errors": unique[:50], "total_errors": len(unique)}
+        return dedupe_log_error_entries(errors, min_length=1, max_chars=800, max_items=50)
 
     def _extract_log_errors(self, log_content: str, log_type: str) -> list[str]:
         if log_type == "host":
@@ -418,12 +415,13 @@ class ReportAnalysisAgent:
                 return [err.strip() for err in errors]
             return [line.strip() for line in log_content.splitlines() if " fail:" in line.lower() or " error" in line.lower()][:20]
 
-        lines = log_content.splitlines()
-        blocks = []
-        for index, line in enumerate(lines):
-            if "FATAL EXCEPTION" in line or ("AndroidRuntime" in line and ("Exception" in line or "Error" in line)):
-                blocks.append("\n".join(lines[index : min(index + 20, len(lines))]).strip())
-        return blocks
+        return extract_device_fatal_blocks(
+            log_content,
+            max_blocks=None,
+            window_lines=20,
+            max_chars=None,
+            include_android_runtime=True,
+        )
 
     def _enrich_details(self, result: dict[str, Any], files: list[str], host_reports: list[TestReport]) -> None:
         details = result.setdefault("details", {})

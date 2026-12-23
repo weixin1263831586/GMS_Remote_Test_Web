@@ -213,6 +213,7 @@ class FirmwareApiTests(unittest.TestCase):
         self.assertEqual(released, [("id-codex", ["D1"])])
 
     def test_invalid_staged_firmware_is_rejected_before_loader(self):
+        from features.firmware.firmware_validation import FirmwareValidationResult
         from foundation.transfer import TransferStore
 
         fake_ssh = FakeSshManager("__GMS_REMOTE_FILE_MISSING__\n")
@@ -232,7 +233,7 @@ class FirmwareApiTests(unittest.TestCase):
                 return_value=store,
             ), patch(
                 "features.firmware.firmware_api.validate_local_update_image",
-                return_value=firmware_api.FirmwareValidationResult(
+                return_value=FirmwareValidationResult(
                     valid=False,
                     message="固件预检失败，设备尚未重启：Loader 哈希校验失败。",
                 ),

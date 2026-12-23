@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request
@@ -11,7 +10,6 @@ from fastapi.responses import JSONResponse
 from features.auth import (
     ensure_agent_device_allowed,
     ensure_agent_worker_allowed,
-    require_elevated_admin,
     require_permission_when_auth_required,
 )
 from foundation.cluster_port import authenticate_worker
@@ -23,7 +21,6 @@ from ..models import (
     ADBForwardStopRequest,
     ADBProxyPairCodeRequest,
 )
-from .forwarding import adb_forward_manager
 from .proxy_security import pair_code_for_worker, validate_pair_grant
 from .proxy_service import adb_proxy_service
 
@@ -52,40 +49,21 @@ async def start_adb_forward(
     _admin=Depends(require_permission_when_auth_required("devices.lease")),
 ):
     try:
-        if req and req.source_worker_id and req.target_worker_id:
-            ensure_agent_worker_allowed(request, req.source_worker_id)
-            ensure_agent_worker_allowed(request, req.target_worker_id)
-            for serial in req.devices:
-                ensure_agent_device_allowed(request, serial)
-            result = await adb_proxy_service.connect(
-                req.source_worker_id,
-                req.target_worker_id,
-                req.devices,
+        if not (req and req.source_worker_id and req.target_worker_id):
+            return error_response(
+                "请提供 source_worker_id 和 target_worker_id（控制器直连 SSH 隧道已下线，请使用 Worker adbproxy-rs 转发）",
+                status_code=400,
             )
-            return JSONResponse(content=result)
-
-        # DEPRECATED: former controller-only SSH tunnel API, kept only for old
-        # clients. The web UI exclusively uses the worker-aware adbproxy-rs
-        # flow above (firmware-burn-adb-proxy.js), and no agent/frontend
-        # consumer passes a bare device_host here. The branch is already
-        # fenced by require_elevated_admin, which subsumes the usbip
-        # per-client host-access check (enforce_usbip_host_access is a no-op
-        # for elevated sessions). Do not add new callers; remove with the
-        # legacy client retirement.
-        require_elevated_admin(request)
-        config = adb_forward_manager.config_manager.load_config()
-        device_host = str(
-            (req.device_host if req else "")
-            or config.get("device_host")
-            or config.get("local_server")
-            or ""
-        ).strip()
-        result = await asyncio.to_thread(adb_forward_manager.start_forward, device_host)
-        if result.get("success"):
-            return JSONResponse(content=result)
-        return error_response(
-            result.get("error", "ADB转发启动失败"), status_code=502
+        ensure_agent_worker_allowed(request, req.source_worker_id)
+        ensure_agent_worker_allowed(request, req.target_worker_id)
+        for serial in req.devices:
+            ensure_agent_device_allowed(request, serial)
+        result = await adb_proxy_service.connect(
+            req.source_worker_id,
+            req.target_worker_id,
+            req.devices,
         )
+        return JSONResponse(content=result)
     except (HTTPException, ApiError):
         raise
     except RuntimeError as exc:
@@ -105,21 +83,18 @@ async def stop_adb_forward(
     _admin=Depends(require_permission_when_auth_required("devices.lease")),
 ):
     try:
-        if req and req.source_worker_id and req.target_worker_id:
-            ensure_agent_worker_allowed(request, req.source_worker_id)
-            ensure_agent_worker_allowed(request, req.target_worker_id)
-            result = await adb_proxy_service.disconnect(
-                req.source_worker_id,
-                req.target_worker_id,
+        if not (req and req.source_worker_id and req.target_worker_id):
+            return error_response(
+                "请提供 source_worker_id 和 target_worker_id（控制器直连 SSH 隧道已下线，请使用 Worker adbproxy-rs 转发）",
+                status_code=400,
             )
-            return JSONResponse(content=result)
-        require_elevated_admin(request)
-        result = await asyncio.to_thread(adb_forward_manager.stop_forward)
-        if result.get("success"):
-            return JSONResponse(content=result)
-        return error_response(
-            result.get("error", "ADB转发停止失败"), status_code=502
+        ensure_agent_worker_allowed(request, req.source_worker_id)
+        ensure_agent_worker_allowed(request, req.target_worker_id)
+        result = await adb_proxy_service.disconnect(
+            req.source_worker_id,
+            req.target_worker_id,
         )
+        return JSONResponse(content=result)
     except (HTTPException, ApiError):
         raise
     except RuntimeError as exc:

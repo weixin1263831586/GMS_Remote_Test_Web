@@ -26,8 +26,9 @@ from typing import Any
 from features.auth import AutomationCapabilityError, sign_scoped_payload, verify_scoped_payload
 from features.automation.build_inputs import resolve_run_patch_identity
 from foundation import config as _config
-from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.database import sqlite_transaction
 from foundation.error_model import ApiError
+from foundation.sqlite_store import SqliteStore
 from foundation.task_lifecycle import TaskPhase
 from foundation.task_progress import TaskStageReporter, task_stage_snapshot
 from foundation.task_registry import (
@@ -88,6 +89,28 @@ CREATE TABLE IF NOT EXISTS preflight_task_results (
     updated_at TEXT NOT NULL
 );
 """
+
+
+class _PreflightDbStore(SqliteStore):
+    _REQUIRED_TABLES = frozenset({"preflight_receipts", "preflight_task_results"})
+    _TIMEOUT = 30.0
+
+    def _apply_schema(self, conn) -> None:
+        conn.executescript(_SCHEMA)
+
+
+_PREFLIGHT_STORE_LOCK = threading.Lock()
+_PREFLIGHT_STORES: dict[str, _PreflightDbStore] = {}
+
+
+def _get_preflight_store(path: Path) -> _PreflightDbStore:
+    key = str(path.resolve())
+    with _PREFLIGHT_STORE_LOCK:
+        store = _PREFLIGHT_STORES.get(key)
+        if store is None:
+            store = _PreflightDbStore(path)
+            _PREFLIGHT_STORES[key] = store
+        return store
 
 
 def _sanitized_plan(plan: Any) -> Any:
@@ -215,10 +238,8 @@ class PreflightCoordinator:
     @contextmanager
     def _open_db(self):
         path = self._root() / "automation" / "preflight.sqlite3"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        conn = open_write_sqlite(path, timeout=30.0)
+        conn = _get_preflight_store(path)._connect()
         try:
-            conn.executescript(_SCHEMA)
             yield conn
         finally:
             conn.close()

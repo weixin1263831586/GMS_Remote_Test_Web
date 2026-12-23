@@ -1,0 +1,42 @@
+*{box-sizing:border-box}
+body{margin:0;background:var(--page-background);color:var(--text-primary);display:flex;flex-direction:column}
+main{min-width:0}
+h1{margin:0 0 6px}
+h2{margin:0 0 12px}
+p{margin:6px 0}
+.muted{color:var(--text-secondary)}
+.panel{padding:var(--ui-spacing-md);margin-top:var(--ui-spacing-sm)}
+.scope,.actions{flex-wrap:wrap}
+.scope span{border:1px solid var(--border-color);background:var(--light-bg);border-radius:var(--ui-radius-control);padding:4px 10px}
+.status{white-space:pre-wrap;color:var(--primary-light)}
+#message{min-height:var(--ui-status-height);white-space:pre-wrap}
+#message[data-error=true],.error{color:var(--danger-color)}
+.table-wrap{overflow:auto}
+table{width:100%;border-collapse:collapse;white-space:nowrap}
+th,td{text-align:left;border-bottom:1px solid var(--border-color)}
+.pagination{margin-top:var(--ui-spacing-md)}
+main label{display:grid;gap:var(--ui-spacing-xs)}
+main select:not(#radar-history-kind){width:100%}
+small{color:var(--text-secondary)}
+.radar-section{margin:var(--ui-spacing-md) 0;overflow:auto}
+.radar-subtitle{margin:18px 0 9px}
+.radar-section table{font-variant-numeric:tabular-nums}
+.radar-num{text-align:right}
+.radar-added{color:var(--success-color)!important}
+.radar-modified{color:var(--warning-color)!important}
+.radar-removed{color:var(--danger-color)!important}
+.radar-warning{color:var(--warning-color)!important}
+.radar-description{white-space:normal;overflow-wrap:anywhere;min-width:220px;max-width:610px;line-height:1.6}
+.radar-evidence summary{color:var(--primary-light);cursor:pointer}
+.radar-evidence .diff{margin-top:6px}
+.radar-record-title{white-space:normal;overflow-wrap:anywhere}
+.radar-note{margin:10px 0;color:var(--text-secondary)}
+#email-preview-html{display:block;width:100%;height:620px;border:1px solid var(--border-color);border-radius:var(--ui-radius-control);background:var(--text-on-accent);margin:12px 0}
+#counts thead th:not(:first-child, :last-child){text-align:right}
+details{border:1px solid var(--border-color);border-radius:var(--ui-radius-control);margin-top:8px;padding:10px}
+summary{cursor:pointer;overflow-wrap:anywhere}
+.diff{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--dark-bg);border-radius:var(--ui-radius-control);padding:12px;max-height:440px;overflow:auto}
+a{color:var(--primary-light)}
+[hidden]{display:none!important}
+@media(max-width:700px){.diff{grid-template-columns:1fr}.workspace-actions{overflow-x:auto}.workspace-actions button{flex:none}}

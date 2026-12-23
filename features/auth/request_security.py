@@ -10,7 +10,8 @@ from foundation import runtime_env
 from foundation.runtime_settings import allowed_origins, runtime_environment
 from foundation.security import secrets_equal
 
-from .service import AUTH_COOKIE_NAME, CurrentUser, auth_service
+from .constants import CurrentUser
+from .service import AUTH_COOKIE_NAME, auth_service
 
 
 logger = logging.getLogger(__name__)

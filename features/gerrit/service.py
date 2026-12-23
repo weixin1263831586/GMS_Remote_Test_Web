@@ -16,6 +16,7 @@ import aiohttp
 from features.gerrit.config import MAX_QUERY_PAGE_SIZE
 from foundation.outbound import ResolvedOutboundTarget, UnsafeOutboundURL, resolve_outbound_target
 from foundation.outbound_aiohttp import pinned_http_session
+from foundation.processes import start_async_process, terminate_process_tree
 from foundation.runtime_env import env_get
 
 
@@ -323,15 +324,14 @@ async def _post_gerrit_review_ssh(
     revision = f"{change_id},{patchset}" if patchset else change_id
     command.extend(["--", shlex.quote(revision)])
     try:
-        process = await asyncio.create_subprocess_exec(
+        process = await start_async_process(
             *command,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
         stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=30)
     except asyncio.TimeoutError:
-        process.kill()
-        await process.communicate()
+        await terminate_process_tree(process)
         return {"sent": False, "source": "ssh", "error": "Gerrit review timed out"}
     except OSError:
         return {"sent": False, "source": "ssh", "error": "Gerrit SSH 无法启动"}
@@ -437,7 +437,7 @@ async def _query_gerrit_via_ssh_once(
     remote_args = _ssh_gerrit_query_args(query, start=start, commit_message=commit_message)
     cmd.extend([*remote_args[:-1], shlex.quote(remote_args[-1])])
     try:
-        proc = await asyncio.create_subprocess_exec(
+        proc = await start_async_process(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -447,13 +447,10 @@ async def _query_gerrit_via_ssh_once(
     try:
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
     except asyncio.CancelledError:
-        if proc.returncode is None:
-            proc.kill()
-        await proc.communicate()
+        await terminate_process_tree(proc)
         raise
     except asyncio.TimeoutError:
-        proc.kill()
-        stdout, stderr = await proc.communicate()
+        await terminate_process_tree(proc)
         return {"items": [], "stats": {}, "error": "Gerrit SSH query timed out", "source": "ssh"}
     if proc.returncode != 0:
         return {
@@ -591,7 +588,7 @@ async def _fetch_change_detail_ssh(cfg: dict[str, Any], change_id: str) -> dict[
     ]
     cmd.extend([*remote_args[:-1], shlex.quote(remote_args[-1])])
     try:
-        process = await asyncio.create_subprocess_exec(
+        process = await start_async_process(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -601,13 +598,10 @@ async def _fetch_change_detail_ssh(cfg: dict[str, Any], change_id: str) -> dict[
     try:
         stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=60)
     except asyncio.CancelledError:
-        if process.returncode is None:
-            process.kill()
-        await process.communicate()
+        await terminate_process_tree(process)
         raise
     except asyncio.TimeoutError as exc:
-        process.kill()
-        await process.communicate()
+        await terminate_process_tree(process)
         raise GerritSourceError("Gerrit SSH query timed out", status_code=504) from exc
     if process.returncode != 0:
         raise GerritSourceError(

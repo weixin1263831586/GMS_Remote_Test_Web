@@ -202,6 +202,53 @@ def finish_keyed_task(tasks: dict, key: str, task: asyncio.Task) -> None:
         tasks.pop(key, None)
 
 
+def start_background_task(
+    operation: Awaitable[Any],
+    *,
+    name: str | None = None,
+    logger: logging.Logger | None = None,
+    on_done: Callable[[asyncio.Task[Any]], None] | None = None,
+) -> asyncio.Task[Any]:
+    """Start an asyncio background task with consistent unhandled-error logging."""
+    task = asyncio.create_task(operation, name=name)
+    log = logger or logging.getLogger(__name__)
+
+    def _completed(done: asyncio.Task[Any]) -> None:
+        if not done.cancelled():
+            error = done.exception()
+            if error is not None:
+                log.error(
+                    "Background task %s failed: %s",
+                    name or done.get_name(),
+                    type(error).__name__,
+                    exc_info=error,
+                )
+        if on_done is not None:
+            on_done(done)
+
+    task.add_done_callback(_completed)
+    return task
+
+
+def start_daemon_thread(
+    target: Callable[..., Any],
+    *args: Any,
+    name: str | None = None,
+    daemon: bool = True,
+    **kwargs: Any,
+) -> threading.Thread:
+    """Create and start a named background thread through one shared entry point."""
+    thread = threading.Thread(
+        target=target,
+        args=args,
+        kwargs=kwargs,
+        name=name,
+        daemon=daemon,
+    )
+    thread.start()
+    return thread
+
+
 def start_keyed_task(tasks: dict, key: str, operation, *, on_done=None) -> asyncio.Task:
     """Replace a keyed task; also reclaim tasks cancelled before their first tick."""
     cancel_keyed_task(tasks, key)

@@ -53,9 +53,18 @@ def test_transfer_store_pwrite_out_of_order_cas_dedup_and_hardlink(tmp_path: Pat
     assert done.sha256 == digest
     assert store.has_blob(digest)
 
-    # Second upload with identical sha256 hits instant CAS dedup (秒传).
-    dedup = store.create_or_resume(
+    # Cross-account caller cannot instant-dedup without proving byte possession.
+    cross_account = store.create_or_resume(
         owner_id="user:bob",
+        filename="update-copy.img",
+        size_bytes=len(payload),
+        sha256=digest,
+    )
+    assert cross_account.status == "uploading"
+
+    # Same owner with identical sha256 hits instant CAS dedup (秒传).
+    dedup = store.create_or_resume(
+        owner_id="user:alice",
         filename="update-copy.img",
         size_bytes=len(payload),
         sha256=digest,
@@ -68,6 +77,20 @@ def test_transfer_store_pwrite_out_of_order_cas_dedup_and_hardlink(tmp_path: Pat
     store.materialize_to(dedup.transfer_id, out)
     assert out.read_bytes() == payload
     assert out.stat().st_ino == store.blob_path(digest).stat().st_ino
+
+    # Expired completed sessions must not grant instant CAS dedup before sweep_stale().
+    for entry in store.sessions_dir.iterdir():
+        meta = store._read_meta(entry.name)
+        if meta is not None and meta.get("status") == "completed":
+            meta["updated_at"] = 1.0
+            store._write_meta(entry.name, meta)
+    expired_retry = store.create_or_resume(
+        owner_id="user:alice",
+        filename="update-expired.img",
+        size_bytes=len(payload),
+        sha256=digest,
+    )
+    assert expired_retry.status == "uploading"
 
 
 def test_http_transfer_protocol_four_endpoints_and_range(tmp_path: Path):

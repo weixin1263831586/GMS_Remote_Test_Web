@@ -234,6 +234,8 @@ class ClusterRepository(
         reservation_source = f"reservation:{reservation_id}"
         device_keys = [item["device_key"] for item in devices]
         transferred = False
+        transfer_restore: tuple[str, str, int, list[tuple[str, str, int]]] | None = None
+        upgraded_device_ids: list[str] = []
         claim_records: list[dict[str, Any]] = []
         if reservation_id:
             reservation = self.get_reservation(reservation_id)
@@ -282,8 +284,48 @@ class ClusterRepository(
             ) > 0
             if not transferred:
                 raise ValueError("original reservation claims changed; cannot acquire replacement leases")
+            transfer_restore = (reservation_source, "cluster-reservation", 6 * 60 * 60, anchors)
             claim_records = [{**row, "source_id": job_source, "source_type": "cluster-job"}
                              for row in claim_records]
+        if not transferred:
+            # If the caller already holds every target device exclusively via
+            # their own safe manual lock, atomically upgrade it into the job
+            # claim instead of 409-ing against themselves.
+            manual_claims = [self.claims.held_claim(key) for key in device_keys]
+            if (
+                manual_claims
+                and all(
+                    c is not None
+                    and c.get("status") == "active"
+                    and c.get("owner_id") == owner_id
+                    and str(c.get("source_type") or "") in {"local", "manual"}
+                    for c in manual_claims
+                )
+            ):
+                manual_sources = {str(c.get("source_id") or "") for c in manual_claims if c}
+                if len(manual_sources) == 1:
+                    manual_source = next(iter(manual_sources))
+                    manual_source_type = str(manual_claims[0].get("source_type") or "local")
+                    expected_manual = [
+                        (str(c["device_key"]), str(c["id"]), int(c["generation"]))
+                        for c in manual_claims if c
+                    ]
+                    if self.claims.transfer(
+                        manual_source,
+                        job_source,
+                        source_type="cluster-job",
+                        ttl_seconds=self.claim_lease_ttl_seconds,
+                        owner_id=owner_id,
+                        device_keys=device_keys,
+                        expected_leases=expected_manual,
+                    ) > 0:
+                        transferred = True
+                        transfer_restore = (manual_source, manual_source_type, 1800, expected_manual)
+                        upgraded_device_ids = list(device_keys)
+                        claim_records = [
+                            {**c, "source_id": job_source, "source_type": "cluster-job"}
+                            for c in manual_claims if c
+                        ]
         if not transferred:
             acquired, claim_records = self.claims.acquire(
                 devices,
@@ -298,7 +340,12 @@ class ClusterRepository(
                 raise ValueError(claim_conflict_message(claim_records[0], owner=owner))
         try:
             return self._create_job_with_leases_metadata(
-                {**data, "_job_id": job_id, "_claim_records": claim_records}
+                {
+                    **data,
+                    "_job_id": job_id,
+                    "_claim_records": claim_records,
+                    "_upgraded_device_ids": upgraded_device_ids,
+                }
             )
         except Exception:
             # The metadata commit may have succeeded before a read/response failed.
@@ -306,20 +353,21 @@ class ClusterRepository(
             if self.get_job(job_id):
                 raise
             release_claim = not transferred
-            if transferred:
+            if transferred and transfer_restore is not None:
+                restore_source, restore_type, restore_ttl, restore_anchors = transfer_restore
                 restored = self.claims.transfer(
                     job_source,
-                    reservation_source,
-                    source_type="cluster-reservation",
-                    ttl_seconds=6 * 60 * 60,
+                    restore_source,
+                    source_type=restore_type,
+                    ttl_seconds=restore_ttl,
                     owner_id=owner_id,
                     device_keys=device_keys,
-                    expected_leases=anchors,
+                    expected_leases=restore_anchors,
                 )
                 if restored <= 0:
                     self.claims.isolate_task_anchors(
-                        anchors, owner_id=owner_id, source_id=job_source,
-                        reason="Reservation transfer rollback not confirmed",
+                        restore_anchors, owner_id=owner_id, source_id=job_source,
+                        reason="Claim transfer rollback not confirmed",
                     )
             if release_claim:
                 release_current_operation_claim(
@@ -387,6 +435,8 @@ class ClusterRepository(
         worker_id: str,
         device_id: str,
         device_row: Any,
+        *,
+        expected_source_id: str = "",
     ) -> str:
         """Return the conflicting alias device_id if the same physical
         device is already actively leased through another route."""
@@ -436,6 +486,12 @@ class ClusterRepository(
         for alias_id in candidates:
             claim = self.claims.held_claim(alias_id)
             if claim:
+                if (
+                    expected_source_id
+                    and claim.get("status") == "active"
+                    and str(claim.get("source_id") or "") == expected_source_id
+                ):
+                    continue
                 return f"{alias_id} ({claim.get('source_id') or 'claim'}, owner {claim.get('owner_id') or ''})"
         return ""
 
@@ -534,6 +590,7 @@ class ClusterRepository(
                  status,result_json,started_at,heartbeat_at,finished_at,error)
                 VALUES(?,?,1,?,'',?,'assigned','{}','','','','')""",
                 (attempt_id, job_id, worker_id, dispatch_token))
+            upgraded_ids = set(data.get("_upgraded_device_ids") or [])
             claim_anchors: list[dict[str, Any]] = []
             for raw_id in requested_devices:
                 device_id = raw_id if raw_id.startswith(f"{worker_id}:") else f"{worker_id}:{raw_id}"
@@ -543,10 +600,15 @@ class ClusterRepository(
                 ).fetchone()
                 if device is None:
                     raise ValueError(f"device not found on worker: {raw_id}")
-                if device["state"] != "available" and device_id not in reserved_ids:
+                if (
+                    device["state"] != "available"
+                    and device_id not in reserved_ids
+                    and device_id not in upgraded_ids
+                ):
                     raise ValueError(f"device is not available: {raw_id}")
                 alias_conflict = self._physical_alias_lease_conflict(
-                    conn, worker_id, device_id, device
+                    conn, worker_id, device_id, device,
+                    expected_source_id=f"job:{job_id}",
                 )
                 if alias_conflict:
                     raise ValueError(

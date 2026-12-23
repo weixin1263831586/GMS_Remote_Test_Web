@@ -37,7 +37,7 @@ from foundation.remote_execution import (
     public_remote_execution,
     reconcile_remote_execution,
 )
-from foundation.responses import ApiResponse, error_response
+from foundation.responses import ApiResponse, error_response, success_response
 from foundation.security import quote_device_shell_arg, sanitize_device_ids
 from foundation.security_audit import security_audit_logger
 from foundation.tasks import run_owned_task
@@ -278,10 +278,14 @@ async def review_release_device_locks(
         group = device_lock_manager.registry.review_group_snapshot(claim["device_key"], expected_claim=claim)
         if not group:
             return ApiError.conflict("资源组已变化或有后继占用，请刷新核对").to_response()
-        return JSONResponse(content={"success": True, "claims": [
-            {key: item[key] for key in ("id", "generation", "device_key", "source_type", "status")}
-            for item in group
-        ], "ready": all(item["status"] == "review_required" for item in group)})
+        return success_response(
+            message=None,
+            claims=[
+                {key: item[key] for key in ("id", "generation", "device_key", "source_type", "status")}
+                for item in group
+            ],
+            ready=all(item["status"] == "review_required" for item in group),
+        )
     if not req.expected_group:
         return ApiError.malformed_request("请先预览并确认全部关联资源的锁 ID 和世代").to_response()
     actor_id = admin.actor_id
@@ -332,7 +336,7 @@ async def review_release_device_locks(
             str(item["message"] or "审核释放失败") for item in results if not item["success"]
         )).envelope()
         return JSONResponse(content={**envelope, "results": results}, status_code=409)
-    return JSONResponse(content={"success": True, "results": results})
+    return success_response(message=None, results=results)
 
 
 @router.get("/api/devices/user-locked")
@@ -350,9 +354,7 @@ async def list_user_locks(request: Request):
             for key, value in locks.items()
             if value.get("client_id") == owner_id
         }
-    return JSONResponse(
-        content={"success": True, "data": locks}
-    )
+    return success_response(data=locks, message=None)
 
 
 @router.post("/api/devices/force-release")
@@ -408,12 +410,7 @@ async def force_release_device_locks(
             str(item["message"] or "释放失败") for item in results if not item["success"]
         )).envelope()
         return JSONResponse(content={**envelope, "results": results}, status_code=409)
-    return JSONResponse(
-        content={
-            "success": all(item["success"] for item in results),
-            "results": results,
-        }
-    )
+    return success_response(message=None, results=results)
 
 
 @router.post("/api/devices/reboot")
@@ -727,16 +724,14 @@ async def connect_wifi(req: WifiConnectRequest, request: Request):
                 results.append(await asyncio.to_thread(_connect_one, device_id))
 
             success_count = sum(1 for r in results if r.get("success", False))
-            return JSONResponse(
-                content={
-                    "success": True,
-                    "results": results,
-                    "summary": {
-                        "total": len(results),
-                        "success": success_count,
-                        "failed": len(results) - success_count,
-                    },
-                }
+            return success_response(
+                message=None,
+                results=results,
+                summary={
+                    "total": len(results),
+                    "success": success_count,
+                    "failed": len(results) - success_count,
+                },
             )
     except ApiError as exc:
         return exc.to_response()
@@ -769,12 +764,9 @@ async def open_device_shell(req: DeviceShellRequest, request: Request):
             )
 
             if ready_result.get("ready"):
-                return JSONResponse(
-                    content={
-                        "success": True,
-                        "message": f"Device {req.serial_no} is ready",
-                        "serial_no": req.serial_no,
-                    }
+                return success_response(
+                    message=f"Device {req.serial_no} is ready",
+                    serial_no=req.serial_no,
                 )
             else:
                 detail = (
@@ -785,20 +777,20 @@ async def open_device_shell(req: DeviceShellRequest, request: Request):
                 logger.warning(
                     f"[Device Shell] Device {req.serial_no} not ready: {detail}"
                 )
-                return JSONResponse(
-                    content={
-                        "success": False,
-                        "message": f"Device {req.serial_no} is not online or unresponsive: {detail}",
-                    },
+                not_ready_msg = f"Device {req.serial_no} is not online or unresponsive: {detail}"
+                return error_response(
+                    not_ready_msg,
                     status_code=400,
+                    message=not_ready_msg,
                 )
     except ApiError as exc:
         return exc.to_response()
     except Exception:
         message = record_internal_error(logger, "打开设备 shell", "Error opening device shell")
-        return JSONResponse(
-            content={"success": False, "message": message},
+        return error_response(
+            message,
             status_code=500,
+            message=message,
         )
 
 

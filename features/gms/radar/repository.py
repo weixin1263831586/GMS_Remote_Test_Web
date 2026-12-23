@@ -2,16 +2,16 @@
 
 import json
 import logging
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from foundation.database import ensure_schema, open_sqlite, open_write_sqlite
+from foundation.database import ensure_schema
 from foundation.error_model import ApiError
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
-from foundation.sqlite_store import ensure_columns
+from foundation.sqlite_store import SqliteStore, ensure_columns
 from foundation.task_lifecycle import (
     TaskKindContract,
     TaskPhase,
@@ -155,26 +155,40 @@ class RadarStore:
         kind = RADAR_SCAN.kind if scope == ACCOUNT_SCOPE else RADAR_SYSTEM_SCAN.kind
         stage_task_mirror(conn, kind, str(run_id), owner_id=owner, actor_id=actor, status=str(status or '').strip())
 
+    def _get_store(self) -> SqliteStore:
+        store = getattr(self, '_sqlite_store', None)
+        if store is None or store.db_path != self.path:
+            init_fn = self._initialize
+
+            class _RadarSqliteStore(SqliteStore):
+                _REQUIRED_TABLES = frozenset({'radar_settings', 'radar_runs'})
+                _BEGIN_IMMEDIATE_SCHEMA = False
+
+                def _apply_schema(self, conn):
+                    init_fn(conn)
+
+            store = _RadarSqliteStore(self.path)
+            self._sqlite_store = store
+        return store
+
     @contextmanager
     def connect(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        conn = open_write_sqlite(self.path)
+        conn = self._get_store()._connect()
         try:
-            ensure_schema(conn, self.path, self._initialize)
             yield conn
         finally:
             conn.close()
 
     def _initialize_for_reader(self, _reader):
-        with closing(open_write_sqlite(self.path)) as writer:
-            self._initialize(writer)
+        with self.connect():
+            pass
 
     @contextmanager
     def connect_readonly(self):
         if not self.path.exists():
             with self.connect():
                 pass
-        with closing(open_sqlite(self.path, readonly=True)) as reader:
+        with self._get_store()._readonly() as reader:
             ensure_schema(reader, self.path, self._initialize_for_reader)
             yield reader
 

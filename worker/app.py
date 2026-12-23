@@ -1334,7 +1334,12 @@ class WorkerAgent:
             uploader = CommandEventUploader(
                 lambda batch: self.client.command_events(command["id"], batch))
 
+            from foundation.common_utils import strip_ansi_codes
+
             def _report_flash_output(line: str, _is_stderr: bool) -> None:
+                clean = strip_ansi_codes(line).strip()
+                if not clean:
+                    return
                 with event_sequence_lock:
                     sequence = event_sequence[0]
                     event_sequence[0] += 1
@@ -1343,7 +1348,7 @@ class WorkerAgent:
                     "event_type": "log",
                     "source": "burn",
                     "level": "info",
-                    "message": line[:2000],
+                    "message": clean[:2000],
                     "payload": {},
                 })
 

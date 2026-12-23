@@ -192,3 +192,10 @@
   against the Git index, including untracked output. Run standalone CodeSearch
   via `make codesearch-check`.
 - Report findings with severity, file and line, cause, fix and verification.
+
+## 多线协作
+
+- **状态写在文件里**：多线并行或跨会话交接的进度、决定与阻塞记入 `.orchestration/STATE.md`（该目录已加入 `.gitignore`，避免多会话同时写入反复冲突）。单线程小任务无需创建状态文件。
+- **一条合并通道**：每条并行工作线在独立 `git worktree` 中开发，最终统一通过 Gerrit 评审合入主干分支；禁止两条线同时修改同一文件。
+- **复用已验收产物**：接手任务或通过 `convergence_wake` 唤醒外部代理前，先读 `.orchestration/STATE.md` 与唤醒载荷中的「已验收产物」，已通过的基线、报告与模块直接复用，不重跑。
+- **总指挥不介入执行**：主控会话/收敛状态机只定可证伪目标、验收标准、文件级范围与禁止区；一旦开始编辑实现文件，必须先显式声明切换为执行者。

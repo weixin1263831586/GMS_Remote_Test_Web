@@ -27,7 +27,7 @@ from features.redmine.evidence.service import EvidenceError
 from features.redmine.evidence.store import owner_evidence_store
 from features.users import owner_id_from_request
 from foundation.files import sha256_file
-from foundation.responses import error_response
+from foundation.responses import error_response, success_response
 
 
 router = APIRouter(prefix="/api/redmine-agent")
@@ -183,21 +183,19 @@ async def create_apk_analysis_from_artifact(artifact_id: str, request: Request):
             return _error(EvidenceError("APK 分析执行权领取失败", status_code=409))
     schedule_jadx_analysis(task_id, target_path, output_dir, execution=execution)
 
-    return JSONResponse(
-        status_code=202,
-        content={
-            "success": True,
-            "data": {
-                "task_id": task_id,
-                "status": "analyzing",
-                "source_ref": {
-                    "issue_id": _issue_id_for_snapshot(owner_id, snapshot_id),
-                    "snapshot_id": snapshot_id,
-                    "artifact_id": str(artifact.get("artifact_id")),
-                    "sha256": copied_digest,
-                },
+    return success_response(
+        data={
+            "task_id": task_id,
+            "status": "analyzing",
+            "source_ref": {
+                "issue_id": _issue_id_for_snapshot(owner_id, snapshot_id),
+                "snapshot_id": snapshot_id,
+                "artifact_id": str(artifact.get("artifact_id")),
+                "sha256": copied_digest,
             },
         },
+        message=None,
+        status_code=202,
     )
 
 

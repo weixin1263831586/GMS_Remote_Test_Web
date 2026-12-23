@@ -17,7 +17,6 @@ import uuid
 import xml.etree.ElementTree as ET
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from features.auth import (
@@ -27,7 +26,7 @@ from features.auth import (
 from foundation.command_result import CommandResult
 from foundation.error_model import ApiError, record_internal_error
 from foundation.networking import is_local_host
-from foundation.responses import error_response
+from foundation.responses import error_response, success_response
 from foundation.ssh_connection import open_sftp_channel
 
 from . import runtime
@@ -248,11 +247,11 @@ async def ui_screenshot(req: UiControlRequest, request: Request):
         data = await asyncio.to_thread(_capture_screenshot_sync, config, capture_cmd, remote_png)
         if not data:
             return error_response("empty screenshot", 502)
-        return JSONResponse(content={
-            "success": True,
-            "serial": serial,
-            "image": "data:image/png;base64," + base64.b64encode(data).decode("ascii"),
-        })
+        return success_response(
+            message=None,
+            serial=serial,
+            image="data:image/png;base64," + base64.b64encode(data).decode("ascii"),
+        )
     except ApiError as exc:
         return exc.to_response()
     except Exception:
@@ -307,12 +306,12 @@ async def ui_layout(req: UiControlRequest, request: Request):
                     asyncio.to_thread(_layout_with_uiautomator2_sync, serial),
                     timeout=30,
                 )
-                return JSONResponse(content={
-                    "success": True,
-                    "serial": serial,
-                    "source": "uiautomator2",
-                    "elements": elements,
-                })
+                return success_response(
+                    message=None,
+                    serial=serial,
+                    source="uiautomator2",
+                    elements=elements,
+                )
             except Exception as u2_exc:
                 logger.warning("[UI Control] uiautomator2 layout failed for %s: %s; falling back", serial, u2_exc)
                 local = await asyncio.to_thread(runtime.run_local_shell_command, cmd, 30)
@@ -328,12 +327,12 @@ async def ui_layout(req: UiControlRequest, request: Request):
         layout = _extract_json_object(out)
         if layout is None:
             return error_response("failed to parse layout JSON", 502)
-        return JSONResponse(content={
-            "success": True,
-            "serial": serial,
-            "source": "android-cli",
-            "elements": _simplify_layout(layout),
-        })
+        return success_response(
+            message=None,
+            serial=serial,
+            source="android-cli",
+            elements=_simplify_layout(layout),
+        )
     except ApiError as exc:
         return exc.to_response()
     except Exception:
@@ -412,7 +411,7 @@ async def ui_tap(req: UiTapRequest, request: Request):
             out, err, code = remote.stdout, remote.stderr, remote.code
         if code != 0:
             return error_response(f"tap failed: {(err or out).strip()}", 502)
-        return JSONResponse(content={"success": True, "serial": serial, "x": req.x, "y": req.y})
+        return success_response(message=None, serial=serial, x=req.x, y=req.y)
     except ApiError as exc:
         return exc.to_response()
     except Exception:

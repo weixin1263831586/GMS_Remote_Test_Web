@@ -20,7 +20,7 @@ from foundation.cluster_port import (
     worker_record,
 )
 from foundation.error_model import ApiError, record_internal_error
-from foundation.responses import error_response
+from foundation.responses import error_response, success_response
 from foundation.ssh import find_device_host_password
 
 from .. import runtime
@@ -254,22 +254,22 @@ async def start_usbip(
                 device_host = _resolve_usbip_device_host(request, config)
                 if not device_host or '@' not in device_host:
                     # 没有可连接的主机地址（未配置、且 client_hosts 未映射当前客户端）。
-                    return JSONResponse(content={
-                        "success": False,
-                        "error": "未配置设备主机地址。请在「配置」中设置 device_host（格式 user@ip，例如 gms@192.168.1.100），或确保当前客户端已识别为主机。",
-                        "need_config": True,
-                    }, status_code=400)
+                    return error_response(
+                        "未配置设备主机地址。请在「配置」中设置 device_host（格式 user@ip，例如 gms@192.168.1.100），或确保当前客户端已识别为主机。",
+                        status_code=400,
+                        need_config=True,
+                    )
 
         logger.info(f"[USB/IP] Using device_host: {device_host}")
         try:
             from features.devices.reconnect import is_usbip_reconnect_suppressed
             if is_usbip_reconnect_suppressed(device_host) and not request_data.get("manual_connect"):
-                return JSONResponse(content={
-                    "success": False,
-                    "manual_disconnect_suppressed": True,
-                    "device_host": device_host,
-                    "error": "USB/IP 已手动断开，自动重连已暂停；如需重新连接请点击本地设备。",
-                })
+                return error_response(
+                    "USB/IP 已手动断开，自动重连已暂停；如需重新连接请点击本地设备。",
+                    status_code=200,
+                    manual_disconnect_suppressed=True,
+                    device_host=device_host,
+                )
         except Exception as e:
             logger.warning("[USB/IP] Failed to check reconnect suppression for %s: %s", device_host, e)
 
@@ -1418,13 +1418,12 @@ async def stop_usbip(
 
         await notify_device_change(devices_to_remove, "USB/IP Stop")
 
-        response = JSONResponse(content={
-            "success": True,
-            "message": f"Local devices disconnected{disconnected_devices_info}",
-            "detached_ports": ubuntu_detached_ports,
-            "removed_devices": devices_to_remove,
-            "remaining_devices": remaining_devices_after_detach,
-        })
+        response = success_response(
+            message=f"Local devices disconnected{disconnected_devices_info}",
+            detached_ports=ubuntu_detached_ports,
+            removed_devices=devices_to_remove,
+            remaining_devices=remaining_devices_after_detach,
+        )
         audit_device_operation(
             request,
             "usbip-disconnect",
@@ -1459,11 +1458,10 @@ async def stop_usbip(
 
         await notify_device_change(devices_to_remove, "USB/IP Stop")
 
-        response = JSONResponse(content={
-            "success": True,
-            "message": f"Local devices disconnected{disconnected_devices_info}",
-            "removed_devices": devices_to_remove,
-        })
+        response = success_response(
+            message=f"Local devices disconnected{disconnected_devices_info}",
+            removed_devices=devices_to_remove,
+        )
         audit_device_operation(
             request,
             "usbip-disconnect",

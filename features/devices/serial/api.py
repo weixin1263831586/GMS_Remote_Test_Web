@@ -114,10 +114,13 @@ def _service_error(exc: Exception):
 def devices_console_page(request: Request, _user=Depends(require_authenticated_user_when_auth_required)):
     ui_dir = Path(__file__).resolve().parents[1] / "ui"
     html = (ui_dir / "page.html").read_text(encoding="utf-8")
-    html = html.replace(
-        "{{CONSOLE_CSS}}", (ui_dir / "page.css").read_text(encoding="utf-8")
-    )
     return browser_session_page(request, html)
+
+
+@page_router.get("/devices-console/page.css", include_in_schema=False)
+def devices_console_page_css():
+    """页面样式走静态资源（CSP 收紧后禁止 inline <style>）。"""
+    return business_asset_response("/devices-console/page.css", "text/css; charset=utf-8")
 
 
 @page_router.get("/devices-console/page.js")

@@ -1,4 +1,4 @@
-<div class="container page-content" id="page-devices">
+<div class="container page-content page-ui-rework" id="page-devices">
             {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">📱</span> 设备管理{% include 'components/page-header-actions.html' %}
                 <div class="ui-segmented" id="devices-view-tabs" role="tablist" aria-label="设备管理视图" data-tab-state-key="gms_devices_view" data-tab-state-default="list" inert>
                     <button id="devices-list-tab" data-tab-value="list" class="btn-xs active" type="button" role="tab" aria-selected="true" data-click="aoaViewToggle" data-a0="false">设备列表</button>
@@ -66,16 +66,16 @@
                     <table class="list-table device-management-table">
                         <colgroup>
                             <col style="width:calc(30px + 10 * var(--inventory-column-growth))">
-                            <col style="width:calc(150px + 50 * var(--inventory-column-growth))">
+                            <col style="width:calc(145px + 30 * var(--inventory-column-growth))">
                             <col style="width:calc(130px + 40 * var(--inventory-column-growth))">
-                            <col style="width:calc(160px + 40 * var(--inventory-column-growth))">
-                            <col style="width:calc(90px + 30 * var(--inventory-column-growth))">
-                            <col style="width:calc(70px + 30 * var(--inventory-column-growth))">
+                            <col style="width:calc(130px + 25 * var(--inventory-column-growth))">
+                            <col style="width:calc(85px + 20 * var(--inventory-column-growth))">
+                            <col style="width:calc(65px + 20 * var(--inventory-column-growth))">
                             <col style="width:120px">
                             <col style="width:120px">
                             <col style="width:150px">
-                            <col style="width:calc(100px + 20 * var(--inventory-column-growth))">
-                            <col style="width:calc(70px + 30 * var(--inventory-column-growth))">
+                            <col style="width:calc(150px + 95 * var(--inventory-column-growth))">
+                            <col style="width:calc(65px + 10 * var(--inventory-column-growth))">
                             <col>
                         </colgroup>
                         <thead><tr>

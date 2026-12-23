@@ -17,7 +17,7 @@ from typing import Any
 from foundation.automation_port import AutomationWorkerStatus
 from foundation.config import config_manager
 from foundation.runtime_env import env_get
-from foundation.tasks import run_periodic
+from foundation.tasks import run_periodic, start_background_task
 from foundation.test_execution_options import validate_execution_options
 from foundation.timestamps import elapsed_seconds, utc_iso
 
@@ -567,8 +567,10 @@ async def _tick_once(cfg: dict[str, Any]) -> None:
             completed_advancement = {"advancement_error": True}
         _advancement_task = None
     if _advancement_task is None:
-        _advancement_task = asyncio.create_task(
-            asyncio.to_thread(advance_runs_sync, cfg, stop_requested=_advancement_stop)
+        _advancement_task = start_background_task(
+            asyncio.to_thread(advance_runs_sync, cfg, stop_requested=_advancement_stop),
+            name="automation-advancement-lane",
+            logger=logger,
         )
     # 维护任务持续运行，同时长推进任务（如刷机/分析）占用单航班通道
     maintenance = await asyncio.to_thread(run_maintenance_sync, cfg)
@@ -639,7 +641,7 @@ def start_automation_worker() -> asyncio.Task | None:
     _stale_swept = False
     _last_build_poll_at = 0.0
     _advancement_stop = threading.Event()
-    _task = asyncio.create_task(_loop())
+    _task = start_background_task(_loop(), name="automation-worker", logger=logger)
     return _task
 
 

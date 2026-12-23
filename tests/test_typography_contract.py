@@ -17,6 +17,7 @@ ENTRYPOINTS = (
     "features/devices/ui/page.html",
     "features/gerrit/ui/page.html",
     "features/redmine/ui/page.html",
+    "features/redmine/ui/settings.html",
     "features/gms/ui/page.html",
     "features/gms/radar/ui/page.html",
 )
@@ -94,7 +95,7 @@ class TypographyContractTests(unittest.TestCase):
         self.assertEqual(css.count("@import url("), len(parts))
         self.assertTrue(all(re.fullmatch(r"[0-9a-f]{12}", version) for _, version in imports))
         entry_version = version_browser_assets('<link href="/static/css/typography.css">').split("?v=")[1].split('"')[0]
-        roots = (*ENTRYPOINTS, "features/redmine/ui/settings.html",
+        roots = (*ENTRYPOINTS,
                  "features/devices/deployment/api.py", "features/devices/debug/api.py",
                  "features/system/gms_assistant_proxy.py")
         for path in roots:
@@ -148,8 +149,7 @@ class TypographyContractTests(unittest.TestCase):
 
     def test_authored_css_does_not_own_type_declarations(self):
         styles = list((ROOT / "web/static/css").glob("*.css"))
-        styles += list((ROOT / "features").glob("*/ui/*.css"))
-        styles += list((ROOT / "features/redmine/ui").glob("*.css"))
+        styles += list((ROOT / "features").rglob("ui/*.css"))
         pattern = re.compile(r"(?<![\w-])(?:font-size|font-family|font-weight|font)\s*:")
         for file in sorted(set(styles)):
             if file == STYLE:
@@ -158,6 +158,16 @@ class TypographyContractTests(unittest.TestCase):
                 text = file.read_text(encoding="utf-8")
                 text = re.sub(r"/\*[\s\S]*?\*/", "", text)
                 self.assertNotRegex(text, pattern, "font rules belong in typography/")
+
+    def test_html_inline_styles_do_not_own_type_declarations(self):
+        pattern = re.compile(r"(?<![\w-])(?:font-size|font-family|font-weight|font)\s*:")
+        html_files = [ROOT / p for p in ENTRYPOINTS] + sorted((ROOT / "web/shell/dialogs").glob("*.html"))
+        for file in html_files:
+            text = file.read_text(encoding="utf-8")
+            for idx, block in enumerate(re.findall(r"<style\b[^>]*>([\s\S]*?)</style>", text, flags=re.IGNORECASE)):
+                cleaned = re.sub(r"/\*[\s\S]*?\*/", "", block)
+                with self.subTest(path=str(file.relative_to(ROOT)), block=idx):
+                    self.assertNotRegex(cleaned, pattern, "inline <style> font rules belong in typography/")
 
     def test_dashboard_stats_and_form_controls_are_semantic(self):
         css = (STYLE.parent / "typography/roles-and-pages.css").read_text(encoding="utf-8")
@@ -169,8 +179,7 @@ class TypographyContractTests(unittest.TestCase):
 
     def test_authored_css_avoids_unreadably_small_literal_text_sizes(self):
         styles = list((ROOT / "web/static/css").glob("*.css"))
-        styles += list((ROOT / "features").glob("*/ui/*.css"))
-        styles += list((ROOT / "features/redmine/ui").glob("*.css"))
+        styles += list((ROOT / "features").rglob("ui/*.css"))
         pattern = re.compile(r"\bfont-size\s*:\s*(?:9|10)(?:\.\d+)?px\b")
         for file in sorted(set(styles)):
             with self.subTest(path=str(file.relative_to(ROOT))):
@@ -279,18 +288,15 @@ class TypographyContractTests(unittest.TestCase):
 
     def test_dynamic_ui_cannot_reintroduce_literal_control_fonts(self):
         """Dynamic HTML templates must not bypass the canonical typography roles."""
-        sources = (
-            "web/static/js/shell/dnd-sort.js",
-            "web/static/js/shell/shell-device-groups.js",
-            "web/static/js/pages/test-control.js",
-            "web/static/js/pages/test-reports.js",
-            "web/static/js/shell/shell-user-management.js",
-            "web/static/js/shell/shell-device-override.js",
-            "web/static/js/pages/test-suite-browser-reports.js",
-            "web/static/js/pages/api-docs.js",
-            "features/redmine/ui/knowledge.js",
-            "features/system/gms_assistant_proxy.py",
+        sources = sorted(
+            str(p.relative_to(ROOT))
+            for p in (
+                *(ROOT / "web/static/js").rglob("*.js"),
+                *(ROOT / "features").rglob("ui/*.js"),
+            )
+            if p.name != "terminal-runtime.js"
         )
+        sources.append("features/system/gms_assistant_proxy.py")
         for name in sources:
             content = (ROOT / name).read_text(encoding="utf-8")
             with self.subTest(name=name):

@@ -41,7 +41,7 @@ def test_page_declares_all_scripts_once_in_dependency_order(client):
         assert response.headers["x-content-type-options"] == "nosniff"
 
 
-@pytest.mark.parametrize("name", ["page.html", "page.css", "page.py", "unknown.js", "%2e%2e%2fpage.py", "core.js.map"])
+@pytest.mark.parametrize("name", ["page.html", "page.py", "unknown.js", "%2e%2e%2fpage.py", "core.js.map"])
 def test_assets_do_not_expose_unlisted_files_or_paths(client, name):
     assert client.get(f"/redmine-agent/assets/{name}").status_code == 404
 

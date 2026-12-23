@@ -23,7 +23,7 @@ function renderSuiteBreadcrumb(path) {
     if (runKind) {
         const sibling = runKind === 'results' ? 'logs' : 'results';
         const sibBtn = document.createElement('button');
-        sibBtn.className = 'btn-xs ui-control ui-control--dense';
+        sibBtn.className = 'btn-primary ui-control ui-control--dense';
         sibBtn.textContent = `跳到 ${sibling}`;
         sibBtn.title = `跳转到 ${sibling}/${parts[1]}`;
         sibBtn.classList.add('suite-run-action');
@@ -40,24 +40,35 @@ function renderSuiteBreadcrumb(path) {
 
         // retry 会预填测试页运行信息；与互跳同处操作区，不占据目录导航。
         const retryBtn = document.createElement('button');
-        retryBtn.className = 'btn-xs ui-control ui-control--dense';
-        retryBtn.classList.add('suite-run-action', 'suite-retry-action');
+        retryBtn.className = 'btn-primary ui-control ui-control--dense';
+        retryBtn.classList.add('suite-run-action');
         retryBtn.textContent = 'retry报告';
         retryBtn.title = '跳到测试页并预填该运行信息';
-        retryBtn.addEventListener('click', () => {
+        retryBtn.addEventListener('click', async () => {
+            if (retryBtn.disabled) return;
             const ts = parts[1] || '';
-            // 从套件路径（如 android-gts-14-R1-...）解析测试类型，归一化到
-            // #test-type 下拉框的合法 value（CTS/CTS-ON-GSI/GTS/...）。
-            // 直接用 test_type 字段常因 GTS-root 等变体不匹配而填不进下拉框。
             const suitePath = state.suiteBrowser.selectedSuitePath || '';
-            const m = String(suitePath).toLowerCase().match(/android-([a-z]+)/);
-            const typeMap = { cts: 'CTS', gsi: 'CTS-ON-GSI', gts: 'GTS', sts: 'STS', vts: 'VTS', apts: 'APTS' };
-            const testType = (m && typeMap[m[1]]) || '';
             const selectedSuite = _browserSuitesCache.find(item => item.tools_path === suitePath);
-            retryReportWithSuite(ts, testType, suitePath, {
-                worker_id: selectedSuite?.worker_id || workspaceLocalWorkerId(),
-                source_timestamp: ts
-            });
+            retryBtn.disabled = true;
+            try {
+                // 优先按报告的 Test Plan 映射（例如 android-cts-* 下的 cts-on-gsi -> CTS-ON-GSI，
+                // android-gts-* 下的 gts-root / gts-interactive / apts -> 对应下拉值），
+                // 无法解析时再回退到从套件路径推导。
+                let testType = typeof resolveSuiteResultTestType === 'function'
+                    ? await resolveSuiteResultTestType(suitePath, selectedSuite, ts)
+                    : '';
+                if (!testType) {
+                    const m = String(suitePath).toLowerCase().match(/android-([a-z]+)/);
+                    const typeMap = { cts: 'CTS', gsi: 'CTS-ON-GSI', gts: 'GTS', sts: 'STS', vts: 'VTS', apts: 'APTS' };
+                    testType = (m && typeMap[m[1]]) || '';
+                }
+                await retryReportWithSuite(ts, testType, suitePath, {
+                    worker_id: selectedSuite?.worker_id || workspaceLocalWorkerId(),
+                    source_timestamp: ts
+                });
+            } finally {
+                retryBtn.disabled = false;
+            }
         });
         runActions.appendChild(retryBtn);
     }

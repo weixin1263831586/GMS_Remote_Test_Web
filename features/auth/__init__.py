@@ -43,6 +43,7 @@ from .authority import (
     verify_scoped_payload,
 )
 from .browser_page import browser_actor_key, browser_session_page
+from .constants import AGENT_ROLE, ROLE_PERMISSIONS, CurrentUser
 from .request_security import (
     authentication_required,
     csrf_rejection_reason,
@@ -51,11 +52,8 @@ from .request_security import (
     websocket_origin_allowed,
 )
 from .service import (
-    AGENT_ROLE,
     AUTH_COOKIE_NAME,
-    ROLE_PERMISSIONS,
     AuthService,
-    CurrentUser,
     auth_service,
 )
 

@@ -41,7 +41,7 @@ from foundation.config import config_manager
 from foundation.error_model import ApiError, record_internal_error
 from foundation.errors import handle_api_errors
 from foundation.processes import run_checked_command
-from foundation.responses import error_response
+from foundation.responses import error_response, success_response
 from foundation.ssh_connection import acquire_ssh_async
 
 
@@ -96,21 +96,21 @@ async def check_ssh_sshd(request: Request, device_host: str | None = Query(None,
 
     # 未配置任何主机地址
     if not device_host:
-        return JSONResponse(content={
-            'success': False,
-            'error': '未配置设备主机地址。请在「配置」中设置 device_host（格式 user@ip，例如 gms@192.168.1.100）。',
-            'installed': False,
-            'running': False
-        }, status_code=400)
+        return error_response(
+            '未配置设备主机地址。请在「配置」中设置 device_host（格式 user@ip，例如 gms@192.168.1.100）。',
+            status_code=400,
+            installed=False,
+            running=False,
+        )
 
     # 验证 device_host 格式
     if '@' not in device_host:
-        return JSONResponse(content={
-            'success': False,
-            'error': f'设备主机格式错误："{device_host}"。正确格式应为 user@ip，例如 user@192.168.1.100',
-            'installed': False,
-            'running': False
-        }, status_code=400)
+        return error_response(
+            f'设备主机格式错误："{device_host}"。正确格式应为 user@ip，例如 user@192.168.1.100',
+            status_code=400,
+            installed=False,
+            running=False,
+        )
 
     config['device_host'] = device_host
     configured_device_password = str(config.get('device_pswd') or '')
@@ -143,22 +143,22 @@ async def check_ssh_sshd(request: Request, device_host: str | None = Query(None,
 
         logger.info(f"[SSHD Check] {device_host}: installed={installed}, running={running}")
 
-        return JSONResponse(content={
-            'success': True,
-            'installed': installed,
-            'running': running,
-            'install_guide': SSHD_INSTALL_GUIDE if not installed else None
-        })
+        return success_response(
+            message=None,
+            installed=installed,
+            running=running,
+            install_guide=SSHD_INSTALL_GUIDE if not installed else None,
+        )
     except Exception as _exc:
         import traceback
         logger.warning(f"[SSHD Check] Cannot connect to {device_host}: {traceback.format_exc()}")
-        return JSONResponse(content={
-            "success": False,
-            "installed": None,
-            "running": None,
-            "install_guide": None,
-            "error": f"无法通过 SSH 连接到 {device_host}，请检查网络连接和目标主机状态"
-        })
+        return error_response(
+            f"无法通过 SSH 连接到 {device_host}，请检查网络连接和目标主机状态",
+            status_code=200,
+            installed=None,
+            running=None,
+            install_guide=None,
+        )
 
 
 def _get_network_address(ip: str) -> str:
@@ -228,50 +228,47 @@ async def check_ssh_route(request: Request):
             ]
         }
 
-        return JSONResponse(content={
-            'success': True,
-            'same_network': False,
-            'need_route': True,
-            'connectivity_ok': False,
-            'message': f'⚠️ 网段不同且无法连通: {ubuntu_ip} (网段: {ubuntu_network}/24) ↔ {device_ip} (网段: {device_network}/24)',
-            'ubuntu_ip': ubuntu_ip,
-            'device_ip': device_ip,
-            'ubuntu_network': ubuntu_network,
-            'device_network': device_network,
-            'route_commands': route_commands,
-            'warning': '测试主机和设备主机不在同一网段且无法连通，建议添加路由表'
-        })
+        return success_response(
+            message=f'⚠️ 网段不同且无法连通: {ubuntu_ip} (网段: {ubuntu_network}/24) ↔ {device_ip} (网段: {device_network}/24)',
+            same_network=False,
+            need_route=True,
+            connectivity_ok=False,
+            ubuntu_ip=ubuntu_ip,
+            device_ip=device_ip,
+            ubuntu_network=ubuntu_network,
+            device_network=device_network,
+            route_commands=route_commands,
+            warning='测试主机和设备主机不在同一网段且无法连通，建议添加路由表',
+        )
     elif need_route and connectivity_ok:
         # 网段不同但已连通，路由已配置
         ubuntu_network = _get_network_address(ubuntu_ip)
 
-        return JSONResponse(content={
-            'success': True,
-            'same_network': False,
-            'need_route': False,
-            'connectivity_ok': True,
-            'latency': latency,
-            'message': f'✅ 网段不同但已连通: {ubuntu_ip} (延迟: {latency}) ↔ {device_ip}',
-            'ubuntu_ip': ubuntu_ip,
-            'device_ip': device_ip,
-            'network': ubuntu_network,
-            'note': '网段不同但路由已配置，网络通信正常'
-        })
+        return success_response(
+            message=f'✅ 网段不同但已连通: {ubuntu_ip} (延迟: {latency}) ↔ {device_ip}',
+            same_network=False,
+            need_route=False,
+            connectivity_ok=True,
+            latency=latency,
+            ubuntu_ip=ubuntu_ip,
+            device_ip=device_ip,
+            network=ubuntu_network,
+            note='网段不同但路由已配置，网络通信正常',
+        )
     else:
         # 同网段
         ubuntu_network = _get_network_address(ubuntu_ip)
 
-        return JSONResponse(content={
-            'success': True,
-            'same_network': True,
-            'need_route': False,
-            'connectivity_ok': connectivity_ok,
-            'latency': latency,
-            'message': f'✅ 网段相同: {ubuntu_ip} ↔ {device_ip}' + (f' (延迟: {latency})' if latency else ''),
-            'ubuntu_ip': ubuntu_ip,
-            'device_ip': device_ip,
-            'network': ubuntu_network
-        })
+        return success_response(
+            message=f'✅ 网段相同: {ubuntu_ip} ↔ {device_ip}' + (f' (延迟: {latency})' if latency else ''),
+            same_network=True,
+            need_route=False,
+            connectivity_ok=connectivity_ok,
+            latency=latency,
+            ubuntu_ip=ubuntu_ip,
+            device_ip=device_ip,
+            network=ubuntu_network,
+        )
 
 
 @router.post("/api/ssh/ping", dependencies=_HUMAN_ONLY)
@@ -341,18 +338,18 @@ async def ping_route_test(request: Request):
             # 测试主机和客户端不在同一网段，需要添加路由
             route_commands = _generate_route_commands(test_network, client_network, test_host_ip)
 
-        return JSONResponse(content={
-            'success': True,
-            'reachable': reachable,
-            'latency': latency,
-            'same_network': same_network,
-            'test_host_ip': test_host_ip,
-            'client_ip': client_ip,
-            'test_network': test_network,
-            'client_network': client_network,
-            'test_client_different': test_client_different,
-            'route_commands': route_commands
-        })
+        return success_response(
+            message=None,
+            reachable=reachable,
+            latency=latency,
+            same_network=same_network,
+            test_host_ip=test_host_ip,
+            client_ip=client_ip,
+            test_network=test_network,
+            client_network=client_network,
+            test_client_different=test_client_different,
+            route_commands=route_commands,
+        )
 
     except Exception:
         # str(e) 可能内嵌 SSH 命令/主机名/网络路径，只进日志不回显。
@@ -384,7 +381,7 @@ async def get_vpn_connections():
 
         if ssh:
             ssh_manager.return_connection(ssh)
-        return JSONResponse(content={"success": True, "connections": vpn_names})
+        return success_response(message=None, connections=vpn_names)
     except Exception:
         if ssh:
             ssh_manager.return_connection(ssh)
@@ -405,11 +402,7 @@ async def get_vpn_status():
 
     if config_manager.is_config_host_local(config):
         connected = await asyncio.to_thread(check_local_vpn_connected)
-        return JSONResponse(content={
-            "success": True,
-            "connected": connected,
-            "source": "local"
-        })
+        return success_response(message=None, connected=connected, source="local")
 
     async with ssh_manager.async_optional_connection(config) as ssh:
         if not ssh:
@@ -456,12 +449,12 @@ async def get_vpn_status():
         logger.info(
             f"[VPN Status] active_vpn={active_vpn!r}, ping={ping_reachable} -> connected={connected}"
         )
-        return JSONResponse(content={
-            "success": True,
-            "connected": connected,
-            "vpn_connection_name": active_vpn,
-            "ping_reachable": ping_reachable,
-        })
+        return success_response(
+            message=None,
+            connected=connected,
+            vpn_connection_name=active_vpn,
+            ping_reachable=ping_reachable,
+        )
 
 
 @router.post("/api/vpn/connect", dependencies=_HUMAN_ONLY)
@@ -592,10 +585,7 @@ async def disconnect_vpn():
             if not vpn_name:
                 if ssh:
                     ssh_manager.return_connection(ssh)
-                return JSONResponse(
-                    content={"success": True, "message": "未发现正在连接的 VPN"},
-                    status_code=200
-                )
+                return success_response(message="未发现正在连接的 VPN")
 
             disconnect_cmd = f"nmcli connection down {shlex.quote(vpn_name)}"
             disconnect_result = await execute_config_host_command(

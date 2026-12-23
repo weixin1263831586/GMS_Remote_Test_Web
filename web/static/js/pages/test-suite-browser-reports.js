@@ -388,8 +388,113 @@ window.submitReportCopy = async function submitReportCopy() {
 
 // 客户端缓存：Worker + suitePath → { results, columns }，避免不同主机的同路径串数据。
 const _testResultsCache = new Map();
+const _TEST_RESULTS_EMPTY_VALUE = '__empty__';
+const _testResultsView = {
+    results: [],
+    columns: [],
+    plan: '',
+    project: '',
+    cached: false,
+    pickerMode: false,
+    cacheKey: '',
+};
 // 选择器模式状态：由自动化向导等调用方打开「测试结果列表」弹框选择报告时启用。
 let _testResultsPicker = null;
+
+function _resetTestResultsFilters() {
+    _testResultsView.plan = '';
+    _testResultsView.project = '';
+    const planEl = $('test-results-filter-plan');
+    const projectEl = $('test-results-filter-project');
+    if (planEl) planEl.value = '';
+    if (projectEl) projectEl.value = '';
+}
+
+function _populateSelectOptions(selectEl, defaultLabel, countsMap, selectedValue, emptyCount = 0) {
+    if (!selectEl) return '';
+    const sortedKeys = Array.from(countsMap.keys()).sort((a, b) =>
+        a.localeCompare(b, undefined, { sensitivity: 'base' })
+    );
+    const options = [`<option value="">${escapeHtml(defaultLabel)}</option>`];
+    sortedKeys.forEach(key => {
+        const count = countsMap.get(key) || 0;
+        options.push(`<option value="${escapeHtml(key)}">${escapeHtml(key)} (${count})</option>`);
+    });
+    if (emptyCount > 0) {
+        options.push(`<option value="${_TEST_RESULTS_EMPTY_VALUE}">未识别项目 (${emptyCount})</option>`);
+    }
+    selectEl.innerHTML = options.join('');
+    const valid = selectedValue
+        && (countsMap.has(selectedValue) || (selectedValue === _TEST_RESULTS_EMPTY_VALUE && emptyCount > 0));
+    const nextValue = valid ? selectedValue : '';
+    selectEl.value = nextValue;
+    return nextValue;
+}
+
+function _populateTestResultsFilterOptions(results) {
+    const planCounts = new Map();
+    const projectCounts = new Map();
+    let emptyProjectCount = 0;
+    results.forEach(r => {
+        const plan = String(r?.test_plan ?? '').trim();
+        if (plan) planCounts.set(plan, (planCounts.get(plan) || 0) + 1);
+        const project = String(r?.project ?? '').trim();
+        if (project) {
+            projectCounts.set(project, (projectCounts.get(project) || 0) + 1);
+        } else {
+            emptyProjectCount += 1;
+        }
+    });
+    _testResultsView.plan = _populateSelectOptions(
+        $('test-results-filter-plan'),
+        '全部 Test Plan',
+        planCounts,
+        _testResultsView.plan,
+    );
+    _testResultsView.project = _populateSelectOptions(
+        $('test-results-filter-project'),
+        '全部 Project',
+        projectCounts,
+        _testResultsView.project,
+        emptyProjectCount,
+    );
+}
+
+function _filterTestResults(results) {
+    const planFilter = _testResultsView.plan;
+    const projectFilter = _testResultsView.project;
+    if (!planFilter && !projectFilter) return results;
+    return results.filter(r => {
+        if (planFilter && String(r?.test_plan ?? '').trim() !== planFilter) {
+            return false;
+        }
+        if (projectFilter === _TEST_RESULTS_EMPTY_VALUE) {
+            if (String(r?.project ?? '').trim()) return false;
+        } else if (projectFilter && String(r?.project ?? '').trim() !== projectFilter) {
+            return false;
+        }
+        return true;
+    });
+}
+
+function _updateTestResultsStatus(totalCount, filteredCount) {
+    const statusEl = $('test-results-modal-status');
+    if (!statusEl) return;
+    const actionHint = _testResultsView.pickerMode ? '点击某一行选择该测试报告' : '点击行跳转目录';
+    const cacheTag = _testResultsView.cached ? ' · 缓存' : '';
+    const hasFilter = Boolean(_testResultsView.plan || _testResultsView.project);
+    statusEl.textContent = hasFilter
+        ? `已筛选 ${filteredCount} / ${totalCount} 条结果 · ${actionHint}${cacheTag}`
+        : `共 ${totalCount} 条结果 · ${actionHint}${cacheTag}`;
+}
+
+window.onTestResultsFilterChange = function onTestResultsFilterChange() {
+    const planEl = $('test-results-filter-plan');
+    const projectEl = $('test-results-filter-project');
+    _testResultsView.plan = planEl ? String(planEl.value || '') : '';
+    _testResultsView.project = projectEl ? String(projectEl.value || '') : '';
+    renderTestResults(_testResultsView.results, _testResultsView.columns, { updateStatus: true });
+};
 
 function _finishTestResultsPicker() {
     const picker = _testResultsPicker;
@@ -440,12 +545,17 @@ window.openTestResultsPicker = function openTestResultsPicker({
         abort,
     };
     signal?.addEventListener('abort', abort, {once: true});
+    const nextCacheKey = testResultsCacheKey(suitePath, {worker_id: workerId});
+    if (_testResultsView.cacheKey !== nextCacheKey) {
+        _resetTestResultsFilters();
+    }
+    _testResultsView.cacheKey = nextCacheKey;
+    _testResultsView.pickerMode = true;
     ModalManager.open('test-results-modal');
-    const cached = _testResultsCache.get(testResultsCacheKey(suitePath, {worker_id: workerId}));
+    const cached = _testResultsCache.get(nextCacheKey);
     if (cached) {
-        renderTestResults(cached.results, cached.columns);
-        const statusEl = $('test-results-modal-status');
-        if (statusEl) statusEl.textContent = `共 ${cached.results.length} 条结果 · 点击某一行选择该测试报告 · 缓存`;
+        _testResultsView.cached = true;
+        renderTestResults(cached.results, cached.columns, { updateStatus: true });
         loadTestResults(false, false);
     } else {
         loadTestResults(false);
@@ -459,15 +569,20 @@ window.openTestResultsModal = function openTestResultsModal() {
         showToast('请先选择一个测试套件', 'warning');
         return;
     }
-    ModalManager.open('test-results-modal');
-    // 若已有缓存则立即渲染，再后台静默刷新（后端缓存命中时几乎无延迟）。
     const suitePath = state.suiteBrowser.selectedSuitePath;
     const suite = _browserSuitesCache.find(item => item.tools_path === suitePath);
-    const cached = _testResultsCache.get(testResultsCacheKey(suitePath, suite));
+    const nextCacheKey = testResultsCacheKey(suitePath, suite);
+    if (_testResultsView.cacheKey !== nextCacheKey) {
+        _resetTestResultsFilters();
+    }
+    _testResultsView.cacheKey = nextCacheKey;
+    _testResultsView.pickerMode = false;
+    ModalManager.open('test-results-modal');
+    // 若已有缓存则立即渲染，再后台静默刷新（后端缓存命中时几乎无延迟）。
+    const cached = _testResultsCache.get(nextCacheKey);
     if (cached) {
-        renderTestResults(cached.results, cached.columns);
-        const statusEl = $('test-results-modal-status');
-        if (statusEl) statusEl.textContent = `共 ${cached.results.length} 条结果 · 点击行跳转目录 · 缓存`;
+        _testResultsView.cached = true;
+        renderTestResults(cached.results, cached.columns, { updateStatus: true });
         loadTestResults(false, false);
     } else {
         loadTestResults(false);
@@ -551,11 +666,11 @@ async function loadTestResults(force = false, showSpinner = true) {
                 return;
             }
         }
-        renderTestResults(payload.results || [], payload.columns || []);
         _testResultsCache.set(cacheKey, { results: payload.results || [], columns: payload.columns || [] });
-        const cacheTag = payload.cached ? ' · 缓存' : '';
-        const actionHint = picker ? '点击某一行选择该测试报告' : '点击行跳转目录';
-        if (statusEl) statusEl.textContent = `共 ${payload.count || 0} 条结果 · ${actionHint}${cacheTag}`;
+        _testResultsView.cacheKey = cacheKey;
+        _testResultsView.pickerMode = Boolean(picker);
+        _testResultsView.cached = Boolean(payload.cached);
+        renderTestResults(payload.results || [], payload.columns || [], { updateStatus: true });
     } catch (error) {
         if (listEl) listEl.innerHTML = `<div class="ui-empty-state ui-empty-state--compact is-error">加载失败: ${escapeHtml(error.message || String(error))}</div>`;
         if (statusEl) statusEl.textContent = '加载失败';
@@ -602,20 +717,36 @@ const RESULT_COLUMN_RENDERERS = {
     },
 };
 
-function renderTestResults(results, columns) {
+function renderTestResults(results, columns, options = {}) {
     const listEl = $('test-results-list');
     if (!listEl) return;
 
-    if (!results.length) {
+    const allResults = Array.isArray(results) ? results : [];
+    const colList = Array.isArray(columns) ? columns : [];
+    _testResultsView.results = allResults;
+    _testResultsView.columns = colList;
+    _populateTestResultsFilterOptions(allResults);
+    const filteredResults = _filterTestResults(allResults);
+
+    if (options.updateStatus) {
+        _updateTestResultsStatus(allResults.length, filteredResults.length);
+    }
+
+    if (!allResults.length) {
         listEl.innerHTML = '<div class="ui-empty-state ui-empty-state--compact">暂无测试结果</div>';
+        return;
+    }
+
+    if (!filteredResults.length) {
+        listEl.innerHTML = '<div class="ui-empty-state ui-empty-state--compact">没有匹配当前筛选条件的测试结果</div>';
         return;
     }
 
     // 若后端未返回表头，回退到默认列集（不含 Warning）。
     // 始终在 Product 后插入"项目"列以区分不同芯片平台。
     const _DEFAULT_COLS = ['Session', 'Pass', 'Fail', 'Modules Complete', 'Result Directory', 'Test Plan', 'Device serial(s)', 'Build ID', 'Product', 'Project'];
-    let cols = (columns && columns.length)
-        ? [...columns]
+    let cols = colList.length
+        ? [...colList]
         : _DEFAULT_COLS;
     // 若后端列已有 Product 但没有 Project，在 Product 后插入。
     if (!cols.map(c => c.toLowerCase()).includes('project')) {
@@ -657,7 +788,7 @@ function renderTestResults(results, columns) {
 
     const pickerMode = Boolean(_testResultsPicker);
     const tbody = $('test-results-tbody');
-    results.forEach(r => {
+    filteredResults.forEach(r => {
         const tr = document.createElement('tr');
         tr.className = 'test-results-row';
         tr.title = r.result_directory
@@ -693,11 +824,66 @@ function renderTestResults(results, columns) {
     });
 }
 
+function mapSuiteResultPlanToTestType(testPlan) {
+    const normalized = normalizeReportTestType(testPlan);
+    if (!normalized) return '';
+    if (normalized === 'cts-on-gsi' || normalized === 'gsi' || normalized.startsWith('cts-on-gsi-')) {
+        return 'CTS-ON-GSI';
+    }
+    if (normalized === 'gts-root' || normalized.startsWith('gts-root-')) return 'GTS-ROOT';
+    if (normalized === 'gts-interactive' || normalized.startsWith('gts-interactive-')) return 'GTS-INTERACTIVE';
+    if (normalized === 'apts' || normalized === 'apts-go' || normalized.startsWith('apts-')) return 'APTS';
+    const directMap = { cts: 'CTS', gts: 'GTS', sts: 'STS', vts: 'VTS' };
+    return directMap[normalized] || '';
+}
+
+function _findCachedSuiteResultPlan(cacheKey, timestamp) {
+    if (!timestamp) return '';
+    const remembered = state.suiteBrowser?.resultPlanByDir?.[cacheKey]?.[timestamp];
+    if (remembered) return remembered;
+    const cached = _testResultsCache.get(cacheKey);
+    const matched = cached?.results?.find(item => String(item?.result_directory || '').trim() === timestamp);
+    return String(matched?.test_plan || '').trim();
+}
+
+async function resolveSuiteResultTestType(suitePath, suite, timestamp) {
+    if (!suitePath || !timestamp) return '';
+    const cacheKey = testResultsCacheKey(suitePath, suite);
+    const cachedPlan = _findCachedSuiteResultPlan(cacheKey, timestamp);
+    if (cachedPlan) {
+        return mapSuiteResultPlanToTestType(cachedPlan);
+    }
+    try {
+        const isRemote = Boolean(suite?.worker_id && !isLocalWorkspaceWorker(suite.worker_id));
+        const payload = isRemote
+            ? await apiCall(`/api/cluster/suites/results?${new URLSearchParams({
+                worker_id: suite.worker_id, suite_path: suitePath
+            })}`, 'POST', null, { silentToast: true })
+            : await apiCall('/api/test/suites/result', 'POST', { suite_path: suitePath }, { silentToast: true });
+        if (payload?.success && Array.isArray(payload.results)) {
+            _testResultsCache.set(cacheKey, { results: payload.results, columns: payload.columns || [] });
+            const matched = payload.results.find(item => String(item?.result_directory || '').trim() === timestamp);
+            return mapSuiteResultPlanToTestType(matched?.test_plan || '');
+        }
+    } catch (_error) {
+        // 查询失败时回退到套件路径推导，不阻塞 retry 跳转。
+    }
+    return '';
+}
+
 async function jumpToResultDirectory(result) {
     const dir = result && result.result_directory;
     if (!dir) {
         showToast('该结果没有结果目录信息', 'warning');
         return;
+    }
+    const suitePath = state.suiteBrowser.selectedSuitePath;
+    const suite = _browserSuitesCache.find(item => item.tools_path === suitePath);
+    if (suitePath && result.test_plan) {
+        const cacheKey = testResultsCacheKey(suitePath, suite);
+        if (!state.suiteBrowser.resultPlanByDir) state.suiteBrowser.resultPlanByDir = {};
+        if (!state.suiteBrowser.resultPlanByDir[cacheKey]) state.suiteBrowser.resultPlanByDir[cacheKey] = {};
+        state.suiteBrowser.resultPlanByDir[cacheKey][String(dir).trim()] = String(result.test_plan).trim();
     }
     // 结果目录位于套件根下的 results/<timestamp>，文件浏览器以套件根为相对根。
     const relPath = `results/${dir}`;

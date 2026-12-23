@@ -53,9 +53,11 @@ def _owned_local_device_keys(owner_id: str, device_keys: list[str]) -> dict[str,
 # borrow its claim from a device page (reboot/remount/flash...) would
 # mutate hardware under a live CTS/GTS run. Such requests must conflict
 # (409) with the holding job instead (review: workflow-level reentrancy).
-# Reservation claims stay borrowable: the reservation holder owns the
-# device through the flash→test workflow stages and reuses its claim.
-_BORROWABLE_SOURCE_TYPES = {"cluster-reservation"}
+# Reservation and manual-lock claims stay borrowable by the SAME owner:
+# the holder owns the device as a long-lived session/workflow lock and
+# direct device actions (wake-screen, reboot, wifi, remount) reuse its
+# fencing token without releasing the underlying hold on completion.
+_BORROWABLE_SOURCE_TYPES = {"cluster-reservation", "local", "manual"}
 
 
 def _borrowable(claim: dict) -> bool:

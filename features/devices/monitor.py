@@ -4,6 +4,8 @@ import threading
 import time
 from collections.abc import Callable
 
+from foundation.tasks import start_daemon_thread
+
 
 logger = logging.getLogger(__name__)
 
@@ -102,21 +104,17 @@ class USBMonitor:
 
         # 启动监控线程
         if self.mode == "udev" and self._pyudev_available:
-            self._thread = threading.Thread(
-                target=self._udev_monitor_loop,
-                name="USBMonitor-Udev",
-                daemon=True
-            )
             logger.info("[USBMonitor] 启动udev模式监控（高性能，实时响应）")
-        else:
-            self._thread = threading.Thread(
-                target=self._polling_monitor_loop,
-                name="USBMonitor-Polling",
-                daemon=True
+            self._thread = start_daemon_thread(
+                self._udev_monitor_loop,
+                name="USBMonitor-Udev",
             )
+        else:
             logger.info(f"[USBMonitor] 启动轮询模式监控（检查间隔: {self.check_interval}秒）")
-
-        self._thread.start()
+            self._thread = start_daemon_thread(
+                self._polling_monitor_loop,
+                name="USBMonitor-Polling",
+            )
 
     def stop(self):
         """停止USB监控"""

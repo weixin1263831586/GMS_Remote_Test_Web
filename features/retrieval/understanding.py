@@ -7,8 +7,9 @@ import sqlite3
 from contextlib import closing, contextmanager
 from datetime import timedelta
 
-from foundation.database import open_sqlite, open_write_sqlite
+from foundation.database import connect_readonly
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
+from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import utc_iso, utc_now
 
 from .conflicts import SCAN_LAYOUT, scan_conflicts
@@ -61,27 +62,38 @@ def _children(hit):
     return [(part.start, part.end) for part in split_document(hit.text)]
 
 
+class _InsightDbStore(SqliteStore):
+    _REQUIRED_TABLES = frozenset({"insights", "conflict_snapshot"})
+    _FILE_MODE = 0o600
+    _TIMEOUT = 5.0
+
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
+        conn.executescript(_SCHEMA)
+
+
 class PassageInsightIndex:
     """Each instance is bound by its caller to one authorization scope."""
 
     def __init__(self, path, model_key):
         self.path = path
         self.model_key = model_key
+        self._store: _InsightDbStore | None = None
+
+    def _write_store(self) -> _InsightDbStore:
+        if self._store is None:
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            self._store = _InsightDbStore(self.path)
+        return self._store
 
     @contextmanager
     def _db(self, *, write=False):
         if write:
-            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            # Scope files may contain private derived facts.
-            self.path.touch(mode=0o600, exist_ok=True)
-            self.path.chmod(0o600)
-            conn = open_write_sqlite(self.path, timeout=5)
+            conn = self._write_store()._connect()
+            with closing(conn), conn:
+                yield conn
         else:
-            conn = open_sqlite(self.path, timeout=5, readonly=True)
-        with closing(conn), conn:
-            if write:
-                conn.executescript(_SCHEMA)
-            yield conn
+            with connect_readonly(self.path, timeout=5) as conn:
+                yield conn
 
     def _states(self):
         if not self.path.is_file() or not self.model_key:

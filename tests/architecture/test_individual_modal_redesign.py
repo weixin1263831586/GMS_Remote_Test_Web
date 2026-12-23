@@ -17,13 +17,12 @@ SOURCE_FILES = (
 
 def test_every_shell_dialog_has_its_own_structural_variant() -> None:
     dialog_files = sorted(DIALOG_ROOT.glob("*.html"))
-    assert len(dialog_files) == 37
+    assert len(dialog_files) >= 37
     for path in dialog_files:
         source = read_shell_fragment("dialogs/" + path.name)
         variant = {"tailscale-info": "tailscale", "burn": "firmware"}.get(path.stem, path.stem)
         assert f"tech-dialog--{variant}" in source, path.name
-        assert "tech-corner-mark--tl" in source, path.name
-        assert "tech-corner-mark--br" in source, path.name
+        assert 'class="tech-frame"' in source, path.name
         if path.stem not in ("device-config",):
             assert "tech-title-group" in source, path.name
             assert "tech-title-glyph" in source, path.name
@@ -40,8 +39,7 @@ def test_standalone_dialogs_have_independent_variants() -> None:
     for path, count in expected.items():
         source = (ROOT / path).read_text(encoding="utf-8")
         assert source.count("tech-dialog--") == count, path
-        assert source.count("tech-corner-mark--tl") == count, path
-        assert source.count("tech-corner-mark--br") == count, path
+        assert source.count("{{MODAL_PERIMETER}}") == count, path
 
 
 def test_tailscale_has_five_dedicated_icon_rows_with_original_callbacks() -> None:

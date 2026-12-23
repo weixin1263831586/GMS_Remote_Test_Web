@@ -700,6 +700,11 @@
             "title": "Reservation Id",
             "type": "string"
           },
+          "transfer_id": {
+            "default": "",
+            "title": "Transfer Id",
+            "type": "string"
+          },
           "worker_id": {
             "title": "Worker Id",
             "type": "string"
@@ -859,29 +864,6 @@
       },
       "Body_upload_apk_api_apk_upload_post": {
         "properties": {
-          "chunk_index": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Chunk Index"
-          },
-          "file": {
-            "anyOf": [
-              {
-                "contentMediaType": "application/octet-stream",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "File"
-          },
           "file_name": {
             "anyOf": [
               {
@@ -893,16 +875,9 @@
             ],
             "title": "File Name"
           },
-          "total_chunks": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Total Chunks"
+          "transfer_id": {
+            "title": "Transfer Id",
+            "type": "string"
           },
           "upload_id": {
             "anyOf": [
@@ -916,6 +891,9 @@
             "title": "Upload Id"
           }
         },
+        "required": [
+          "transfer_id"
+        ],
         "title": "Body_upload_apk_api_apk_upload_post",
         "type": "object"
       },
@@ -990,28 +968,6 @@
       },
       "Body_upload_file_api_terminal_push_head": {
         "properties": {
-          "check_chunks": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Check Chunks"
-          },
-          "chunk_index": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Chunk Index"
-          },
           "file": {
             "anyOf": [
               {
@@ -1035,17 +991,6 @@
             ],
             "title": "File Name"
           },
-          "file_size": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "File Size"
-          },
           "host": {
             "default": "",
             "title": "Host",
@@ -1056,7 +1001,7 @@
             "title": "Path",
             "type": "string"
           },
-          "resume": {
+          "transfer_id": {
             "anyOf": [
               {
                 "type": "string"
@@ -1065,29 +1010,7 @@
                 "type": "null"
               }
             ],
-            "title": "Resume"
-          },
-          "total_chunks": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Total Chunks"
-          },
-          "upload_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Upload Id"
+            "title": "Transfer Id"
           },
           "user": {
             "default": "",
@@ -1105,28 +1028,6 @@
       },
       "Body_upload_file_api_terminal_push_post": {
         "properties": {
-          "check_chunks": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Check Chunks"
-          },
-          "chunk_index": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Chunk Index"
-          },
           "file": {
             "anyOf": [
               {
@@ -1150,17 +1051,6 @@
             ],
             "title": "File Name"
           },
-          "file_size": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "File Size"
-          },
           "host": {
             "default": "",
             "title": "Host",
@@ -1171,7 +1061,7 @@
             "title": "Path",
             "type": "string"
           },
-          "resume": {
+          "transfer_id": {
             "anyOf": [
               {
                 "type": "string"
@@ -1180,29 +1070,7 @@
                 "type": "null"
               }
             ],
-            "title": "Resume"
-          },
-          "total_chunks": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Total Chunks"
-          },
-          "upload_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Upload Id"
+            "title": "Transfer Id"
           },
           "user": {
             "default": "",
@@ -1807,6 +1675,210 @@
           "events"
         ],
         "title": "CommandEventBatch",
+        "type": "object"
+      },
+      "CompleteTransferRequest": {
+        "properties": {
+          "sha256": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "title": "CompleteTransferRequest",
+        "type": "object"
+      },
+      "ConvergencePolicy": {
+        "properties": {
+          "allowed_devices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Devices",
+            "type": "array"
+          },
+          "allowed_path_prefixes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Path Prefixes",
+            "type": "array"
+          },
+          "anti_cheat_enabled": {
+            "default": true,
+            "title": "Anti Cheat Enabled",
+            "type": "boolean"
+          },
+          "auto_approve_within_allowlist": {
+            "default": false,
+            "title": "Auto Approve Within Allowlist",
+            "type": "boolean"
+          },
+          "auto_wake_enabled": {
+            "default": false,
+            "title": "Auto Wake Enabled",
+            "type": "boolean"
+          },
+          "enable_incremental_mapping": {
+            "default": true,
+            "title": "Enable Incremental Mapping",
+            "type": "boolean"
+          },
+          "exempted_cases": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exempted Cases",
+            "type": "array"
+          },
+          "flaky_flip_threshold": {
+            "default": 2,
+            "maximum": 10,
+            "minimum": 1,
+            "title": "Flaky Flip Threshold",
+            "type": "integer"
+          },
+          "max_consecutive_build_failures": {
+            "default": 2,
+            "maximum": 10,
+            "minimum": 1,
+            "title": "Max Consecutive Build Failures",
+            "type": "integer"
+          },
+          "max_files_per_patch": {
+            "default": 20,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Max Files Per Patch",
+            "type": "integer"
+          },
+          "max_iterations": {
+            "default": 8,
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Max Iterations",
+            "type": "integer"
+          },
+          "max_lines_per_patch": {
+            "default": 1200,
+            "maximum": 10000,
+            "minimum": 10,
+            "title": "Max Lines Per Patch",
+            "type": "integer"
+          },
+          "max_stagnant_rounds": {
+            "default": 3,
+            "maximum": 20,
+            "minimum": 1,
+            "title": "Max Stagnant Rounds",
+            "type": "integer"
+          },
+          "wake_cooldown_seconds": {
+            "default": 120,
+            "maximum": 86400,
+            "minimum": 5,
+            "title": "Wake Cooldown Seconds",
+            "type": "integer"
+          },
+          "wake_webhook_url": {
+            "default": "",
+            "maxLength": 512,
+            "title": "Wake Webhook Url",
+            "type": "string"
+          }
+        },
+        "title": "ConvergencePolicy",
+        "type": "object"
+      },
+      "ConvergenceReasonRequest": {
+        "properties": {
+          "reason": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "title": "ConvergenceReasonRequest",
+        "type": "object"
+      },
+      "ConvergenceSessionCreateRequest": {
+        "properties": {
+          "base_run_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Base Run Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/ConvergencePolicy"
+          }
+        },
+        "required": [
+          "name",
+          "base_run_id"
+        ],
+        "title": "ConvergenceSessionCreateRequest",
+        "type": "object"
+      },
+      "CreateTransferRequest": {
+        "properties": {
+          "chunk_size": {
+            "default": 33554432,
+            "exclusiveMinimum": 0,
+            "maximum": 134217728,
+            "title": "Chunk Size",
+            "type": "integer"
+          },
+          "filename": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Filename",
+            "type": "string"
+          },
+          "fingerprint": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "sha256": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size_bytes": {
+            "exclusiveMinimum": 0,
+            "maximum": 34359738368,
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "transfer_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transfer Id"
+          }
+        },
+        "required": [
+          "filename",
+          "size_bytes"
+        ],
+        "title": "CreateTransferRequest",
         "type": "object"
       },
       "DatabaseQuery": {
@@ -2515,6 +2587,21 @@
         "title": "GSIBurnRequest",
         "type": "object"
       },
+      "GrantTransferRequest": {
+        "properties": {
+          "grantee_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Grantee Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grantee_id"
+        ],
+        "title": "GrantTransferRequest",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -2716,6 +2803,56 @@
           "enabled"
         ],
         "title": "PartnerGrantRequest",
+        "type": "object"
+      },
+      "PatchProposalRequest": {
+        "properties": {
+          "gerrit_patch": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gerrit Patch"
+          },
+          "rationale": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Rationale",
+            "type": "string"
+          },
+          "summary": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "target_cluster_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Target Cluster Ids",
+            "type": "array"
+          },
+          "unified_diff": {
+            "default": "",
+            "title": "Unified Diff",
+            "type": "string"
+          },
+          "verification_phase": {
+            "default": "targeted",
+            "title": "Verification Phase",
+            "type": "string"
+          }
+        },
+        "required": [
+          "summary"
+        ],
+        "title": "PatchProposalRequest",
         "type": "object"
       },
       "PlanBulkRequest": {
@@ -3527,6 +3664,14 @@
             "title": "Idempotency Key",
             "type": "string"
           },
+          "include_filters": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Include Filters",
+            "type": "array"
+          },
           "local_server": {
             "default": "",
             "title": "Local Server",
@@ -3704,12 +3849,6 @@
       },
       "TransferComplete": {
         "properties": {
-          "chunk_count": {
-            "maximum": 100000,
-            "minimum": 1,
-            "title": "Chunk Count",
-            "type": "integer"
-          },
           "filename": {
             "maxLength": 255,
             "minLength": 1,
@@ -3725,13 +3864,19 @@
             "minimum": 1,
             "title": "Size Bytes",
             "type": "integer"
+          },
+          "unified_transfer_id": {
+            "maxLength": 128,
+            "minLength": 4,
+            "title": "Unified Transfer Id",
+            "type": "string"
           }
         },
         "required": [
           "filename",
           "size_bytes",
           "sha256",
-          "chunk_count"
+          "unified_transfer_id"
         ],
         "title": "TransferComplete",
         "type": "object"
@@ -5671,15 +5816,16 @@
     },
     "/api/apk/upload": {
       "post": {
-        "description": "Upload APK file for analysis.",
+        "description": "Register an APK/JAR analysis task from a completed `/api/transfers` blob.",
         "requestBody": {
           "content": {
-            "multipart/form-data": {
+            "application/x-www-form-urlencoded": {
               "schema": {
                 "$ref": "#/components/schemas/Body_upload_apk_api_apk_upload_post"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -6334,6 +6480,647 @@
           }
         },
         "summary": "Auth Revoke User Sessions"
+      }
+    },
+    "/api/automation/build/grf-config": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Req",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Automation Grf Config"
+      }
+    },
+    "/api/automation/convergence/runs/{run_id}/triage": {
+      "post": {
+        "description": "Cluster failures and separate env vs code issues for any automation run.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Triage Automation Run"
+      }
+    },
+    "/api/automation/convergence/sessions": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 64,
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Convergence Sessions"
+      },
+      "post": {
+        "description": "Human-only: create and authorize a bounded autonomous convergence session.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvergenceSessionCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Convergence Session"
+      }
+    },
+    "/api/automation/convergence/sessions/{session_id}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sync",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Sync",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Convergence Session"
+      }
+    },
+    "/api/automation/convergence/sessions/{session_id}/cancel": {
+      "post": {
+        "description": "Human-only: cancel an active convergence session.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvergenceReasonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Convergence Session"
+      }
+    },
+    "/api/automation/convergence/sessions/{session_id}/evidence": {
+      "get": {
+        "description": "Return structured failure clusters, active patches, and rollback feedback for the Agent.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cluster_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 64,
+              "title": "Cluster Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Convergence Evidence"
+      }
+    },
+    "/api/automation/convergence/sessions/{session_id}/export-patches": {
+      "get": {
+        "description": "Export the clean, verified patch series and convergence summary.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Convergence Patches"
+      }
+    },
+    "/api/automation/convergence/sessions/{session_id}/full-regression": {
+      "post": {
+        "description": "Agent or Human: dispatch final full-suite regression after targeted clusters pass.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trigger Convergence Full Regression"
+      }
+    },
+    "/api/automation/convergence/sessions/{session_id}/iterations/{iteration_id}/approve": {
+      "post": {
+        "description": "Human-only: approve a queued patch proposal and dispatch the verification run.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "iteration_id",
+            "required": true,
+            "schema": {
+              "title": "Iteration Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Convergence Iteration"
+      }
+    },
+    "/api/automation/convergence/sessions/{session_id}/iterations/{iteration_id}/reject": {
+      "post": {
+        "description": "Human-only: reject a queued patch proposal.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "iteration_id",
+            "required": true,
+            "schema": {
+              "title": "Iteration Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvergenceReasonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Convergence Iteration"
+      }
+    },
+    "/api/automation/convergence/sessions/{session_id}/proposals": {
+      "post": {
+        "description": "Agent or Human: submit a validated patch proposal for targeted verification.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchProposalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Convergence Patch Proposal"
+      }
+    },
+    "/api/automation/convergence/sessions/{session_id}/source": {
+      "get": {
+        "description": "Breakpoint 6: Read a bounded slice of an SDK source file for this convergence session.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_line",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 500000,
+              "minimum": 1,
+              "title": "Start Line",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_line",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500000,
+              "minimum": 1,
+              "title": "End Line",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Convergence Source File"
+      }
+    },
+    "/api/automation/convergence/sessions/{session_id}/wake": {
+      "post": {
+        "description": "Breakpoint 6: Trigger an Agent wake-up notification for an actionable convergence session.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Force",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wake Convergence Agent"
       }
     },
     "/api/automation/dashboard": {
@@ -7561,6 +8348,42 @@
         "summary": "Release Automation Run Reservation"
       }
     },
+    "/api/automation/runs/{run_id}/resume": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume Automation Run"
+      }
+    },
     "/api/automation/runs/{run_id}/retry": {
       "post": {
         "parameters": [
@@ -7682,7 +8505,7 @@
     },
     "/api/automation/runs/{run_id}/timeline": {
       "get": {
-        "description": "Return one correlated timeline across ATS and its Cluster Job.",
+        "description": "Return one correlated timeline across ATS, Worker commands and its Cluster Job.",
         "parameters": [
           {
             "in": "path",
@@ -8380,6 +9203,95 @@
         "summary": "Download Archived Build Log"
       }
     },
+    "/api/build/jobs/{job_id}/log/stream": {
+      "get": {
+        "description": "Incremental Server-Sent Events stream for build logs.\n\nReuses ``build_service.read_log_page`` byte-offset semantics so clients can\nseamlessly fall back to paginated HTTP polling at the exact same cursor.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "byte_offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Byte Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "byte_limit",
+            "required": false,
+            "schema": {
+              "default": 262144,
+              "maximum": 262144,
+              "minimum": 1,
+              "title": "Byte Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_generation",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Generation"
+            }
+          },
+          {
+            "in": "query",
+            "name": "poll_interval",
+            "required": false,
+            "schema": {
+              "default": 0.75,
+              "maximum": 5,
+              "minimum": 0.2,
+              "title": "Poll Interval",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream Build Log"
+      }
+    },
     "/api/build/jobs/{job_id}/password": {
       "post": {
         "parameters": [
@@ -8528,26 +9440,6 @@
               "default": false,
               "title": "Help",
               "type": "boolean"
-            }
-          },
-          {
-            "deprecated": true,
-            "description": "历史 shorthand，等价于 help；仅为兼容保留",
-            "in": "query",
-            "name": "h",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "deprecated": true,
-              "description": "历史 shorthand，等价于 help；仅为兼容保留",
-              "title": "H"
             }
           }
         ],
@@ -8786,6 +9678,7 @@
             "schema": {
               "default": 500,
               "maximum": 2000,
+              "minimum": 1,
               "title": "Limit",
               "type": "integer"
             }
@@ -11095,99 +11988,6 @@
           }
         },
         "summary": "Import Transfer For Apk Analysis",
-        "tags": [
-          "cluster"
-        ]
-      }
-    },
-    "/api/cluster/transfers/{transfer_id}/chunks/{index}": {
-      "put": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "transfer_id",
-            "required": true,
-            "schema": {
-              "title": "Transfer Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "index",
-            "required": true,
-            "schema": {
-              "title": "Index",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-GMS-Worker-ID",
-            "required": true,
-            "schema": {
-              "title": "X-Gms-Worker-Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-GMS-Worker-Session",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "X-Gms-Worker-Session",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-GMS-Worker-Generation",
-            "required": false,
-            "schema": {
-              "default": 0,
-              "title": "X-Gms-Worker-Generation",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Upload Transfer Chunk",
         "tags": [
           "cluster"
         ]
@@ -14596,6 +15396,44 @@
         "summary": "Create Profile"
       }
     },
+    "/api/devices/aoa/profiles/export-example": {
+      "post": {
+        "description": "单独将当前 AOA 配置导出为 configs/examples/aoa/<name>.json。",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Profile Example"
+      }
+    },
     "/api/devices/aoa/profiles/from-recording": {
       "post": {
         "description": "把录制结果保存为 Profile（同机型 user 固件回放用）。",
@@ -16342,7 +17180,7 @@
     },
     "/api/devices/ui/screenshot": {
       "post": {
-        "description": "截取指定设备当前屏幕，返回 base64 PNG。\n\n走 ``adb -s <serial> exec-out screencap -p``，输出重定向到测试主机临时文件，\n再 SCP 拉回 web 服务器读字节并 base64 内联返回前端。",
+        "description": "截取指定设备当前屏幕，返回 base64 PNG。\n\n走 ``adb -s <serial> exec-out screencap -p``，输出重定向到测试主机临时文件，\n再 SFTP 拉回 web 服务器读字节并 base64 内联返回前端。",
         "requestBody": {
           "content": {
             "application/json": {
@@ -16730,6 +17568,8 @@
             "schema": {
               "default": 10,
               "description": "超时时间（秒）",
+              "maximum": 30,
+              "minimum": 1,
               "title": "Timeout",
               "type": "integer"
             }
@@ -16781,6 +17621,8 @@
             "schema": {
               "default": 10,
               "description": "超时时间（秒）",
+              "maximum": 30,
+              "minimum": 1,
               "title": "Timeout",
               "type": "integer"
             }
@@ -27295,7 +28137,7 @@
     },
     "/api/terminal/push": {
       "head": {
-        "description": "File upload - supports chunked upload and resume.",
+        "description": "Push a file (direct upload or completed `/api/transfers` blob) to an authorized host.",
         "requestBody": {
           "content": {
             "multipart/form-data": {
@@ -27328,7 +28170,7 @@
         "summary": "Upload File"
       },
       "post": {
-        "description": "File upload - supports chunked upload and resume.",
+        "description": "Push a file (direct upload or completed `/api/transfers` blob) to an authorized host.",
         "requestBody": {
           "content": {
             "multipart/form-data": {
@@ -28649,6 +29491,326 @@
         ]
       }
     },
+    "/api/transfers": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTransferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ServiceBearer": []
+          }
+        ],
+        "summary": "Create Or Resume Transfer",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
+    "/api/transfers/{transfer_id}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Range"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ServiceBearer": []
+          }
+        ],
+        "summary": "Download Transfer Blob",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
+    "/api/transfers/{transfer_id}/complete": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CompleteTransferRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ServiceBearer": []
+          }
+        ],
+        "summary": "Complete Transfer Session",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
+    "/api/transfers/{transfer_id}/grants": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantTransferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ServiceBearer": []
+          }
+        ],
+        "summary": "Grant Transfer Read",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
+    "/api/transfers/{transfer_id}/parts/{offset}": {
+      "put": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "offset",
+            "required": true,
+            "schema": {
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Part-SHA256",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "X-Part-Sha256",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Transfer Part",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
+    "/api/transfers/{transfer_id}/status": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ServiceBearer": []
+          }
+        ],
+        "summary": "Get Transfer Status",
+        "tags": [
+          "transfers"
+        ]
+      }
+    },
     "/api/usbip/assignments": {
       "get": {
         "description": "List all USB/IP assignments grouped by source host (read-only).\n\n供接入弹框\"显示全部\"视图使用：一次返回所有来源主机的当前接入\n（按 device_host + worker 分组），纯读持久化分配，不做 SSH 枚举，\n可被弹框轮询安全调用。断开仍走既有 /api/usbip/disconnect。\n\n``?verify=true``：对本地 Worker 名下的分配额外执行一次\n``usbip port`` 实时核对，响应中带 ``transport_state_by_busid``\n（attached/detached/unknown）与 ``verified: true``。持久化分配\n表示\"已记录分配\"，实时核对才是\"当前已连接\"；两者可能因\nController/Worker 重启或手工 detach 而短暂不一致。",
@@ -29516,6 +30678,21 @@
           }
         },
         "summary": "Radar Page"
+      }
+    },
+    "/gms-update-radar/page.css": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Radar Style"
       }
     },
     "/gms-update-radar/page.js": {

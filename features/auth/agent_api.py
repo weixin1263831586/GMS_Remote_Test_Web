@@ -21,8 +21,8 @@ from .access import (
     require_elevated_admin,
     require_role,
 )
-from .constants import AGENT_SCOPES
-from .service import CurrentUser, auth_service
+from .constants import AGENT_SCOPES, CurrentUser
+from .service import auth_service
 
 
 router = APIRouter()  # mounted onto the /api/auth router in api.py

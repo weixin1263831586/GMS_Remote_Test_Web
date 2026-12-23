@@ -264,25 +264,20 @@
                     <aside class="audit-side-panels ui-aside-stack ui-aside-stack--tiles ui-aside-stack--scroll" aria-label="产物范围和审计说明">
                         <section class="audit-side-card ui-panel-frame ui-aside-card audit-integrity-card">
                             <div class="audit-side-heading ui-panel-heading ui-panel-heading--table"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg><strong>分类详情</strong></div>
-                            <div class="audit-mail-facts audit-mail-facts--compact" id="audit-disk-detail" aria-live="polite">
+                            <div class="audit-mail-facts audit-disk-facts" id="audit-disk-detail" aria-live="polite">
                                 <div><span>提示</span><strong>选择左侧分类查看详情</strong></div>
                             </div>
+                            <div class="audit-side-footnote" id="audit-disk-detail-note">选择左侧分类查看清理策略与说明。</div>
                         </section>
                         <section class="audit-side-card ui-panel-frame ui-aside-card audit-source-card">
                             <div class="audit-side-heading ui-panel-heading ui-panel-heading--table"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#monitor"></use></svg><strong>扫描范围</strong></div>
-                            <div class="audit-mail-facts audit-mail-facts--compact">
-                                <div><span>已接入</span><strong>Controller 数据目录 + 本机 Worker jobs</strong></div>
-                                <div><span>远端 Worker</span><strong>未接入扫描</strong></div>
-                                <div><span>Windows Source</span><strong>未接入扫描</strong></div>
-                                <p class="audit-disk-section-title">空间与扫描统计</p>
-                                <div class="audit-disk-fact-half"><span>Controller 数据</span><strong id="audit-disk-controller-bytes">-</strong></div>
-                                <div class="audit-disk-fact-half"><span>本机 Worker</span><strong id="audit-disk-worker-bytes">-</strong></div>
-                                <div class="audit-disk-fact-half"><span>系统盘已用</span><strong id="audit-disk-disk-used">-</strong></div>
-                                <div class="audit-disk-fact-half"><span>系统盘剩余</span><strong id="audit-disk-free">-</strong></div>
-                                <div class="audit-disk-fact-half"><span>扫描耗时</span><strong id="audit-disk-scan-cost">-</strong></div>
-                                <div class="audit-disk-fact-half"><span>遍历条目</span><strong id="audit-disk-visited">-</strong></div>
+                            <div class="audit-mail-facts audit-disk-facts">
+                                <div><span>已接入</span><strong>Controller + 本机 Worker</strong></div>
+                                <div><span>产物分布</span><strong><span id="audit-disk-controller-bytes">-</span> · 本机 <span id="audit-disk-worker-bytes">-</span></strong></div>
+                                <div><span>系统盘空间</span><strong>已用 <span id="audit-disk-disk-used">-</span> · 剩余 <span id="audit-disk-free">-</span></strong></div>
+                                <div><span>本次扫描</span><strong><span id="audit-disk-scan-cost">-</span> · <span id="audit-disk-visited">-</span></strong></div>
                             </div>
-                            <div class="audit-side-footnote">系统盘含 SDK、固件、套件及系统数据，不等于已统计产物；远端套件未接入。</div>
+                            <div class="audit-side-footnote">远端 Worker 与 Windows Source 暂未接入；系统盘含 SDK、固件、套件及系统数据。</div>
                         </section>
                         <section class="audit-side-card ui-panel-frame ui-aside-card ui-aside-card--fill audit-notes-card">
                             <div class="audit-side-heading ui-panel-heading ui-panel-heading--table"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg><strong>只读审计说明</strong></div>

@@ -52,6 +52,13 @@
 | `gms-rt-cluster-workers` | List registered Cluster Workers and their current availability | gms-rt-cluster-workers |
 | `gms-rt-config-read` | Read the Controller configuration visible to the current principal | gms-rt-config-read |
 | `gms-rt-config-update` | Update one Controller configuration key | gms-rt-config-update <key> <value> |
+| `gms-rt-convergence-evidence` | Fetch structured failure clusters and rollback feedback for a convergence session | gms-rt-convergence-evidence <session_id> [--cluster-id ID] |
+| `gms-rt-convergence-export-patches` | Export the verified patch series of a convergence session | gms-rt-convergence-export-patches <session_id> |
+| `gms-rt-convergence-full-regression` | Trigger final full-suite regression for a convergence session | gms-rt-convergence-full-regression <session_id> |
+| `gms-rt-convergence-list` | List autonomous test-fix-verify convergence sessions | gms-rt-convergence-list [--status STATUS] [--limit N] |
+| `gms-rt-convergence-propose-patch` | Submit a validated patch proposal for a convergence session | gms-rt-convergence-propose-patch <session_id> --summary TEXT (--diff FILE \| --gerrit-json JSON) [--phase targeted\|full] [--rationale TEXT] [--clusters C1,C2] |
+| `gms-rt-convergence-read-source` | Read a bounded slice of an SDK source file for a convergence session | gms-rt-convergence-read-source <session_id> <path> [--start-line N] [--end-line N] |
+| `gms-rt-convergence-status` | Read detailed status and iteration history of a convergence session | gms-rt-convergence-status <session_id> [--no-sync] |
 | `gms-rt-debug-action` | Run a typed app or UI operation within an approved debugging grant | gms-rt-debug-action <session_id> <action> [--activity CLASS] [--x N] [--y N] [--end-x N] [--end-y N] [--duration-ms N] [--text VALUE] [--key KEY] |
 | `gms-rt-debug-session-request` | Request a finite app-scoped debugging grant for one Agent and device | gms-rt-debug-session-request <worker_id> <device> <package> <apk_file\|--installed> [--minutes N] [--operations install,launch,stop,tap,swipe,text,keyevent] |
 | `gms-rt-debug-session-revoke` | Revoke this Agent debugging grant | gms-rt-debug-session-revoke <session_id> |

@@ -48,7 +48,7 @@ def triage_automation_run(
     run_id: str,
     user: CurrentUser = Depends(require_permission("automation.read")),
 ):
-    """Phase 1: Cluster failures and separate env vs code issues for any automation run."""
+    """Cluster failures and separate env vs code issues for any automation run."""
     try:
         result = _service().triage_run(run_id, user)
     except (LookupError, PermissionError, ValueError) as exc:
@@ -188,7 +188,7 @@ def export_convergence_patches(
     session_id: str,
     user: CurrentUser = Depends(require_permission("automation.read")),
 ):
-    """Phase 3: Export the clean, verified patch series and convergence summary."""
+    """Export the clean, verified patch series and convergence summary."""
     try:
         exported = _service().export_patch_series(session_id, user)
     except (LookupError, PermissionError, ValueError) as exc:

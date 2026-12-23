@@ -157,23 +157,21 @@ def configure_automation_service(service: AutomationService) -> None:
 async def automation_page(request: Request):
     ui_dir = Path(__file__).with_name('ui')
     html = (ui_dir / 'page.html').read_text(encoding='utf-8')
-    html = html.replace(
-        '{{AUTOMATION_CSS}}',
-        (ui_dir / 'page.css').read_text(encoding='utf-8'),
-    )
     return browser_session_page(request, html)
 
 
 @page_router.get('/automation/{ui_asset}', include_in_schema=False)
 def automation_ui_asset(ui_asset: str):
-    """Automation 页面脚本统一路由（CSP 收紧后禁止 inline <script>）。
+    """Automation 页面静态资源统一路由（CSP 收紧后禁止 inline <script>/<style>）。
 
+    - page.css: 页面主样式；
     - page.js: 入口 chunk（事件接线、定时刷新与 DOMContentLoaded，最后加载）；
     - state.js: 顶层状态与共享助手（最先加载，worker id fallback 在此）；
     - 其余 chunk 按域拆分，由 page.html 按 script 顺序引用；拼接语义
       等价拆分前单文件（共享助手前移 / 入口初始化后移，无逻辑改写）。
     """
     if ui_asset not in {
+        'page.css',
         # tab-boot.js: 头部 boot 脚本，embedded-workspace.js 揭示 frame 前选中首帧面板。
         'tab-boot.js', 'page.js', 'state.js', 'devices.js',
         'grf-config.js', 'build-config.js', 'build-gerrit.js', 'build-firmware.js', 'build-env.js', 'build-jobs.js', 'events.js', 'runs.js',
@@ -184,7 +182,8 @@ def automation_ui_asset(ui_asset: str):
         # 与 redmine/gerrit 资产路由同语义（foundation.error_model 统一
         # envelope），不用裸 HTTPException。
         raise ApiError.not_found('automation ui asset not found')
-    return business_asset_response(f"/automation/{ui_asset}", "application/javascript")
+    media_type = 'text/css; charset=utf-8' if ui_asset.endswith('.css') else 'application/javascript'
+    return business_asset_response(f"/automation/{ui_asset}", media_type)
 
 
 @router.get('/profiles')
@@ -431,7 +430,7 @@ def _read_remote_grf_config(
     import posixpath
     import shlex
 
-    from features.system.host.ssh import ssh_manager
+    from features.system import ssh_manager
 
     clean_ws = workspace.strip()
     if (

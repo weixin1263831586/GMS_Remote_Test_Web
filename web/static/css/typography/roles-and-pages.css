@@ -441,3 +441,18 @@ html[data-ui-type-root="update-radar"] :is(.radar-subtitle,.radar-added,.radar-m
 .ui-sidebar-title { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }
 .ui-sidebar-count { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-semibold); }
 .ui-sidebar-list :is(.ui-sidebar-footer, .ui-sidebar-empty) { font-size: var(--ui-type-size-small); }
+
+/* Shared centered empty/waiting state card (window.GmsEmptyState). */
+.ats-stage-empty-pill { font-size: var(--ui-type-size-compact); }
+.ats-stage-empty-title { font-size: var(--ui-type-size-card); font-weight: var(--ui-type-weight-semibold); }
+.ats-stage-empty-desc { font-size: var(--ui-type-size-body); }
+
+/* Automation runtime logs, stepper, and convergence workbench typography. */
+html[data-ui-type-root="automation"] :is(.ats-preflight-jump-hint, .ats-run-tab-badge, .ats-cmd-log-badge, .ats-command-detail, .task-resume-tag) { font-size: var(--ui-type-size-compact); }
+html[data-ui-type-root="automation"] .ats-step-index { font-size: var(--ui-type-size-compact); font-weight: var(--ui-type-weight-semibold); }
+html[data-ui-type-root="automation"] .ats-step-duration { font-family: var(--ui-type-font-mono); font-size: var(--ui-type-size-compact); font-weight: var(--ui-type-weight-regular); }
+html[data-ui-type-root="automation"] :is(#automation-live-progress .artifact-download-meta, #automation-live-progress .ats-prep-chip, .ats-log-window-bar, .ats-event-row, .ats-event-payload, .ats-cmd-log-head, .ats-cmd-log-meta, .ats-cmd-log-toggle, .ats-raw-evidence > summary, .ats-command-detail-bar > .ats-command-expand, .ats-step, .ats-run-tabbar.workspace-header--content > .ats-run-tabbar-error, .convergence-export-pre) { font-size: var(--ui-type-size-small); }
+html[data-ui-type-root="automation"] :is(.ats-cmd-log-preview, .ats-cmd-log-terminal, .ats-test-terminal, .ats-trace-fields .ats-val-mono) { font-family: var(--ui-type-font-mono); font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-regular); }
+html[data-ui-type-root="automation"] .ats-test-terminal.is-empty-state { font-family: inherit; }
+html[data-ui-type-root="automation"] :is(#automation-live-progress .artifact-download-label, .ats-step--active, .ats-step--failed) { font-weight: var(--ui-type-weight-semibold); }
+html[data-ui-type-root="automation"] .ats-trace-fields .ats-val-label { font-weight: var(--ui-type-weight-medium); }

@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import unittest
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends
 
 from features.assistant.executor import ActionExecutor
 from features.assistant.tools import knowledge_agent_tools
+from foundation.error_model import ApiError
 
 
 def _tool():
@@ -85,7 +86,7 @@ class BuildCallKwargsBindingTests(unittest.TestCase):
         def guarded(_admin=Depends(lambda _request: None)):
             return _admin
 
-        with self.assertRaises(HTTPException) as exc:
+        with self.assertRaises(ApiError) as exc:
             self.executor._build_call_kwargs(
                 guarded, _tool(), object(), {"_admin": None},
             )

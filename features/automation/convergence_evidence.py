@@ -5,21 +5,28 @@ from __future__ import annotations
 import logging
 import os
 import posixpath
-import re
 import shlex
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+from foundation.log_slicing import (
+    _LOG_SNIPPET_CACHE as _LOG_SNIPPET_CACHE,
+)
+from foundation.log_slicing import (
+    MAX_LOG_FILE_BYTES as _MAX_LOG_FILE_BYTES,
+)
+from foundation.log_slicing import (
+    scan_log_file_snippets,
+)
+from foundation.log_slicing import (
+    slice_log_lines as slice_log_lines,
+)
 
 
 logger = logging.getLogger(__name__)
 
 _MAX_SOURCE_LINES = 400
 _MAX_LOG_SNIPPETS = 8
-_MAX_LOG_FILE_BYTES = 2 * 1024 * 1024
-_LOGCAT_CRITICAL_RE = re.compile(
-    r"(?:FATAL EXCEPTION|AndroidRuntime|tombstone|SIGSEGV|SIGABRT|avc:\s*denied|SecurityException|NullPointerException|IllegalStateException|AssertionError)",
-    re.IGNORECASE,
-)
 _FORBIDDEN_SOURCE_SEGMENTS = frozenset({
     ".env",
     ".git",
@@ -109,50 +116,12 @@ def _scan_log_file_snippets(
     keywords: list[str],
     max_snippets: int,
 ) -> list[dict[str, Any]]:
-    try:
-        with log_path.open("rb") as fh:
-            raw = fh.read(_MAX_LOG_FILE_BYTES)
-    except OSError:
-        return []
-    text = raw.decode("utf-8", errors="replace")
-    lines = text.splitlines()
-    if not lines:
-        return []
-
-    snippets: list[dict[str, Any]] = []
-    used_ranges: list[tuple[int, int]] = []
-
-    def _overlaps(idx: int) -> bool:
-        return any(start <= idx <= end for start, end in used_ranges)
-
-    for idx, line in enumerate(lines):
-        if len(snippets) >= max_snippets:
-            break
-        if _overlaps(idx):
-            continue
-        matched_hint = ""
-        for kw in keywords:
-            if kw in line:
-                matched_hint = kw
-                break
-        if not matched_hint:
-            m = _LOGCAT_CRITICAL_RE.search(line)
-            if m:
-                matched_hint = m.group(0)
-        if not matched_hint:
-            continue
-
-        start = max(0, idx - 3)
-        end = min(len(lines), idx + 15)
-        used_ranges.append((start, end))
-        excerpt = "\n".join(lines[start:end])[:1200]
-        snippets.append({
-            "source": log_path.name,
-            "line": idx + 1,
-            "matched_hint": matched_hint,
-            "excerpt": excerpt,
-        })
-    return snippets
+    return scan_log_file_snippets(
+        log_path,
+        keywords=keywords,
+        max_snippets=max_snippets,
+        max_file_bytes=_MAX_LOG_FILE_BYTES,
+    )
 
 
 def extract_log_evidence(
@@ -344,6 +313,7 @@ def read_sdk_source_file(
     # Mode 2: Remote SSH build server (reusing build service server definition + encrypted secret)
     from features.build import get_build_service
     from foundation.ssh_connection import open_ssh_connection
+    from foundation.ssh_executor import SSHExecutor
 
     build_svc = get_build_service()
     server = build_svc.store.get_server(server_id)
@@ -373,11 +343,10 @@ def read_sdk_source_file(
             f"test -f {quoted} && wc -l < {quoted} && printf '__GMS_SRC_SPLIT__\\n' "
             f"&& sed -n '{start_line},{capped_end}p' {quoted}"
         )
-        _stdin, stdout, stderr = ssh.exec_command(cmd, timeout=20)
-        exit_status = stdout.channel.recv_exit_status()
-        out_text = stdout.read().decode("utf-8", errors="replace")
-        err_text = stderr.read().decode("utf-8", errors="replace").strip()
-        if exit_status != 0 or "__GMS_SRC_SPLIT__\n" not in out_text:
+        result = SSHExecutor().run(ssh, cmd, timeout=20)
+        out_text = result.stdout or ""
+        err_text = (result.stderr or "").strip()
+        if result.code != 0 or "__GMS_SRC_SPLIT__\n" not in out_text:
             raise LookupError(f"Remote SDK file not found or unreadable: {normalized} ({err_text or 'missing'})")
         count_part, body_part = out_text.split("__GMS_SRC_SPLIT__\n", 1)
         try:

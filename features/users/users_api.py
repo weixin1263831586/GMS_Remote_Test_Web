@@ -21,6 +21,7 @@ from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.devices_port import host_local_device_inventory
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
+from foundation.responses import success_response
 from foundation.timestamps import parse_utc, utc_now
 
 from . import runtime
@@ -108,10 +109,7 @@ async def detect_client(
     )
 
     if success:
-        return JSONResponse(content={
-            "success": True,
-            "username": username
-        })
+        return success_response(message=None, username=username)
     else:
         manual_allowed = (
             not req.username
@@ -152,13 +150,13 @@ async def set_client_username(
 
         logger.info(f"[Set Username] {client_ip} -> {username}")
 
-        return JSONResponse(content={
-            "success": True,
-            "username": username,
-            "ip": client_ip,
-            "client_id": client_id,
-            "display_client_id": display_client_id,
-        })
+        return success_response(
+            message=None,
+            username=username,
+            ip=client_ip,
+            client_id=client_id,
+            display_client_id=display_client_id,
+        )
     else:
         return ApiError.dependency_unavailable("保存配置失败").to_response()
 
@@ -198,7 +196,7 @@ async def remove_configured_user(request: Request, _elevated=Depends(require_ele
 
     client_manager.client_hosts = runtime.config_manager.get_runtime_config().get("client_hosts", {})
     logger.info(f"[Remove User] removed configured user {ip}")
-    return JSONResponse(content={"success": True, "ip": ip})
+    return success_response(message=None, ip=ip)
 
 
 @router.get("/api/users/list")

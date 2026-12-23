@@ -58,6 +58,7 @@ from foundation.error_model import ApiError
 from foundation.remote_execution import device_result_unconfirmed
 from foundation.task_mirror import bound_task_registry
 from foundation.task_registry import TaskRegistryError
+from foundation.tasks import start_daemon_thread
 from foundation.timestamps import utc_iso, utc_now
 
 
@@ -263,12 +264,10 @@ class AutomationOrchestrator:
                     )
                     return
 
-        heartbeat = threading.Thread(
-            target=renew,
+        heartbeat = start_daemon_thread(
+            renew,
             name=f"AutomationClaim-{run['id']}",
-            daemon=True,
         )
-        heartbeat.start()
         try:
             current_run = run
             try:

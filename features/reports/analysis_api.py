@@ -11,7 +11,6 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import JSONResponse
 
 from features.auth import (
     principal_actor_id,
@@ -176,7 +175,7 @@ async def analyze_reports(
             result["report_timestamp"] = report_timestamp
             result["report_name"] = report_display_name(report)
 
-            return JSONResponse(content={"success": True, "data": result, "mode": "saved"})
+            return success_response(data=result, message=None, mode="saved")
 
         elif mode == AnalysisMode.AI:
             if not test_name:
@@ -200,7 +199,7 @@ async def analyze_reports(
                     "ai_error": public_provider_error(exc),
                 }
 
-            return JSONResponse(content={"success": True, "data": ai_result, "mode": "ai"})
+            return success_response(data=ai_result, message=None, mode="ai")
 
         else:  # upload mode
             all_files = []
@@ -259,7 +258,7 @@ async def analyze_reports(
                             result["report_name"] = extract_report_name_from_upload([uploaded_file])
                             tracker.complete()
                             _release_upload_checkpoint(tracker)
-                            return JSONResponse(content={"success": True, "data": result, "mode": "upload"})
+                            return success_response(data=result, message=None, mode="upload")
 
                         fallback_result = await run_owned_thread(analyzer.analyze_log_dir, temp_dir)
                         if fallback_result:
@@ -267,7 +266,7 @@ async def analyze_reports(
                             fallback_result["report_name"] = extract_report_name_from_upload([uploaded_file])
                             tracker.complete()
                             _release_upload_checkpoint(tracker)
-                            return JSONResponse(content={"success": True, "data": fallback_result, "mode": "upload"})
+                            return success_response(data=fallback_result, message=None, mode="upload")
 
                         logger.warning(
                             "[Report Analysis] Cannot parse uploaded report: extension=%s content_type=%s size=%s",
@@ -306,7 +305,7 @@ async def analyze_reports(
                             result["report_type"] = "log"
                         tracker.complete()
                         _release_upload_checkpoint(tracker)
-                        return JSONResponse(content={"success": True, "data": result, "mode": "upload"})
+                        return success_response(data=result, message=None, mode="upload")
 
                     tracker.fail("unparsed")
                     _release_upload_checkpoint(tracker)
@@ -577,7 +576,7 @@ async def analyze_suite_log_dir(
     except ApiError as exc:
         tracker.fail("parse_failed")
         return exc.to_response()
-    return JSONResponse(content={"success": True, "data": result, "mode": "suite_log_dir"})
+    return success_response(data=result, message=None, mode="suite_log_dir")
 
 
 

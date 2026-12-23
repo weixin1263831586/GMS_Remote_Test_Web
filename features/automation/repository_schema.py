@@ -20,7 +20,7 @@ class AutomationSchemaMixin:
     """SQLite schema migration and system-event backfill methods for AutomationStore."""
 
     def _apply_schema(self, conn: sqlite3.Connection) -> None:
-        # 进程安全（硬规则 7）：外层 SqliteStore._init_schema 已持有
+        # 进程安全：外层 SqliteStore._init_schema 已持有
         # _schema_lock + BEGIN IMMEDIATE 写锁；语句本身幂等。
         conn.execute("""
             CREATE TABLE IF NOT EXISTS automation_runs (

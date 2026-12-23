@@ -17,6 +17,7 @@ import time
 from typing import Any
 
 from features.diagnosis import EvidenceBatch, bound_diagnosis_repository, run_diagnosis
+from foundation.tasks import start_background_task
 from foundation.timestamps import parse_utc, utc_iso, utc_now
 
 from ..ai_execution_ledger import AIExecutionLedger
@@ -947,7 +948,11 @@ class DailyBriefService:
 
         started = time.monotonic()
         provider_submitted = False
-        receipt_heartbeat = asyncio.create_task(self.ai_ledger.keep_alive(receipt['receipt_id']))
+        receipt_heartbeat = start_background_task(
+            self.ai_ledger.keep_alive(receipt['receipt_id']),
+            name=f"daily-brief-ai-heartbeat-{issue_id}",
+            logger=logger,
+        )
 
         def mark_provider_started() -> None:
             nonlocal provider_submitted

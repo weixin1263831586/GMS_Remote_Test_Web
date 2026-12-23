@@ -321,8 +321,11 @@ async def get_apk_source(
             )
 
         try:
-            with open(file_path, encoding='utf-8', errors='replace') as f:
-                content = f.read()
+            def _read_source_file() -> str:
+                with open(file_path, encoding='utf-8', errors='replace') as f:
+                    return f.read()
+
+            content = await asyncio.to_thread(_read_source_file)
             return ApiResponse.success({'path': path, 'content': content, 'size': file_size})
         except OSError:
             logger.warning('Failed to read decompiled source file %s', file_path, exc_info=True)
@@ -335,10 +338,10 @@ async def get_apk_source(
         if not os.path.isdir(target_dir):
             return ApiResponse.error('Directory not found', status_code=404)
 
-        items = []
-        try:
+        def _list_source_dir() -> list[dict[str, Any]]:
+            result: list[dict[str, Any]] = []
             for entry in sorted(os.scandir(target_dir), key=lambda e: (not e.is_dir(), e.name.lower())):
-                items.append(
+                result.append(
                     {
                         'name': entry.name,
                         'type': 'dir' if entry.is_dir() else 'file',
@@ -346,6 +349,10 @@ async def get_apk_source(
                         'size': entry.stat().st_size if entry.is_file() else 0,
                     }
                 )
+            return result
+
+        try:
+            items = await asyncio.to_thread(_list_source_dir)
         except PermissionError:
             return ApiResponse.error('Permission denied', status_code=403)
         except OSError:

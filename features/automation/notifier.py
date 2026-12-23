@@ -15,10 +15,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import threading
 from typing import Any
 
 from foundation.error_model import record_internal_error
+from foundation.tasks import start_daemon_thread
 
 
 logger = logging.getLogger(__name__)
@@ -49,8 +49,7 @@ def _run_async(coro: Any) -> Any:
         except BaseException as exc:
             error.append(exc)
 
-    thread = threading.Thread(target=_runner, daemon=True)
-    thread.start()
+    thread = start_daemon_thread(_runner, name="automation-notifier-async")
     thread.join()
     if error:
         raise error[0]

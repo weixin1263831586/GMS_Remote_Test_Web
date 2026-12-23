@@ -34,6 +34,7 @@ _ASSET_TYPES = {
     **{name: "application/javascript" for name in PAGE_SCRIPTS},
     **{name: "application/javascript" for name in HEADER_BOOT_SCRIPTS},
     "settings-page.js": "application/javascript",
+    "page.css": "text/css; charset=utf-8",
     "daily-brief-session.css": "text/css",
     "case-library.css": "text/css",
 }
@@ -56,10 +57,6 @@ async def redmine_agent_page(request: Request):
             if "redmine-analysis-view" not in head:
                 head = re.sub(r"<html\b", '<html class="redmine-analysis-view"', head, count=1)
         html = head + '<div id="redmine-analysis-loading" role="status">正在加载分析…</div>\n' + scripts + "</body></html>"
-    html = html.replace(
-        "{{REDMINE_CSS}}",
-        (_UI_DIR / "page.css").read_text(encoding="utf-8").rstrip(),
-    )
     if "{{WORKSPACE_RESIZER}}" in html:
         component = Path(__file__).resolve().parents[2] / "web/shell/components/workspace-resizer.html"
         html = html.replace("{{WORKSPACE_RESIZER}}", component.read_text(encoding="utf-8").strip())

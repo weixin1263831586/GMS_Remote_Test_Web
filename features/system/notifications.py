@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import sqlite3
 import threading
 import uuid
@@ -17,6 +18,7 @@ from features.auth import require_human_principal_when_auth_required
 from features.system.models import NotificationCreateRequest, NotificationReadRequest
 from features.system.state import global_state
 from features.users import get_client_id_from_request
+from foundation.common_utils import strip_ansi_codes
 from foundation.config import (
     MAX_NOTIFICATIONS_PER_CLIENT,
     VALID_NOTIFICATION_LEVELS,
@@ -314,6 +316,23 @@ def _event_bus_listener(event_type: str, payload: dict[str, Any]) -> None:
     _schedule_event_broadcast(event_type, dict(payload))
 
 
+_NOTIFICATION_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _sanitize_notification_text(text: Any) -> str:
+    cleaned = strip_ansi_codes(str(text or ""))
+    cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")
+    return _NOTIFICATION_CONTROL_CHARS_RE.sub("", cleaned)
+
+
+def _sanitize_notification_record(record: dict[str, Any]) -> dict[str, Any]:
+    title = _sanitize_notification_text(record.get("title") or "通知")[:120]
+    message = _sanitize_notification_text(record.get("message") or "")[:600]
+    if title == record.get("title") and message == record.get("message"):
+        return record
+    return {**record, "title": title, "message": message}
+
+
 def store_notification(
     client_id: str,
     title: str,
@@ -336,8 +355,8 @@ def store_notification(
     record = {
         'id': str(synced_id) if synced_id else str(uuid.uuid4()),
         'timestamp': utc_iso(),
-        'title': str(title or '通知')[:120],
-        'message': str(message or '')[:600],
+        'title': _sanitize_notification_text(title or '通知')[:120],
+        'message': _sanitize_notification_text(message or '')[:600],
         'level': normalized_level,
         'category': str(category or 'system')[:50],
         'read': bool(synced_read) if synced_read is not None else False,
@@ -396,7 +415,17 @@ def queue_notification(
 def list_client_notifications(client_id: str, limit: int = 100) -> dict[str, Any]:
     """获取客户端通知列表"""
     limit = max(1, min(int(limit or 100), MAX_NOTIFICATIONS_PER_CLIENT))
-    return notification_store.list(client_id, limit)
+    result = notification_store.list(client_id, limit)
+    items = result.get("notifications")
+    if isinstance(items, list):
+        result = {
+            **result,
+            "notifications": [
+                _sanitize_notification_record(item) if isinstance(item, dict) else item
+                for item in items
+            ],
+        }
+    return result
 
 
 def mark_client_notifications_read(client_id: str, ids: list[str] | None = None) -> dict[str, Any]:

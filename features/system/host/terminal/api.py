@@ -7,13 +7,12 @@ import posixpath
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
-from fastapi.responses import JSONResponse
 
 from features.auth import CurrentUser, require_elevated_admin
 from features.system.host.ssh import ssh_manager
 from foundation.config import config_manager
 from foundation.error_model import ApiError, record_internal_error
-from foundation.responses import error_response
+from foundation.responses import error_response, success_response
 from foundation.ssh_connection import open_bulk_sftp_channel
 from foundation.transfer import get_active_transfer_store, upload_via_ssh
 from foundation.uploads import (
@@ -43,19 +42,19 @@ async def get_ssh_terminal_info(
         ssh_user = config_manager.get_ubuntu_user(config)
         connection_string = f"ssh {ssh_user}@{ssh_host}"
 
-        return JSONResponse(content={
-            "success": True,
-            "host": ssh_host,
-            "user": ssh_user,
-            "port": 22,
-            "connection_command": connection_string,
-            "instructions": [
+        return success_response(
+            message=None,
+            host=ssh_host,
+            user=ssh_user,
+            port=22,
+            connection_command=connection_string,
+            instructions=[
                 f"1. Copy connection command: {connection_string}",
                 "2. Paste and execute in terminal",
                 "3. Enter password or use SSH key authentication",
                 "4. You will have terminal access to the test host",
             ],
-        })
+        )
     except Exception:
         message = record_internal_error(
             logger, "读取 SSH 终端信息", "Error getting SSH terminal info"
@@ -123,12 +122,11 @@ async def upload_file(
                     config["username"],
                     filename=target_name,
                 )
-            return JSONResponse(content={
-                "success": True,
-                "upload_complete": True,
-                "remote_path": remote_path,
-                "message": f"File uploaded to {remote_path}",
-            })
+            return success_response(
+                message=f"File uploaded to {remote_path}",
+                upload_complete=True,
+                remote_path=remote_path,
+            )
         except FileNotFoundError:
             return error_response("Transfer blob is missing", 409)
         except OSError:
@@ -170,7 +168,10 @@ async def upload_file(
 
                 os.remove(temp_path)
 
-                return JSONResponse(content={"success": True, "remote_path": remote_path, "message": f"File uploaded to {remote_path}"})
+                return success_response(
+                    message=f"File uploaded to {remote_path}",
+                    remote_path=remote_path,
+                )
         except Exception as e:
             if os.path.exists(temp_path):
                 os.remove(temp_path)

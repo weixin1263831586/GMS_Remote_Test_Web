@@ -15,6 +15,8 @@ import shutil
 from dataclasses import dataclass, field
 
 from features.kkagent import child_env, settle_reader_future, terminate_process_tree
+from foundation.processes import start_async_process
+from foundation.tasks import run_owned_task
 
 from .trace import ToolTrace
 
@@ -97,12 +99,11 @@ async def preflight_gms_auth(
     process: asyncio.subprocess.Process | None = None
     communication: asyncio.Future[tuple[bytes, bytes]] | None = None
     try:
-        process = await asyncio.create_subprocess_exec(
+        process = await start_async_process(
             *command,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
             env=child_env(env_extra),
-            start_new_session=os.name == "posix",
         )
         communication = asyncio.ensure_future(process.communicate())
         stdout, _ = await asyncio.wait_for(
@@ -122,11 +123,7 @@ async def preflight_gms_auth(
         )
     except asyncio.CancelledError:
         if process is not None:
-            cleanup = asyncio.create_task(terminate_process_tree(process))
-            try:
-                await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                await cleanup
+            await run_owned_task(terminate_process_tree(process))
         if communication is not None:
             await settle_reader_future(communication)
         raise
@@ -289,12 +286,11 @@ async def probe_kkagent_mcp_health(
     process: asyncio.subprocess.Process | None = None
     communication: asyncio.Future[tuple[bytes, bytes]] | None = None
     try:
-        process = await asyncio.create_subprocess_exec(
+        process = await start_async_process(
             *command,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
             env=child_env(env_extra),
-            start_new_session=os.name == "posix",
         )
         communication = asyncio.ensure_future(process.communicate())
         stdout, _ = await asyncio.wait_for(
@@ -321,11 +317,7 @@ async def probe_kkagent_mcp_health(
         )
     except asyncio.CancelledError:
         if process is not None:
-            cleanup = asyncio.create_task(terminate_process_tree(process))
-            try:
-                await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                await cleanup
+            await run_owned_task(terminate_process_tree(process))
         if communication is not None:
             await settle_reader_future(communication)
         raise

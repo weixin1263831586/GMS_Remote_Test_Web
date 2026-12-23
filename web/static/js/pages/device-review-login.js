@@ -18,6 +18,7 @@
 
     ModalManager.onClose(modalId, () => { password.value = ''; });
     document.getElementById('review-login-cancel').addEventListener('click', () => ModalManager.close(modalId));
+    document.getElementById('review-login-close')?.addEventListener('click', () => ModalManager.close(modalId));
     document.getElementById('review-login-open').addEventListener('click', () => open());
     form.addEventListener('submit', async event => {
         event.preventDefault();

@@ -107,83 +107,108 @@ class SecurityAuditLogger:
         self._head_hash: str | None = None
         self._async_queue: queue.Queue[dict[str, Any] | None] = queue.Queue(maxsize=2048)
         self._async_lock = threading.Lock()
+        self._async_cond = threading.Condition(self._async_lock)
         self._async_worker: threading.Thread | None = None
+        self._async_pending = 0
+        self._async_closing = False
         self._dropped_events = 0
         self._last_drop_warn_monotonic = 0.0
 
+    def _ensure_async_worker_locked(self) -> bool:
+        if self._async_closing:
+            return False
+        if self._async_worker is not None and self._async_worker.is_alive():
+            return True
+        worker = threading.Thread(
+            target=self._async_writer_loop,
+            name='gms-audit-writer',
+            daemon=True,
+        )
+        self._async_worker = worker
+        worker.start()
+        return True
+
     def _ensure_async_worker(self) -> None:
         with self._async_lock:
-            if self._async_worker is not None and self._async_worker.is_alive():
-                return
-            worker = threading.Thread(
-                target=self._async_writer_loop,
-                name='gms-audit-writer',
-                daemon=True,
-            )
-            self._async_worker = worker
-            worker.start()
+            self._ensure_async_worker_locked()
 
     def _async_writer_loop(self) -> None:
         while True:
             item = self._async_queue.get()
+            if item is None:
+                self._async_queue.task_done()
+                return
             try:
-                if item is None:
-                    return
                 self.log_event(item)
             except Exception:
                 logging.getLogger(__name__).exception('Async security audit write failed')
             finally:
                 self._async_queue.task_done()
+                with self._async_cond:
+                    if self._async_pending > 0:
+                        self._async_pending -= 1
+                    if self._async_pending == 0:
+                        self._async_cond.notify_all()
 
     def enqueue_event(self, event: dict[str, Any]) -> bool:
         """Queue an audit event for off-critical-path durable write."""
-        self._ensure_async_worker()
-        try:
-            self._async_queue.put_nowait(dict(event))
+        payload = dict(event)
+        with self._async_lock:
+            if not self._ensure_async_worker_locked():
+                sync_fallback = True
+            else:
+                sync_fallback = False
+                try:
+                    self._async_queue.put_nowait(payload)
+                    self._async_pending += 1
+                    return True
+                except queue.Full:
+                    now = time.monotonic()
+                    self._dropped_events += 1
+                    dropped = self._dropped_events
+                    should_warn = (now - self._last_drop_warn_monotonic) >= 30.0
+                    if should_warn:
+                        self._last_drop_warn_monotonic = now
+        if sync_fallback:
+            self.log_event(payload)
             return True
-        except queue.Full:
-            now = time.monotonic()
-            with self._async_lock:
-                self._dropped_events += 1
-                dropped = self._dropped_events
-                should_warn = (now - self._last_drop_warn_monotonic) >= 30.0
-                if should_warn:
-                    self._last_drop_warn_monotonic = now
-            if should_warn:
-                logging.getLogger(__name__).warning(
-                    'Security audit async queue full; dropped %s event(s) so far',
-                    dropped,
-                )
-            return False
+        if should_warn:
+            logging.getLogger(__name__).warning(
+                'Security audit async queue full; dropped %s event(s) so far',
+                dropped,
+            )
+        return False
 
     def flush(self, timeout: float = 5.0) -> bool:
         """Wait until all currently queued async audit events are persisted."""
-        with self._async_lock:
-            worker = self._async_worker
-        if worker is None and self._async_queue.empty():
-            return True
         deadline = time.monotonic() + max(0.0, float(timeout))
-        with self._async_queue.all_tasks_done:
-            while self._async_queue.unfinished_tasks:
+        with self._async_cond:
+            while self._async_pending > 0:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return False
-                self._async_queue.all_tasks_done.wait(timeout=remaining)
+                self._async_cond.wait(timeout=remaining)
         return True
 
     def shutdown(self, timeout: float = 5.0) -> bool:
         """Drain queued audit events and stop the background writer thread."""
-        drained = self.flush(timeout=timeout)
         with self._async_lock:
-            worker = self._async_worker
-            self._async_worker = None
-        if worker is not None and worker.is_alive():
-            try:
-                self._async_queue.put_nowait(None)
-            except queue.Full:
-                pass
-            worker.join(timeout=min(2.0, max(0.1, float(timeout))))
-        return drained
+            self._async_closing = True
+        try:
+            drained = self.flush(timeout=timeout)
+            with self._async_lock:
+                worker = self._async_worker
+                self._async_worker = None
+            if worker is not None and worker.is_alive():
+                try:
+                    self._async_queue.put_nowait(None)
+                except queue.Full:
+                    pass
+                worker.join(timeout=min(2.0, max(0.1, float(timeout))))
+            return drained
+        finally:
+            with self._async_lock:
+                self._async_closing = False
 
     @contextmanager
     def _cross_process_lock(self, exclusive: bool = True):

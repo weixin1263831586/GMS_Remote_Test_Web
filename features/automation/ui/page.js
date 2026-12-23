@@ -87,7 +87,7 @@ function closeAtsDialog() {
         switchWorkflowPane('plans');
         openPlanEditor();
     } else if (EmbeddedModalController.isOpen('workflow-pane-plan-editor')) closePlanEditor();
-    else if (['plan-import', 'plan-history'].some(key => EmbeddedModalController.isOpen('workflow-pane-' + key))) setAtsDialog('');
+    else if (['plan-import', 'plan-history', 'convergence-create', 'convergence-detail'].some(key => EmbeddedModalController.isOpen('workflow-pane-' + key))) setAtsDialog('');
     else switchWorkflowPane(atsBackgroundPane);
 }
 

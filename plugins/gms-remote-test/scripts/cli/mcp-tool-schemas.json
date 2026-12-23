@@ -2040,5 +2040,208 @@
       "additionalProperties": false
     },
     "handler": "debug_action_tool"
+  },
+  {
+    "name": "gms_rt_convergence_list",
+    "description": "List autonomous test-fix-verify convergence sessions visible to this principal. Requires automation.read scope.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "description": "Optional status filter (e.g. awaiting_triage, verifying, ready_full_regression, converged, halted)."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "Maximum number of sessions to return."
+        }
+      },
+      "additionalProperties": false
+    },
+    "handler": "convergence_list_tool"
+  },
+  {
+    "name": "gms_rt_convergence_status",
+    "description": "Get detailed status, iteration history, active patch stack, and failure counts for a convergence session. Automatically syncs terminal runs when sync=true.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Convergence session ID (e.g. conv_...)."
+        },
+        "sync": {
+          "type": "boolean",
+          "description": "When true (default), advances the session if its active automation run finished."
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "additionalProperties": false
+    },
+    "handler": "convergence_status_tool"
+  },
+  {
+    "name": "gms_rt_convergence_evidence",
+    "description": "Fetch structured failure clusters, stack trace hints, active patches, rolled-back regression feedback, and flaky quarantine list for a convergence session.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Convergence session ID."
+        },
+        "cluster_id": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional single cluster ID to filter evidence."
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "additionalProperties": false
+    },
+    "handler": "convergence_evidence_tool"
+  },
+  {
+    "name": "gms_rt_convergence_propose_patch",
+    "description": "Submit a unified diff or Gerrit patchset proposal for a convergence session. Validated against anti-cheat rules and session path allowlists; auto-dispatches a targeted incremental rebuild/reflash run when policy allows, or queues for human approval. Requires automation.convergence scope.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Convergence session ID."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Concise summary of the root-cause fix."
+        },
+        "unified_diff": {
+          "type": "string",
+          "description": "Standard unified diff (--- a/... / +++ b/... with @@ hunks)."
+        },
+        "gerrit_patch": {
+          "type": "object",
+          "description": "Optional Gerrit patchset identity object (change_id, patchset, project, branch, commit)."
+        },
+        "target_cluster_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional list of failure cluster IDs targeted by this patch."
+        },
+        "verification_phase": {
+          "type": "string",
+          "enum": [
+            "targeted",
+            "module_regression",
+            "full_regression"
+          ],
+          "description": "Verification scope: targeted (default), module_regression, or full_regression."
+        },
+        "rationale": {
+          "type": "string",
+          "maxLength": 4000,
+          "description": "Root-cause explanation for audit and human reviewers."
+        }
+      },
+      "required": [
+        "session_id",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    "handler": "convergence_propose_patch_tool"
+  },
+  {
+    "name": "gms_rt_convergence_full_regression",
+    "description": "Trigger the final full-suite regression run using the verified active patch stack once targeted failures are cleared. Requires automation.convergence scope.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Convergence session ID."
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "additionalProperties": false
+    },
+    "handler": "convergence_full_regression_tool"
+  },
+  {
+    "name": "gms_rt_convergence_export_patches",
+    "description": "Export the clean, verified, non-rolled-back patch series and combined unified diff for Gerrit review or git apply.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Convergence session ID."
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "additionalProperties": false
+    },
+    "handler": "convergence_export_patches_tool"
+  },
+  {
+    "name": "gms_rt_convergence_read_source",
+    "description": "Read a bounded read-only line range (up to 400 lines) of an SDK source file from the convergence session's baseline build workspace (local or remote SSH). Requires automation.read scope.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Convergence session ID."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "SDK-root-relative file path (e.g. frameworks/base/services/core/java/com/android/server/wm/DisplayPolicy.java)."
+        },
+        "start_line": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based starting line number (default 1)."
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based ending line number (default 200; capped at 400 lines per call)."
+        }
+      },
+      "required": [
+        "session_id",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "handler": "convergence_read_source_tool"
   }
 ]

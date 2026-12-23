@@ -95,6 +95,13 @@ LISTING_ORDER = [
     "gms_rt_debug_session_status",
     "gms_rt_debug_session_revoke",
     "gms_rt_debug_action",
+    "gms_rt_convergence_list",
+    "gms_rt_convergence_status",
+    "gms_rt_convergence_evidence",
+    "gms_rt_convergence_propose_patch",
+    "gms_rt_convergence_full_regression",
+    "gms_rt_convergence_export_patches",
+    "gms_rt_convergence_read_source",
 ]
 NATIVE_TOOLSETS = {"gms_rt_run": {"core", "light"}}
 HUMAN_SESSION_TOOLS = {"gms_rt_auth_login", "gms_rt_auth_elevate", "gms_rt_approval_create"}
@@ -142,7 +149,7 @@ def test_registry_lists_every_tool_in_the_published_order():
     registry = cli_inventory.load_tool_registry(REGISTRY)
     assert [tool["name"] for tool in registry.tools] == LISTING_ORDER
     assert [tool["name"] for tool in server._all_tools()] == LISTING_ORDER
-    assert len(set(LISTING_ORDER)) == len(LISTING_ORDER) == 65
+    assert len(set(LISTING_ORDER)) == len(LISTING_ORDER) == 72
 
 
 
@@ -173,7 +180,7 @@ def test_protocol_native_tools_are_declared_in_the_shard_without_a_command():
     bindings = [tool for entry in commands for tool in entry.get("mcp_tools", [])]
     # A native tool has no CLI command; every other tool is bound exactly once.
     assert not set(natives) & set(bindings)
-    assert len(bindings) == len(set(bindings)) == 64
+    assert len(bindings) == len(set(bindings)) == 71
     assert set(registry.toolsets) == set(LISTING_ORDER)
 
 

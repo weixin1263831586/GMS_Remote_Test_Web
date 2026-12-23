@@ -26,6 +26,8 @@
 #devices-main-view .device-management-table .ui-stack > * { min-width: 0; max-width: 100%; }
 #devices-main-view .device-management-table .ui-status { flex: none; gap: 4px; padding: 3px 6px; }
 #devices-main-view .device-management-table .inventory-host { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#devices-main-view .device-management-table .inventory-occupancy-holder { flex: 0 0 auto; max-width: 96px; }
+#devices-main-view .device-management-table .ui-stack > .ui-meta.inventory-host { flex: 1 1 0; }
 .inventory-device { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .inventory-device > .ui-icon { flex: none; width: 16px; height: 18px; color: var(--text-secondary); }
 .inventory-device > .ui-stack { min-width: 0; flex: 1; }

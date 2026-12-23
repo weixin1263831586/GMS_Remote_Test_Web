@@ -790,6 +790,23 @@
     }
   },
   {
+    "name": "gms-rt-burn-gsi",
+    "summary": "Transfer and burn a GSI image, with optional online wait",
+    "usage": "gms-rt-burn-gsi <gsi_path> <devices> [wipe_data] [--wait-online[=SECONDS]]",
+    "category": "burn",
+    "mode": "mutating",
+    "requires_auth": true,
+    "requires_elevation": true,
+    "requires_explicit_authorization": true,
+    "human_session_required": true,
+    "supports_json": true,
+    "output_shape": "data-object",
+    "agent_safe_unattended": false,
+    "external_side_effects": true,
+    "resource_intensive": false,
+    "required_scope": ""
+  },
+  {
     "name": "gms-rt-burn-status",
     "summary": "Read one accepted asynchronous firmware burn from the Controller task record",
     "usage": "gms-rt-burn-status <operation_id>",
@@ -813,23 +830,6 @@
         "admin"
       ]
     }
-  },
-  {
-    "name": "gms-rt-burn-gsi",
-    "summary": "Transfer and burn a GSI image, with optional online wait",
-    "usage": "gms-rt-burn-gsi <gsi_path> <devices> [wipe_data] [--wait-online[=SECONDS]]",
-    "category": "burn",
-    "mode": "mutating",
-    "requires_auth": true,
-    "requires_elevation": true,
-    "requires_explicit_authorization": true,
-    "human_session_required": true,
-    "supports_json": true,
-    "output_shape": "data-object",
-    "agent_safe_unattended": false,
-    "external_side_effects": true,
-    "resource_intensive": false,
-    "required_scope": ""
   },
   {
     "name": "gms-rt-cluster-command-events",
@@ -973,6 +973,184 @@
     "external_side_effects": true,
     "resource_intensive": false,
     "required_scope": ""
+  },
+  {
+    "name": "gms-rt-convergence-evidence",
+    "summary": "Fetch structured failure clusters and rollback feedback for a convergence session",
+    "usage": "gms-rt-convergence-evidence <session_id> [--cluster-id ID]",
+    "category": "automation",
+    "mode": "read_only",
+    "requires_auth": true,
+    "requires_elevation": false,
+    "requires_explicit_authorization": false,
+    "human_session_required": false,
+    "supports_json": true,
+    "output_shape": "data-object",
+    "agent_safe_unattended": true,
+    "external_side_effects": false,
+    "resource_intensive": false,
+    "required_scope": "automation.read",
+    "mcp_tools": [
+      "gms_rt_convergence_evidence"
+    ],
+    "mcp_toolsets": {
+      "gms_rt_convergence_evidence": [
+        "core",
+        "evidence"
+      ]
+    }
+  },
+  {
+    "name": "gms-rt-convergence-export-patches",
+    "summary": "Export the verified patch series of a convergence session",
+    "usage": "gms-rt-convergence-export-patches <session_id>",
+    "category": "automation",
+    "mode": "read_only",
+    "requires_auth": true,
+    "requires_elevation": false,
+    "requires_explicit_authorization": false,
+    "human_session_required": false,
+    "supports_json": true,
+    "output_shape": "data-object",
+    "agent_safe_unattended": true,
+    "external_side_effects": false,
+    "resource_intensive": false,
+    "required_scope": "automation.read",
+    "mcp_tools": [
+      "gms_rt_convergence_export_patches"
+    ],
+    "mcp_toolsets": {
+      "gms_rt_convergence_export_patches": [
+        "evidence"
+      ]
+    }
+  },
+  {
+    "name": "gms-rt-convergence-full-regression",
+    "summary": "Trigger final full-suite regression for a convergence session",
+    "usage": "gms-rt-convergence-full-regression <session_id>",
+    "category": "automation",
+    "mode": "mutating",
+    "requires_auth": true,
+    "requires_elevation": false,
+    "requires_explicit_authorization": false,
+    "human_session_required": false,
+    "supports_json": true,
+    "output_shape": "data-object",
+    "agent_safe_unattended": true,
+    "external_side_effects": true,
+    "resource_intensive": true,
+    "required_scope": "automation.convergence",
+    "mcp_tools": [
+      "gms_rt_convergence_full_regression"
+    ],
+    "mcp_toolsets": {
+      "gms_rt_convergence_full_regression": [
+        "test"
+      ]
+    }
+  },
+  {
+    "name": "gms-rt-convergence-list",
+    "summary": "List autonomous test-fix-verify convergence sessions",
+    "usage": "gms-rt-convergence-list [--status STATUS] [--limit N]",
+    "category": "automation",
+    "mode": "read_only",
+    "requires_auth": true,
+    "requires_elevation": false,
+    "requires_explicit_authorization": false,
+    "human_session_required": false,
+    "supports_json": true,
+    "output_shape": "data-object",
+    "agent_safe_unattended": true,
+    "external_side_effects": false,
+    "resource_intensive": false,
+    "required_scope": "automation.read",
+    "mcp_tools": [
+      "gms_rt_convergence_list"
+    ],
+    "mcp_toolsets": {
+      "gms_rt_convergence_list": [
+        "core",
+        "test"
+      ]
+    }
+  },
+  {
+    "name": "gms-rt-convergence-propose-patch",
+    "summary": "Submit a validated patch proposal for a convergence session",
+    "usage": "gms-rt-convergence-propose-patch <session_id> --summary TEXT (--diff FILE | --gerrit-json JSON) [--phase targeted|full] [--rationale TEXT] [--clusters C1,C2]",
+    "category": "automation",
+    "mode": "mutating",
+    "requires_auth": true,
+    "requires_elevation": false,
+    "requires_explicit_authorization": false,
+    "human_session_required": false,
+    "supports_json": true,
+    "output_shape": "data-object",
+    "agent_safe_unattended": true,
+    "external_side_effects": true,
+    "resource_intensive": true,
+    "required_scope": "automation.convergence",
+    "mcp_tools": [
+      "gms_rt_convergence_propose_patch"
+    ],
+    "mcp_toolsets": {
+      "gms_rt_convergence_propose_patch": [
+        "test"
+      ]
+    }
+  },
+  {
+    "name": "gms-rt-convergence-read-source",
+    "summary": "Read a bounded slice of an SDK source file for a convergence session",
+    "usage": "gms-rt-convergence-read-source <session_id> <path> [--start-line N] [--end-line N]",
+    "category": "automation",
+    "mode": "read_only",
+    "requires_auth": true,
+    "requires_elevation": false,
+    "requires_explicit_authorization": false,
+    "human_session_required": false,
+    "supports_json": true,
+    "output_shape": "data-object",
+    "agent_safe_unattended": true,
+    "external_side_effects": false,
+    "resource_intensive": false,
+    "required_scope": "automation.read",
+    "mcp_tools": [
+      "gms_rt_convergence_read_source"
+    ],
+    "mcp_toolsets": {
+      "gms_rt_convergence_read_source": [
+        "evidence"
+      ]
+    }
+  },
+  {
+    "name": "gms-rt-convergence-status",
+    "summary": "Read detailed status and iteration history of a convergence session",
+    "usage": "gms-rt-convergence-status <session_id> [--no-sync]",
+    "category": "automation",
+    "mode": "read_only",
+    "requires_auth": true,
+    "requires_elevation": false,
+    "requires_explicit_authorization": false,
+    "human_session_required": false,
+    "supports_json": true,
+    "output_shape": "data-object",
+    "agent_safe_unattended": true,
+    "external_side_effects": false,
+    "resource_intensive": false,
+    "required_scope": "automation.read",
+    "mcp_tools": [
+      "gms_rt_convergence_status"
+    ],
+    "mcp_toolsets": {
+      "gms_rt_convergence_status": [
+        "core",
+        "test"
+      ]
+    }
   },
   {
     "name": "gms-rt-debug-action",

@@ -19,8 +19,9 @@ from pathlib import Path
 from typing import Any
 
 from foundation import config as _config
-from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.database import sqlite_transaction
 from foundation.process_sync import hold_sync_lock, sync_lock_busy
+from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import try_parse_utc, utc_iso, utc_now
 
 
@@ -159,11 +160,32 @@ def _lock_path(cache_key: str) -> Path:
     return lock_dir / f"{cache_key[:24]}.lock"
 
 
+class _PreflightIndexStore(SqliteStore):
+    _REQUIRED_TABLES = frozenset({"preflight_index"})
+    _TIMEOUT = 30.0
+
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
+        conn.executescript(_SCHEMA)
+
+
+_INDEX_STORE_LOCK = threading.Lock()
+_INDEX_STORES: dict[str, _PreflightIndexStore] = {}
+
+
+def _get_index_store(path: Path) -> _PreflightIndexStore:
+    key = str(path.resolve())
+    with _INDEX_STORE_LOCK:
+        store = _INDEX_STORES.get(key)
+        if store is None:
+            store = _PreflightIndexStore(path)
+            _INDEX_STORES[key] = store
+        return store
+
+
 @contextmanager
 def _open_index():
-    conn = open_write_sqlite(_db_path(), timeout=30.0)
+    conn = _get_index_store(_db_path())._connect()
     try:
-        conn.executescript(_SCHEMA)
         yield conn
     finally:
         conn.close()

@@ -5,10 +5,11 @@ import threading
 from contextlib import closing
 
 from foundation.config import settings
-from foundation.database import open_sqlite
+from foundation.database import connect_readonly
 from foundation.error_model import ApiError
 from foundation.processes import run_local_command
 from foundation.redaction import redact_sensitive_text
+from foundation.tasks import start_daemon_thread
 
 from .repository import DB_PATH, connect
 from .scan_locks import acquire_sources, busy_sources, release_sources
@@ -41,7 +42,7 @@ def release():
 
 
 def _read_connection():
-    return open_sqlite(DB_PATH, timeout=5, readonly=True)
+    return connect_readonly(DB_PATH, timeout=5)
 
 
 def _with_sources(conn, row):
@@ -54,7 +55,7 @@ def _with_sources(conn, row):
 def get_run(run_id=None):
     if not DB_PATH.exists():
         return None
-    with closing(_read_connection()) as conn:
+    with _read_connection() as conn:
         if run_id is None:
             row = conn.execute('SELECT * FROM gms_update_scan_runs ORDER BY id DESC LIMIT 1').fetchone()
         else:
@@ -101,7 +102,7 @@ def status():
     """All active runs and per-source ownership; never infer ownership from the newest batch."""
     runs = []
     if DB_PATH.exists():
-        with closing(_read_connection()) as conn:
+        with _read_connection() as conn:
             conn.execute('BEGIN')
             rows = conn.execute("""SELECT * FROM gms_update_scan_runs WHERE state='running'
                 OR id IN (SELECT MAX(run_id) FROM gms_update_source_results GROUP BY source_key)
@@ -184,9 +185,14 @@ def start(mode, keys):
     try:
         with closing(connect(DB_PATH)) as conn:
             run_id = begin_run(conn, mode, sources, 'manual')
-        worker = threading.Thread(target=_manual_worker, args=(mode, keys, descriptors, run_id),
-                                  name=f'gms-update-scan-{run_id}', daemon=True)
-        worker.start()
+        start_daemon_thread(
+            _manual_worker,
+            mode,
+            keys,
+            descriptors,
+            run_id,
+            name=f'gms-update-scan-{run_id}',
+        )
     except Exception as exc:
         try:
             if run_id is not None:
@@ -203,7 +209,7 @@ def documents(run_id, limit, offset):
     run=get_run(run_id)
     if run is None:
         return None
-    with closing(_read_connection()) as conn:
+    with _read_connection() as conn:
         conn.execute('BEGIN')
         total=conn.execute('SELECT COUNT(*) FROM gms_update_documents WHERE run_id=?',(run_id,)).fetchone()[0]
         items=[dict(r) for r in conn.execute("""SELECT source_key,url,status_code,content_hash,state,attempts

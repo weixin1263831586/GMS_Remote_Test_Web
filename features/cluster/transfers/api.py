@@ -266,12 +266,12 @@ async def create_report_copy(
     )
     source_worker = service().repository.get_worker(body.source_worker_id)
     target_worker = service().repository.get_worker(body.target_worker_id)
-    if not source_worker or source_worker.get("status") not in {"online", "busy"}:
+    if not source_worker or source_worker.get("status") not in {"online", "busy", "draining"}:
         raise ApiError.conflict(
             "source Worker is not online",
             next_actions=({"action": "Ensure the source Worker is online and retry"},),
         )
-    if not target_worker or target_worker.get("status") not in {"online", "busy"}:
+    if not target_worker or target_worker.get("status") not in {"online", "busy", "draining"}:
         raise ApiError.conflict(
             "target Worker is not online",
             next_actions=({"action": "Ensure the target Worker is online and retry"},),

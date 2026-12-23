@@ -194,6 +194,31 @@ class TransferStore:
         meta = self._read_meta(transfer_id)
         return self._to_session(meta) if meta is not None else None
 
+    def _owner_has_completed_blob(
+        self,
+        owner_id: str,
+        sha256: str,
+        *,
+        max_age_seconds: int = DEFAULT_TRANSFER_TTL_SECONDS,
+    ) -> bool:
+        """True iff ``owner_id`` can already read a non-expired completed session for ``sha256``."""
+        if not owner_id or not sha256 or not self.sessions_dir.is_dir():
+            return False
+        cutoff = time.time() - max(60, int(max_age_seconds))
+        for entry in self.sessions_dir.iterdir():
+            if not entry.is_dir():
+                continue
+            meta = self._read_meta(entry.name)
+            if meta is None or meta.get("status") != "completed":
+                continue
+            if float(meta.get("updated_at") or 0.0) < cutoff:
+                continue
+            if str(meta.get("sha256") or "") != sha256:
+                continue
+            if self._to_session(meta).can_read(owner_id):
+                return True
+        return False
+
     def create_or_resume(
         self,
         *,
@@ -236,10 +261,22 @@ class TransferStore:
         session_dir = self._session_dir(tid)
         with self._lock_for(tid):
             session_dir.mkdir(parents=True, exist_ok=True)
-            # Instant CAS dedup (秒传) when declared sha256 already exists in blob pool.
-            if declared_sha and self.has_blob(declared_sha):
+            # Instant CAS dedup (秒传) only when this owner already holds or has
+            # been granted read access to a non-expired completed session for the
+            # same digest, preventing cross-account blob exfiltration/oracles.
+            if (
+                declared_sha
+                and self.has_blob(declared_sha)
+                and self._owner_has_completed_blob(owner_id, declared_sha)
+            ):
                 blob = self.blob_path(declared_sha)
-                if blob.stat().st_size == total:
+                try:
+                    blob_size = blob.stat().st_size
+                except OSError:
+                    blob_size = -1
+                if blob_size == total:
+                    with contextlib.suppress(OSError):
+                        os.utime(blob, None)
                     meta = {
                         "transfer_id": tid,
                         "owner_id": owner_id,

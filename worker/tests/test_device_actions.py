@@ -864,6 +864,7 @@ def test_firmware_flash_requires_worker_staging_and_exactly_one_loader(tmp_path)
     config = WorkerConfig(worker_id="w", controller_url="https://controller", token="t",
                           data_root=data_root, suite_roots=[tmp_path / "suites"])
     responses = [
+        CommandResult(stdout="SFI OK", stderr=""),
         CommandResult(stdout="", stderr=""),
         CommandResult(stdout="List of rockusb connected(1)\n", stderr=""),
         CommandResult(stdout="Download Firmware Success", stderr=""),
@@ -875,6 +876,7 @@ def test_firmware_flash_requires_worker_staging_and_exactly_one_loader(tmp_path)
     ) as run:
         result = flash_firmware(config, image, ["worker-246:ABC"])
     assert result["success"] is True
+    assert run.call_args_list[0].args[0] == [str(tool), "SFI", str(image)]
     assert run.call_args_list[-1].args[0] == [str(tool), "uf", str(image)]
 
 
@@ -889,6 +891,7 @@ def test_firmware_flash_accepts_device_already_in_fastboot(tmp_path):
     config = WorkerConfig(worker_id="w", controller_url="https://controller", token="t",
                           data_root=data_root, suite_roots=[tmp_path / "suites"])
     responses = [
+        CommandResult(stdout="SFI OK", stderr=""),
         CommandResult(stdout="", stderr=""),
         CommandResult(stdout="List of devices attached\nABC\tdevice\n", stderr=""),
         CommandResult(stdout="", stderr=""),
@@ -904,7 +907,8 @@ def test_firmware_flash_accepts_device_already_in_fastboot(tmp_path):
         result = flash_firmware(config, image, ["worker-246:ABC"])
 
     commands = [call.args[0] for call in run.call_args_list]
-    assert commands[:3] == [
+    assert commands[:4] == [
+        [str(tool), "SFI", str(image)],
         ["fastboot", "-s", "ABC", "reboot"],
         ["adb", "devices"],
         ["adb", "-s", "ABC", "reboot", "loader"],
@@ -928,6 +932,7 @@ def _flash_fixture(tmp_path):
 def test_firmware_flash_polls_until_loader_is_enumerated(tmp_path):
     config, image, tool = _flash_fixture(tmp_path)
     responses = [
+        CommandResult(stdout="SFI OK", stderr=""),
         CommandResult(stdout="", stderr=""),
         CommandResult(stdout="List of rockusb connected(0)\n", stderr=""),
         CommandResult(stdout="List of rockusb connected(0)\n", stderr=""),
@@ -951,6 +956,7 @@ def test_firmware_flash_polls_until_loader_is_enumerated(tmp_path):
 def test_firmware_flash_rejects_multiple_loaders_with_their_listing(tmp_path):
     config, image, tool = _flash_fixture(tmp_path)
     responses = [
+        CommandResult(stdout="SFI OK", stderr=""),
         CommandResult(stdout="", stderr=""),
         CommandResult(stdout="List of rockusb connected(2)\n"
                       "DevNo=1\tVid=0x2207\tMode=Loader\n"
@@ -972,6 +978,7 @@ def test_firmware_flash_rejects_multiple_loaders_with_their_listing(tmp_path):
 def test_firmware_flash_reports_listing_when_loader_never_appears(tmp_path):
     config, image, tool = _flash_fixture(tmp_path)
     responses = [
+        CommandResult(stdout="SFI OK", stderr=""),
         CommandResult(stdout="", stderr=""),
         CommandResult(stdout="List of rockusb connected(0)\n", stderr=""),
     ]
@@ -987,6 +994,19 @@ def test_firmware_flash_reports_listing_when_loader_never_appears(tmp_path):
     assert "List of rockusb connected(0)" in message
     ld_calls = [call for call in run.call_args_list if call.args[0][1:] == ["ld"]]
     assert len(ld_calls) == 1
+
+
+def test_firmware_flash_rejects_invalid_image_before_reboot(tmp_path):
+    config, image, tool = _flash_fixture(tmp_path)
+    with patch.dict("os.environ", {"GMS_WORKER_UPGRADE_TOOL": str(tool)}), patch(
+        "worker.device_actions.probe_devices", return_value=[{"serial": "ABC"}]
+    ), patch(
+        "worker.device_actions.run_local_command",
+        return_value=CommandResult(code=1, stdout="", stderr="invalid RKFW header"),
+    ) as run, pytest.raises(RuntimeError, match="firmware validation failed before reboot"):
+        flash_firmware(config, image, ["worker-246:ABC"])
+    assert len(run.call_args_list) == 1
+    assert run.call_args_list[0].args[0] == [str(tool), "SFI", str(image)]
 
 
 def _getaddrinfo_response(address):

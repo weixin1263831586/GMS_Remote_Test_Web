@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from features.auth import require_elevated_admin
 from features.users import get_client_display_id_from_request
 from foundation.error_model import ApiError, record_internal_error
-from foundation.responses import error_response
+from foundation.responses import error_response, success_response
 from foundation.ssh import find_device_host_password
 
 from .. import runtime
@@ -69,22 +69,21 @@ async def install_usbipd(
                 )
                 if installed:
                     version = str(windows_usbipd.get("version") or "")
-                    return JSONResponse(content={
-                        "success": True,
-                        "installed": True,
-                        "running": True,
-                        "version": version,
-                        "message": f"usbipd installed{', version: ' + version if version else ''}",
-                    })
-                return JSONResponse(content={
-                    "success": False,
-                    "installed": False,
-                    "running": False,
-                    "install_guide": USBIPD_INSTALL_GUIDE.format(
+                    return success_response(
+                        message=f"usbipd installed{', version: ' + version if version else ''}",
+                        installed=True,
+                        running=True,
+                        version=version,
+                    )
+                return error_response(
+                    "Windows host does not have usbipd installed",
+                    status_code=200,
+                    installed=False,
+                    running=False,
+                    install_guide=USBIPD_INSTALL_GUIDE.format(
                         install_cmd=USBIPD_INSTALL_CMD
                     ),
-                    "error": "Windows host does not have usbipd installed",
-                })
+                )
             selected_host = resolve_install_host(request, config, client_id)
 
         if not selected_host or "@" not in selected_host:

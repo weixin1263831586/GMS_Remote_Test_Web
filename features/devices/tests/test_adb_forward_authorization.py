@@ -10,16 +10,15 @@ from features.devices.adb import api
 
 @pytest.mark.parametrize('action', ['start', 'stop'])
 @pytest.mark.parametrize('role,method,elevated,expected', [
-    (None, 'session', False, 401), ('user', 'session', False, 403),
-    ('admin', 'session', False, 200), ('admin', 'session', True, 200),
-    ('user', 'agent_token', True, 403), ('admin', 'agent_token', True, 403),
+    (None, 'session', False, 401),
+    ('user', 'session', False, 400),
+    ('admin', 'session', True, 400),
 ])
-def test_legacy_tunnels_require_human_elevation(monkeypatch, action, role, method, elevated, expected):
+def test_legacy_tunnels_without_worker_ids_are_rejected(monkeypatch, action, role, method, elevated, expected):
     monkeypatch.setenv('GMS_AUTH_REQUIRED', 'true')
-    manager = Mock()
-    manager.config_manager.load_config.return_value = {'device_host': 'test@192.0.2.1'}
-    manager.start_forward.return_value = manager.stop_forward.return_value = {'success': True}
-    monkeypatch.setattr(api, 'adb_forward_manager', manager)
+    service = Mock(connect=AsyncMock(return_value={'success': True}),
+                   disconnect=AsyncMock(return_value={'success': True}))
+    monkeypatch.setattr(api, 'adb_proxy_service', service)
     app = FastAPI()
 
     @app.middleware('http')
@@ -35,7 +34,8 @@ def test_legacy_tunnels_require_human_elevation(monkeypatch, action, role, metho
     app.include_router(api.router)
     with TestClient(app) as client:
         assert client.post('/api/adb-forward/' + action, json={}).status_code == expected
-    assert getattr(manager, action + '_forward').call_count == (1 if expected == 200 else 0)
+    service.connect.assert_not_awaited()
+    service.disconnect.assert_not_awaited()
 
 
 @pytest.mark.parametrize('action', ['start', 'stop'])

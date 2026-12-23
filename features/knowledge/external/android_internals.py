@@ -42,8 +42,9 @@ from typing import Any
 
 from features.retrieval import fuse_rankings
 from foundation.config import settings
-from foundation.database import open_sqlite, open_write_sqlite, sqlite_transaction
+from foundation.database import connect_readonly
 from foundation.processes import run_local_command
+from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import utc_iso
 
 from .base import (
@@ -597,7 +598,7 @@ class AndroidInternalsProvider:
         db_path.parent.mkdir(parents=True, exist_ok=True)
         started = time.time()
         try:
-            with sqlite_transaction(open_write_sqlite(db_path, timeout=REINDEX_BUSY_TIMEOUT_MS / 1000)) as conn:
+            with self._write_store(db_path)._transaction() as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 self._ensure_schema(conn)
                 stored = conn.execute(
@@ -682,7 +683,7 @@ class AndroidInternalsProvider:
         if not db_path.exists():
             raise ExternalKnowledgeError("索引不存在，请先执行一次 reindex")
         try:
-            with sqlite_transaction(open_write_sqlite(db_path, timeout=REINDEX_BUSY_TIMEOUT_MS / 1000)) as conn:
+            with self._write_store(db_path)._transaction() as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute(
                     "INSERT INTO wiki_meta(key, value) VALUES('approved_revision', ?) "
@@ -851,14 +852,24 @@ class AndroidInternalsProvider:
         head = (result.stdout or "").strip()
         return head if result.ok and re.fullmatch(r"[0-9a-f]{40}", head) else ""
 
+    @staticmethod
+    def _write_store(db_path: Path) -> SqliteStore:
+        return _AndroidInternalsStore(db_path)
+
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         """只读连接（mode=ro）；关闭由本上下文负责，避免长期连接泄漏。"""
         db_path = index_db_path()
         if not db_path.exists():
             raise sqlite3.OperationalError("index database does not exist yet")
-        conn = open_sqlite(db_path, readonly=True)
-        try:
+        with connect_readonly(db_path) as conn:
             yield conn
-        finally:
-            conn.close()
+
+
+class _AndroidInternalsStore(SqliteStore):
+    _REQUIRED_TABLES: frozenset[str] = frozenset()
+    _BEGIN_IMMEDIATE_SCHEMA = False
+    _TIMEOUT = REINDEX_BUSY_TIMEOUT_MS / 1000
+
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
+        pass

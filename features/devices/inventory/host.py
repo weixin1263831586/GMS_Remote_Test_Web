@@ -20,6 +20,7 @@ from foundation import devices_port
 from foundation.cache import TTLCache
 from foundation.command_result import CommandResult
 from foundation.networking import is_local_host, split_host_port
+from foundation.tasks import start_daemon_thread
 
 from .. import runtime
 from ..support import SSHConnection
@@ -223,12 +224,12 @@ def host_local_device_inventory(device_host: str) -> devices_port.HostInventory 
             entry = _cache.get(host, allow_expired=True)
             if host not in _inflight:
                 _inflight.add(host)
-                thread = threading.Thread(
-                    target=_refresh, args=(host,), daemon=True,
-                    name=f"HostInventory-{host}",
-                )
                 try:
-                    thread.start()
+                    start_daemon_thread(
+                        _refresh,
+                        host,
+                        name=f"HostInventory-{host}",
+                    )
                 except RuntimeError:
                     _inflight.discard(host)
                     logger.exception('Unable to start host inventory refresh for %s', host)

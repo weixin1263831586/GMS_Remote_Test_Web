@@ -84,15 +84,19 @@
         more.setAttribute('aria-label', '显示折叠的上级目录');
         more.hidden = true;
         container.append(items[0], more, ...items.slice(1), copyButton(fullPath), menu);
-        let lastWidth = -1;
+        const parent = container.parentElement;
+        let lastFittedWidth = -1;
+        let lastParentWidth = -1;
         function fit() {
-            const width = container.clientWidth;
-            if (!width || width === lastWidth) return;
-            lastWidth = width;
+            const currentWidth = container.clientWidth;
+            const parentWidth = parent ? parent.clientWidth : 0;
+            if (!currentWidth || (currentWidth === lastFittedWidth && parentWidth === lastParentWidth)) return;
             if (menu.matches(':popover-open')) menu.hidePopover();
             container.classList.remove('ui-breadcrumb--fit');
             items.forEach(item => { item.hidden = false; });
             more.hidden = true;
+            const width = container.clientWidth;
+            if (!width) return;
             const hidden = [];
             // Keep the root and current location; sacrifice oldest ancestors first.
             for (let index = 1; index < items.length - 1 && container.scrollWidth > width; index++) {
@@ -101,6 +105,8 @@
                 more.hidden = false;
             }
             container.classList.add('ui-breadcrumb--fit');
+            lastFittedWidth = container.clientWidth;
+            lastParentWidth = parent ? parent.clientWidth : 0;
             menu.replaceChildren(...hidden.map(entry => button(entry.label, () => {
                 menu.hidePopover();
                 navigate(entry.target);
@@ -108,6 +114,7 @@
         }
         const observer = new ResizeObserver(fit);
         observers.set(container, window.GmsResources.observe(observer, container));
+        if (parent) observer.observe(parent);
         fit();
     }
     window.GmsFileNavigation = {clear, renderPath, renderBreadcrumb};

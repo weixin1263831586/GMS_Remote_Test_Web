@@ -15,36 +15,7 @@ from __future__ import annotations
 
 from typing import Any
 
-
-def _tool(
-    *,
-    name: str,
-    category: str,
-    description: str,
-    api_path: str,
-    method: str,
-    executor_ref: str,
-    params: list[dict[str, Any]] | None = None,
-    keywords: list[str] | None = None,
-    is_readonly: bool = True,
-    is_dangerous: bool = False,
-    requires_confirm: bool = False,
-    response_type: str = "detail",
-) -> dict[str, Any]:
-    return {
-        "name": name,
-        "category": category,
-        "description": description,
-        "api_path": api_path,
-        "method": method,
-        "params": params or [],
-        "keywords": keywords or [],
-        "is_readonly": is_readonly,
-        "is_dangerous": is_dangerous,
-        "requires_confirm": requires_confirm,
-        "executor_ref": executor_ref,
-        "response_type": response_type,
-    }
+from .tool_spec import build_tool_spec as _tool
 
 
 def _device_config_explorer_tools() -> list[dict[str, Any]]:

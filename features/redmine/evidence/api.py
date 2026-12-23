@@ -48,7 +48,7 @@ from foundation.files import (
     evidence_file_sha256,
     open_regular_file,
 )
-from foundation.responses import error_response
+from foundation.responses import error_response, success_response
 from foundation.timestamps import elapsed_seconds
 
 
@@ -200,17 +200,15 @@ async def create_evidence_snapshot(
 
     snapshot = fetcher.create_snapshot(numeric_id, download=download)
     start_evidence_fetch(owner_id, snapshot, actor_id=actor_id)
-    return JSONResponse(
-        status_code=202,
-        content={
-            "success": True,
-            "data": {
-                "snapshot_id": snapshot["snapshot_id"],
-                "issue_id": numeric_id,
-                "status": snapshot.get("status"),
-                "status_url": f"/api/redmine-agent/evidence/{snapshot['snapshot_id']}",
-            },
+    return success_response(
+        data={
+            "snapshot_id": snapshot["snapshot_id"],
+            "issue_id": numeric_id,
+            "status": snapshot.get("status"),
+            "status_url": f"/api/redmine-agent/evidence/{snapshot['snapshot_id']}",
         },
+        message=None,
+        status_code=202,
     )
 
 

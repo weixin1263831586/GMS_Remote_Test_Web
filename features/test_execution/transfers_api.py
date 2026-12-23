@@ -24,7 +24,7 @@ from foundation.archives import (
 )
 from foundation.error_model import ApiError, record_internal_error
 from foundation.errors import handle_api_errors
-from foundation.responses import error_response
+from foundation.responses import error_response, success_response
 
 from . import runtime, suite_remote_publish, suite_transfers
 from .models import (
@@ -117,7 +117,7 @@ async def add_local_test_suite(req: TestSuiteAddLocalRequest):
             if check_result.stdout.strip() != "exists":
                 return error_response(f"Path not found: {req.path}", 404)
 
-    return JSONResponse(content={"success": True, "message": f"Added local path: {os.path.basename(req.path.rstrip('/'))}", "path": req.path})
+    return success_response(message=f"Added local path: {os.path.basename(req.path.rstrip('/'))}", path=req.path)
 
 
 @router.post(
@@ -217,11 +217,22 @@ async def download_test_suite_from_url(
                     "Another administrator is already downloading this archive",
                     409,
                 )
-            return JSONResponse(content={"success": True, "message": f"Download task exists: {filename}", "task_id": existing_task.get("task_id"), "archive_path": archive_path, "file_size": 0, "download_method": "local_async_existing"})
+            return success_response(
+                message=f"Download task exists: {filename}",
+                task_id=existing_task.get("task_id"),
+                archive_path=archive_path,
+                file_size=0,
+                download_method="local_async_existing",
+            )
 
         if is_complete_archive_file(archive_path):
             file_size = os.path.getsize(archive_path)
-            return JSONResponse(content={"success": True, "message": f"File already exists: {filename}", "archive_path": archive_path, "file_size": file_size, "download_method": "local_existing"})
+            return success_response(
+                message=f"File already exists: {filename}",
+                archive_path=archive_path,
+                file_size=file_size,
+                download_method="local_existing",
+            )
         if os.path.exists(archive_path):
             return error_response(f"Incomplete or corrupt archive exists: {archive_path}", 409)
 
@@ -238,7 +249,13 @@ async def download_test_suite_from_url(
         _schedule_suite_task(
             _run_suite_download_task(task_id, download_url, archive_path, generation=generation)
         )
-        return JSONResponse(content={"success": True, "message": f"Download started: {filename}", "task_id": task_id, "archive_path": archive_path, "file_size": 0, "download_method": "local_async"})
+        return success_response(
+            message=f"Download started: {filename}",
+            task_id=task_id,
+            archive_path=archive_path,
+            file_size=0,
+            download_method="local_async",
+        )
     else:
         async with runtime.ssh_manager.async_optional_connection(config) as ssh:
             if not ssh:
@@ -317,7 +334,12 @@ async def download_test_suite_from_url(
                 file_size = int(size_result.stdout.strip())
             except ValueError:
                 file_size = 0
-            return JSONResponse(content={"success": True, "message": f"Download complete: {filename}", "archive_path": archive_path, "file_size": file_size, "download_method": "ssh"})
+            return success_response(
+                message=f"Download complete: {filename}",
+                archive_path=archive_path,
+                file_size=file_size,
+                download_method="ssh",
+            )
 
 
 @router.get("/api/test/suites/download-status/{task_id}")
@@ -331,7 +353,7 @@ async def get_test_suite_download_status(request: Request, task_id: str):
     )
     if not task:
         return error_response("Download task not found", 404)
-    return JSONResponse(content={"success": True, "task": _public_suite_task(task)})
+    return success_response(message=None, task=_public_suite_task(task))
 
 
 @router.get("/api/test/suites/archives")
@@ -351,7 +373,7 @@ async def list_test_suite_archives():
                     except OSError:
                         continue
                     archives.append({"name": name, "path": path, "size": stat.st_size, "mtime": stat.st_mtime, "default_dir_name": derive_suite_dir_name_from_archive(path)})
-        return JSONResponse(content={"success": True, "archives": archives, "base_path": base_path})
+        return success_response(message=None, archives=archives, base_path=base_path)
 
     async with runtime.ssh_manager.async_optional_connection(config) as ssh:
         if not ssh:
@@ -369,7 +391,7 @@ async def list_test_suite_archives():
                 except ValueError:
                     continue
                 archives.append({"name": name, "path": path, "size": parsed_size, "mtime": parsed_mtime, "default_dir_name": derive_suite_dir_name_from_archive(path)})
-        return JSONResponse(content={"success": True, "archives": archives, "base_path": base_path})
+        return success_response(message=None, archives=archives, base_path=base_path)
 
 
 @router.post("/api/test/suites/extract-start", dependencies=[Depends(require_human_principal_when_auth_required)])
@@ -387,7 +409,12 @@ async def start_test_suite_extract(
         extract_dir=req.extract_dir or "",
         target_dir_name=req.target_dir_name or "",
     )
-    return JSONResponse(content={"success": True, "task_id": started["task_id"], "message": "Extraction started", "archive_path": started["archive_path"], "target_dir_name": started["target_dir_name"]})
+    return success_response(
+        message="Extraction started",
+        task_id=started["task_id"],
+        archive_path=started["archive_path"],
+        target_dir_name=started["target_dir_name"],
+    )
 
 
 @router.get("/api/test/suites/extract-status/{task_id}")
@@ -401,7 +428,7 @@ async def get_test_suite_extract_status(request: Request, task_id: str):
     )
     if not task:
         return error_response("Extract task not found", 404)
-    return JSONResponse(content={"success": True, "task": _public_suite_task(task)})
+    return success_response(message=None, task=_public_suite_task(task))
 
 
 def recover_suite_tasks() -> list[asyncio.Task]:
@@ -603,7 +630,7 @@ async def extract_test_suite_archive(request: Request, req: TestSuiteExtractRequ
                 result = {**result, "extracted_path": target}
             finally:
                 shutil.rmtree(staged_parent, ignore_errors=True)
-            return JSONResponse(content={"success": True, **result})
+            return success_response(message=None, **result)
         except HTTPException:
             raise
         except ApiError:
@@ -671,9 +698,8 @@ async def extract_test_suite_archive(request: Request, req: TestSuiteExtractRequ
             if not published:
                 return suite_remote_publish.remote_extract_failure()
             extracted_path = os.path.join(extract_dir, resolved_name)
-            return JSONResponse(content={
-                "success": True,
-                "message": f"Extraction complete: {resolved_name}",
-                "extracted_path": extracted_path,
-                "extract_method": "ssh",
-            })
+            return success_response(
+                message=f"Extraction complete: {resolved_name}",
+                extracted_path=extracted_path,
+                extract_method="ssh",
+            )

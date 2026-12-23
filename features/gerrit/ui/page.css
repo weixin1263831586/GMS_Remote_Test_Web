@@ -1,0 +1,88 @@
+:root { color-scheme: dark; --bg:var(--dark-bg); --panel:var(--card-bg); --panel2:var(--light-bg); --border:var(--border-color); --text:var(--text-primary); --muted:var(--text-secondary); --primary:var(--primary-color); --ok:var(--success-color); --warn:var(--warning-color); --bad:var(--danger-color); --surface:var(--light-bg); --accent:var(--lighter-bg); }
+* { box-sizing:border-box; }
+/* The embedded header is outside every vertical scroll owner. */
+body { margin:0; background:var(--page-background); color:var(--text); display:flex; flex-direction:column; min-height:0; }
+body > main { overflow:hidden; }
+body > .conn-banner { flex:0 0 auto; }
+
+main input:not([type="checkbox"]):not([type="radio"]) { min-width:260px; }
+/* Redmine 同构：筛选与操作按钮整体右对齐聚在 Tab 行右侧，按钮组
+   以左边框分隔。查询工具行是静态搬移（#profile 选项由 init 填充），
+   个人/部门控件随数据渲染重建，值保留链在各自构造函数里。 */
+/* 右对齐聚簇内的输入限宽，避免把 Tab 行挤爆（Redmine searchInput 同款）。 */
+#query { width:clamp(180px, 24vw, 320px); min-width:180px; }
+#queryBtn:disabled { cursor:wait; opacity:.7; }
+#owner { width:clamp(180px, 18vw, 260px); min-width:180px; }
+.tab-content { display:none; }
+.tab-content.active { display:block; }
+#tab-query.active { display:flex; flex-direction:column; }
+#tab-query { overflow:hidden; }
+/* 首帧页签由 tab-boot.js 决定：page.js 执行前面板与头部页签一致，
+   避免 HTML 默认的个人看板先闪一下；page.js 切换后删除该属性。 */
+html[data-gerrit-initial-tab] .tab-content { display:none !important; }
+html[data-gerrit-initial-tab="personal"] #tab-personal,
+html[data-gerrit-initial-tab="department"] #tab-department { display:block !important; }
+html[data-gerrit-initial-tab="query"] #tab-query { display:flex !important; }
+.stats-grid { grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); }
+.clickable-stat { cursor:pointer; transition:transform .15s,box-shadow .15s; }
+.clickable-stat:hover { transform:translateY(-2px); box-shadow:var(--shadow-md); }
+:root { --ui-select-add-min-width: 180px; }
+.list-section h2 { margin:0 0 var(--ui-spacing-sm); }
+.dept-section-head { display:flex; align-items:baseline; gap:var(--ui-spacing-sm); margin-bottom:var(--ui-spacing-sm); flex-wrap:wrap; }
+.dept-section-head h2 { margin:0; }
+.list-section { margin-bottom:var(--ui-spacing-lg); }
+.list-section[id] { scroll-margin-top:var(--ui-spacing-sm); }
+table { width:100%; border-collapse:collapse; min-width:820px; }
+th,td { border-bottom:1px solid var(--border); text-align:left; }
+a { color:var(--primary-light); text-decoration:none; }
+.muted { color:var(--muted); line-height:1.6; }
+.wrap { overflow:auto; }
+/* A bounded native table uses the shared scrollbar lane and header theme.
+   Keep the header attached to its own scroll host, not the document. */
+#tab-query .wrap > table > thead > tr > th { position:sticky; top:0; z-index:2; }
+.change-title { max-width:420px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.change-title a { margin-right:8px; }
+.change-title--actions { display:flex; align-items:center; gap:var(--ui-spacing-xs); max-width:none; overflow:visible; }
+.change-title--actions > span { min-width:0; flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; }
+.change-title--actions > .ui-table-actions { flex:none; }
+.error { color:var(--danger-color); }
+.status-line { margin-bottom:var(--ui-spacing-sm); }
+.status-line:empty { display:none; }
+.conn-banner { display:none; align-items:center; gap:12px; flex-wrap:wrap; margin:12px 16px 0; padding:10px 14px; border-radius: var(--ui-radius-card); border:1px solid var(--ui-danger-border); background:var(--ui-danger-bg); color:var(--danger-color); }
+.conn-banner.show { display:flex; }
+.conn-banner.ok { border-color:color-mix(in srgb, var(--success-color) 45%, var(--border-color)); background:color-mix(in srgb, var(--success-color) 12%, var(--card-bg)); color:var(--success-color); }
+.conn-banner .conn-msg { flex:1; min-width:200px; line-height:1.5; }
+.conn-banner .conn-detail { color:var(--muted); margin-top:2px; white-space:pre-line; }
+.conn-banner button { flex-shrink:0; }
+#routeCheckModal .modal-body { display:block; }
+@media (max-width:800px) { main input:not([type="checkbox"]):not([type="radio"]) { min-width:180px; width:100%; } .header-toolbar { flex-wrap:wrap; } .ui-dashboard .header-toolbar .filter-bar, .ui-dashboard .header-toolbar .btn-group { flex-wrap:wrap; } }
+
+/* Agent/Device Inventory design alignment for isolated iframe documents.
+   Scope: only color, surfaces, controls and tables; do not change tab geometry,
+   JS data hooks, canvas/terminal, modal visibility or scroll ownership. */
+:root {
+    --panel-2: var(--light-bg);
+    --panel-3: var(--lighter-bg);
+    --line: var(--border-color);
+    --line-strong: var(--border-light);
+    --blue: var(--primary-color);
+    --primary-hover: var(--primary-light);
+    --green: var(--success-color);
+    --yellow: var(--warning-color);
+    --red: var(--danger-color);
+    --danger: var(--danger-color);
+}
+:where(button):not(:disabled) { transition: color .15s, background-color .15s, border-color .15s; }
+:where(select, input, textarea):not(:where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))):focus-visible {
+    outline: 2px solid var(--primary); outline-offset: 2px;
+}
+:where(section, .panel, .card, .stat-card, .table-wrap) {
+    border-color: var(--border); box-shadow: none;
+}
+:where(td) { border-color: var(--border); }
+
+/* Gerrit 保留已有各视图/列表/对话框交互，只对齐公共视觉。 */
+
+:where(.wrap, .dept-table-wrap) {
+    background: var(--panel); border-color: var(--border); border-radius: var(--ui-radius-card); box-shadow: none;
+}

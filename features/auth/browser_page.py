@@ -1,6 +1,7 @@
 """Browser documents bind API calls to the actor that rendered the page."""
 
 from html import escape
+from pathlib import Path
 
 from fastapi import Request
 from fastapi.responses import HTMLResponse
@@ -8,7 +9,25 @@ from fastapi.responses import HTMLResponse
 from foundation.browser_assets import version_browser_assets
 
 from .access import get_authenticated_user
-from .service import CurrentUser
+from .constants import CurrentUser
+
+
+_MODAL_COMPONENTS_DIR = (
+    Path(__file__).resolve().parents[2]
+    / "web"
+    / "shell"
+    / "components"
+)
+_MODAL_PERIMETER_PATH = _MODAL_COMPONENTS_DIR / "modal-perimeter.html"
+_MODAL_HEADER_RULE_PATH = _MODAL_COMPONENTS_DIR / "modal-header-rule.html"
+
+
+def _modal_perimeter_markup() -> str:
+    return _MODAL_PERIMETER_PATH.read_text(encoding="utf-8").strip()
+
+
+def _modal_header_rule_markup() -> str:
+    return _MODAL_HEADER_RULE_PATH.read_text(encoding="utf-8").strip()
 
 
 def browser_actor_key(user: CurrentUser | None) -> str:
@@ -24,6 +43,10 @@ def browser_session_page(request: Request, html: str) -> HTMLResponse:
             f'<meta name="gms-browser-generation" content="{generation}">\n'
             '<script src="/static/js/browser-session.js"></script>\n')
     versioner = getattr(state, "browser_assets", None)
+    if "{{MODAL_PERIMETER}}" in html:
+        html = html.replace("{{MODAL_PERIMETER}}", _modal_perimeter_markup())
+    if "{{MODAL_HEADER_RULE}}" in html:
+        html = html.replace("{{MODAL_HEADER_RULE}}", _modal_header_rule_markup())
     return HTMLResponse(version_browser_assets(
         html.replace("<head>", head, 1), versioner=versioner, generation=generation,
     ),

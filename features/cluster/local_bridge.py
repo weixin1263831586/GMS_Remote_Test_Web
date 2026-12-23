@@ -15,7 +15,7 @@ from foundation.config import settings
 from foundation.host_metrics import collect_host_metrics
 from foundation.process_inventory import discover_tradefed_processes
 from foundation.runtime_env import env_get
-from foundation.tasks import run_periodic_sync
+from foundation.tasks import run_periodic_sync, start_daemon_thread
 from foundation.timestamps import parse_utc, utc_iso, utc_now
 from worker.device_actions import aoa_capabilities, probe_devices
 from worker.suite_actions import scan_suite_roots, tradefed_launcher_families
@@ -214,12 +214,10 @@ class LocalWorkerBridge:
             if self._thread is not None and self._thread.is_alive():
                 return
             self._stop.clear()
-            self._thread = threading.Thread(
-                target=self._loop,
+            self._thread = start_daemon_thread(
+                self._loop,
                 name=f"LocalWorkerBridge:{self.worker_id}",
-                daemon=True,
             )
-            self._thread.start()
 
     def stop(self, timeout: float = 20.0) -> bool:
         self._stop.set()
@@ -283,12 +281,12 @@ def start_local_bridge(repository: ClusterRepository, config: ClusterConfig) -> 
         if previous is not None and not previous.stop(timeout=0.25):
             with current._lifecycle_lock:
                 current._start_pending = True
-            threading.Thread(
-                target=_finish_bridge_replacement,
-                args=(previous, current),
+            start_daemon_thread(
+                _finish_bridge_replacement,
+                previous,
+                current,
                 name="LocalWorkerBridgeHandoff",
-                daemon=True,
-            ).start()
+            )
             return current
         current.start()
         return current

@@ -10,6 +10,7 @@ from typing import Any
 
 from foundation.processes import run_checked_command
 from foundation.ssh import find_device_host_password
+from foundation.tasks import start_daemon_thread
 
 from . import runtime
 from .manager import device_manager, has_blocked_adb_process, local_adb_suppressed
@@ -448,15 +449,16 @@ def schedule_usbip_reconnect(
             return False
 
         stop_event = threading.Event()
-        worker = threading.Thread(
-            target=_reconnect_worker,
-            args=(device_host, reason, stop_event, expected_devices),
+        worker = start_daemon_thread(
+            _reconnect_worker,
+            device_host,
+            reason,
+            stop_event,
+            expected_devices,
             name=f"USBIPReconnect-{device_host}",
-            daemon=True,
         )
         _tasks[device_host] = worker
         _stop_events[device_host] = stop_event
-        worker.start()
         logger.info("[USB/IP Reconnect] scheduled for %s (%s)", device_host, reason)
         return True
 

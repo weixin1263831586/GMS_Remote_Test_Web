@@ -132,6 +132,7 @@
     <script src="/static/js/shell/sidebar-dnd.js" defer></script>
     <script src="/static/js/shell/workspace-devices.js" defer></script>
     <!-- 加载通知中心 - 页面脚本依赖，须先于其执行 -->
+    <script src="/static/js/shell/notification-nav.js" defer></script>
     <script src="/static/js/notifications.js" defer></script>
     <!-- 加载页面模块 - 必须在 navigation.js 之前加载，由后者负责初始化 -->
     <script src="/static/js/embedded-ui/file-navigation.js" defer></script>
@@ -290,7 +291,7 @@
         .project-guide-image-button:hover { border-color: var(--primary-color); }
         .project-guide-image-button img { display: block; width: 100%; aspect-ratio: 1912 / 1058; object-fit: contain; object-position: top center; }
         .project-guide-zoom-hint { position: absolute; right: 7px; bottom: 7px; padding: 4px 7px; border-radius: 4px; color: var(--text-on-accent); background: var(--ui-scrim-strong); pointer-events: none; }
-        .boot-error-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 99999; background: var(--danger-color); color: var(--darker-bg); padding: 10px 16px; font-size: var(--ui-type-size-card); text-align: center; line-height: 1.6; }
+        .boot-error-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 99999; background: var(--danger-color); color: var(--darker-bg); padding: 10px 16px; text-align: center; line-height: 1.6; }
         #guide-image-modal { z-index: 10050; }
         #guide-image-modal .modal-header { gap: 12px; }
         .guide-image-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }

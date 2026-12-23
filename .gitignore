@@ -46,5 +46,5 @@ __pycache__/
 # Local isolated PDF decoder environment.
 /.venv-pdf/
 
-# Local isolated PDF decoder environment.
-/.venv-pdf/
+# Multi-line orchestration state (kept local to avoid multi-session merge conflicts).
+/.orchestration/

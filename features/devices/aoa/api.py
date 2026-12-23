@@ -16,7 +16,6 @@ DeviceActionSpec 登记）：复用设备租约/claim/审计，不新建执行�
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 from pathlib import Path
@@ -27,6 +26,7 @@ from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisco
 from features.auth import (
     principal_actor_id,
     principal_owner_id,
+    require_elevated_admin,
     require_human_principal,
     validate_websocket_request,
 )
@@ -35,6 +35,7 @@ from foundation.aoa_calibration import TouchMapping
 from foundation.aoa_hid_mode import profile_hid_options
 from foundation.cluster_port import device_claims, get_local_worker_id
 from foundation.error_model import ApiError
+from foundation.private_config import atomic_write_json
 
 from .. import scrcpy_stream
 from ..operations.claims import acquire_device_operation_claim, release_device_operation_claim
@@ -62,19 +63,15 @@ def _export_profile_to_examples(profile: dict[str, Any]) -> str:
     target = (_EXAMPLES_DIR / f"{safe_stem}.json").resolve()
     if target.parent != _EXAMPLES_DIR.resolve():
         raise ApiError.malformed_request("无效的配置名称")
+    wait_adb = profile.get("wait_adb_seconds")
     payload = {
         "version": 1,
         "name": raw_name,
-        "wait_adb_seconds": int(profile.get("wait_adb_seconds") or 60),
+        "wait_adb_seconds": 60 if wait_adb is None else int(wait_adb),
         "commands": list(profile.get("commands") or []),
         "metadata": profile.get("metadata") or {},
     }
-    tmp = target.with_suffix(".json.tmp")
-    tmp.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    tmp.replace(target)
+    atomic_write_json(target, payload)
     return f"configs/examples/aoa/{target.name}"
 
 
@@ -480,7 +477,7 @@ def create_profile_from_recording(request: Request, body: dict[str, Any]):
 @router.post("/profiles/export-example")
 def export_profile_example(request: Request, body: dict[str, Any]):
     """单独将当前 AOA 配置导出为 configs/examples/aoa/<name>.json。"""
-    require_human_principal(request)
+    require_elevated_admin(request)
     _payload(body, "name", "commands")
     commands = body.get("commands")
     if not isinstance(commands, list) or not commands:

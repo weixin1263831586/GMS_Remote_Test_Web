@@ -24,6 +24,7 @@ from typing import Any
 import pyudev
 
 from foundation.config import settings
+from foundation.tasks import start_daemon_thread
 from foundation.timestamps import local_clock
 
 from .storage import (
@@ -510,13 +511,12 @@ class SerialConsoleService:
                 return
             runtime.stop_event = threading.Event()
             runtime.wake_event = threading.Event()
-            runtime.thread = threading.Thread(
-                target=self._capture_loop,
-                args=(key, runtime),
+            runtime.thread = start_daemon_thread(
+                self._capture_loop,
+                key,
+                runtime,
                 name=f"SerialConsole-{key[:32]}",
-                daemon=True,
             )
-            runtime.thread.start()
 
     def _close_handle(self, runtime: _PortRuntime) -> None:
         with self._lock:

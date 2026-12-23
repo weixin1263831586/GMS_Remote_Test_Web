@@ -261,7 +261,11 @@
             else { recoveryWake = false; clearTimer(); }
         }, stopSignal);
         schedule(immediate ? 0 : (typeof interval === 'function' ? interval() : interval));
-        return {stop, wake: () => schedule(0), signal: stopSignal};
+        return {
+            stop,
+            wake: () => { if (running) recoveryWake = true; else schedule(0); },
+            signal: stopSignal,
+        };
     };
 
     let singletonDownloadFrame = null;
@@ -373,7 +377,9 @@
 
     function calibrateFromHeader(dateHeader) {
         if (!dateHeader) return;
-        const serverMs = Date.parse(String(dateHeader));
+        const serverMs = typeof parseTimestampMillis === 'function'
+            ? parseTimestampMillis(String(dateHeader))
+            : new Date(String(dateHeader)).getTime();
         if (!Number.isFinite(serverMs)) return;
         const diff = serverMs - Date.now();
         // Ignore sub-2s jitter from HTTP Date 1-second resolution and RTT.

@@ -18,7 +18,7 @@ from features.users import get_client_username_from_request
 from foundation.device_locks import LOCK_TTL_SECONDS
 from foundation.error_model import ApiError
 from foundation.security import sanitize_device_ids
-from foundation.tasks import renew_lease_until_lost
+from foundation.tasks import renew_lease_until_lost, start_background_task
 
 from . import runtime
 
@@ -159,7 +159,11 @@ class DeviceClaimKeepalive:
 
     def start(self) -> None:
         if self._task is None and self.devices and self.owner_id:
-            self._task = asyncio.create_task(self._run())
+            self._task = start_background_task(
+                self._run(),
+                name="firmware-claim-heartbeat",
+                logger=logger,
+            )
 
     async def stop(self) -> None:
         task, self._task = self._task, None

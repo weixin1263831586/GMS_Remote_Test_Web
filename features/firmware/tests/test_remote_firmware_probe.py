@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from features.firmware import api_helpers, firmware_api
+from features.firmware import api_helpers, burn_helpers, firmware_api
 from features.firmware.upload_transport import controller_firmware_for_source_flash
 from foundation.command_result import CommandResult
 from foundation.error_model import ApiError
@@ -59,7 +59,7 @@ def test_digest_timeout_is_504(monkeypatch):
     monkeypatch.setattr(firmware_api.runtime, "ssh_manager", manager)
 
     with pytest.raises(ApiError) as raised:
-        asyncio.run(firmware_api._remote_sha256(object(), "/suite/update.img"))
+        asyncio.run(burn_helpers._remote_sha256(object(), "/suite/update.img"))
 
     assert raised.value.code == "DEPENDENCY_TIMEOUT"
     # The budget that expired is reported so a large image can be told apart
@@ -69,10 +69,10 @@ def test_digest_timeout_is_504(monkeypatch):
 
 def test_digest_timeout_scales_with_image_size():
     # Small images keep the 120 s floor; multi-GB images get proportional time.
-    assert firmware_api._remote_digest_timeout_seconds(None) == 120
-    assert firmware_api._remote_digest_timeout_seconds(0) == 120
-    assert firmware_api._remote_digest_timeout_seconds(64 * 1024**2) == 120
-    assert firmware_api._remote_digest_timeout_seconds(5 * 1024**3) > 120
+    assert burn_helpers._remote_digest_timeout_seconds(None) == 120
+    assert burn_helpers._remote_digest_timeout_seconds(0) == 120
+    assert burn_helpers._remote_digest_timeout_seconds(64 * 1024**2) == 120
+    assert burn_helpers._remote_digest_timeout_seconds(5 * 1024**3) > 120
 
 
 def test_large_image_digest_gets_a_scaled_timeout(monkeypatch):
@@ -89,7 +89,7 @@ def test_large_image_digest_gets_a_scaled_timeout(monkeypatch):
     monkeypatch.setattr(firmware_api.runtime, "ssh_manager", _Recorder())
 
     assert asyncio.run(
-        firmware_api._remote_sha256(object(), "/suite/update.img")
+        burn_helpers._remote_sha256(object(), "/suite/update.img")
     ) == "a" * 64
     sha_calls = [call for call in calls if call[0].startswith("sha256sum")]
     assert sha_calls == [("sha256sum /suite/update.img", size // (25 * 1024 * 1024))]
@@ -108,7 +108,7 @@ def test_unreadable_size_probe_keeps_the_default_budget(monkeypatch):
     monkeypatch.setattr(firmware_api.runtime, "ssh_manager", _ProbeFails())
 
     assert asyncio.run(
-        firmware_api._remote_sha256(object(), "/suite/update.img")
+        burn_helpers._remote_sha256(object(), "/suite/update.img")
     ) == "b" * 64
     sha_calls = [call for call in calls if call[0].startswith("sha256sum")]
     assert sha_calls == [("sha256sum /suite/update.img", 120)]
@@ -121,7 +121,7 @@ def test_digest_missing_file_is_404(monkeypatch):
     monkeypatch.setattr(firmware_api.runtime, "ssh_manager", manager)
 
     with pytest.raises(ApiError) as raised:
-        asyncio.run(firmware_api._remote_sha256(object(), "/suite/update.img"))
+        asyncio.run(burn_helpers._remote_sha256(object(), "/suite/update.img"))
 
     assert raised.value.code == "NOT_FOUND"
 
@@ -131,7 +131,7 @@ def test_digest_transport_failure_is_not_a_mismatch(monkeypatch):
     monkeypatch.setattr(firmware_api.runtime, "ssh_manager", manager)
 
     with pytest.raises(ApiError) as raised:
-        asyncio.run(firmware_api._remote_sha256(object(), "/suite/update.img"))
+        asyncio.run(burn_helpers._remote_sha256(object(), "/suite/update.img"))
 
     assert raised.value.code == "UPSTREAM_FAILURE"
     assert "connection reset" not in raised.value.message

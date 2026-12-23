@@ -115,7 +115,7 @@ def validate_remote_update_image(
             failure="timeout",
             message="远端固件预检超时，设备尚未重启。",
         )
-    if result.code == -1:
+    if result.code in (-1, 126, 127):
         return FirmwareValidationResult(
             valid=False,
             failure="unavailable",

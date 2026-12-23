@@ -10,6 +10,7 @@ from foundation.error_model import ApiError, error_code_for_status
 def success_response(
     data: Any = None,
     message: str | None = 'Success',
+    status_code: int = 200,
     **extra_fields,
 ) -> JSONResponse:
     content = {'success': True}
@@ -18,7 +19,7 @@ def success_response(
     if data is not None:
         content['data'] = data
     content.update(extra_fields)
-    return JSONResponse(content=content)
+    return JSONResponse(content=content, status_code=status_code)
 
 
 def error_response(

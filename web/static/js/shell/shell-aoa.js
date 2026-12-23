@@ -366,7 +366,10 @@ function aoaRecorderDeviceChanged(options = {}) {
     aoaSyncAdbPauseFlag();
     const key = `gms-aoa-calibration:${aoaEl('aoa-record-worker')?.value || ''}:${aoaEl('aoa-record-device')?.value || ''}`;
     try {
-        const saved = JSON.parse(localStorage.getItem(key) || 'null');
+        const raw = typeof window.gmsReadPrivateStorage === 'function'
+            ? window.gmsReadPrivateStorage(key)
+            : null;
+        const saved = JSON.parse(raw || 'null');
         if (saved?.context?.version === AOA_TOUCH_CALIBRATION_VERSION
                 && (saved.context.hid_touch_mode || 'direct') === aoaHidMetadata().hid_touch_mode) {
             aoaPanelState.calibration = saved;

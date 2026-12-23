@@ -29,7 +29,6 @@
   fill: none; stroke: var(--ui-modal-border); stroke-width: 1.4;
   pointer-events: none; z-index: 12;
 }
-.tech-dialog .tech-corner-mark { display: none; }
 .tech-dialog .tech-frame-accent { stroke: var(--primary-light); stroke-width: 4; stroke-linejoin: miter; filter: drop-shadow(0 0 4px var(--ui-focus-glow)); }
 .tech-dialog .tech-rule-ticks { stroke: var(--primary-color); stroke-width: 3; stroke-linecap: butt; }
 :is(.modal,.modal-backdrop,.auth-gate) .tech-dialog > :is(.modal-header,.modal-head,.section-head) {

@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from foundation.processes import open_process_group
 from foundation.ssh_security import known_hosts_path
 from foundation.uploads import DEFAULT_SSH_TRANSFER_READ_BYTES
 
@@ -166,7 +167,7 @@ def stream_ssh_file_native(
     argv = _build_native_ssh_argv(endpoint, remote_cmd)
     read_step = max(64 * 1024, int(chunk_size))
 
-    proc = subprocess.Popen(
+    proc = open_process_group(
         argv,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -239,7 +240,7 @@ def push_ssh_file_native(
     total = int(size or 0)
     sent = 0
     deadline = (time.monotonic() + float(timeout)) if timeout else None
-    proc = subprocess.Popen(
+    proc = open_process_group(
         argv,
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,

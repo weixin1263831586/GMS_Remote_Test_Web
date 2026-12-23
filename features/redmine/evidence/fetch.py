@@ -20,6 +20,7 @@ import aiohttp
 from foundation.log_setup import call_in_context
 from foundation.outbound_aiohttp import create_async_http_session
 from foundation.private_config import write_atomic_bytes
+from foundation.tasks import start_background_task
 from foundation.timestamps import utc_iso
 
 from ..users import sanitize_owner_id
@@ -1181,12 +1182,15 @@ def start_evidence_fetch(owner_id: str, snapshot: dict[str, Any], *, actor_id: s
                     snapshot.get("snapshot_id"),
                 )
 
-    task = asyncio.create_task(_runner())
-    _BACKGROUND_TASKS.add(task)
-
     def _forget(done_task: asyncio.Task) -> None:
         _BACKGROUND_TASKS.discard(done_task)
         _ACTIVE_FETCH_SNAPSHOTS.discard(active_key)
 
-    task.add_done_callback(_forget)
+    task = start_background_task(
+        _runner(),
+        name="redmine-evidence-fetch",
+        logger=logger,
+        on_done=_forget,
+    )
+    _BACKGROUND_TASKS.add(task)
     return task

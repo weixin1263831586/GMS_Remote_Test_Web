@@ -108,11 +108,6 @@ def main() -> int:
         action='store_true',
         help='with --rebuild, explicitly permit dropping unparseable JSON lines',
     )
-    parser.add_argument(
-        '--dry-run',
-        action='store_true',
-        help='deprecated compatibility flag; verification-only is now the default',
-    )
     args = parser.parse_args()
     log_path = args.log_path.resolve()
 
@@ -165,7 +160,7 @@ def main() -> int:
             print('chain is already valid; nothing to do')
             return 0
 
-        if not args.rebuild or args.dry_run:
+        if not args.rebuild:
             print(
                 'verification failed; no files were changed. '
                 'Use --rebuild only after preserving and reviewing the original evidence.',

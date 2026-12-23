@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from features.auth import require_elevated_admin
-from foundation.responses import error_response
+from foundation.responses import error_response, success_response
 
 from .. import reconnect, runtime
 from ..adb.api import (
@@ -358,10 +358,10 @@ async def get_usbip_source_os(
         probed = await asyncio.gather(*(_probe_one(host) for host in to_probe))
         results.update(dict(probed))
 
-    return JSONResponse(content={
-        "success": True,
-        "sources": {host: results.get(host, {"source_os": "", "error": ""}) for host in requested},
-    })
+    return success_response(
+        message=None,
+        sources={host: results.get(host, {"source_os": "", "error": ""}) for host in requested},
+    )
 
 @router.get("/api/usbip/source-devices")
 async def list_usbip_source_devices(
@@ -500,13 +500,13 @@ async def list_usbip_assignments(
             transport_state_by_busid.setdefault(device_host, {})[busid] = (
                 str(state.get("transport_state") or "unknown")
             )
-    return JSONResponse(content={
-        "success": True,
-        "cluster_selections": selections,
-        "total": len(selections),
-        "verified": verified,
-        "transport_state_by_busid": transport_state_by_busid,
-    })
+    return success_response(
+        message=None,
+        cluster_selections=selections,
+        total=len(selections),
+        verified=verified,
+        transport_state_by_busid=transport_state_by_busid,
+    )
 
 @router.get("/api/usbip/status")
 async def get_usbip_status(

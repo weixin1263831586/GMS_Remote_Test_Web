@@ -14,6 +14,9 @@ FUNC_COLOR_RE = re.compile(
 )
 SVG_FAVICON_ARTWORK = frozenset({
     "web/static/favicon.svg",
+    "web/static/icons/automation-icon.svg",
+    "web/static/icons/gerrit-icon.svg",
+    "web/static/icons/redmine-icon.svg",
     "web/static/icons/site-default.svg",
 })
 PYTHON_OUTBOUND_EMAIL_FILES = frozenset({

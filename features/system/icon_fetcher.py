@@ -396,12 +396,15 @@ class IconFetcher:
 
                 ext = self._extension_from_response(str(response.url), content_type, data)
                 filename = f"{self._icon_hash(icon_url)}{ext}"
-                os.makedirs(self.LOCAL_ICON_DIR, exist_ok=True)
                 local_path = os.path.join(self.LOCAL_ICON_DIR, filename)
 
-                if not os.path.exists(local_path):
-                    with open(local_path, 'wb') as f:
-                        f.write(data)
+                def _persist_icon() -> None:
+                    os.makedirs(self.LOCAL_ICON_DIR, exist_ok=True)
+                    if not os.path.exists(local_path):
+                        with open(local_path, 'wb') as f:
+                            f.write(data)
+
+                await asyncio.to_thread(_persist_icon)
 
                 return IconResult(
                     success=True,

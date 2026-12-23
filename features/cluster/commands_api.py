@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 from fastapi import APIRouter, Header, Query, Request
 
 from foundation.command_result import CommandResult
+from foundation.common_utils import strip_ansi_codes
 from foundation.device_action_spec import notified_device_actions
 from foundation.error_model import ApiError
 from foundation.remote_execution import (
@@ -275,10 +277,10 @@ def _notify_start_test_result(command: dict[str, Any]) -> None:
     ]
     device_text = ", ".join(dict.fromkeys(devices)) or "-"
     title = f"{suite_key} 测试{'完成' if status == 'completed' else '失败' if status == 'failed' else '已取消'}"
-    parts = [f"Worker: {worker_id}", f"设备: {device_text}", f"Job: {job_id}"]
-    error = str(command.get("error") or "").strip()
+    parts = [f"设备 {device_text}（主机：{worker_id}）" if worker_id else f"设备 {device_text}"]
+    error = _clean_notification_text(str(command.get("error") or ""))
     if error:
-        parts.append(error[:300])
+        parts.append(_truncate_notification_text(error))
     level = {"completed": "success", "failed": "error"}.get(status, "warning")
     queue_notification(
         owner_id,
@@ -307,8 +309,44 @@ def _notify_start_test_result(command: dict[str, Any]) -> None:
     )
 
 
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_PROGRESS_LINE_RE = re.compile(r"^Download\s+Image\.\.\.\s*\(\d+%\)$", re.IGNORECASE)
+
+
+def _clean_notification_text(text: str) -> str:
+    cleaned = strip_ansi_codes(text or "")
+    cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")
+    return _CONTROL_CHARS_RE.sub("", cleaned).strip()
+
+
+def _truncate_notification_text(text: str, limit: int = 240) -> str:
+    compact = re.sub(r"\s+", " ", text).strip()
+    if len(compact) <= limit:
+        return compact
+    return compact[: limit - 1].rstrip() + "…"
+
+
+def _summarize_flash_notification_detail(status: str, error: str, output: str) -> str:
+    if status == "completed":
+        return ""
+    clean_error = _clean_notification_text(error)
+    if clean_error:
+        return _truncate_notification_text(clean_error)
+    clean_output = _clean_notification_text(output)
+    if not clean_output:
+        return ""
+    lines = [
+        line.strip()
+        for line in clean_output.splitlines()
+        if line.strip() and not _PROGRESS_LINE_RE.fullmatch(line.strip())
+    ]
+    if not lines:
+        lines = [line.strip() for line in clean_output.splitlines() if line.strip()]
+    return _truncate_notification_text(" / ".join(lines[-2:]))
+
+
 def _notify_flash_result(command: dict[str, Any]) -> None:
-    """远端固件/GSI 烧写命令到达终态时，向发起人发送通知中心消息。"""
+    """固件/GSI 烧写命令到达终态时，向发起人发送通知中心消息。"""
     # 跨 feature 只允许走 features.system 公开包边界。
     from features.system import queue_notification
 
@@ -321,15 +359,19 @@ def _notify_flash_result(command: dict[str, Any]) -> None:
     worker_id = str(command.get("worker_id") or "")
     devices = [str(item).split(":", 1)[-1] for item in payload.get("devices") or []]
     device_text = ", ".join(devices) or "-"
-    title = f"远端{subject}烧写{'完成' if status == 'completed' else '失败' if status == 'failed' else '已取消'}"
-    parts = [f"设备 {device_text}（Worker: {worker_id}）"]
+    try:
+        is_local = bool(worker_id) and worker_id == service().config.local_worker_id
+    except RuntimeError:
+        is_local = False
+    scope = "本机" if is_local else "远端"
+    title = f"{scope}{subject}烧写{'完成' if status == 'completed' else '失败' if status == 'failed' else '已取消'}"
+    parts = [f"设备 {device_text}（主机：{worker_id}）" if worker_id else f"设备 {device_text}"]
     error = str(command.get("error") or "").strip()
     result = command.get("result") or {}
     output = str(result.get("output") or "").strip() if isinstance(result, dict) else ""
-    if output:
-        parts.append(output[-300:])
-    elif error:
-        parts.append(error[:300])
+    detail = _summarize_flash_notification_detail(status, error, output)
+    if detail:
+        parts.append(detail)
     level = {"completed": "success", "failed": "error"}.get(status, "warning")
     queue_notification(
         owner_id,
@@ -364,10 +406,10 @@ def _notify_suite_action_result(command: dict[str, Any]) -> None:
     ).strip() or "测试套件"
     worker_id = str(command.get("worker_id") or "")
     title = f"测试套件{action_label}{'完成' if status == 'completed' else '失败' if status == 'failed' else '已取消'}"
-    parts = [f"{subject}（Worker: {worker_id}）"] if worker_id else [subject]
-    error = str(command.get("error") or "").strip()
+    parts = [f"{subject}（主机：{worker_id}）"] if worker_id else [subject]
+    error = _clean_notification_text(str(command.get("error") or ""))
     if error:
-        parts.append(error[:300])
+        parts.append(_truncate_notification_text(error))
     level = {"completed": "success", "failed": "error"}.get(status, "warning")
     queue_notification(
         owner_id,

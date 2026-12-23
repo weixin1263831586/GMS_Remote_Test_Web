@@ -32,7 +32,7 @@ GMS_WEB_APP_DIR="${GMS_WEB_APP_DIR:-${HOME}/GMS_Remote_Test/web_app}"
 GMS_PORT="${GMS_PORT:-5001}"
 SERVER_URL="${GMS_REMOTE_TEST_SERVER:-}"
 _gms_runtime_dir=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
-GMS_RT_VERSION="0.22.123"
+GMS_RT_VERSION="0.22.125"
 _gms_requested_profile="${GMS_RT_PROFILE:-}"
 _gms_direct_invocation=0
 if [[ "${BASH_SOURCE[0]}" = "$0" ]]; then
@@ -717,6 +717,7 @@ source "$_gms_runtime_dir/cli/debug.sh" || { echo "Error: incomplete Agent CLI r
 source "$_gms_runtime_dir/cli/system.sh" || { echo "Error: incomplete Agent CLI runtime" >&2; return 7 2>/dev/null || exit 7; }
 source "$_gms_runtime_dir/cli/resource-queries.sh" || { echo "Error: incomplete Agent CLI runtime" >&2; return 7 2>/dev/null || exit 7; }
 source "$_gms_runtime_dir/cli/dispatch.sh" || { echo "Error: incomplete Agent CLI runtime" >&2; return 7 2>/dev/null || exit 7; }
+source "$_gms_runtime_dir/cli/convergence.sh" || { echo "Error: incomplete Agent CLI runtime" >&2; return 7 2>/dev/null || exit 7; }
 
 _is_sourced() {
     if [ -n "$BASH_SOURCE" ]; then

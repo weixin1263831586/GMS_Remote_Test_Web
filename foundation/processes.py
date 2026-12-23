@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import logging
 import os
 import selectors
@@ -15,6 +16,12 @@ from typing import Any, Generic, TypeVar
 
 from foundation.command_result import CommandResult
 from foundation.redaction import redact_sensitive_text
+
+
+try:
+    import pty
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    pty = None
 
 
 logger = logging.getLogger(__name__)
@@ -507,6 +514,7 @@ def run_local_stream(
     argv: list[str], *, timeout: int, on_line: Callable[[str], None],
     tail_bytes: int = 64 * 1024,
     cancel_event: threading.Event | None = None,
+    use_pty: bool = False,
 ) -> CommandResult:
     """Stream merged command output and retain a bounded tail for the result.
 
@@ -521,6 +529,8 @@ def run_local_stream(
     if cancel_event is not None and cancel_event.is_set():
         return CommandResult(stdout='', stderr='Command cancelled', code=-1)
     process = None
+    master_fd: int | None = None
+    slave_fd: int | None = None
     tail = b''
     pending = b''
 
@@ -531,11 +541,20 @@ def run_local_stream(
             logger.debug('Command output listener failed')
 
     try:
-        process = open_process_group(
-            argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        )
+        if use_pty and pty is not None:
+            master_fd, slave_fd = pty.openpty()
+            process = open_process_group(
+                argv, stdout=slave_fd, stderr=slave_fd,
+            )
+            os.close(slave_fd)
+            slave_fd = None
+            fd = master_fd
+        else:
+            process = open_process_group(
+                argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )
+            fd = process.stdout.fileno()
         deadline = time.monotonic() + timeout
-        fd = process.stdout.fileno()
         with selectors.DefaultSelector() as selector:
             selector.register(fd, selectors.EVENT_READ)
             while True:
@@ -554,7 +573,12 @@ def run_local_stream(
                     if cancel_event is None:
                         raise subprocess.TimeoutExpired(argv, timeout)
                     continue
-                chunk = os.read(fd, 64 * 1024)
+                try:
+                    chunk = os.read(fd, 64 * 1024)
+                except OSError as exc:
+                    if master_fd is not None and exc.errno == errno.EIO:
+                        break
+                    raise
                 if not chunk:
                     break
                 tail = (tail + chunk)[-tail_bytes:]
@@ -579,6 +603,12 @@ def run_local_stream(
         return CommandResult(stdout=tail.decode('utf-8', errors='replace'),
                              stderr=redact_sensitive_text(exc), code=-1)
     finally:
+        if slave_fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(slave_fd)
+        if master_fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(master_fd)
         if process is not None and process.stdout is not None:
             process.stdout.close()
 

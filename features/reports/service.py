@@ -13,6 +13,10 @@ from typing import Any
 
 from foundation.config_paths import runtime_tmp_root
 from foundation.error_model import ApiError
+from foundation.log_slicing import (
+    dedupe_log_error_entries,
+    extract_device_fatal_blocks,
+)
 
 from .analysis_agent import ReportAnalysisAgent, ReportScanIncompleteError
 from .display import report_display_name, tradefed_result_folder_name
@@ -376,24 +380,24 @@ class TestReportManager:
                     stack_traces.extend([f'Test invocation error: {err.strip()}' for err in invocation_errors[:2]])
 
             elif log_type == 'device':
-                # 提取 FATAL EXCEPTION（限制搜索范围，避免大文件超时）
-                lines = log_content.split('\n')
-                fatal_lines = [i for i, line in enumerate(lines) if 'FATAL EXCEPTION' in line]
-                for idx in fatal_lines[:3]:
-                    # 收集异常堆栈（最多 20 行）
-                    block = '\n'.join(lines[idx : min(idx + 20, len(lines))])
-                    if block.strip():
-                        stack_traces.append(block[:500])
+                # 提取 FATAL EXCEPTION（统一委托 foundation.log_slicing，限制搜索范围避免大文件超时）
+                stack_traces.extend(
+                    extract_device_fatal_blocks(
+                        log_content,
+                        max_blocks=3,
+                        window_lines=20,
+                        max_chars=500,
+                        include_android_runtime=False,
+                    )
+                )
 
-            seen = set()
-            unique_errors = []
-            for error in stack_traces[:50]:
-                error_key = re.sub(r'\s+', ' ', error).strip()
-                if error_key not in seen and len(error_key) > 50:
-                    seen.add(error_key)
-                    unique_errors.append(error_key[:800])
-
-            return {'errors': unique_errors, 'total_errors': len(unique_errors)}
+            return dedupe_log_error_entries(
+                stack_traces,
+                min_length=51,
+                max_chars=800,
+                max_items=50,
+                max_input_items=50,
+            )
         except Exception as e:
             logger.error(f'Error extracting log errors: {e}')
             return {'errors': [], 'total_errors': 0}

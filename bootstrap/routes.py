@@ -203,7 +203,7 @@ def include_routes(app: FastAPI, templates, services=None) -> None:
     if services is not None:
         cluster.configure_cluster(services.settings.data_root)
         from features.auth.access import require_authenticated_user_when_auth_required
-        from features.cluster.api import _authenticate as authenticate_cluster_worker
+        from features.cluster import authenticate_worker as authenticate_cluster_worker
 
         def _resolve_transfer_owner(request) -> str:
             worker_id = (request.headers.get("X-GMS-Worker-ID") or "").strip()

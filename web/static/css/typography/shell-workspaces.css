@@ -5,7 +5,7 @@ html[data-ui-type-root="shell"] .page-ui-rework .workbench-stat .page-stat-label
 html[data-ui-type-root="shell"] .page-ui-rework :is(.table-placeholder, .suite-empty) { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #page-test.page-ui-rework :is(.adb-button-frame, .vnc-button-frame, .vpn-btn-frame) .btn-xxs { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #page-test.page-ui-rework .test-btn-frame #test-toggle-btn { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="shell"] #page-test.page-ui-rework .log-text { font: var(--ui-type-size-small)/1.65 var(--ui-type-font-mono); }
+html[data-ui-type-root="shell"] #page-test.page-ui-rework .log-text { font: var(--ui-type-size-small)/1.55 var(--ui-type-font-log); }
 html[data-ui-type-root="shell"] #page-desktop.page-ui-rework .host-workspace-title-state,
 html[data-ui-type-root="shell"] #page-terminal.page-ui-rework .host-workspace-title-state { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .host-pane-label,
@@ -35,7 +35,6 @@ html[data-ui-type-root="shell"] #page-security-audit .audit-mail-facts > div { f
 html[data-ui-type-root="shell"] #page-security-audit .audit-mail-facts strong { font-weight: var(--ui-type-weight-medium); }
 html[data-ui-type-root="shell"] #page-security-audit .audit-mail-table-wrap .table-load-more { font-size: var(--ui-type-size-small); }
 /* Disk audit sidebar group titles: presentation stays in audit-disk.css. */
-html[data-ui-type-root="shell"] #page-security-audit #audit-disk-panel .audit-disk-section-title { font-weight: var(--ui-type-weight-semibold); }
 @media (max-width: 1350px) { html[data-ui-type-root="shell"] .ui-distribution-center strong { font-size: var(--ui-type-size-page); } }
 @media (max-width: 560px) { html[data-ui-type-root="shell"] #page-security-audit .audit-stat-card .page-stat-value { font-size: var(--ui-type-size-display-medium); } }
 

@@ -85,3 +85,85 @@ def test_static_shell_dialogs_share_perimeter_and_header_fragments():
         else:
             assert "{% include 'components/modal-header-rule.html' %}" in source, file.name
             assert 'class="tech-header-rule"' not in source, file.name
+
+
+def test_every_shell_dialog_declares_dialog_aria_semantics():
+    for file in sorted(DIALOGS.glob("*.html")):
+        source = file.read_text(encoding="utf-8")
+        roots = re.findall(r'<div[^>]+class="[^"]*(?<![\w-])modal(?![\w-])[^"]*"[^>]*>', source)
+        assert roots, file.name
+        for tag in roots:
+            assert 'role="dialog"' in tag, f"{file.name}: missing role=dialog on {tag}"
+            assert 'aria-modal="true"' in tag, f"{file.name}: missing aria-modal=true on {tag}"
+        assert "tech-corner-mark" not in source, f"{file.name}: legacy tech-corner-mark should be removed"
+
+
+def test_feature_static_dialogs_use_shared_perimeter_placeholder():
+    feature_pages = (
+        "features/redmine/ui/page.html",
+        "features/gerrit/ui/page.html",
+        "features/automation/ui/page.html",
+        "features/cluster/ui/page.html",
+        "features/devices/ui/page.html",
+        "features/gms/ui/page.html",
+    )
+    for rel in feature_pages:
+        source = (ROOT / rel).read_text(encoding="utf-8")
+        dialogs = re.findall(r'class="[^"]*\bmodal-content\b[^"]*\btech-dialog\b[^"]*"', source)
+        assert dialogs, rel
+        assert source.count("{{MODAL_PERIMETER}}") == len(dialogs), rel
+        assert 'class="tech-frame"' not in source, rel
+        assert "tech-corner-mark" not in source, rel
+        if rel == "features/automation/ui/page.html":
+            # workflow-pane-create has a 2-button header (minimize + close) using the H740 rail.
+            assert source.count("{{MODAL_HEADER_RULE}}") == len(dialogs) - 1, rel
+            assert len(re.findall(r'class="tech-header-rule"', source)) == 1, rel
+            assert "M0 15H490L506 1H740" in source, rel
+        else:
+            assert source.count("{{MODAL_HEADER_RULE}}") == len(dialogs), rel
+            assert 'class="tech-header-rule"' not in source, rel
+
+
+def test_feature_static_dialogs_declare_dialog_aria_semantics():
+    div_modal_pages = (
+        "features/redmine/ui/page.html",
+        "features/gerrit/ui/page.html",
+        "features/automation/ui/page.html",
+        "features/cluster/ui/page.html",
+        "features/devices/ui/page.html",
+    )
+    for rel in div_modal_pages:
+        source = (ROOT / rel).read_text(encoding="utf-8")
+        roots = re.findall(
+            r'<div[^>]+class="[^"]*(?<![\w-])(?:modal|modal-backdrop)(?![\w-])[^"]*"[^>]*>',
+            source,
+        )
+        assert roots, rel
+        for tag in roots:
+            assert 'role="dialog"' in tag, f"{rel}: missing role=dialog on {tag}"
+            assert 'aria-modal="true"' in tag, f"{rel}: missing aria-modal=true on {tag}"
+
+
+def test_review_login_panel_uses_shared_modal_frame_and_semantics():
+    source = (ROOT / "features/devices/support.py").read_text(encoding="utf-8")
+    assert "{{MODAL_PERIMETER}}" in source
+    assert "{{MODAL_HEADER_RULE}}" in source
+    assert 'id="review-login-modal" class="modal" role="dialog" aria-modal="true"' in source
+    assert 'class="modal-close"' in source
+    assert "tech-corner-mark" not in source
+    assert "ui.svg#close" not in source
+
+
+def test_modal_close_buttons_use_unified_text_glyph():
+    targets = [
+        *sorted(DIALOGS.glob("*.html")),
+        ROOT / "features/redmine/ui/page.html",
+        ROOT / "features/gerrit/ui/page.html",
+        ROOT / "features/automation/ui/page.html",
+        ROOT / "features/cluster/ui/page.html",
+        ROOT / "features/devices/ui/page.html",
+        ROOT / "features/gms/ui/page.html",
+    ]
+    for path in targets:
+        source = path.read_text(encoding="utf-8")
+        assert 'ui.svg#close' not in source, str(path.relative_to(ROOT))

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 
 from features.auth import (
     CurrentUser,
@@ -11,6 +11,7 @@ from features.auth import (
 )
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
+from foundation.responses import success_response
 
 
 router = APIRouter()
@@ -58,7 +59,7 @@ def _download_name(tool_id: str) -> str:
 async def list_utility_tools():
     """列出可下载的常用工具文件"""
     if not UTILITY_TOOLS_DIR.exists():
-        return JSONResponse(content={'success': True, 'files': []})
+        return success_response(message=None, files=[])
 
     files = []
     for tool_id in sorted(UTILITY_TOOL_MANIFEST):
@@ -75,7 +76,7 @@ async def list_utility_tools():
                 'modified': stat.st_mtime,
             }
         )
-    return JSONResponse(content={'success': True, 'files': files})
+    return success_response(message=None, files=files)
 
 
 @router.post('/api/tools/browse')
@@ -107,7 +108,7 @@ async def browse_utility_tools(
             }
         )
     files.sort(key=lambda item: item['name'].lower())
-    return JSONResponse(content={'success': True, 'path': '', 'files': files})
+    return success_response(message=None, path='', files=files)
 
 
 @router.get('/api/tools/download/{tool_id:path}')

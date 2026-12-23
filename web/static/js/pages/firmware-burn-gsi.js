@@ -199,6 +199,7 @@ async function submitGsiBurn() {
     gsiBurnSubmitting = true;
     if (submitButton) submitButton.disabled = true;
     let lockedWorker = '';
+    let lockedDevices = [];
     try {
         const aoaEnabled = document.getElementById('gsi-aoa-enabled').checked;
         const aoaProfile = document.getElementById('gsi-aoa-profile').value;
@@ -260,8 +261,12 @@ async function submitGsiBurn() {
                 throw new Error(`远端 GSI 烧写必须选择 System 或 ${imageLabel} 镜像`);
             }
             if (devices.length !== 1) throw new Error('集群 GSI 烧写一次只允许一台设备');
+            if (!localWorkerMode && typeof isClusterWorkerOnline === 'function' && !isClusterWorkerOnline(workerId)) {
+                throw new Error(`远端 Worker ${workerId} 当前不在线，请等待重连后再烧写`);
+            }
             lockDevicesInUI(devices);
             lockedWorker = workerId;
+            lockedDevices = devices;
             if (!selectedSystemFile && (systemSource || vendorSourcePath)) {
                 // System/Vendor 镜像来自 Worker/Controller 主机目录，无需浏览器上传。
                 closeGsiModal();
@@ -323,6 +328,7 @@ async function submitGsiBurn() {
                 const gsiLabel = localWorkerMode ? '本机 Worker GSI 烧写' : '远端 GSI 烧写';
                 addWorkerLog(workerId, `${gsiLabel}开始: ${devices.join(', ')}（Worker: ${workerId}，命令: ${flashCommandId}）`, 'info');
                 await waitForBurnClusterCommand(flashCommandId, workerId, gsiLabel);
+                unlockDevicesInUI(devices);
                 addWorkerLog(workerId, `${gsiLabel}完成: ${devices.join(', ')}（Worker: ${workerId}）`, 'success');
                 showToast(`${gsiLabel}完成`, 'success');
                 await refreshDevicesAfterBurn(workerId);
@@ -341,6 +347,7 @@ async function submitGsiBurn() {
             addWorkerLog(workerId, `GSI 已暂存，Worker 命令: ${staged.command_id}`, 'success');
             addWorkerLog(workerId, `${gsiLabel}开始: ${devices.join(', ')}（Worker: ${workerId}）`, 'info');
             await waitForBurnClusterCommand(staged.command_id, workerId, gsiLabel);
+            unlockDevicesInUI(devices);
             state.gsiSystemFile = null; state.gsiVendorFile = null; state.gsiSystemWorkerSource = null;
             addWorkerLog(workerId, `${gsiLabel}完成: ${devices.join(', ')}（Worker: ${workerId}）`, 'success');
             showToast(`${gsiLabel}完成`, 'success');
@@ -370,7 +377,10 @@ async function submitGsiBurn() {
         if (!error.clusterCommandDispatched) {
             notifyOperationResult('远端 GSI 烧写失败', error.message, 'error', 'gsi-burn');
         }
-        if (lockedWorker) await refreshDevicesAfterBurn(lockedWorker);
+        if (lockedWorker) {
+            unlockDevicesInUI(lockedDevices);
+            await refreshDevicesAfterBurn(lockedWorker);
+        }
     } finally {
         gsiBurnSubmitting = false;
         if (submitButton) submitButton.disabled = false;

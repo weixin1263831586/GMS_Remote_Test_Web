@@ -717,6 +717,7 @@ source "$_gms_runtime_dir/cli/debug.sh" || { echo "Error: incomplete Agent CLI r
 source "$_gms_runtime_dir/cli/system.sh" || { echo "Error: incomplete Agent CLI runtime" >&2; return 7 2>/dev/null || exit 7; }
 source "$_gms_runtime_dir/cli/resource-queries.sh" || { echo "Error: incomplete Agent CLI runtime" >&2; return 7 2>/dev/null || exit 7; }
 source "$_gms_runtime_dir/cli/dispatch.sh" || { echo "Error: incomplete Agent CLI runtime" >&2; return 7 2>/dev/null || exit 7; }
+source "$_gms_runtime_dir/cli/convergence.sh" || { echo "Error: incomplete Agent CLI runtime" >&2; return 7 2>/dev/null || exit 7; }
 
 _is_sourced() {
     if [ -n "$BASH_SOURCE" ]; then

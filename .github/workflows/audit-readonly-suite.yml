@@ -1,0 +1,179 @@
+name: Unified Read-Only On-Prem Audit Suite
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Read-only audit suite to execute on the dedicated on-prem runner"
+        required: true
+        type: choice
+        default: disk-inventory
+        options:
+          - disk-inventory
+          - architecture-guards
+          - ruff-and-collect
+          - critical-fix-live-accuracy
+          - unified-gms-scanner
+          - update-center-live
+          - update-center-source-reconcile
+      full_scan:
+        description: "Only for update-center-source-reconcile: run production full scans before reconciliation"
+        required: false
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      suite:
+        description: "Read-only audit suite to execute"
+        required: true
+        type: string
+      full_scan:
+        description: "Only for update-center-source-reconcile"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-readonly-suite-${{ inputs.suite }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  run-readonly-audit:
+    if: github.repository == 'weixin1263831586/GMS_Remote_Test_Web'
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 40
+    steps:
+      - name: Confirm dedicated on-prem runner identity (read-only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME" = "ats-041055-64g"
+          test "$(id -un)" = "hcq"
+          test -s "$HOME/GMS_Remote_Test_Web/actions-runner/.runner"
+          echo "Confirmed dedicated runner for read-only suite: ${{ inputs.suite }}"
+
+      - name: Checkout repository
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Run disk-inventory audit
+        if: inputs.suite == 'disk-inventory'
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          python3 -B tools/scripts/testing/scan_live_artifacts.py \
+            --host-root "$HOME/GMS_Remote_Test_Web" \
+            --max-entries 3000000 --max-seconds 150 \
+            --output "$RUNNER_TEMP/gms-readonly-artifact-inventory.json"
+          python3 -B tools/scripts/testing/verify_live_disk_inventory.py \
+            --host-root "$HOME/GMS_Remote_Test_Web" \
+            --reference "$RUNNER_TEMP/gms-readonly-artifact-inventory.json" \
+            --output "$RUNNER_TEMP/gms-page-disk-audit-validation.json"
+
+      - name: Run architecture-guards audit
+        if: inputs.suite == 'architecture-guards'
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          python3 -m pytest -q tests/architecture/
+
+      - name: Run ruff-and-collect audit
+        if: inputs.suite == 'ruff-and-collect'
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          ruff check .
+          python3 -m pytest --collect-only -q
+
+      - name: Run critical-fix-live-accuracy audit
+        if: inputs.suite == 'critical-fix-live-accuracy'
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+          GMS_PARTNER_ANDROID_AUTO_LOGIN: '0'
+          GMS_SOAK_BASE_URL: ${{ vars.GMS_SOAK_BASE_URL || secrets.GMS_SOAK_BASE_URL }}
+          GMS_SOAK_USERNAME: ${{ secrets.GMS_SOAK_USERNAME }}
+          GMS_SOAK_PASSWORD: ${{ secrets.GMS_SOAK_PASSWORD }}
+          GMS_SOAK_SESSION_TOKEN: ${{ secrets.GMS_SOAK_SESSION_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/cf-accuracy.XXXXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          host="$HOME/GMS_Remote_Test_Web"
+          db=$(cd "$host" && python3 -B -c 'from features.gms.repository import DB_PATH; print(DB_PATH)' | tail -n 1)
+          test -f "$db"
+          python3 -B -m tools.scripts.testing.audit_critical_fix_live \
+            --host-root "$host" --db "$db" 2>"$scratch/error" | grep --line-buffered '^CF_AUDIT='
+
+      - name: Run unified-gms-scanner acceptance
+        if: inputs.suite == 'unified-gms-scanner'
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+          GMS_PARTNER_ANDROID_AUTO_LOGIN: '0'
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -m pytest -q features/gms/tests
+          scratch=$(mktemp -d "$RUNNER_TEMP/unified-scan.XXXXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          db="$scratch/gms_update.sqlite3"
+          for phase in first repeat; do
+            python3 -B -m features.gms.cli --db "$db" --mode full >"$scratch/scan.log" 2>"$scratch/scan.error"
+          done
+
+      - name: Run update-center-live browser layout audit
+        if: inputs.suite == 'update-center-live'
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+          GMS_SOAK_BASE_URL: ${{ vars.GMS_SOAK_BASE_URL || secrets.GMS_SOAK_BASE_URL }}
+          GMS_SOAK_USERNAME: ${{ secrets.GMS_SOAK_USERNAME }}
+          GMS_SOAK_PASSWORD: ${{ secrets.GMS_SOAK_PASSWORD }}
+          GMS_SOAK_SESSION_TOKEN: ${{ secrets.GMS_SOAK_SESSION_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/update-center-audit.XXXXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          python3 -B -m tools.scripts.testing.audit_update_center_live 2>"$scratch/error" | grep --line-buffered '^UPDATE_CENTER_AUDIT='
+
+      - name: Run update-center-source-reconcile audit
+        if: inputs.suite == 'update-center-source-reconcile'
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+          FULL_SCAN: ${{ inputs.full_scan && '1' || '0' }}
+          GMS_PARTNER_ANDROID_AUTO_LOGIN: '0'
+          GMS_SOAK_BASE_URL: ${{ vars.GMS_SOAK_BASE_URL || secrets.GMS_SOAK_BASE_URL }}
+          GMS_SOAK_USERNAME: ${{ secrets.GMS_SOAK_USERNAME }}
+          GMS_SOAK_PASSWORD: ${{ secrets.GMS_SOAK_PASSWORD }}
+          GMS_SOAK_SESSION_TOKEN: ${{ secrets.GMS_SOAK_SESSION_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/source-audit.XXXXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          args=()
+          if [ "$FULL_SCAN" = '1' ]; then args+=(--full-scan); fi
+          python3 -B -m tools.scripts.testing.audit_update_center_sources "${args[@]}" 2>"$scratch/error" | grep --line-buffered '^SOURCE_AUDIT='
+
+      - name: Upload disk-inventory artifacts
+        if: always() && inputs.suite == 'disk-inventory'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gms-readonly-audit-${{ inputs.suite }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/gms-readonly-artifact-inventory.json
+            ${{ runner.temp }}/gms-page-disk-audit-validation.json

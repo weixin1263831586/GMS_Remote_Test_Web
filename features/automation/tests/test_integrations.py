@@ -713,9 +713,11 @@ class HttpAutomationExecutorTests(unittest.TestCase):
         self.assertIn("/api/cluster/jobs/job-1/cancel", session.calls[2][1])
 
     def test_controller_artifact_roots_fail_closed_without_configured_prefixes(self):
-        from features.automation.executors import (
-            _controller_artifact_roots,
-            _validated_controller_artifact,
+        from features.automation.artifacts import (
+            controller_artifact_roots as _controller_artifact_roots,
+        )
+        from features.automation.artifacts import (
+            validated_controller_artifact as _validated_controller_artifact,
         )
         from foundation.config import settings
 

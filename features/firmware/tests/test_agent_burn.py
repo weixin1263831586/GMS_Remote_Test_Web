@@ -193,7 +193,8 @@ class AgentBurnAuthorizationTests(unittest.TestCase):
             ),
         ):
             response = self.client.post(
-                "/api/burn/firmware?devices=D1&approval_token=tok123",
+                "/api/burn/firmware?devices=D1",
+                headers={"X-GMS-Approval-Token": "tok123"},
                 data={"firmware_path": "/tmp/not-found.img"},
             )
         self.assertEqual(
@@ -222,7 +223,8 @@ class AgentBurnAuthorizationTests(unittest.TestCase):
         ) as consume:
             # 故意乱序传入，验证规范化排序绑定（真实绑定在固件解析后）。
             response = self.client.post(
-                "/api/burn/firmware?devices=D2,D1,D3&approval_token=tok123",
+                "/api/burn/firmware?devices=D2,D1,D3",
+                headers={"X-GMS-Approval-Token": "tok123"},
                 data={"firmware_path": "/tmp/not-found.img"},
             )
         self.assertEqual(
@@ -281,8 +283,8 @@ class AgentBurnAuthorizationTests(unittest.TestCase):
             side_effect=_fake_local_batch,
         ), _patched_scp_client():
             response = self.client.post(
-                "/api/burn/firmware?devices=D2,D1&approval_token=tok123"
-                "&burn_mode=auto",
+                "/api/burn/firmware?devices=D2,D1&burn_mode=auto",
+                headers={"X-GMS-Approval-Token": "tok123"},
                 data={"firmware_path": firmware_name, "wipe_data": "true"},
             )
         self.assertEqual(response.status_code, 200)
@@ -358,8 +360,8 @@ class AgentBurnAuthorizationTests(unittest.TestCase):
             side_effect=_capture_release,
         ), _patched_scp_client():
             response = self.client.post(
-                "/api/burn/firmware?devices=D1&approval_token=tok123"
-                "&burn_mode=auto",
+                "/api/burn/firmware?devices=D1&burn_mode=auto",
+                headers={"X-GMS-Approval-Token": "tok123"},
                 data={"firmware_path": firmware_name, "wipe_data": "true"},
             )
         self.assertEqual(response.status_code, 200)
@@ -411,7 +413,8 @@ class AgentBurnAuthorizationTests(unittest.TestCase):
             return_value={"D1": "adb"},
         ), _patched_scp_client():
             response = self.client.post(
-                "/api/burn/firmware?devices=D1&approval_token=tok123",
+                "/api/burn/firmware?devices=D1",
+                headers={"X-GMS-Approval-Token": "tok123"},
                 data={"firmware_path": firmware_name},
             )
         # 无效令牌在远端写入之前拒绝，既不传输也不消费。
@@ -460,7 +463,8 @@ class AgentBurnAuthorizationTests(unittest.TestCase):
             return_value={},  # 设备不在 ADB/Fastboot 可烧写状态
         ), _patched_scp_client():
             response = self.client.post(
-                "/api/burn/firmware?devices=D1&approval_token=tok123",
+                "/api/burn/firmware?devices=D1",
+                headers={"X-GMS-Approval-Token": "tok123"},
                 data={"firmware_path": firmware_name},
             )
         self.assertEqual(response.status_code, 409)
@@ -594,7 +598,8 @@ class AgentBurnAuthorizationTests(unittest.TestCase):
             side_effect=_tracked_ssh_upload,
         ):
             response = self.client.post(
-                "/api/burn/firmware?devices=D1&approval_token=garbage-token",
+                "/api/burn/firmware?devices=D1",
+                headers={"X-GMS-Approval-Token": "garbage-token"},
                 data={"firmware_path": firmware_name},
             )
         self.assertEqual(response.status_code, 403)

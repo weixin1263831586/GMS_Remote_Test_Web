@@ -226,21 +226,25 @@ function resolvePreferredBurnWorker({
 }
 
 async function waitForBurnClusterCommand(commandId, workerId, label = '烧写') {
-    streamCommandEvents(commandId, workerId);
-    while (true) {
-        await new Promise(resolve => window.GmsResources.timeout(resolve, 2000));
-        const status = await apiCall(`/api/cluster/commands/${encodeURIComponent(commandId)}`);
-        const command = status.command || {};
-        if (command.status === 'completed') {
-            return command;
+    const stopEvents = streamCommandEvents(commandId, workerId);
+    try {
+        while (true) {
+            await new Promise(resolve => window.GmsResources.timeout(resolve, 2000));
+            const status = await apiCall(`/api/cluster/commands/${encodeURIComponent(commandId)}`);
+            const command = status.command || {};
+            if (command.status === 'completed') {
+                return command;
+            }
+            if (['failed', 'cancelled'].includes(command.status)) {
+                const msg = command.error || `${label}失败`;
+                addWorkerLog(workerId, `${label}失败: ${msg}（Worker: ${workerId}，命令: ${commandId}）`, 'error');
+                const failure = new Error(msg);
+                failure.clusterCommandDispatched = true;
+                throw failure;
+            }
         }
-        if (['failed', 'cancelled'].includes(command.status)) {
-            const msg = command.error || `${label}失败`;
-            addWorkerLog(workerId, `${label}失败: ${msg}（Worker: ${workerId}，命令: ${commandId}）`, 'error');
-            const failure = new Error(msg);
-            failure.clusterCommandDispatched = true;
-            throw failure;
-        }
+    } finally {
+        stopEvents();
     }
 }
 
@@ -280,6 +284,9 @@ async function submitFirmwareBurn() {
         && isLocalWorkspaceWorker(workerId);
     if (workerId && ((!selectedFirmwareFile && !isLocalWorker) || devices.length !== 1)) {
         showToast('远端 Worker 烧写须选择一台设备和本机固件文件', 'warning'); return;
+    }
+    if (workerId && !isLocalWorker && !isClusterWorkerOnline(workerId)) {
+        showToast(`远端 Worker ${workerId} 当前不在线，请等待重连后再烧写`, 'warning'); return;
     }
     const appendBurnOptions = (form) => {
         if (eraseFlash) form.append('erase_flash', 'true');
@@ -326,59 +333,35 @@ async function submitFirmwareBurn() {
             }
         };
 
-        if (workerId) {
-            const workerLabel = isLocalWorker ? '本机 Worker 固件烧写' : '远端固件烧写';
-            lockDevicesInUI(devices);
-            const form = new FormData();
-            form.append('worker_id', workerId);
-            form.append('devices', devices.join(','));
-            if (selectedFirmwareFile) {
-                form.append('firmware_file', selectedFirmwareFile, selectedFirmwareFile.name);
-            } else {
-                form.append('controller_source_path', firmwarePath);
-            }
-            appendBurnOptions(form);
-            const staged = await apiCall('/api/cluster/firmware/stage', 'POST', form);
-            addWorkerLog(workerId, `固件已暂存，Worker 命令: ${staged.command_id}`, 'success');
-            addWorkerLog(workerId, `${workerLabel}开始: ${devices.join(', ')}（Worker: ${workerId}）`, 'info');
-            const command = await waitForBurnClusterCommand(staged.command_id, workerId, workerLabel);
-            addWorkerLog(workerId, `${workerLabel}完成: ${command.result?.device || devices[0]}`, 'success');
-            showToast(aoaEnabled ? '固件烧写、AOA 回放及 ADB 验证完成' : `${workerLabel}完成`, 'success');
-            await refreshDevicesAfterBurn(workerId);
-            return;
-        }
-
-        let firmwareUploadId = '';
-        let firmwareFingerprint = '';
-        const persistUploadState = (startedAt, progress, uploadedSize) => saveFirmwareUploadState(
-            selectedFirmwareFile.name,
-            selectedFirmwareFile.size,
-            startedAt,
-            progress,
-            uploadedSize,
-            selectedFirmwareFile.size,
-            firmwareUploadId,
-            selectedFirmwareFile.lastModified || 0,
-            firmwareFingerprint
-        );
+        let uploadedTransferId = '';
         if (selectedFirmwareFile) {
             const identity = await getReusableFirmwareUploadId(selectedFirmwareFile);
-            firmwareUploadId = identity.uploadId;
-            firmwareFingerprint = identity.fingerprint;
+            const firmwareUploadId = identity.uploadId;
+            const firmwareFingerprint = identity.fingerprint;
+            const persistUploadState = (startedAt, progress, uploadedSize) => saveFirmwareUploadState(
+                selectedFirmwareFile.name,
+                selectedFirmwareFile.size,
+                startedAt,
+                progress,
+                uploadedSize,
+                selectedFirmwareFile.size,
+                firmwareUploadId,
+                selectedFirmwareFile.lastModified || 0,
+                firmwareFingerprint
+            );
             // 设置上传状态标记，防止刷新导致进度丢失
             persistUploadState(Date.now(), 0, 0);
 
             // 添加beforeunload事件监听，警告用户不要刷新
             window.GmsResources.listen(window, 'beforeunload', warnBeforeRefresh);
-        } else {
-            addLogEntry(`使用服务器固件路径，跳过本机上传: ${firmwarePath}`, 'info');
-        }
 
-        let uploadResult;
-        if (selectedFirmwareFile) {
             const startedAt = parseInt(window.gmsPrivateSessionStorage.getItem('firmwareUploadStartTime') || Date.now());
             notifyOperationResult('固件上传已启动', '固件分片上传任务已开始', 'info', 'firmware-burn');
-            addLogEntry(`固件上传任务已启动，设备: ${devices.join(', ')}`, 'success');
+            if (workerId) {
+                addWorkerLog(workerId, `固件上传任务已启动（${selectedFirmwareFile.name}，${formatBytes(selectedFirmwareFile.size)}），目标设备: ${devices.join(', ')}`, 'info');
+            } else {
+                addLogEntry(`固件上传任务已启动，设备: ${devices.join(', ')}`, 'success');
+            }
 
             const transferSession = await window.uploadViaUnifiedTransfer(
                 selectedFirmwareFile,
@@ -389,7 +372,12 @@ async function submitFirmwareBurn() {
                         const progress = selectedFirmwareFile.size > 0
                             ? (uploadedSize / selectedFirmwareFile.size) * 100
                             : 0;
-                        addLogEntry(`检测到已上传分片，继续上传: ${progress.toFixed(1)}% (${formatBytes(uploadedSize)}/${formatBytes(selectedFirmwareFile.size)})`, 'info');
+                        const resumeMsg = `检测到已上传分片，继续上传: ${progress.toFixed(1)}% (${formatBytes(uploadedSize)}/${formatBytes(selectedFirmwareFile.size)})`;
+                        if (workerId) {
+                            addWorkerLog(workerId, resumeMsg, 'info');
+                        } else {
+                            addLogEntry(resumeMsg, 'info');
+                        }
                         showToast('检测到已上传分片，正在续传', 'info');
                     },
                     onProgress: (progress, uploadedSize) => {
@@ -397,7 +385,11 @@ async function submitFirmwareBurn() {
                         updateUploadProgress(progress, selectedFirmwareFile.name, uploadedSize, selectedFirmwareFile.size);
                     },
                     onReElevate: async () => {
-                        addLogEntry('管理员提权已过期，固件上传已暂停', 'warning');
+                        if (workerId) {
+                            addWorkerLog(workerId, '管理员提权已过期，固件上传已暂停', 'warning');
+                        } else {
+                            addLogEntry('管理员提权已过期，固件上传已暂停', 'warning');
+                        }
                         return requestElevatedAccess('继续固件上传（管理员验证已过期）');
                     },
                 }
@@ -409,10 +401,65 @@ async function submitFirmwareBurn() {
                 selectedFirmwareFile.size,
                 selectedFirmwareFile.size
             );
-            addLogEntry('固件已完成校验暂存，正在启动烧写', 'success');
+            uploadedTransferId = transferSession.transfer_id;
+            if (workerId) {
+                addWorkerLog(workerId, '固件上传并校验完成，正在暂存并下发 Worker 烧写命令...', 'success');
+            } else {
+                addLogEntry('固件已完成校验暂存，正在启动烧写', 'success');
+            }
+        } else if (workerId) {
+            addWorkerLog(workerId, `使用服务器固件路径，正在暂存并下发 Worker 烧写命令: ${firmwarePath}`, 'info');
+        } else {
+            addLogEntry(`使用服务器固件路径，跳过本机上传: ${firmwarePath}`, 'info');
+        }
+
+        if (workerId) {
+            const workerLabel = isLocalWorker ? '本机 Worker 固件烧写' : '远端固件烧写';
+            lockDevicesInUI(devices);
+            const form = new FormData();
+            form.append('worker_id', workerId);
+            form.append('devices', devices.join(','));
+            if (uploadedTransferId) {
+                form.append('transfer_id', uploadedTransferId);
+            } else {
+                form.append('controller_source_path', firmwarePath);
+            }
+            appendBurnOptions(form);
+            notifyOperationResult('固件烧写已启动', '固件已就绪，正在下发 Worker 烧写任务', 'info', 'firmware-burn');
+            let staged = null;
+            try {
+                staged = await apiCall('/api/cluster/firmware/stage', 'POST', form);
+            } catch (stageError) {
+                const stageMsg = String(stageError?.message || '');
+                const pathOutsideRoots = /outside allowed roots/i.test(stageMsg);
+                const workerUnavailable = /worker is not online|operation requires a Worker agent/i.test(stageMsg);
+                if (isLocalWorker && !aoaEnabled && (workerUnavailable || pathOutsideRoots)) {
+                    const reason = pathOutsideRoots
+                        ? '所选路径不在本机 Worker 允许目录内'
+                        : '本机 Worker 暂不在线';
+                    addWorkerLog(workerId, `${reason}，已自动回落本机烧写通道继续执行...`, 'warning');
+                    addLogEntry(`${reason}，已自动回落本机烧写通道...`, 'warning');
+                } else {
+                    throw stageError;
+                }
+            }
+            if (staged) {
+                addWorkerLog(workerId, `固件已暂存，Worker 命令: ${staged.command_id}`, 'success');
+                addWorkerLog(workerId, `${workerLabel}开始: ${devices.join(', ')}（Worker: ${workerId}）`, 'info');
+                const command = await waitForBurnClusterCommand(staged.command_id, workerId, workerLabel);
+                unlockDevicesInUI(devices);
+                addWorkerLog(workerId, `${workerLabel}完成: ${command.result?.device || devices[0]}`, 'success');
+                showToast(aoaEnabled ? '固件烧写、AOA 回放及 ADB 验证完成' : `${workerLabel}完成`, 'success');
+                await refreshDevicesAfterBurn(workerId);
+                return;
+            }
+        }
+
+        let uploadResult;
+        if (selectedFirmwareFile) {
             lockDevicesInUI(devices);
             const burnForm = new FormData();
-            burnForm.append('transfer_id', transferSession.transfer_id);
+            burnForm.append('transfer_id', uploadedTransferId);
             appendBurnOptions(burnForm);
             notifyOperationResult('固件烧写已启动', '固件上传完成，烧写任务已开始', 'info', 'firmware-burn');
             uploadResult = await apiCall(
@@ -514,6 +561,7 @@ async function refreshDevicesAfterBurn(originalWorkerId) {
 function streamCommandEvents(commandId, workerId) {
     let sequence = -1;
     let stopped = false;
+    state.currentBurningProgress = 0;
     const poll = async () => {
         while (!stopped) {
             try {
@@ -524,12 +572,25 @@ function streamCommandEvents(commandId, workerId) {
                 const events = response.events || [];
                 if (events.length) {
                     sequence = Math.max(...events.map(event => Number(event.sequence)));
-                    events.forEach(event => addLogEntry(
-                        event.message, event.level === 'error' ? 'error' : 'info', true, 'system', workerId
-                    ));
+                    events.forEach(event => {
+                        if (
+                            typeof routeFirmwareDownloadProgress === 'function'
+                            && routeFirmwareDownloadProgress(event.message)
+                        ) {
+                            return;
+                        }
+                        addLogEntry(
+                            event.message, event.level === 'error' ? 'error' : 'info', true, 'system', workerId
+                        );
+                    });
                 }
                 const status = response.command?.status || '';
                 if (['completed', 'failed', 'cancelled'].includes(status)) {
+                    if (status === 'completed' && (state.currentBurningProgress || 0) > 0 && state.currentBurningProgress < 100) {
+                        updateProgressBar(100, '', '固件下载');
+                    } else if (status !== 'completed') {
+                        state.currentBurningProgress = 0;
+                    }
                     stopped = true;
                     return;
                 }

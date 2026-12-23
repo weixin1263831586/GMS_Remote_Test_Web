@@ -1299,13 +1299,13 @@ body {
     overflow-x: auto;
 
 
-    line-height: 1.7;
+    line-height: 1.55;
     color: var(--text-primary);
 }
 
 .log-entry {
-    margin-bottom: 3px;
-    padding: 2px 0;
+    margin-bottom: 1px;
+    padding: 1px 0;
     word-break: break-all;
 }
 

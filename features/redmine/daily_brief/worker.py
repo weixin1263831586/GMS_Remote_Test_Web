@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
-from foundation.tasks import renew_lease_until_lost
+from foundation.tasks import renew_lease_until_lost, start_background_task
 from foundation.timestamps import utc_iso
 
 from .analysis_events import event_store_for_repository, mask_secrets
@@ -382,7 +382,11 @@ def main(argv: list[str] | None = None) -> int:
         for signum in (signal.SIGINT, signal.SIGTERM):
             with suppress(NotImplementedError):
                 loop.add_signal_handler(signum, stop_event.set)
-        retry_task = asyncio.create_task(retry_source_init(stop_event))
+        retry_task = start_background_task(
+            retry_source_init(stop_event),
+            name="daily-brief-sdk-retry",
+            logger=logger,
+        )
         try:
             await worker_loop(
                 stop_event,

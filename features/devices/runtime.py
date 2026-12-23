@@ -113,15 +113,12 @@ def configure_device_dependencies(
     project_root: Path,
 ) -> None:
     """Wire device managers and runtime bindings from the application bootstrap."""
-    from .adb.forwarding import adb_forward_manager
     from .adb.proxy_service import adb_proxy_service
     from .manager import device_manager
     from .usbip.manager import usbip_manager
 
     usbip_manager.ssh_manager = ssh_manager
     usbip_manager.config_manager = config_manager
-    adb_forward_manager.ssh_manager = ssh_manager
-    adb_forward_manager.config_manager = config_manager
     adb_proxy_service.config_manager = config_manager
     device_manager.ssh_manager = ssh_manager
     device_manager.config_manager = config_manager
