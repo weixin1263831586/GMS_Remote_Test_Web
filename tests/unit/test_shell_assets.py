@@ -114,7 +114,7 @@ def test_real_shell_replaces_only_consecutive_runtime_scripts():
     assert [href.split("?")[0] for href in new_styles] == expected_style_paths
     assert b"@import" not in styles.content
     assert {"common.css", "common-components.css", "common-layout.css", "common-page.css",
-            "apk-analysis.css", "form-controls.css"} <= {path.name for path, *_ in styles.sources}
+            "form-controls.css"} <= {path.name for path, *_ in styles.sources}
 
 
 def test_cached_asset_preserves_get_head_etag_and_other_static_files(tmp_path):

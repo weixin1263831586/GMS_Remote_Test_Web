@@ -121,6 +121,7 @@ class ConfigManager:
         self._runtime_store = RuntimeConfigStore(self.project_root)
 
         self._cache: dict[str, Any] | None = None
+        self._cache_json: str | None = None
         self._cache_timestamp: float = 0
         self._cache_ttl: int = cache_ttl
         self._cache_lock: threading.Lock = threading.Lock()
@@ -130,18 +131,58 @@ class ConfigManager:
         self._section_normalizers: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {}
         self._section_denormalizers: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {}
 
+    @staticmethod
+    def _serialize_cache(config: dict[str, Any] | None) -> str | None:
+        if not config:
+            return None
+        try:
+            return json.dumps(config, ensure_ascii=False, separators=(',', ':'))
+        except (TypeError, ValueError):
+            return None
+
     def load_config(self, force_reload: bool = False) -> dict[str, Any]:
         """Return the merged static+runtime config, bypassing the cache when force_reload."""
+        if not force_reload:
+            current_time = time.time()
+            with self._cache_lock:
+                has_fresh_cache = (
+                    self._cache is not None
+                    and self._file_stamps is not None
+                    and current_time - self._cache_timestamp <= self._cache_ttl
+                )
+                cached_stamps = self._file_stamps if has_fresh_cache else None
+                cached_json = self._cache_json if has_fresh_cache else None
+                cached_fallback = (
+                    copy.deepcopy(self._cache)
+                    if has_fresh_cache and cached_json is None and self._cache
+                    else None
+                )
+            if has_fresh_cache:
+                try:
+                    stamps_match = cached_stamps == self._config_stamps()
+                except OSError as e:
+                    logger.warning("Error checking config file identity: %s", e)
+                    stamps_match = False
+                if stamps_match:
+                    if cached_json is not None:
+                        return json.loads(cached_json)
+                    return cached_fallback if cached_fallback is not None else {}
+
         with self._runtime_transaction(), self._cache_lock:
             current_time = time.time()
             if not force_reload and self._is_cache_valid(current_time):
+                if self._cache_json is not None:
+                    return json.loads(self._cache_json)
                 return copy.deepcopy(self._cache) if self._cache else {}
 
             config = self._load_and_merge_config()
 
             self._cache = config
+            self._cache_json = self._serialize_cache(config)
             self._cache_timestamp = current_time
 
+            if self._cache_json is not None:
+                return json.loads(self._cache_json)
             return copy.deepcopy(config) if config else {}
 
     def _is_cache_valid(self, current_time: float) -> bool:
@@ -182,6 +223,7 @@ class ConfigManager:
         """Drop the cache so the next load_config() reloads from disk."""
         with self._cache_lock:
             self._cache = None
+            self._cache_json = None
             self._cache_timestamp = 0
 
     def get_ai_config(self) -> dict[str, Any]:

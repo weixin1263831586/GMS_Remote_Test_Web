@@ -57,10 +57,10 @@ PREFLIGHT_STAGES = {
 PREFLIGHT_RECEIPT_TTL_SECONDS = 900
 _RECEIPT_PURPOSE = "automation_preflight_receipt_v1"
 
-# Bounded shared executor instead of unbounded daemon threads: queued tasks
-# stay visible as ``queued`` in the registry, and the pool's non-daemon workers
-# are joined by the interpreter's atexit hook so process shutdown converges.
-_PREFLIGHT_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ats-preflight")
+# Default concurrency cap per coordinator instance. Keeping the executor scoped
+# to each coordinator (with lazy startup and explicit lifespan shutdown) prevents
+# unrelated instances or test runs from starving a single 4-thread global pool.
+_DEFAULT_PREFLIGHT_MAX_WORKERS = 8
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS preflight_receipts (
@@ -170,10 +170,33 @@ class _PreflightAttempt:
 class PreflightCoordinator:
     """Tracks durable ``automation_preflight`` tasks and signed preflight receipts."""
 
-    def __init__(self, *, data_root: Path | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        data_root: Path | None = None,
+        max_workers: int = _DEFAULT_PREFLIGHT_MAX_WORKERS,
+    ) -> None:
         self._data_root = Path(data_root) if data_root is not None else None
+        self._max_workers = max(1, int(max_workers))
         self._lock = threading.Lock()
         self._cancel_flags: dict[str, threading.Event] = {}
+        self._executor: ThreadPoolExecutor | None = None
+
+    def _get_executor(self) -> ThreadPoolExecutor:
+        with self._lock:
+            if self._executor is None:
+                self._executor = ThreadPoolExecutor(
+                    max_workers=self._max_workers,
+                    thread_name_prefix="ats-preflight",
+                )
+            return self._executor
+
+    def shutdown(self, *, wait: bool = False, cancel_futures: bool = False) -> None:
+        with self._lock:
+            executor = self._executor
+            self._executor = None
+        if executor is not None:
+            executor.shutdown(wait=wait, cancel_futures=cancel_futures)
 
     def _root(self) -> Path:
         return self._data_root if self._data_root is not None else Path(_config.settings.data_root)
@@ -482,7 +505,7 @@ class PreflightCoordinator:
             owner=owner,
             actor=actor,
         )
-        future = _PREFLIGHT_EXECUTOR.submit(self._run_preflight_task, attempt)
+        future = self._get_executor().submit(self._run_preflight_task, attempt)
         return record, future
 
     def _run_preflight_task(self, attempt: _PreflightAttempt) -> dict[str, Any]:

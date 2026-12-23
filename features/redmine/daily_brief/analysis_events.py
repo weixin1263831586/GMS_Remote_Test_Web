@@ -35,7 +35,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from foundation.database import open_write_sqlite
+from foundation.sqlite_store import SqliteStore, ensure_columns
 from foundation.timestamps import parse_utc, register_sqlite_time_functions, utc_iso
 
 
@@ -176,38 +176,38 @@ def describe_tool_call(tool_name: str, tool_input: Any) -> str:
     return scrub_secrets(f"{label}({', '.join(parts)})" if parts else label)
 
 
-class DailyBriefAnalysisEventStore:
+class DailyBriefAnalysisEventStore(SqliteStore):
     """per-owner 库上的分析事件存储（线程安全，跨进程幂等自举）。"""
 
+    _REQUIRED_TABLES = frozenset({"redmine_daily_brief_analysis_events"})
+
     def __init__(self, db_path: Path):
-        self.db_path = Path(db_path)
         self._lock = threading.RLock()
         self._ready = False
+        super().__init__(db_path)
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = open_write_sqlite(self.db_path)
+    def _open_connection(self) -> sqlite3.Connection:
+        conn = super()._open_connection()
         register_sqlite_time_functions(conn)
         return conn
 
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
+        """幂等 DDL，外层 SqliteStore._init_schema 已持有 BEGIN IMMEDIATE 写锁。"""
+        for statement in _SCHEMA_DDL:
+            conn.execute(statement)
+        ensure_columns(
+            conn,
+            "redmine_daily_brief_analysis_events",
+            {"attempt_no": "INTEGER NOT NULL DEFAULT 1"},
+        )
+        self._ready = True
+
     def _ensure_schema(self, conn: sqlite3.Connection) -> None:
-        """幂等 DDL，全部在 BEGIN IMMEDIATE 写锁内执行（见模块 docstring）。"""
         if self._ready:
             return
         conn.execute("BEGIN IMMEDIATE")
-        for statement in _SCHEMA_DDL:
-            conn.execute(statement)
-        columns = {
-            row[1] for row in conn.execute(
-                "PRAGMA table_info(redmine_daily_brief_analysis_events)"
-            ).fetchall()
-        }
-        if "attempt_no" not in columns:
-            conn.execute(
-                "ALTER TABLE redmine_daily_brief_analysis_events "
-                "ADD COLUMN attempt_no INTEGER NOT NULL DEFAULT 1"
-            )
+        self._apply_schema(conn)
         conn.commit()
-        self._ready = True
 
     def reset(self, run_id: str, issue_id: int) -> None:
         """清空一次 (run, issue) 的旧时间线：每次重分析从干净时间线开始。"""

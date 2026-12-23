@@ -719,13 +719,13 @@ class UiSizingContractTests(unittest.TestCase):
         markup = (ROOT / "features/automation/ui/page.html").read_text(encoding="utf-8")
         self.assertEqual(markup.count(
             'class="ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter ats-list-toolbar"'
-        ), 2)
+        ), 3)
         self.assertEqual(markup.count(
             'class="list-table-wrap task-table-scroll ui-workspace-scroll ui-panel-frame"'
-        ), 2)
+        ), 3)
         self.assertEqual(markup.count(
             'class="panel stage-panel ui-workspace-panel ui-panel-unframed"'
-        ), 2)
+        ), 3)
         for name in ("devices", "users"):
             source = (ROOT / "web/shell/pages" / f"{name}.html").read_text(encoding="utf-8")
             self.assertIn("ui-workspace-toolbar--filter", source)
@@ -1231,8 +1231,7 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertNotIn('ui-card ui-detail-grid', script)
         foundation = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
         self.assertIn(".ui-detail-strip--fill > .ui-detail-pair--compact", foundation)
-        for name in ("apk-workbench.css", "apk-analysis.css"):
-            self.assertNotIn("apk-manifest-info", (CSS / name).read_text(encoding="utf-8"))
+        self.assertNotIn("apk-manifest-info", (CSS / "apk-workbench.css").read_text(encoding="utf-8"))
 
     def test_shared_kpi_and_pagination_roles(self):
         foundation = (CSS / "ui-foundations.css").read_text(encoding="utf-8")

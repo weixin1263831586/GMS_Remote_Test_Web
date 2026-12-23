@@ -191,13 +191,7 @@ def test_converted_reservation_refuses_release_with_an_unfinished_command(tmp_pa
     """Job 租约已不存在但关联命令未完结时，converted 预约清理同样必须拒绝。"""
     repository = _repository(tmp_path)
     reservation, job = _converted_reservation(repository)
-    with repository.connect() as conn:
-        conn.execute(
-            "UPDATE device_leases SET status='released',released_at='2026-01-01T00:00:00Z' "
-            "WHERE job_id=? AND status='active'",
-            (job["id"],),
-        )
-        conn.commit()
+    repository.claims.release(f"job:{job['id']}")
     repository.create_command({
         "worker_id": WORKER, "command_type": "device_action",
         "actor_id": "alice", "initial_status": "running",
@@ -212,13 +206,9 @@ def test_converted_reservation_releases_cleanly_after_the_job_ends(tmp_path):
     """Job 终结且无活跃租约/未完结命令时，converted 预约仍安全返回 False。"""
     repository = _repository(tmp_path)
     reservation, job = _converted_reservation(repository)
+    repository.claims.release(f"job:{job['id']}")
     with repository.connect() as conn:
         conn.execute("UPDATE cluster_jobs SET status='completed' WHERE id=?", (job["id"],))
-        conn.execute(
-            "UPDATE device_leases SET status='released',released_at='2026-01-01T00:00:00Z' "
-            "WHERE job_id=? AND status='active'",
-            (job["id"],),
-        )
         conn.commit()
     assert repository.release_reservation(
         reservation["id"], expected_source_id="run-1"

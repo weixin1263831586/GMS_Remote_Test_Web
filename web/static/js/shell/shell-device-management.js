@@ -220,6 +220,7 @@
                                 soc_model: properties.soc_model,
                                 claimed: Boolean(device.claimed),
                                 claim_source_type: device.claim_source_type || '',
+                                claim_source_id: device.claim_source_id || '',
                                 // Cluster inventory carries the claim lifecycle
                                 // only when the Worker reports it; pass it
                                 // through so isolated locks stay recognisable.

@@ -18,6 +18,7 @@ from foundation.job_env import filter_job_env as _filter_job_env
 from foundation.process_sync import hold_sync_lock
 from foundation.processes import open_process_group, run_local_command
 from foundation.runtime_env import env_get
+from foundation.sqlite_store import ensure_columns
 from foundation.test_execution_options import PREPARATION_TEMPLATES, validate_execution_options
 
 from .config import WorkerConfig
@@ -80,20 +81,20 @@ class WorkerRuntime:
             work_dir TEXT NOT NULL, exit_code INTEGER, error TEXT NOT NULL,
             command_id TEXT NOT NULL DEFAULT '', trace_id TEXT NOT NULL DEFAULT '',
             operation_id TEXT NOT NULL DEFAULT '')""")
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()}
-        if "command_id" not in columns:
-            conn.execute("ALTER TABLE jobs ADD COLUMN command_id TEXT NOT NULL DEFAULT ''")
-        if "trace_id" not in columns:
-            conn.execute("ALTER TABLE jobs ADD COLUMN trace_id TEXT NOT NULL DEFAULT ''")
-        if "operation_id" not in columns:
-            conn.execute("ALTER TABLE jobs ADD COLUMN operation_id TEXT NOT NULL DEFAULT ''")
-        command_columns = {
-            row[1] for row in conn.execute("PRAGMA table_info(commands)").fetchall()
-        }
-        if "controller_synced" not in command_columns:
-            conn.execute(
-                "ALTER TABLE commands ADD COLUMN controller_synced INTEGER NOT NULL DEFAULT 0"
-            )
+        ensure_columns(
+            conn,
+            "jobs",
+            {
+                "command_id": "TEXT NOT NULL DEFAULT ''",
+                "trace_id": "TEXT NOT NULL DEFAULT ''",
+                "operation_id": "TEXT NOT NULL DEFAULT ''",
+            },
+        )
+        ensure_columns(
+            conn,
+            "commands",
+            {"controller_synced": "INTEGER NOT NULL DEFAULT 0"},
+        )
         conn.execute("""CREATE TABLE IF NOT EXISTS device_fences (
             device_id TEXT PRIMARY KEY, generation INTEGER NOT NULL,
             lease_id TEXT NOT NULL, attempt_id TEXT NOT NULL,
@@ -104,16 +105,11 @@ class WorkerRuntime:
             generation INTEGER NOT NULL DEFAULT 0,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY(source_host,busid))""")
-        usbip_columns = {
-            row[1] for row in conn.execute(
-                "PRAGMA table_info(usbip_assignments)"
-            ).fetchall()
-        }
-        if "generation" not in usbip_columns:
-            conn.execute(
-                "ALTER TABLE usbip_assignments "
-                "ADD COLUMN generation INTEGER NOT NULL DEFAULT 0"
-            )
+        ensure_columns(
+            conn,
+            "usbip_assignments",
+            {"generation": "INTEGER NOT NULL DEFAULT 0"},
+        )
         conn.execute(f"PRAGMA user_version = {WorkerRuntime._SCHEMA_VERSION}")
 
     def connect(self):
@@ -500,33 +496,18 @@ class WorkerRuntime:
     def _validate_requested_module(self, argv: list[str]) -> None:
         """fail-fast：模块名不在套件 testcases/ 中时拒绝任务。
 
-        run_GMS_Test_Auto.sh argv 形如 ``[script, test_type, module?,
-        test_case?, ...]``；retry 模式（argv[2]=='retry'）与未指定模块时
-        跳过校验。套件路径从 --test-suite 参数解析。
+        统一通过 ``foundation.execution_spec.parse_gms_auto_argv`` 解析
+        ``run_GMS_Test_Auto.sh`` 参数，retry 模式与未指定模块时跳过校验。
         """
-        if len(argv) < 3 or argv[2].lower() == "retry":
-            return
-        suite_tools_path = ""
-        filter_modules: list[str] = []
-        for index, item in enumerate(argv):
-            if item == "--test-suite" and index + 1 < len(argv):
-                suite_tools_path = argv[index + 1]
-            elif item == "--include-filter" and index + 1 < len(argv):
-                mod_token = str(argv[index + 1]).strip().split()[0]
-                if mod_token and mod_token not in filter_modules:
-                    filter_modules.append(mod_token)
-        if not suite_tools_path:
+        from foundation.execution_spec import parse_gms_auto_argv
+
+        parsed = parse_gms_auto_argv(argv)
+        if parsed["is_retry"] or not parsed["suite_path"] or not parsed["requested_modules"]:
             return
         from .module_validation import validate_module_name
 
-        modules_to_check: list[str] = []
-        if not argv[2].startswith("--"):
-            modules_to_check.append(argv[2])
-        for mod_token in filter_modules:
-            if mod_token not in modules_to_check:
-                modules_to_check.append(mod_token)
-        for module in modules_to_check:
-            error = validate_module_name(module, suite_tools_path)
+        for module in parsed["requested_modules"]:
+            error = validate_module_name(module, parsed["suite_path"])
             if error:
                 raise ValueError(error)
 

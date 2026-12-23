@@ -42,7 +42,7 @@ class ClusterJobApiHardeningTests(unittest.TestCase):
         self.assertEqual(replay.json()["job"]["id"], first.json()["job"]["id"])
         self.assertEqual(replay.json()["command"]["id"], first.json()["command"]["id"])
         with self.repo.connect() as conn:
-            for table in ("cluster_jobs", "cluster_commands", "device_leases"):
+            for table in ("cluster_jobs", "cluster_commands", "cluster_job_attempts"):
                 self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 1)
 
     def test_job_key_conflicts_on_changed_input_and_is_account_scoped(self):

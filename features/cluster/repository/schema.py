@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from foundation.sqlite_store import ensure_columns
+
 from ..config import ClusterConfig
 
 
@@ -23,7 +25,6 @@ REQUIRED_TABLES = frozenset({
     "cluster_job_requests",
     "cluster_timeline_events",
     "cluster_job_attempts",
-    "device_leases",
     "cluster_device_reservations",
     "cluster_job_artifacts",
     "cluster_artifact_uploads",
@@ -33,23 +34,23 @@ REQUIRED_TABLES = frozenset({
 
 
 def ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
-    columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
-    if column not in columns:
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+    ensure_columns(conn, table, {column: definition})
 
 
 def migrate_transfers(conn: sqlite3.Connection) -> None:
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(cluster_transfers)")}
-    if "owner_id" not in columns:
-        conn.execute("ALTER TABLE cluster_transfers ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''")
-    if "metadata_json" not in columns:
-        conn.execute(
-            "ALTER TABLE cluster_transfers ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'"
-        )
+    ensure_columns(
+        conn,
+        "cluster_transfers",
+        {
+            "owner_id": "TEXT NOT NULL DEFAULT ''",
+            "metadata_json": "TEXT NOT NULL DEFAULT '{}'",
+        },
+    )
 
 
 def migrate_recovery_observability(conn: sqlite3.Connection) -> None:
     ensure_column(conn, "cluster_device_reservations", "claim_fences_json", "TEXT NOT NULL DEFAULT '[]'")
+    ensure_column(conn, "cluster_job_attempts", "claim_anchors_json", "TEXT NOT NULL DEFAULT '[]'")
     for column, definition in {
         "session_id": "TEXT NOT NULL DEFAULT ''",
         "connection_generation": "INTEGER NOT NULL DEFAULT 0",
@@ -92,29 +93,7 @@ def migrate_recovery_observability(conn: sqlite3.Connection) -> None:
     )
 
 
-def migrate_device_lease_unique_constraint(conn: sqlite3.Connection) -> None:
-    row = conn.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='device_leases'"
-    ).fetchone()
-    sql = str(row["sql"] if row else "")
-    if "device_id TEXT NOT NULL UNIQUE" not in sql:
-        return
-    conn.execute("DROP INDEX IF EXISTS idx_active_device_lease")
-    conn.execute("ALTER TABLE device_leases RENAME TO device_leases_legacy")
-    conn.execute("""CREATE TABLE device_leases (
-        id TEXT PRIMARY KEY, device_id TEXT NOT NULL, worker_id TEXT NOT NULL,
-        serial TEXT NOT NULL, job_id TEXT NOT NULL, attempt_id TEXT NOT NULL,
-        owner_id TEXT NOT NULL, status TEXT NOT NULL, generation INTEGER NOT NULL,
-        acquired_at TEXT NOT NULL, heartbeat_at TEXT NOT NULL,
-        expires_at TEXT NOT NULL, released_at TEXT NOT NULL,
-        FOREIGN KEY(job_id) REFERENCES cluster_jobs(id) ON DELETE CASCADE)""")
-    conn.execute("INSERT INTO device_leases SELECT * FROM device_leases_legacy")
-    conn.execute("DROP TABLE device_leases_legacy")
-    conn.execute("CREATE UNIQUE INDEX idx_active_device_lease ON device_leases(device_id) WHERE status='active'")
-
-
 def create_indexes(conn: sqlite3.Connection) -> None:
-    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_active_device_lease ON device_leases(device_id) WHERE status='active'")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_active_device_reservation ON cluster_device_reservations(device_id) WHERE status='active'")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_cluster_commands_operation ON cluster_commands(worker_id,operation_id) WHERE operation_id!=''")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_cluster_timeline_job ON cluster_timeline_events(job_id,id)")
@@ -122,6 +101,13 @@ def create_indexes(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_worker_metrics_time ON cluster_worker_metrics(worker_id,recorded_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_cluster_job_events_job ON cluster_job_events(job_id,sequence)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_cluster_command_events_cmd ON cluster_command_events(command_id,sequence)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_cluster_commands_job ON cluster_commands(job_id,attempt_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_cluster_commands_worker_type_created ON cluster_commands(worker_id,command_type,created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_cluster_commands_status_updated ON cluster_commands(status,updated_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_cluster_jobs_owner_created ON cluster_jobs(owner_id,created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_cluster_jobs_created ON cluster_jobs(created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_cluster_job_artifacts_job ON cluster_job_artifacts(job_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_cluster_transfers_worker_status ON cluster_transfers(worker_id,status)")
 
 
 def apply_schema(conn: sqlite3.Connection) -> None:
@@ -239,19 +225,10 @@ def apply_schema(conn: sqlite3.Connection) -> None:
             attempt_number INTEGER NOT NULL, worker_id TEXT NOT NULL,
             worker_job_id TEXT NOT NULL, dispatch_token TEXT NOT NULL,
             status TEXT NOT NULL, result_json TEXT NOT NULL,
+            claim_anchors_json TEXT NOT NULL DEFAULT '[]',
             started_at TEXT NOT NULL, heartbeat_at TEXT NOT NULL,
             finished_at TEXT NOT NULL, error TEXT NOT NULL,
             UNIQUE(job_id, attempt_number),
-            FOREIGN KEY(job_id) REFERENCES cluster_jobs(id) ON DELETE CASCADE
-        );
-        CREATE TABLE IF NOT EXISTS device_leases (
-            id TEXT PRIMARY KEY, device_id TEXT NOT NULL,
-            worker_id TEXT NOT NULL, serial TEXT NOT NULL,
-            job_id TEXT NOT NULL, attempt_id TEXT NOT NULL,
-            owner_id TEXT NOT NULL, status TEXT NOT NULL,
-            generation INTEGER NOT NULL, acquired_at TEXT NOT NULL,
-            heartbeat_at TEXT NOT NULL, expires_at TEXT NOT NULL,
-            released_at TEXT NOT NULL,
             FOREIGN KEY(job_id) REFERENCES cluster_jobs(id) ON DELETE CASCADE
         );
         CREATE TABLE IF NOT EXISTS cluster_device_reservations (

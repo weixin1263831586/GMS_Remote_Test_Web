@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import copy
 import re
+from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from .aoa_calibration import TouchMapping, complete_context, context_matches, convert_commands
 from .aoa_profile import parse_profile_commands
@@ -160,16 +161,38 @@ def require_firmware_digest(declaration, actual_sha256):
         raise ValueError("AOA compatibility firmware SHA-256 differs from the actual image; validate this firmware before flashing")
 
 
+def _format_cleanup_errors(cleanup_errors: Any) -> str:
+    if not isinstance(cleanup_errors, list) or not cleanup_errors:
+        return ""
+    parts: list[str] = []
+    for item in cleanup_errors:
+        if isinstance(item, dict):
+            step = str(item.get("step") or "").strip()
+            err = str(item.get("error") or "").strip()
+            if step and err:
+                parts.append(f"{step}: {err}")
+            elif err or step:
+                parts.append(err or step)
+        elif item:
+            text = str(item).strip()
+            if text:
+                parts.append(text)
+    return "; ".join(parts)
+
+
 def recovery_failure_reason(result: dict, error: str = "") -> str:
     if error:
         return error
+    cleanup_detail = _format_cleanup_errors(result.get("cleanup_errors"))
     if result.get("adb_recovered") is True:
         if result.get("native_mode_restored") is False:
             return "ADB 已连接，但原生 USB 模式恢复未确认；请检查 USB 状态"
         if result.get("cleanup_errors"):
+            if cleanup_detail:
+                return f"ADB 已连接，但 AOA USB 清理仍有异常（{cleanup_detail}）；请检查清理诊断"
             return "ADB 已连接，但 AOA USB 清理仍有异常；请检查清理诊断"
         return result.get("adb_hint") or "ADB 已连接，但 AOA 执行结果未通过验证；请检查回放结果"
-    return result.get("adb_hint") or {
+    base = result.get("adb_hint") or {
         "unauthorized": "ADB 尚未授权，请在设备上确认允许 USB 调试",
         "offline": "ADB 处于 offline，请检查 USB 连接",
         "absent": "尚未检测到 ADB，请检查 USB 调试开关及连接",
@@ -177,6 +200,9 @@ def recovery_failure_reason(result: dict, error: str = "") -> str:
         "ambiguous": "ADB 目标设备不唯一，请核对 USB 设备身份",
         "io_dead": "ADB 显示 device 但 I/O 无响应（adbd 半死）；请重启设备后再验证",
     }.get(result.get("adb_state"), "ADB 尚未恢复或尚未授权")
+    if cleanup_detail:
+        return f"{base}（清理异常: {cleanup_detail}）"
+    return base
 
 
 # The base AOA operation retains its original identity for existing runs.
@@ -297,3 +323,139 @@ def format_aoa_recovery_log_line(event) -> str | None:
     command = str(event.get("command") or "").strip()
     prefix = f"AOA {phase}" if phase else "AOA"
     return f"{prefix} {index}/{total} {command}".rstrip()
+
+
+_AOA_CONTEXT_BACKFILL_KEYS = (
+    "model",
+    "release",
+    "display",
+    "rotation",
+    "fingerprint",
+    "density",
+    "kernel",
+    "display_route",
+)
+
+
+def extract_device_aoa_context(device: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Build normalized AOA target context from a Worker inventory device entry.
+
+    Shared by manual firmware recovery and Automation Studio so both paths
+    backfill ``model``/``release``/``display``/``fingerprint`` consistently.
+    """
+    dev = device if isinstance(device, Mapping) else {}
+    properties = dev.get("properties") if isinstance(dev.get("properties"), Mapping) else {}
+    raw_ctx = properties.get("aoa_context")
+    context: dict[str, Any] = dict(raw_ctx) if isinstance(raw_ctx, Mapping) else {}
+    for key in _AOA_CONTEXT_BACKFILL_KEYS:
+        if key not in context:
+            context[key] = properties.get(key, dev.get(key))
+    context["release"] = context.get("release") or properties.get("android_version")
+    return context
+
+
+def classify_post_burn_aoa_stage(recovery: Mapping[str, Any]) -> tuple[str, bool]:
+    """Classify post-burn AOA recovery outcome into canonical stage and replay flag."""
+    result = recovery.get("result") if isinstance(recovery.get("result"), Mapping) else {}
+    replayed = bool(recovery.get("replay_completed") or result.get("replay_completed"))
+    if recovery.get("success"):
+        return "ADB_READY", replayed
+    return ("REPLAY_DONE_ADB_UNAVAILABLE" if replayed else "AOA_RECOVERY_FAILED"), replayed
+
+
+def format_post_burn_aoa_failure(error: str, *, replay_completed: bool) -> str:
+    """Format actionable user-facing failure text for post-burn AOA recovery."""
+    if replay_completed:
+        return (
+            f"固件烧写与 AOA 回放均已完成，但 ADB 恢复未确认：{error}。"
+            "输入已生效，无需重新烧写或回放；请重启设备或人工确认 USB 调试后重新验证 ADB"
+        )
+    return (
+        f"固件烧写已完成，AOA 恢复失败：{error}。"
+        "请检查设备并单独调试 AOA，无需重新烧写；若显示 unauthorized，请在设备上确认允许 USB 调试"
+    )
+
+
+AOA_CORE_WORKER_CAPABILITIES = (
+    "aoa_identity_fencing_v1",
+    "aoa_usb_hid_v1",
+    "aoa_record_input_v1",
+    "aoa_hid_modes_v1",
+)
+
+_AOA_CAPABILITY_ERRORS: dict[str, dict[str, str]] = {
+    "zh": {
+        "base": "请更新目标 Worker 并确认 AOA、ADB 依赖可用后再烧写",
+        "aoa_identity_fencing_v1": "请更新目标 Worker 并确认 AOA、ADB 依赖可用后再烧写",
+        "aoa_hid_modes_v1": "请更新目标 Worker 并确认 AOA、ADB 依赖可用后再烧写",
+        "firmware_aoa_recovery_v1": "请更新目标 Worker 并确认 AOA、ADB 依赖可用后再烧写",
+        "aoa_usb_hid_v1": "请更新目标 Worker 并确认 AOA、ADB 依赖可用后再烧写",
+        "aoa_stage_recovery_v1": "目标 Worker 不支持分阶段 AOA 恢复，请更新 Worker 后再执行",
+        "gsi_execution_evidence_v1": "目标 Worker 不支持 GSI 执行证据回执，请更新 Worker 后再烧写",
+        "aoa_semantic_v1": "Worker 不支持认证语义回放，请更新 Worker 后再烧写",
+        "aoa_affine_mapping_v2": "Worker 标定映射协议过旧，请更新 Worker 后再烧写",
+        "aoa_per_command_v1": "Worker 不支持按单条方式回放，请更新 Worker 后再烧写",
+    },
+    "en": {
+        "aoa_identity_fencing_v1": "Worker AOA safety contract is outdated; update the Worker before flashing",
+        "aoa_hid_modes_v1": "Worker does not support explicit AOA HID modes; update it before flashing",
+        "firmware_aoa_recovery_v1": "Worker does not support firmware AOA recovery; update it before flashing",
+        "aoa_usb_hid_v1": "Worker AOA recovery requires pyusb and ADB before flashing",
+        "aoa_stage_recovery_v1": "Worker does not support staged AOA recovery; update Worker before mutation",
+        "gsi_execution_evidence_v1": "Worker does not support GSI execution evidence; update Worker before flashing",
+        "aoa_semantic_v1": "Worker does not support certified semantic recovery; update it before flashing",
+        "aoa_affine_mapping_v2": "Worker AOA mapping protocol is outdated; update it before flashing",
+        "aoa_per_command_v1": "Worker does not support per-command AOA playback; update it before flashing",
+    },
+}
+
+
+def check_worker_aoa_base_capabilities(
+    capabilities: Mapping[str, Any] | None,
+    *,
+    require_firmware_recovery: bool = False,
+    require_staged_recovery: bool = False,
+    require_gsi_evidence: bool = False,
+    locale: Literal["zh", "en"] = "zh",
+) -> str | None:
+    """Validate base Worker AOA capabilities shared by manual burn and Automation Studio."""
+    caps = capabilities if isinstance(capabilities, Mapping) else {}
+    messages = _AOA_CAPABILITY_ERRORS[locale]
+    if caps.get("aoa_identity_fencing_v1") is not True:
+        return messages["aoa_identity_fencing_v1"]
+    if caps.get("aoa_hid_modes_v1") is not True:
+        return messages["aoa_hid_modes_v1"]
+    if require_firmware_recovery and caps.get("firmware_aoa_recovery_v1") is not True:
+        return messages["firmware_aoa_recovery_v1"]
+    if require_staged_recovery and caps.get("aoa_stage_recovery_v1") is not True:
+        return messages["aoa_stage_recovery_v1"]
+    if require_gsi_evidence and caps.get("gsi_execution_evidence_v1") is not True:
+        return messages["gsi_execution_evidence_v1"]
+    if caps.get("aoa_usb_hid_v1") is not True or caps.get("aoa_record_input_v1") is not True:
+        return messages["aoa_usb_hid_v1"]
+    return None
+
+
+def check_worker_aoa_profile_capabilities(
+    capabilities: Mapping[str, Any] | None,
+    *,
+    hid_options: Sequence[Mapping[str, Any]] = (),
+    mappings: Sequence[Mapping[str, Any]] = (),
+    locale: Literal["zh", "en"] = "zh",
+) -> str | None:
+    """Validate profile-dependent Worker AOA capabilities (semantic, affine mapping, per-command)."""
+    caps = capabilities if isinstance(capabilities, Mapping) else {}
+    messages = _AOA_CAPABILITY_ERRORS[locale]
+    if any(item.get("aoa_semantic_plan") for item in mappings) and caps.get("aoa_semantic_v1") is not True:
+        return messages["aoa_semantic_v1"]
+    if (
+        any(item.get("aoa_touch_mapping") or item.get("aoa_source_touch_mapping") for item in mappings)
+        and caps.get("aoa_affine_mapping_v2") is not True
+    ):
+        return messages["aoa_affine_mapping_v2"]
+    if (
+        any(option.get("aoa_hid_session_mode") == "per_command" for option in hid_options)
+        and caps.get("aoa_per_command_v1") is not True
+    ):
+        return messages["aoa_per_command_v1"]
+    return None

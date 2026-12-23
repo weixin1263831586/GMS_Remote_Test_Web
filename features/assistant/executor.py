@@ -69,7 +69,7 @@ _CATEGORY_LABELS = {
     "agent": "Agent",
     "redmine": "Redmine",
     "gerrit": "Gerrit",
-    "automation": "GMS ATS",
+    "automation": "自动工坊",
     "cluster": "主机集群",
     "build": "构建",
     "knowledge": "知识库",
@@ -138,19 +138,21 @@ class ActionExecutor:
 
         try:
             principal = require_authenticated_user(request)
-            if principal.role == "worker_service":
-                raise HTTPException(
-                    status_code=403,
-                    detail="Worker service accounts cannot use the assistant",
-                )
         except HTTPException as exc:
             return http_error_result(tool_name, exc)
+        except ApiError as exc:
+            return api_error_result(tool_name, exc)
+        if principal.role == "worker_service":
+            return api_error_result(
+                tool_name,
+                ApiError.forbidden("Worker service accounts cannot use the assistant"),
+            )
 
         # Test launches are durable ATS runs. Never let a generic Agent
         # tool invocation bypass their idempotency, retry or device lease.
         # Normal chat confirmations submit through plain_test_submission.
         if tool_name == "test_start":
-            message = "请先生成普通测试计划并确认，通过 GMS ATS 工作流启动测试。"
+            message = "请先生成普通测试计划并确认，通过自动工坊工作流启动测试。"
             return ToolResult(
                 success=False, tool_name=tool_name, error=message,
                 formatted_text=message, page="automation",
@@ -255,10 +257,7 @@ class ActionExecutor:
             signature = cached_signature(func)
             if "request" in signature.parameters:
                 if request is None:
-                    raise HTTPException(
-                        status_code=401,
-                        detail="Authenticated request context is required",
-                    )
+                    raise ApiError.unauthenticated("Authenticated request context is required")
                 kwargs.setdefault("request", request)
             for name, parameter in signature.parameters.items():
                 default = parameter.default
@@ -269,10 +268,7 @@ class ActionExecutor:
                     and default.__class__.__name__ == "Depends"
                 ):
                     if request is None or not callable(default.dependency):
-                        raise HTTPException(
-                            status_code=401,
-                            detail="Route authorization context is required",
-                        )
+                        raise ApiError.unauthenticated("Route authorization context is required")
                     resolved = default.dependency(request)
                     kwargs[name] = (
                         await resolved if inspect.isawaitable(resolved) else resolved
@@ -313,6 +309,8 @@ class ActionExecutor:
                     formatted_text=f"查询失败: {safe_error}",
                 ), {}
             return None, payload
+        except ApiError as exc:
+            return api_error_result(tool_name_for_error or func_name, exc), {}
         except HTTPException as exc:
             return http_error_result(tool_name_for_error or func_name, exc), {}
         except Exception:

@@ -130,8 +130,8 @@ class CommandEventUploader:
         while True:
             if self._stopped.is_set() and not pending_batch and self._queue.empty():
                 return
-            if pending_batch is None:
-                pending_batch = self._collect_batch()
+            if not pending_batch:
+                pending_batch = self._collect_batch() or None
                 if not pending_batch:
                     if self._stopped.wait(0.2):
                         # stopped 置位后再检查一轮，确保排空语义。

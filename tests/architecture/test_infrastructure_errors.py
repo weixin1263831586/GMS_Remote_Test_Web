@@ -4,7 +4,7 @@ A literal ``HTTPException(500|502|503|504)`` has no error code until the global
 handler guesses one, and a dict ``detail`` skips that guess. Callers that need
 502, 503, or 504 construct ``ApiError`` so the code is chosen at the raise
 site. Client errors stay ``HTTPException``. The handler fallback for a stray
-string ``HTTPException(5xx)`` remains covered by ``foundation/test_error_model.py``.
+string ``HTTPException(5xx)`` remains covered by the error-model tests.
 """
 
 from __future__ import annotations

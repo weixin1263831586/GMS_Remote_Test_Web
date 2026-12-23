@@ -13,6 +13,10 @@ from pathlib import Path
 from foundation.error_model import ApiError
 from foundation.execution_spec import (
     ExecutionSpecError,
+    find_tradefed_binary_in_dir,
+    normalize_retry_dir,
+    parse_gms_auto_argv,
+    resolve_gms_auto_script_path,
 )
 from foundation.execution_spec import (
     build_argv_from_spec as _build_argv_from_spec,
@@ -87,22 +91,20 @@ def build_default_argv(
         str(Path(suite_path) / f"{suite_type}-tradefed") if suite_type else ""
     )
     if not executable and worker_id == local_worker_id:
-        executable = next(
-            (
-                str(Path(suite_path) / name)
-                for name in (
-                    "cts-tradefed",
-                    "gts-tradefed",
-                    "vts-tradefed",
-                    "sts-tradefed",
-                )
-                if (Path(suite_path) / name).exists()
-            ),
-            "",
-        )
+        executable = find_tradefed_binary_in_dir(suite_path, require_executable=False) or ""
     if not executable:
         raise ApiError.conflict(
             "suite executable not found",
             next_actions=({"action": "Verify suite tools directory contains the tradefed binary"},),
         )
     return [executable, "list", "devices"], suite_path, suite_key
+
+
+__all__ = [
+    "build_argv_from_spec",
+    "build_default_argv",
+    "canonicalize_execution_spec",
+    "normalize_retry_dir",
+    "parse_gms_auto_argv",
+    "resolve_gms_auto_script_path",
+]

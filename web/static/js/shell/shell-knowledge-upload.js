@@ -1,10 +1,11 @@
 // Knowledge workspace upload modal, drop-zone and XHR progress helpers; bundled via data-shell-runtime.
-        function kbSetUploadStatus(message = '', percent = null) {
+        function kbSetUploadStatus(message = '', percent = null, liveStartMs = NaN) {
             const status = document.getElementById('kb-upload-status');
             if (!status) return;
             ModalManager.setMinimizedTitle('kb-upload-modal', [message, percent === null ? '' : typeof percent === 'number' ? percent + '%' : percent].filter(Boolean).join(' · '));
             if (percent === null) {
                 status.textContent = message;
+                window.GmsLiveClock?.sync();
                 return;
             }
             let label = status.querySelector('.kb-upload-label');
@@ -19,6 +20,14 @@
             label.textContent = message;
             label.title = message;
             value.textContent = typeof percent === 'number' ? `${percent}%` : percent;
+            if (Number.isFinite(liveStartMs)) {
+                value.dataset.liveElapsedStart = String(liveStartMs);
+                value.dataset.liveElapsedFormat = 'clock';
+                value.dataset.liveElapsedPrefix = '耗时 ';
+            } else {
+                delete value.dataset.liveElapsedStart;
+            }
+            window.GmsLiveClock?.sync();
         }
 
         function kbBindUploadDropZone() {
@@ -108,9 +117,10 @@
             let milestone = 0;
             let latest = {phase: 'uploading', percent: 0};
             const started = performance.now();
+            const startedEpochMs = window.GmsLiveClock ? window.GmsLiveClock.now() : Date.now();
             const render = () => {
                 const elapsed = Math.max(0, Math.floor((performance.now() - started) / 1000));
-                onProgress(latest, elapsed);
+                onProgress(latest, elapsed, startedEpochMs);
             };
             const update = (phase, value, details = {}) => {
                 if (Number.isFinite(value) && value >= milestone) {
@@ -127,7 +137,7 @@
                 } finally {
                     if (!signal.aborted) render();
                 }
-            }, {interval: 1000, immediate: true});
+            }, {interval: 2500, immediate: true});
             try {
                 const doc = await kbFetch(url, {method:'POST', body:form}, kbUploadTransport(uploadId, update));
                 update('complete', 100);
@@ -170,18 +180,23 @@
                         reconciling: '校对原文', exporting: '导出图文', ocr_retry: '补充 OCR',
                         serializing: '整理解析产物', extracting: '提取文档正文',
                         saving: '保存及索引', finalizing: '正在完成', complete: '已完成'};
-                    const doc = await kbUploadWithProgress(url, form, (progress, elapsed) => {
+                    const doc = await kbUploadWithProgress(url, form, (progress, elapsed, startedEpochMs) => {
                         const {phase, percent, completed, total} = progress;
                         const measured = Number.isInteger(completed) && Number.isInteger(total)
                             && total > 0 && completed >= 0 && completed <= total;
                         const pages = measured ? (phase === 'ocr_retry'
                             ? ` · 第 ${Math.min(completed + 1, total)}/${total} 页` : ` · ${completed}/${total} 页`)
                             : Number.isInteger(total) && total > 0 ? ` · 共 ${total} 页` : '';
-                        const time = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`;
+                        const time = `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`;
+                        const showElapsed = phase !== 'uploading' && phase !== 'complete' && !(measured && phase !== 'ocr_retry');
                         const value = phase === 'uploading' ? (progress.stagePercent ?? 0) + '%'
                             : phase === 'complete' ? '100%'
                             : measured && phase !== 'ocr_retry' ? '阶段 ' + Math.floor(completed * 100 / total) + '%' : '耗时 ' + time;
-                        kbSetUploadStatus(`${labels[phase] || '处理中'}${pages} · ${i + 1}/${files.length}: ${files[i].name}`, value);
+                        kbSetUploadStatus(
+                            `${labels[phase] || '处理中'}${pages} · ${i + 1}/${files.length}: ${files[i].name}`,
+                            value,
+                            showElapsed ? startedEpochMs : NaN,
+                        );
                     });
                     lastDocId = doc.doc_id;
                     if (doc.import_status === 'duplicate') duplicates++;

@@ -300,7 +300,7 @@ WEBAPP_PAGES: dict[str, tuple[str, str]] = {
     "tools": ("常用工具", "下载和维护常用工具"),
     "security-audit": ("安全审计", "查看访问和接口审计"),
     "gms-assistant": ("GMS助手", "外部 GMS 助手"),
-    "automation": ("GMS ATS", "查看和管理自动化测试流水线"),
+    "automation": ("自动工坊", "查看和管理自动化测试流水线"),
     "cluster": ("主机集群", "查看 Worker、设备和持久化集群任务"),
     "redmine-agent": ("Redmine看板", "个人/部门 Redmine 统计、未回复问题和 RedmineAgent 扫描"),
     "gerrit-dashboard": ("Gerrit看板", "查询 Gerrit 变更和配置 Gerrit dashboard profiles"),
@@ -380,7 +380,7 @@ def generate_capability_overview() -> str:
         "- 查询状态：设备/型号、空闲占用、测试状态、测试套件、报告、ATS 流水线、Cluster Worker/任务、构建任务、知识库、在线用户、系统健康、VPN、USB/IP、配置摘要。\n"
         "- 执行操作：启动/停止测试、失败 retry、取消/重试 ATS 或集群任务、连接 WiFi、重启/remount/投屏设备、VPN/USB-IP 操作、知识文档创建、报告下载/删除等；有风险或会改状态的操作会先让你确认。\n"
         "- 分析问题：报告分析、失败用例诊断、APK/JAR 反编译、套件 APK 源码分析、OpenGrok 代码搜索。\n"
-        "- 页面导航：打开测试界面、设备管理、设备串口、报告管理、报告分析、APK分析、测试套件、GMS ATS、主机集群、Redmine看板、Gerrit看板、知识空间、终端、桌面、常用网址、常用工具、安全审计。\n\n"
+        "- 页面导航：打开测试界面、设备管理、设备串口、报告管理、报告分析、APK分析、测试套件、自动工坊、主机集群、Redmine看板、Gerrit看板、知识空间、终端、桌面、常用网址、常用工具、安全审计。\n\n"
         "你可以直接这样说：\n"
         "- 「rk3572设备」或「空闲设备」\n"
         "- 「最近报告」或「分析最新失败报告」\n"
@@ -409,7 +409,7 @@ def generate_page_overview() -> str:
         "- 常用工具：维护可下载工具条目，从服务器白名单工具目录下载脚本或二进制工具。\n"
         "- 安全审计：查看页面访问、API 调用、请求摘要、响应摘要和耗时，辅助追踪操作记录。\n"
         "- GMS助手：打开外部/内置 GMS 知识助手入口。\n"
-        "- GMS ATS：把 Gerrit 触发、构建产物、设备选择、烧写、测试执行和结果回写串成自动化测试站流程。\n"
+        "- 自动工坊：把 Gerrit 触发、构建产物、设备选择、烧写、测试执行和结果回写串成自动化测试站流程。\n"
         "- 主机集群：查看 Controller/Worker、设备、套件、运行任务和部署状态，管理持久化 Cluster Job。\n"
         "- Redmine看板：查看个人/部门/项目 Redmine 统计、待回复、超阈值未回复、解决趋势和问题明细。\n"
         "- Gerrit看板：查看个人/部门 Gerrit 提交统计、查询变更、趋势明细和成员配置。\n"

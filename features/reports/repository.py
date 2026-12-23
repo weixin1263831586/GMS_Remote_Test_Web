@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
-from foundation.database import open_write_sqlite
+from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import utc_iso_offset
 from foundation.tradefed_report_type import (
     merge_report_test_type,
@@ -23,84 +23,73 @@ from foundation.tradefed_report_type import (
 logger = logging.getLogger(__name__)
 
 
-class TestReportDB:
+class TestReportDB(SqliteStore):
     """SQLite-backed report store with mandatory principal ownership."""
+
+    _REQUIRED_TABLES = frozenset({"reports"})
+    _FILE_MODE = 0o600
+    _BEGIN_IMMEDIATE_SCHEMA = False
 
     def __init__(self, db_path: str | None = None):
         if db_path is None:
-            self.db_path = str(settings.data_root / "reports" / "reports.sqlite3")
+            target = settings.data_root / "reports" / "reports.sqlite3"
         else:
             requested = Path(db_path)
             if requested.suffix.lower() != ".sqlite3":
                 raise ValueError("report database path must use the .sqlite3 suffix")
-            self.db_path = str(requested)
+            target = requested
         self.lock = threading.RLock()
-        Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-        self._initialize()
+        super().__init__(target)
 
-    def _open_connection(self) -> sqlite3.Connection:
-        Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-        return open_write_sqlite(self.db_path)
-
-    def _connect(self) -> sqlite3.Connection:
-        conn = self._open_connection()
-        schema_exists = conn.execute(
-            """SELECT 1 FROM sqlite_master
-               WHERE type='table' AND name='reports'"""
-        ).fetchone() is not None
-        if not schema_exists:
-            conn.close()
-            self._initialize()
-            conn = self._open_connection()
-        return conn
-
-    def _initialize(self) -> None:
-        with self.lock, self._open_connection() as conn:
-            conn.execute("PRAGMA synchronous=NORMAL")
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS reports (
-                    report_id TEXT PRIMARY KEY,
-                    timestamp TEXT NOT NULL,
-                    owner_id TEXT NOT NULL,
-                    test_type TEXT NOT NULL DEFAULT 'UNKNOWN',
-                    status TEXT NOT NULL DEFAULT 'unknown',
-                    worker_id TEXT NOT NULL DEFAULT '',
-                    cluster_job_id TEXT NOT NULL DEFAULT '',
-                    attempt_id TEXT NOT NULL DEFAULT '',
-                    automation_run_id TEXT NOT NULL DEFAULT '',
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    payload_json TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_reports_owner_created
-                    ON reports(owner_id, created_at DESC);
-                CREATE INDEX IF NOT EXISTS idx_reports_timestamp
-                    ON reports(timestamp, created_at DESC);
-                CREATE INDEX IF NOT EXISTS idx_reports_type_created
-                    ON reports(test_type, created_at DESC);
-                CREATE INDEX IF NOT EXISTS idx_reports_status_created
-                    ON reports(status, created_at DESC);
-                CREATE INDEX IF NOT EXISTS idx_reports_cluster_job
-                    ON reports(cluster_job_id, attempt_id);
-                CREATE INDEX IF NOT EXISTS idx_reports_automation_run
-                    ON reports(automation_run_id);
-                CREATE INDEX IF NOT EXISTS idx_reports_worker_created
-                    ON reports(worker_id, created_at DESC, report_id DESC);
-                CREATE INDEX IF NOT EXISTS idx_reports_cluster_created
-                    ON reports(cluster_job_id, attempt_id, created_at DESC, report_id DESC);
-                CREATE INDEX IF NOT EXISTS idx_reports_attempt_created
-                    ON reports(attempt_id, created_at DESC, report_id DESC);
-                CREATE INDEX IF NOT EXISTS idx_reports_automation_created
-                    ON reports(automation_run_id, created_at DESC, report_id DESC);
-                """
-            )
-            conn.commit()
-        Path(self.db_path).chmod(0o600)
+    def _init_schema(self) -> None:
+        super()._init_schema()
         try:
             self.backfill_report_test_types()
         except Exception:
             logger.debug("Skipping report test_type backfill", exc_info=True)
+
+    _initialize = _init_schema
+
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS reports (
+                report_id TEXT PRIMARY KEY,
+                timestamp TEXT NOT NULL,
+                owner_id TEXT NOT NULL,
+                test_type TEXT NOT NULL DEFAULT 'UNKNOWN',
+                status TEXT NOT NULL DEFAULT 'unknown',
+                worker_id TEXT NOT NULL DEFAULT '',
+                cluster_job_id TEXT NOT NULL DEFAULT '',
+                attempt_id TEXT NOT NULL DEFAULT '',
+                automation_run_id TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                payload_json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_reports_owner_created
+                ON reports(owner_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_reports_timestamp
+                ON reports(timestamp, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_reports_type_created
+                ON reports(test_type, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_reports_status_created
+                ON reports(status, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_reports_cluster_job
+                ON reports(cluster_job_id, attempt_id);
+            CREATE INDEX IF NOT EXISTS idx_reports_automation_run
+                ON reports(automation_run_id);
+            CREATE INDEX IF NOT EXISTS idx_reports_worker_created
+                ON reports(worker_id, created_at DESC, report_id DESC);
+            CREATE INDEX IF NOT EXISTS idx_reports_cluster_created
+                ON reports(cluster_job_id, attempt_id, created_at DESC, report_id DESC);
+            CREATE INDEX IF NOT EXISTS idx_reports_attempt_created
+                ON reports(attempt_id, created_at DESC, report_id DESC);
+            CREATE INDEX IF NOT EXISTS idx_reports_automation_created
+                ON reports(automation_run_id, created_at DESC, report_id DESC);
+            """
+        )
 
     def backfill_report_test_types(self) -> int:
         """Upgrade generic CTS/GTS/GSI records from their on-disk test_result.xml headers."""
@@ -110,7 +99,7 @@ class TestReportDB:
                 """
                 SELECT report_id, test_type, payload_json
                 FROM reports
-                WHERE UPPER(test_type) IN ('CTS', 'GTS', 'GSI')
+                WHERE test_type IN ('CTS', 'GTS', 'GSI', 'cts', 'gts', 'gsi')
                 """
             ).fetchall()
             for row in rows:

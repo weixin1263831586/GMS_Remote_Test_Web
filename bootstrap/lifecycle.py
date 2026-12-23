@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from bootstrap.dependencies import AppServices
@@ -181,7 +181,7 @@ async def _periodic_build_evidence() -> None:
     from features.build import get_build_service
 
     async def tick() -> None:
-        get_build_service().start_build_evidence_sealing()
+        await run_owned_thread(get_build_service().start_build_evidence_sealing)
 
     await run_periodic(tick, interval=15, error_delay=30, logger=logger,
                        name="Build evidence reconciliation")
@@ -471,46 +471,71 @@ def create_lifespan(services: AppServices):
             try:
                 yield
             finally:
+                async def _run_async_cleanup(step_name: str, coro) -> None:
+                    try:
+                        await coro
+                    except asyncio.CancelledError:
+                        pass
+                    except Exception:
+                        logger.exception('Shutdown step failed: %s', step_name)
+
+                def _run_sync_cleanup(step_name: str, fn) -> None:
+                    try:
+                        fn()
+                    except Exception:
+                        logger.exception('Shutdown step failed: %s', step_name)
+
                 from features.gms.radar import stop_radar
 
-                await stop_radar(radar_task)
-                await stop_loop_watchdog(loop_watchdog_task)
-                unbind_event_bus_loop(event_loop)
+                await _run_async_cleanup('stop_radar', stop_radar(radar_task))
+                await _run_async_cleanup('stop_loop_watchdog', stop_loop_watchdog(loop_watchdog_task))
+                _run_sync_cleanup('unbind_event_bus_loop', lambda: unbind_event_bus_loop(event_loop))
+
                 background_tasks = list(global_state.background_tasks)
                 for task in background_tasks:
                     task.cancel()
                 if background_tasks:
-                    await asyncio.gather(
-                        *background_tasks,
-                        return_exceptions=True,
+                    await _run_async_cleanup(
+                        'background_tasks',
+                        asyncio.gather(*background_tasks, return_exceptions=True),
                     )
                 periodic_tasks = (cleanup_task, knowledge_sync_task, task_recovery_task,
                                   build_log_archive_task, build_evidence_task)
                 for task in periodic_tasks:
                     task.cancel()
-                await asyncio.gather(*periodic_tasks, return_exceptions=True)
+                await _run_async_cleanup(
+                    'periodic_tasks',
+                    asyncio.gather(*periodic_tasks, return_exceptions=True),
+                )
                 if usb_dispatch_task:
                     usb_dispatch_task.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await usb_dispatch_task
+                    await _run_async_cleanup('usb_dispatch_task', usb_dispatch_task)
                 if automation_task:
                     from features.automation.worker import stop_automation_worker
 
-                    with suppress(asyncio.CancelledError):
-                        await stop_automation_worker()
-                if redmine_task:
-                    await stop_redmine_agent_scheduler()
-                serial_console_service.stop()
+                    await _run_async_cleanup('stop_automation_worker', stop_automation_worker())
                 try:
-                    stop_local_bridge()
+                    from features.automation.preflight import preflight_coordinator
+
+                    preflight_coordinator.shutdown(wait=False, cancel_futures=True)
                 except Exception:
-                    pass
-                stop_usbip_reconnect_tasks()
-                stop_usb_monitor()
-                await asyncio.to_thread(ssh_manager.pool.close)
-                await novnc_session.close()
+                    logger.exception('Shutdown step failed: preflight_coordinator.shutdown')
+                if redmine_task:
+                    await _run_async_cleanup('stop_redmine_agent_scheduler', stop_redmine_agent_scheduler())
+                _run_sync_cleanup('serial_console_service.stop', serial_console_service.stop)
+                _run_sync_cleanup('stop_local_bridge', stop_local_bridge)
+                _run_sync_cleanup('stop_usbip_reconnect_tasks', stop_usbip_reconnect_tasks)
+                _run_sync_cleanup('stop_usb_monitor', stop_usb_monitor)
+                await _run_async_cleanup('ssh_manager.pool.close', asyncio.to_thread(ssh_manager.pool.close))
+                await _run_async_cleanup('novnc_session.close', novnc_session.close())
                 app.state.novnc_client_session = None
-                bind_remote_claim_verifier(None)
-                bind_remote_execution_journal(None)
+                _run_sync_cleanup('bind_remote_claim_verifier', lambda: bind_remote_claim_verifier(None))
+                _run_sync_cleanup('bind_remote_execution_journal', lambda: bind_remote_execution_journal(None))
+                try:
+                    from foundation.security_audit import security_audit_logger
+
+                    security_audit_logger.shutdown(timeout=5.0)
+                except Exception:
+                    logger.exception('Shutdown step failed: security_audit_logger.shutdown')
 
     return lifespan

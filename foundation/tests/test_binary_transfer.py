@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from foundation.binary_transfer import (
+from foundation.transfer.staging import (
     RangeCallableSource,
     publish_staged_file,
     stage_resumable_binary,

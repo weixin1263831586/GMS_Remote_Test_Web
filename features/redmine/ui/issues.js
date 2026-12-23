@@ -231,7 +231,7 @@ function renderIssueCard(item) {
       <button class="ka-btn" data-click="toggleIssueWorkbench" data-a0="${item.issue_id}" title="展开相似工单、历史回复和附件解析摘要" data-busy-size="icon">🧩 展开依据</button>
       <button class="ka-btn" data-click="saveIssueToWiki" data-a0="${item.issue_id}" title="把该工单存入 Wiki「Redmine问题沉淀」分类，并建立外链" data-busy-size="long">📥 存为Wiki</button>
       <button class="ka-btn" data-click="navigateFromRedmineIssue" data-a0="reports" data-a1="${item.issue_id}" title="保留工单上下文并打开测试报告">📊 关联报告</button>
-      <button class="ka-btn" data-click="navigateFromRedmineIssue" data-a0="automation" data-a1="${item.issue_id}" title="保留工单上下文并打开 GMS ATS">⚙️ 关联 ATS</button>
+      <button class="ka-btn" data-click="navigateFromRedmineIssue" data-a0="automation" data-a1="${item.issue_id}" title="保留工单上下文并打开自动工坊">⚙️ 关联自动工坊</button>
     </div>
     <div id="issue-workbench-${item.issue_id}" class="issue-workbench" style="display:none"></div>
   </div>`;

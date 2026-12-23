@@ -226,7 +226,7 @@ function renderIssueWorkbench(data) {
       <section class="workbench-block">
         <div class="workbench-title">附件 / 截图 / 日志证据</div>
         ${failures.length ? `<div class="mini-evidence-title">失败项</div>${failures.map(f => `<div class="evidence-line"><b>${esc(f.module || '-')}</b> ${esc(f.name || '')}<br><span>${esc(f.reason || '')}</span></div>`).join('')}` : ''}
-        ${attachments.length ? attachments.map(a => renderAttachmentEvidence(a)).join('') : `<div class="muted">暂无本地解析结果；附件文件不存入内部知识库，请通过上方“Redmine附件 / 补丁”或 <a href="${redmineIssueAttachmentsUrl(data.issue_id)}" target="_blank">Redmine 附件区</a> 查看源文件。</div>`}
+        ${attachments.length ? attachments.map(a => renderAttachmentEvidence(a)).join('') : `<div class="muted">暂无本地解析结果；附件文件不存入内部知识库，请通过上方“Redmine附件 / 补丁”或 <a href="${esc(redmineIssueAttachmentsUrl(data.issue_id))}" target="_blank" rel="noopener noreferrer">Redmine 附件区</a> 查看源文件。</div>`}
       </section>
       <section class="workbench-block">
         <div class="workbench-title">历史回复摘要</div>

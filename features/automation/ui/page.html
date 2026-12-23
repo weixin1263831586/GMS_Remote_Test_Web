@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GMS ATS</title>
+    <title>自动工坊</title>
     <link rel="stylesheet" href="/static/css/theme.css">
     <style>
 {{AUTOMATION_CSS}}
@@ -23,7 +23,7 @@
 <body class="ui-standalone-controls">
     <main class="ats-shell">
 <header class="ats-toolbar workspace-header">
-    <nav class="workflow-tabs workspace-tabs" role="tablist" aria-label="GMS ATS workflow">
+    <nav class="workflow-tabs workspace-tabs" role="tablist" aria-label="自动工坊工作流">
         <button type="button" role="tab" aria-selected="true" class="workflow-tab active workspace-tab" data-workflow="runs" data-click="switchWorkflowPane" data-a0="runs">自动化任务</button>
         <button type="button" role="tab" aria-selected="false" class="workflow-tab workspace-tab" data-workflow="plans" data-click="switchWorkflowPane" data-a0="plans">定时计划</button>
         <button id="ops-indicator" type="button" role="tab" aria-selected="false" class="workflow-tab workspace-tab" data-workflow="ops" data-click="switchWorkflowPane" data-a0="ops" title="查看自动化运行告警">运行告警</button>
@@ -33,6 +33,7 @@
         <button type="button" id="ats-global-refresh" data-click="loadAll" data-busy-size="short" disabled>刷新</button>
         <button type="button" class="primary" data-workflow="create" data-click="switchWorkflowPane" data-a0="create" disabled>新建任务</button>
         <button type="button" id="ats-new-plan" class="primary" data-click="newTestPlan" hidden data-busy-size="plain" disabled>新建计划</button>
+        <button type="button" id="ops-kill-switch" data-click="toggleKillSwitch" hidden data-busy-size="plain">暂停推进</button>
         <details class="ats-more-menu ui-more-menu">
             <summary class="ats-more-btn ui-more-trigger">更多</summary>
             <div class="ats-more-dropdown ui-more-dropdown">
@@ -47,6 +48,8 @@
   <script src="/automation/tab-boot.js"></script>
 </header>
 <script src="/static/js/embedded-ui/resource-registry.js"></script>
+<script src="/static/js/embedded-ui/log-viewer.js"></script>
+<script src="/static/js/embedded-ui/empty-state.js"></script>
 <script src="/static/js/workspace-tabs.js"></script>
 <script src="/static/js/embedded-workspace.js" data-embedded-header></script>
 <script src="/static/js/modal-lifecycle.js"></script>
@@ -113,7 +116,7 @@
                         <span id="plan-selection-count" class="muted" aria-live="polite">已选 0 项</span>
                     </form>
                     <div class="list-table-wrap task-table-scroll ui-workspace-scroll ui-panel-frame"><table class="ui-table list-table ats-plan-table"><thead><tr><th><input type="checkbox" id="plan-select-page" aria-label="选择本页计划" data-change="selectVisiblePlans"></th><th>计划名称 / 标签</th><th>测试步骤</th><th>执行周期</th><th>下次执行</th><th>上次执行</th><th>状态</th><th>操作</th></tr></thead><tbody id="test-plan-list"></tbody></table><div id="plan-list-empty" class="ui-empty-state"><div data-list-loading data-loading-orbit="正在加载定时计划…" data-loading-orbit-stage></div><span id="plan-list-empty-message" hidden></span><button type="button" id="plan-empty-create" aria-label="从空列表新建计划" data-click="newTestPlan" hidden data-busy-size="plain">新建计划</button></div></div>
-                    <nav class="history-pager ui-pagination ui-pagination-footer" aria-label="定时计划分页"><span id="plan-page-label" aria-live="polite">共 0 项</span><label>每页<select id="plan-page-limit" data-change="applyPlanFilters"><option value="25">25 条</option><option value="50">50 条</option><option value="100">100 条</option></select></label><button type="button" id="plan-page-prev" data-click="changePlanPage" data-a0="-1" disabled>上一页</button><button type="button" id="plan-page-next" data-click="changePlanPage" data-a0="1" disabled>下一页</button></nav>
+                    <nav class="history-pager ui-pagination ui-pagination-footer" aria-label="定时计划分页" hidden><span id="plan-page-label" aria-live="polite">共 0 项</span><label>每页<select id="plan-page-limit" data-change="applyPlanFilters"><option value="25">25 条</option><option value="50">50 条</option><option value="100">100 条</option></select></label><button type="button" id="plan-page-prev" data-click="changePlanPage" data-a0="-1" disabled>上一页</button><button type="button" id="plan-page-next" data-click="changePlanPage" data-a0="1" disabled>下一页</button></nav>
                 </div>
             </section>
         </div>
@@ -143,7 +146,7 @@
                     <col class="task-col-time" />
                     <col class="task-col-actions" />
                 </colgroup><thead><tr><th>任务信息</th><th>启动时间</th><th>设备</th><th>主机</th><th>测试范围</th><th>执行进度</th><th title="测试用例统计来自归档报告，不等同于流水线执行状态">用例结果</th><th>更新时间</th><th>操作</th></tr></thead><tbody id="automation-runs"></tbody></table><div id="task-list-empty" class="ui-empty-state"><div data-list-loading data-loading-orbit="正在加载自动化任务…" data-loading-orbit-stage></div><span id="task-list-empty-message" hidden></span><button type="button" id="task-empty-create" aria-label="从空列表新建任务" data-click="switchWorkflowPane" data-a0="create" hidden>新建任务</button></div></div>
-                <nav class="history-pager ui-pagination ui-pagination-footer" aria-label="运行记录分页">
+                <nav class="history-pager ui-pagination ui-pagination-footer" aria-label="运行记录分页" hidden>
                     <span id="history-page-runs" aria-live="polite">第 1 页</span>
                     <label>每页<select id="history-limit-runs" data-change="applyRunHistoryFilters" data-a0="runs"><option value="25">25 条</option><option value="50">50 条</option><option value="100">100 条</option></select></label>
                     <button type="button" id="history-first-runs" data-click="changeRunHistoryPage" data-a0="runs" data-a1="0" disabled>返回首页</button>
@@ -174,10 +177,10 @@
                 <div id="ats-independent-build-host" class="ats-run-view"><div id="ats-shared-build-log" class="build-log-pane">
                     <div id="ats-build-toolbar-home" class="build-log-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider">
                         <div id="ats-build-log-actions" class="ui-log-actions ui-toolbar-actions">
-                            <button type="button" data-click="jumpBuildLogEdge" data-a0="top" data-busy-size="short" title="跳转到构建日志顶部（必要时自动加载完整日志）">顶部</button>
-                            <button type="button" data-click="jumpBuildLogEdge" data-a0="bottom" data-busy-size="short" title="跳转到构建日志底部">底部</button>
+                            <button type="button" data-click="jumpBuildLogEdge" data-a0="top" data-busy-size="short" title="跳转到固件构建日志最开始（从第 1 行加载）">顶部</button>
+                            <button type="button" data-click="jumpBuildLogEdge" data-a0="bottom" data-busy-size="short" title="跳转到构建日志底部（最新输出）">底部</button>
                             <input id="build-log-search" class="ui-toolbar-search--bounded ui-control ui-control--dense" type="search" placeholder="搜索构建日志" aria-label="搜索构建日志" data-input="renderBuildLog">
-                            <label class="auto-follow ui-choice-row"><input id="build-log-auto-follow" type="checkbox" checked> 跟随最新</label>
+                            <label class="auto-follow ui-choice-row"><input id="build-log-auto-follow" type="checkbox" checked data-change="onBuildLogAutoFollowChange"> 跟随最新</label>
                             <button type="button" data-click="copyBuildLog" data-busy-size="short">复制</button>
                             <button type="button" data-click="downloadBuildLog" data-busy-size="short">下载</button>
                             <button type="button" data-click="refreshSelectedBuildLog" data-busy-size="plain">刷新日志</button>
@@ -203,7 +206,7 @@
             </div>
             <div id="ats-run-tabbar" class="workspace-header workspace-header--content ats-run-tabbar" tabindex="0" aria-label="任务视图和日志操作（可横向滚动）"><nav id="ats-run-tabs" class="workspace-tabs" role="tablist" aria-label="任务运行视图">
                 <button id="ats-run-tab-trace" type="button" class="workspace-tab active" role="tab" aria-selected="true" aria-controls="ats-run-view-trace" tabindex="0" data-click="selectRunView" data-a0="trace">配置与链路</button>
-                <button id="ats-run-tab-timeline" type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="ats-run-view-timeline" tabindex="-1" data-click="selectRunView" data-a0="timeline">执行记录</button>
+                <button id="ats-run-tab-timeline" type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="ats-run-view-timeline" tabindex="-1" data-click="selectRunView" data-a0="timeline"><span>执行记录</span><span id="ats-run-tab-timeline-badge" class="ats-run-tab-badge" hidden></span></button>
                 <button id="ats-run-tab-build" type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="ats-run-view-build" tabindex="-1" data-click="selectRunView" data-a0="build">构建日志</button>
                 <button id="ats-run-tab-testlog" type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="ats-run-view-testlog" tabindex="-1" data-click="selectRunView" data-a0="testlog">测试日志</button>
                 <button id="ats-run-tab-report" type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="ats-run-view-report" tabindex="-1" data-click="selectRunView" data-a0="report">进度与报告</button>
@@ -300,6 +303,7 @@
                 <div id="ats-test-log-output" class="log-view ui-log-content ui-task-detail-content ui-scroll--stable ats-test-terminal">当前尚未进入测试阶段，测试启动后将实时显示测试终端日志。</div>
             </section>
             <section id="ats-run-view-report" class="ats-run-view ats-run-scroll" role="tabpanel" aria-labelledby="ats-run-tab-report" hidden>
+                <div id="ats-run-report-empty" class="ats-run-report-empty" hidden></div>
                 <section id="ats-run-progress-section" class="ui-workspace-panel">
                     <div class="ui-panel-heading"><strong>模块与准备进度</strong><span id="ats-run-progress-note" class="ui-meta" hidden></span></div>
                     <div id="automation-live-progress" aria-live="polite"></div>
@@ -313,13 +317,6 @@
     </section>
     <section id="workflow-pane-ops" class="workflow-pane" aria-hidden="true">
         <section class="panel stage-panel">
-            <div class="ui-panel-heading ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider" role="toolbar" aria-label="运行告警操作">
-                <strong>运行告警</strong>
-                <div class="ui-toolbar-actions">
-                    <button type="button" data-click="refreshOpsPanel" data-busy-size="plain">刷新</button>
-                    <button type="button" id="ops-kill-switch" data-click="toggleKillSwitch" data-busy-size="plain">暂停推进</button>
-                </div>
-            </div>
             <div class="stage-pane ats-ops-pane">
                 <div id="ops-events" class="ats-ops-table-scroll ui-workspace-scroll" aria-label="运行告警记录"></div>
             </div>
@@ -902,6 +899,11 @@
         <label><input id="convergence-auto-approve" type="checkbox"> 白名单目录内自动放行</label>
         <label><input id="convergence-anti-cheat" type="checkbox" checked> 开启防作弊护栏（禁止改测试用例/SELinux permissive）</label>
         <label><input id="convergence-incremental-map" type="checkbox" checked> 开启增量编译与最小分区刷写映射</label>
+        <label><input id="convergence-auto-wake" type="checkbox"> 待诊断/待全量回归时自动唤醒 Agent</label>
+      </div>
+      <div class="ui-form-grid ui-form-grid--wide convergence-form-gap">
+        <div class="modal-form-row"><label for="convergence-wake-webhook-url">唤醒 Webhook URL（可选，留空走服务端默认配置）</label><input id="convergence-wake-webhook-url" class="ui-control" type="url" maxlength="512" placeholder="例如：http://127.0.0.1:8787/hooks/convergence"></div>
+        <div class="modal-form-row"><label for="convergence-wake-cooldown">唤醒冷却时间（秒，5–86400）</label><input id="convergence-wake-cooldown" class="ui-control" type="number" min="5" max="86400" value="120"></div>
       </div>
     </div>
     <div class="modal-buttons tech-dialog-actions">
@@ -953,9 +955,10 @@
     <script src="/static/js/shell/act-bridge.js"></script>
     <script src="/automation/state.js"></script>
     <script src="/automation/patch-utils.js"></script>
-    <script src="/automation/view-restore.js"></script>
     <script src="/automation/grf-config.js"></script>
     <script src="/automation/build-config.js"></script>
+    <script src="/automation/build-gerrit.js"></script>
+    <script src="/automation/build-firmware.js"></script>
     <script src="/automation/build-env.js"></script>
     <script src="/automation/devices.js"></script>
     <script src="/automation/runs.js"></script>

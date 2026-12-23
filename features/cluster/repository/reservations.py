@@ -55,21 +55,24 @@ class ClusterReservationRepositoryMixin:
         ))
 
     def _invalidate_reservation_metadata(self, conn, reservation_id, now):
+        device_rows = conn.execute(
+            "SELECT device_id FROM cluster_device_reservations WHERE reservation_id=?",
+            (reservation_id,),
+        ).fetchall()
         conn.execute(
             """UPDATE cluster_device_reservations SET status='expired',released_at=?
                WHERE reservation_id=? AND status='active'""",
             (now, reservation_id),
         )
-        conn.execute(
-            """UPDATE cluster_worker_devices SET state='available',updated_at=?
-               WHERE state='reserved' AND id IN (
-                   SELECT device_id FROM cluster_device_reservations WHERE reservation_id=?
-               ) AND NOT EXISTS(SELECT 1 FROM device_leases
-                                WHERE device_id=cluster_worker_devices.id AND status='active')
-                 AND NOT EXISTS(SELECT 1 FROM cluster_device_reservations
-                                WHERE device_id=cluster_worker_devices.id AND status='active')""",
-            (now, reservation_id),
-        )
+        for row in device_rows:
+            if not self._has_held_claim(row["device_id"]):
+                conn.execute(
+                    """UPDATE cluster_worker_devices SET state='available',updated_at=?
+                       WHERE id=? AND state='reserved'
+                         AND NOT EXISTS(SELECT 1 FROM cluster_device_reservations
+                                        WHERE device_id=? AND status='active')""",
+                    (now, row["device_id"], row["device_id"]),
+                )
 
     def _expire_device_reservations(self, conn: sqlite3.Connection, now: str | None = None) -> int:
         now = now or utc_iso()
@@ -86,16 +89,6 @@ class ClusterReservationRepositoryMixin:
                WHERE status='active' AND expires_at<=?""",
             (now, now),
         )
-        for row in rows:
-            conn.execute(
-                """UPDATE cluster_worker_devices SET state='available',updated_at=?
-                   WHERE id=? AND state='reserved'
-                     AND NOT EXISTS(SELECT 1 FROM device_leases
-                                    WHERE device_id=? AND status='active')
-                     AND NOT EXISTS(SELECT 1 FROM cluster_device_reservations
-                                    WHERE device_id=? AND status='active')""",
-                (now, row["device_id"], row["device_id"], row["device_id"]),
-            )
         expired = conn.execute(
             """SELECT DISTINCT reservation_id, owner_id
                FROM cluster_device_reservations
@@ -107,6 +100,15 @@ class ClusterReservationRepositoryMixin:
             if fences:
                 self.claims.release_source_if_current(
                     f"reservation:{row['reservation_id']}", fences, status="expired",
+                )
+        for row in rows:
+            if not self._has_held_claim(row["device_id"]):
+                conn.execute(
+                    """UPDATE cluster_worker_devices SET state='available',updated_at=?
+                       WHERE id=? AND state='reserved'
+                         AND NOT EXISTS(SELECT 1 FROM cluster_device_reservations
+                                        WHERE device_id=? AND status='active')""",
+                    (now, row["device_id"], row["device_id"]),
                 )
         return len(rows)
 
@@ -167,10 +169,7 @@ class ClusterReservationRepositoryMixin:
                     raise ValueError(f"device not found on worker: {device_id}")
                 if device["state"] != "available":
                     raise ValueError(f"device is not available: {device['serial']}")
-                if conn.execute(
-                    "SELECT 1 FROM device_leases WHERE device_id=? AND status='active'",
-                    (device_id,),
-                ).fetchone():
+                if self._has_active_job_claim(device_id):
                     raise ValueError(f"device is already leased: {device['serial']}")
                 rows.append(device)
 
@@ -322,8 +321,7 @@ class ClusterReservationRepositoryMixin:
                 row["status"] in {"active", "converted"} for row in rows
             ):
                 for row in rows:
-                    if conn.execute("SELECT 1 FROM device_leases WHERE device_id=? AND status='active' LIMIT 1",
-                                    (row["device_id"],)).fetchone():
+                    if self._has_active_job_claim(row["device_id"]):
                         raise ValueError("设备仍由集群任务占用，已保留当前任务的租约")
                 payload = "CASE WHEN json_valid(payload_json) THEN payload_json ELSE '{}' END"
                 active = conn.execute(
@@ -344,15 +342,14 @@ class ClusterReservationRepositoryMixin:
                 (status, now, reservation_id),
             )
             for row in rows:
-                conn.execute(
-                    """UPDATE cluster_worker_devices SET state='available',updated_at=?
-                       WHERE id=? AND state='reserved'
-                         AND NOT EXISTS(SELECT 1 FROM device_leases
-                                        WHERE device_id=? AND status='active')
-                         AND NOT EXISTS(SELECT 1 FROM cluster_device_reservations
-                                        WHERE device_id=? AND status='active')""",
-                    (now, row["device_id"], row["device_id"], row["device_id"]),
-                )
+                if not self._has_active_job_claim(row["device_id"]):
+                    conn.execute(
+                        """UPDATE cluster_worker_devices SET state='available',updated_at=?
+                           WHERE id=? AND state='reserved'
+                             AND NOT EXISTS(SELECT 1 FROM cluster_device_reservations
+                                            WHERE device_id=? AND status='active')""",
+                        (now, row["device_id"], row["device_id"]),
+                    )
         if claim_status == "converted":
             return had_active  # Ownership has moved to the Job, never release it here.
         released = bool(fences and self.claims.release_source_if_current(

@@ -337,22 +337,18 @@ class ClusterCommandRepositoryMixin:
                 )
                 for command_id in cancelled_ids:
                     self._stage_command_status_conn(conn, command_id, "cancelled")
-                leases = conn.execute(
-                    "SELECT device_id FROM device_leases WHERE job_id=? AND status='active'", (job_id,),
-                ).fetchall()
-                conn.execute(
-                    "UPDATE device_leases SET status='released',released_at=? WHERE job_id=? AND status='active'",
-                    (now, job_id),
-                )
-                conn.executemany(
-                    "UPDATE cluster_worker_devices SET state='available',updated_at=? WHERE id=? AND state='allocated'",
-                    [(now, lease["device_id"]) for lease in leases],
-                )
                 release_tokens = [
                     (str(item.get("device_key") or ""), str(item.get("id") or ""), int(item["generation"]))
                     for item in self.claims.list_by_source(f"job:{job_id}")
                     if item.get("device_key") and item.get("id") and item.get("generation") is not None
                 ]
+                device_ids = {token[0] for token in release_tokens} or {
+                    anchor["device_id"] for anchor in self._job_claim_anchors(conn, job_id=job_id)
+                }
+                conn.executemany(
+                    "UPDATE cluster_worker_devices SET state='available',updated_at=? WHERE id=? AND state='allocated'",
+                    [(now, device_id) for device_id in sorted(device_ids)],
+                )
         except Exception:
             logger.warning(
                 "failed to transition job %s to failed after dispatch error", job_id,
@@ -1182,20 +1178,17 @@ class ClusterCommandRepositoryMixin:
                     for item in self.claims.list_by_source(f"job:{job_id}")
                     if isinstance(item, dict)
                 ]
-                leases = conn.execute(
-                    """SELECT device_id FROM device_leases
-                       WHERE job_id=? AND status='active'""",
-                    (job_id,),
-                ).fetchall()
-                conn.execute(
-                    """UPDATE device_leases SET status='released',released_at=?
-                       WHERE job_id=? AND status='active'""",
-                    (now, job_id),
-                )
+                device_ids = {
+                    str(item.get("device_id") or "")
+                    for item in release_tokens
+                    if item.get("device_id")
+                } or {
+                    anchor["device_id"] for anchor in self._job_claim_anchors(conn, job_id=job_id)
+                }
                 conn.executemany(
                     """UPDATE cluster_worker_devices
                        SET state='available',updated_at=? WHERE id=?""",
-                    [(now, item["device_id"]) for item in leases],
+                    [(now, device_id) for device_id in sorted(device_ids)],
                 )
         if release_claim and release_tokens:
             release_current_operation_claim(

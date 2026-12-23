@@ -10,9 +10,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
-import threading
 import time
-from pathlib import Path
 from typing import Any
 
 from foundation.archives import (
@@ -28,7 +26,7 @@ from foundation.artifact_commit import (
     reconcile_published_directory,
     reconcile_published_file,
 )
-from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.database import sqlite_transaction
 from foundation.processes import (
     process_identity_matches,
     process_start_token,
@@ -36,6 +34,7 @@ from foundation.processes import (
     start_async_process,
     terminate_process_tree,
 )
+from foundation.sqlite_store import SqliteStore, ensure_columns
 from foundation.task_lifecycle import (
     TaskKindContract,
     TaskPhase,
@@ -98,80 +97,42 @@ SUITE_TRANSFER = register_task_kind(TaskKindContract(
 ))
 
 
-class SuiteTaskStore:
+class SuiteTaskStore(SqliteStore):
     ACTIVE_STATES = frozenset(SUITE_TRANSFER.transitions)
+    _REQUIRED_TABLES = frozenset({"suite_tasks"})
+    _FILE_MODE = 0o600
+    _BEGIN_IMMEDIATE_SCHEMA = False
 
-    def __init__(self, db_path: str | Path):
-        self.db_path = Path(db_path)
-        self._schema_lock = threading.RLock()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._initialize()
-
-    def _initialize(self) -> None:
-        with self._schema_lock, sqlite_transaction(self._open_connection()) as connection:
-            connection.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS suite_tasks (
-                    task_id TEXT PRIMARY KEY,
-                    owner_id TEXT NOT NULL,
-                    kind TEXT NOT NULL CHECK(kind IN ('download', 'extract')),
-                    status TEXT NOT NULL,
-                    execution_generation INTEGER NOT NULL DEFAULT 1,
-                    created_at REAL NOT NULL,
-                    updated_at REAL NOT NULL,
-                    payload_json TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_suite_tasks_owner_updated
-                    ON suite_tasks(owner_id, updated_at DESC);
-                CREATE INDEX IF NOT EXISTS idx_suite_tasks_kind_status
-                    ON suite_tasks(kind, status, updated_at DESC);
-                """
-            )
-            connection.execute("BEGIN IMMEDIATE")
-            columns = {
-                row["name"] for row in connection.execute("PRAGMA table_info(suite_tasks)")
-            }
-            if "execution_generation" not in columns:
-                connection.execute(
-                    "ALTER TABLE suite_tasks ADD COLUMN execution_generation "
-                    "INTEGER NOT NULL DEFAULT 1"
-                )
-            if "fence_token" not in columns:
-                # The registry issues each attempt's fence; the row keeps a copy
-                # so a side-effect check can compare it without a registry read.
-                connection.execute(
-                    "ALTER TABLE suite_tasks ADD COLUMN fence_token TEXT NOT NULL DEFAULT ''"
-                )
-            if "recovery_executor_id" not in columns:
-                # Process-scoped recovery lease: create writes the creator's
-                # identity for generation 1, and reclaim rewrites it for the
-                # process that won the right to advance the row, so a live
-                # holder cannot be stolen and a duplicate recovery start
-                # cannot run side effects twice. Rows recorded before this
-                # column exist stay anonymous (''), which reclaim treats as
-                # no provable holder: takeover still requires evidence, it is
-                # never assumed from the column's presence.
-                connection.execute(
-                    "ALTER TABLE suite_tasks ADD COLUMN recovery_executor_id TEXT NOT NULL DEFAULT ''"
-                )
-            ensure_task_outbox(connection)
-        os.chmod(self.db_path, 0o600)
-
-    def _open_connection(self) -> sqlite3.Connection:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        return open_write_sqlite(self.db_path)
-
-    def _connect(self) -> sqlite3.Connection:
-        connection = self._open_connection()
-        schema_exists = connection.execute(
-            """SELECT 1 FROM sqlite_master
-               WHERE type='table' AND name='suite_tasks'"""
-        ).fetchone() is not None
-        if not schema_exists:
-            connection.close()
-            self._initialize()
-            connection = self._open_connection()
-        return connection
+    def _apply_schema(self, connection: sqlite3.Connection) -> None:
+        connection.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS suite_tasks (
+                task_id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('download', 'extract')),
+                status TEXT NOT NULL,
+                execution_generation INTEGER NOT NULL DEFAULT 1,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                payload_json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_suite_tasks_owner_updated
+                ON suite_tasks(owner_id, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_suite_tasks_kind_status
+                ON suite_tasks(kind, status, updated_at DESC);
+            """
+        )
+        connection.execute("BEGIN IMMEDIATE")
+        ensure_columns(
+            connection,
+            "suite_tasks",
+            {
+                "execution_generation": "INTEGER NOT NULL DEFAULT 1",
+                "fence_token": "TEXT NOT NULL DEFAULT ''",
+                "recovery_executor_id": "TEXT NOT NULL DEFAULT ''",
+            },
+        )
+        ensure_task_outbox(connection)
 
     @staticmethod
     def _decode(row: sqlite3.Row | None) -> dict[str, Any] | None:

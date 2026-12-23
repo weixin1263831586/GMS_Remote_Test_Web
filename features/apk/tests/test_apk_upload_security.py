@@ -11,11 +11,18 @@ from fastapi.testclient import TestClient
 from features.apk import api as apk_api
 from features.apk import runtime
 from features.auth import CurrentUser
+from foundation.transfer import TransferStore
 
 
 class ApkUploadSecurityTests(unittest.TestCase):
     def setUp(self):
         self.runtime_directory = TemporaryDirectory()
+        root = Path(self.runtime_directory.name)
+        self.transfer_store = TransferStore(root / '_transfers')
+        self.transfer_patcher = patch.object(
+            apk_api, 'get_active_transfer_store', return_value=self.transfer_store
+        )
+        self.transfer_patcher.start()
         runtime.configure_runtime(
             global_state=SimpleNamespace(
                 apk_analysis_tasks={},
@@ -28,7 +35,7 @@ class ApkUploadSecurityTests(unittest.TestCase):
             apk_max_tasks=20,
             apk_max_file_size=500 * 1024 * 1024,
             apk_max_source_file_size=2 * 1024 * 1024,
-            apk_upload_dir=self.runtime_directory.name,
+            apk_upload_dir=str(root),
         )
         app = FastAPI()
 
@@ -45,76 +52,60 @@ class ApkUploadSecurityTests(unittest.TestCase):
 
     def tearDown(self):
         self.client.close()
+        self.transfer_patcher.stop()
         self.runtime_directory.cleanup()
 
-    def test_rejects_excessive_chunk_count(self):
-        with TemporaryDirectory() as tmp, patch.object(runtime, 'apk_upload_dir', tmp):
-            response = self.client.post('/api/apk/upload', data={
-                'upload_id': '00000000-0000-0000-0000-000000000001',
-                'file_name': 'app.apk', 'chunk_index': '0',
-                'total_chunks': str(apk_api.MAX_APK_UPLOAD_CHUNKS + 1),
-            }, files={'file': ('app.apk', b'x')})
+    def _ingest(self, owner: str = 'owner', filename: str = 'app.apk', payload: bytes = b'apk') -> str:
+        session = self.transfer_store.ingest_bytes_stream(
+            iter([payload]),
+            owner_id=f'user:{owner}',
+            filename=filename,
+            size_bytes=len(payload),
+        )
+        return session.transfer_id
+
+    def test_rejects_invalid_transfer_id(self):
+        response = self.client.post('/api/apk/upload', data={
+            'transfer_id': 'not-a-valid-transfer-id',
+            'file_name': 'app.apk',
+        })
         self.assertEqual(response.status_code, 400)
 
-    def test_binds_chunk_session_metadata(self):
-        with TemporaryDirectory() as tmp, patch.object(runtime, 'apk_upload_dir', tmp):
-            common = {'upload_id': '00000000-0000-0000-0000-000000000002'}
-            first = self.client.post('/api/apk/upload', data={
-                **common, 'file_name': 'app.apk', 'chunk_index': '0',
-                'total_chunks': '2',
-            }, files={'file': ('app.apk', b'12')})
-            changed = self.client.post('/api/apk/upload', data={
-                **common, 'file_name': 'other.apk', 'chunk_index': '1',
-                'total_chunks': '3',
-            }, files={'file': ('other.apk', b'34')})
-        self.assertEqual(first.status_code, 200)
-        self.assertEqual(changed.status_code, 400)
-        self.assertIn('metadata', changed.json()['error'])
+    def test_transfer_session_cannot_be_taken_over_by_another_owner(self):
+        tid = self._ingest('alice', 'app.apk', b'alice')
+        takeover = self.client.post('/api/apk/upload', headers={'x-test-owner': 'bob'}, data={
+            'transfer_id': tid,
+            'file_name': 'app.apk',
+        })
+        self.assertEqual(takeover.status_code, 409)
 
-    def test_chunk_upload_session_cannot_be_taken_over_by_another_owner(self):
-        with TemporaryDirectory() as tmp, patch.object(runtime, 'apk_upload_dir', tmp):
-            common = {
-                'upload_id': '00000000-0000-0000-0000-000000000008',
-                'file_name': 'app.apk',
-                'total_chunks': '2',
-            }
-            first = self.client.post('/api/apk/upload', headers={'x-test-owner': 'alice'}, data={
-                **common, 'chunk_index': '0',
-            }, files={'file': ('app.apk', b'alice')})
-            takeover = self.client.post('/api/apk/upload', headers={'x-test-owner': 'bob'}, data={
-                **common, 'chunk_index': '1',
-            }, files={'file': ('app.apk', b'bob')})
-
-        self.assertEqual(first.status_code, 200)
-        self.assertEqual(takeover.status_code, 400)
-        self.assertIn('metadata', takeover.json()['error'])
-
-    def test_enforces_cumulative_size_before_completion(self):
-        with TemporaryDirectory() as tmp, patch.object(runtime, 'apk_upload_dir', tmp), patch.object(runtime, 'apk_max_file_size', 5):
-            common = {
-                'upload_id': '00000000-0000-0000-0000-000000000003',
-                'file_name': 'app.apk', 'total_chunks': '3',
-            }
-            first = self.client.post('/api/apk/upload', data={
-                **common, 'chunk_index': '0',
-            }, files={'file': ('app.apk', b'123')})
+    def test_enforces_max_file_size_before_materialize(self):
+        tid = self._ingest('owner', 'app.apk', b'123456')
+        with TemporaryDirectory() as tmp, patch.object(runtime, 'apk_upload_dir', tmp), patch.object(
+            runtime, 'apk_max_file_size', 5
+        ):
             oversized = self.client.post('/api/apk/upload', data={
-                **common, 'chunk_index': '1',
-            }, files={'file': ('app.apk', b'456')})
-            self.assertEqual(first.status_code, 200)
+                'transfer_id': tid,
+                'upload_id': '00000000-0000-0000-0000-000000000003',
+                'file_name': 'app.apk',
+            })
             self.assertEqual(oversized.status_code, 413)
-            self.assertEqual(list(Path(tmp).rglob('*.part*')), [])
+            self.assertEqual(list(Path(tmp).rglob('*.apk')), [])
 
     def test_capacity_never_evicts_analyzing_task(self):
         existing_id = '00000000-0000-0000-0000-000000000004'
         runtime.global_state.apk_analysis_tasks[existing_id] = {
             'status': 'analyzing', 'timestamp': 1, 'owner_id': 'owner',
         }
-        with TemporaryDirectory() as tmp, patch.object(runtime, 'apk_upload_dir', tmp), patch.object(runtime, 'apk_max_tasks', 1):
+        tid = self._ingest('owner', 'new.apk', b'apk')
+        with TemporaryDirectory() as tmp, patch.object(runtime, 'apk_upload_dir', tmp), patch.object(
+            runtime, 'apk_max_tasks', 1
+        ):
             response = self.client.post('/api/apk/upload', data={
+                'transfer_id': tid,
                 'upload_id': '00000000-0000-0000-0000-000000000005',
                 'file_name': 'new.apk',
-            }, files={'file': ('new.apk', b'apk')})
+            })
         self.assertEqual(response.status_code, 429)
         self.assertIn(existing_id, runtime.global_state.apk_analysis_tasks)
 
@@ -127,9 +118,10 @@ class ApkUploadSecurityTests(unittest.TestCase):
         with patch.object(runtime, 'apk_max_tasks', 1):
             for role, owner_id in [('admin', 'admin-account'), ('user', 'user-account')]:
                 with self.subTest(role=role):
+                    tid = self._ingest(owner_id, 'new.apk', b'apk')
                     response = self.client.post('/api/apk/upload', headers={
                         'x-test-owner': owner_id, 'x-test-role': role,
-                    }, files={'file': ('new.apk', b'apk')})
+                    }, data={'transfer_id': tid, 'file_name': 'new.apk'})
                     self.assertEqual(response.status_code, 200, response.text)
                     task_id = response.json()['data']['task_id']
                     self.assertEqual(runtime.global_state.apk_analysis_tasks[task_id]['owner_id'], owner_id)
@@ -140,11 +132,15 @@ class ApkUploadSecurityTests(unittest.TestCase):
         runtime.global_state.apk_analysis_tasks[existing_id] = {
             'status': 'completed', 'timestamp': 1, 'owner_id': 'bob',
         }
-        with TemporaryDirectory() as tmp, patch.object(runtime, 'apk_upload_dir', tmp), patch.object(runtime, 'apk_max_tasks', 1):
+        tid = self._ingest('alice', 'new.apk', b'apk')
+        with TemporaryDirectory() as tmp, patch.object(runtime, 'apk_upload_dir', tmp), patch.object(
+            runtime, 'apk_max_tasks', 1
+        ):
             response = self.client.post('/api/apk/upload', headers={'x-test-owner': 'alice'}, data={
+                'transfer_id': tid,
                 'upload_id': '00000000-0000-0000-0000-000000000010',
                 'file_name': 'new.apk',
-            }, files={'file': ('new.apk', b'apk')})
+            })
 
         self.assertEqual(response.status_code, 200)
         self.assertIn(existing_id, runtime.global_state.apk_analysis_tasks)
@@ -154,13 +150,14 @@ class ApkUploadSecurityTests(unittest.TestCase):
 
     def test_tasks_are_isolated_by_owner(self):
         task_id = '00000000-0000-0000-0000-000000000006'
+        tid = self._ingest('alice', 'app.apk', b'apk')
         with TemporaryDirectory() as tmp, patch.object(runtime, 'apk_upload_dir', tmp), patch.object(
             runtime, 'get_client_id_from_request',
             side_effect=lambda request: request.headers.get('x-test-owner'),
         ):
             uploaded = self.client.post('/api/apk/upload', headers={'x-test-owner': 'alice'}, data={
-                'upload_id': task_id, 'file_name': 'app.apk',
-            }, files={'file': ('app.apk', b'apk')})
+                'transfer_id': tid, 'upload_id': task_id, 'file_name': 'app.apk',
+            })
             alice = self.client.get(f'/api/apk/status/{task_id}', headers={'x-test-owner': 'alice'})
             bob = self.client.get(f'/api/apk/status/{task_id}', headers={'x-test-owner': 'bob'})
             bob_delete = self.client.delete(f'/api/apk/task/{task_id}', headers={'x-test-owner': 'bob'})
@@ -174,10 +171,11 @@ class ApkUploadSecurityTests(unittest.TestCase):
         runtime.global_state.apk_analysis_tasks[task_id] = {
             'status': 'analyzing', 'timestamp': 1, 'owner_id': 'owner',
         }
+        tid = self._ingest('owner', 'replacement.apk', b'apk')
         with TemporaryDirectory() as tmp, patch.object(runtime, 'apk_upload_dir', tmp):
             reused = self.client.post('/api/apk/upload', data={
-                'upload_id': task_id, 'file_name': 'replacement.apk',
-            }, files={'file': ('replacement.apk', b'apk')})
+                'transfer_id': tid, 'upload_id': task_id, 'file_name': 'replacement.apk',
+            })
             deleted = self.client.delete(f'/api/apk/task/{task_id}')
 
         self.assertEqual(reused.status_code, 409)

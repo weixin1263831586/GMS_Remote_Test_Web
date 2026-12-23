@@ -70,7 +70,9 @@ def test_single_repo_identity_detects_remote_head_and_dirty_changes(tmp_path):
     assert "Remote identity mismatch" in _probe(tmp_path, requests).stderr
     _git(tmp_path, "remote", "set-url", "origin", requests["android/project"])
     (tmp_path / "dirty.txt").write_text("not committed")
-    assert "modified or untracked" in _probe(tmp_path, requests).stderr
+    dirty_probe = _probe(tmp_path, requests)
+    assert dirty_probe.code == 0, dirty_probe.stderr
+    assert json.loads(dirty_probe.stdout)["projects"][0]["remote_verified"] is True
 
 
 @pytest.mark.skipif(not shutil.which("rsync"), reason="requires rsync like the SSH build host")
@@ -642,4 +644,85 @@ def test_inplace_patch_build_rollback_on_completion_and_failure(tmp_path, build_
     assert not os.path.exists(rollback_path)
     assert os.path.exists(receipt_path)
     assert "cleanup_inplace" not in _INPLACE_CLEANUP
+
+
+def test_inplace_patch_allows_unrelated_local_changes_and_diverged_commits_and_preserves_edits_on_rollback(tmp_path):
+    source = tmp_path / "sdk"
+    source.mkdir()
+    _git(source, "init", "-b", "main")
+    target_file = source / "usb.c"
+    unrelated_file = source / "other.c"
+    target_file.write_text("int usb = 1;\n")
+    unrelated_file.write_text("int other = 1;\n")
+    _git(source, "add", "usb.c", "other.c")
+    _git(source, "commit", "-m", "base")
+
+    # Gerrit branch moves forward with an extra commit + patchset on top
+    _git(source, "switch", "-c", "gerrit_branch")
+    (source / "upstream.c").write_text("int upstream = 1;\n")
+    _git(source, "add", "upstream.c")
+    _git(source, "commit", "-m", "upstream commit")
+    target_file.write_text("int usb = 2;\n")
+    _git(source, "commit", "-am", "gerrit patch")
+    rev = _git(source, "rev-parse", "HEAD")
+    _git(source, "update-ref", "refs/changes/44/339144/1", rev)
+
+    # Local SDK diverges from gerrit_branch with a local commit + unrelated dirty & untracked files
+    _git(source, "switch", "main")
+    (source / "local.c").write_text("int local_only = 1;\n")
+    _git(source, "add", "local.c")
+    _git(source, "commit", "-m", "local commit")
+    base = _git(source, "rev-parse", "HEAD")
+    unrelated_file.write_text("int other = 999;\n")
+    untracked = source / "notes.tmp"
+    untracked.write_text("keep me\n")
+
+    env = _snapshot_env(source, "android/rk/hardware/rk35/usb")
+    apply_script = _PREPARE_INPLACE.replace("protocol.file.allow=never", "protocol.file.allow=always")
+    receipt_path = inplace_patch_receipt_path("build_dirty_1", str(source))
+    rollback_path = inplace_patch_rollback_path("build_dirty_1", str(source))
+
+    # 1. Cherry-pick succeeds despite diverged local commit + unrelated dirty/untracked files
+    res = run_local_command([
+        *env,
+        "GMS_ALLOW_AHEAD_BASE=1",
+        "GMS_KEEP_PATCH=0",
+        "bash", "-c", apply_script, "prepare",
+        str(source), receipt_path, rollback_path,
+        "android/rk/hardware/rk35/usb", "gerrit_branch", str(source),
+        "refs/changes/44/339144/1", rev, base, "single_repo",
+    ], timeout=30)
+    assert res.code == 0, res.stderr
+    assert target_file.read_text() == "int usb = 2;\n"
+    assert unrelated_file.read_text() == "int other = 999;\n"
+    assert untracked.read_text() == "keep me\n"
+
+    # 2. Rollback resets the patch commit while preserving unrelated dirty/untracked edits
+    cleanup_res = run_local_command(
+        ["bash", "-c", _INPLACE_CLEANUP, "cleanup", rollback_path], timeout=30,
+    )
+    assert cleanup_res.code == 0, cleanup_res.stderr
+    assert _git(source, "rev-parse", "HEAD") == base
+    assert target_file.read_text() == "int usb = 1;\n"
+    assert unrelated_file.read_text() == "int other = 999;\n"
+    assert untracked.read_text() == "keep me\n"
+
+    # 3. Overlapping local modification in usb.c blocks cherry-pick without losing local edit
+    target_file.write_text("int usb = 777;\n")
+    receipt_path2 = inplace_patch_receipt_path("build_dirty_2", str(source))
+    rollback_path2 = inplace_patch_rollback_path("build_dirty_2", str(source))
+    conflict_res = run_local_command([
+        *env,
+        "GMS_ALLOW_AHEAD_BASE=1",
+        "GMS_KEEP_PATCH=0",
+        "bash", "-c", apply_script, "prepare",
+        str(source), receipt_path2, rollback_path2,
+        "android/rk/hardware/rk35/usb", "gerrit_branch", str(source),
+        "refs/changes/44/339144/1", rev, base, "single_repo",
+    ], timeout=30)
+    assert conflict_res.code != 0
+    assert "conflicts with the SDK checkout" in conflict_res.stderr
+    assert _git(source, "rev-parse", "HEAD") == base
+    assert target_file.read_text() == "int usb = 777;\n"
+    assert unrelated_file.read_text() == "int other = 999;\n"
 

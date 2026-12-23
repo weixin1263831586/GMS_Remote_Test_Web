@@ -250,10 +250,12 @@ async function downloadTestLog() {
     try {
         addLogEntry('正在保存日志...', 'info');
 
-        const systemOut = getLogContainer('system');
-        const moduleOut = getLogContainer('module');
-        const systemContent = systemOut ? systemOut.innerText : '';
-        const moduleContent = moduleOut ? moduleOut.innerText : '';
+        const systemContent = typeof getLogText === 'function'
+            ? getLogText('system')
+            : (getLogContainer('system')?.innerText || '');
+        const moduleContent = typeof getLogText === 'function'
+            ? getLogText('module')
+            : (getLogContainer('module')?.innerText || '');
         const logContent = [
             systemContent.trim() ? `===== 系统日志 =====\n${systemContent.trim()}` : '',
             moduleContent.trim() ? `===== 测试日志 =====\n${moduleContent.trim()}` : '',

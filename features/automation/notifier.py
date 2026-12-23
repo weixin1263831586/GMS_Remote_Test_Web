@@ -73,7 +73,7 @@ def _summarize(run: dict[str, Any]) -> str:
     report = run.get("report_timestamp") or "-"
     error = run.get("error") or ""
     lines = [
-        "GMS ATS 运行完成",
+        "自动工坊运行完成",
         f"Profile: {profile}",
         f"状态: {status}",
         f"固件: {artifact}",
@@ -119,7 +119,7 @@ def _send_email(run: dict[str, Any], reporting: dict[str, Any]) -> dict[str, Any
         # 台账回链：channel=automation + ref 指向触发本通知的 run。
         result = send_email(
             to,
-            f"[GMS ATS] {run.get('profile_id', 'run')} {run.get('status', '')}",
+            f"[自动工坊] {run.get('profile_id', 'run')} {run.get('status', '')}",
             _summarize(run),
             channel="automation",
             owner_id=str(run.get("created_by") or ""),

@@ -14,6 +14,11 @@ from typing import Any
 
 from foundation.cluster_port import DEFAULT_LOCAL_WORKER_ID
 from foundation.config import settings
+from foundation.device_claim_policy import (
+    FORCE_RELEASE_DIRECT,
+    describe_blocked_claim,
+    get_claim_policy,
+)
 from foundation.device_claims import DeviceClaimRegistry
 
 
@@ -161,6 +166,10 @@ class DeviceLockManager:
             return False, f"设备 {device_id} 占用已变化，请刷新后重试"
         return True, f"设备 {device_id} 解锁成功"
 
+    @staticmethod
+    def _describe_cluster_claim(device_id: str, active: dict[str, Any]) -> str:
+        return describe_blocked_claim(device_id, active)
+
     def force_unlock_device(self, device_id: str) -> tuple[bool, str | None]:
         device_key = self._device(device_id)["device_key"]
         active = self.registry.held_claim(device_key)
@@ -168,18 +177,12 @@ class DeviceLockManager:
             return True, f"设备 {device_id} 未锁定"
         if active.get("status") == "review_required":
             return False, f"设备 {device_id} 已隔离待审核，确认远端状态后再审核释放"
-        if active.get("source_type") in {"local-bootloader-lock", "local-bootloader-unlock"}:
-            return False, f"设备 {device_id} 正在执行 Bootloader 操作，请等待退出确认"
-        if active.get("source_type") == "local-factory_reset":
-            return False, f"设备 {device_id} 正在执行恢复出厂，请等待退出确认"
+        policy = get_claim_policy(active.get("source_type"))
         if (
-            str(active.get("source_type") or "").startswith("cluster-")
+            policy.force_release_mode != FORCE_RELEASE_DIRECT
             or str(active.get("source_id") or "").startswith(("job:", "reservation:"))
         ):
-            return (
-                False,
-                f"设备 {device_id} 正由集群任务或预约占用，请先取消对应任务或预约",
-            )
+            return False, describe_blocked_claim(device_id, active)
         claim = self.registry.force_release(device_key, expected_claim=active)
         if not claim:
             return False, f"设备 {device_id} 占用已变化，请刷新后重试"

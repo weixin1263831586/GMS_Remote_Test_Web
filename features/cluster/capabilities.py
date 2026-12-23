@@ -213,6 +213,18 @@ class DeviceResources:
             device_key, local_worker_id,
         )
 
+    def release_firmware_operation(
+        self, device_key: str,
+    ) -> tuple[bool, str]:
+        """Cancel or isolate a standalone firmware/GSI operation claim."""
+        return self._repository.force_release_firmware_operation(device_key)
+
+    def release_stale_reservation(
+        self, device_key: str,
+    ) -> tuple[bool, str]:
+        """Release or isolate a leftover reservation claim for a terminal run."""
+        return self._repository.force_release_stale_reservation(device_key)
+
     def protect_borrowed_claims(
         self, worker_id: str, records: list[dict[str, Any]],
     ) -> None:

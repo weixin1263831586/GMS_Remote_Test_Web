@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import os
 import secrets
 import sqlite3
 import threading
@@ -30,7 +31,10 @@ from .constants import (  # noqa: F401  (re-exported for back-compat)
 )
 from .rate_limit import AuthRateLimitMixin
 from .schema import initialize_auth_schema
-from .timestamps import seen_recently
+from .timestamps import (  # noqa: F401  (re-exported for back-compat)
+    RECENT_ACTIVITY_WINDOW,
+    seen_recently,
+)
 
 
 AUTH_COOKIE_NAME = "gms_session"
@@ -96,21 +100,37 @@ class AuthService(
         self.db_path = db_path or (settings.data_root / "platform_auth.sqlite3")
         self._lock = threading.RLock()
         self._initialized = False
+        self._verified_schema_identity: tuple[int, int, int, int] | None = None
 
     def initialize(self) -> None:
         with self._lock:
             initialize_auth_schema(self.db_path)
             self._initialized = True
+            self._verified_schema_identity = None
 
     def _ensure_initialized(self) -> None:
         if not self._initialized:
             self.initialize()
 
+    def _schema_identity(self, conn: sqlite3.Connection) -> tuple[int, int, int, int] | None:
+        try:
+            info = self.db_path.stat()
+        except OSError:
+            return None
+        if info.st_size == 0:
+            return None
+        schema_version = int(conn.execute("PRAGMA schema_version").fetchone()[0])
+        return (os.getpid(), info.st_dev, info.st_ino, schema_version)
+
     def _connect(self) -> sqlite3.Connection:
         self._ensure_initialized()
         # Recreate the schema if data/ was removed after startup.
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.db_path.parent.is_dir():
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = open_write_sqlite(self.db_path)
+        identity = self._schema_identity(conn)
+        if identity is not None and identity == self._verified_schema_identity:
+            return conn
         existing_tables = {str(row[0]) for row in conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'"
         ).fetchall()}
@@ -118,6 +138,9 @@ class AuthService(
             conn.close()
             self.initialize()
             conn = open_write_sqlite(self.db_path)
+            identity = self._schema_identity(conn)
+        if identity is not None:
+            self._verified_schema_identity = identity
         return conn
 
     def users_exist(self) -> bool:

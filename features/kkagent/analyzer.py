@@ -28,8 +28,8 @@ from features.kkagent.http_client import (
     interpret_chat_response,
     output_budget,
     post_chat,
-    stopped_completion,
 )
+from foundation.ai_runtime import call_provider_chain, stopped_gateway_result
 from foundation.redaction import redact_sensitive_text
 
 
@@ -382,21 +382,6 @@ class UniversalAIAnalyzer:
             return {'success': False, 'error': f'{provider_name}调用失败: {redact_sensitive_text(e)}'}
 
 
-def stopped_gateway_result(*, exited: bool = True) -> dict:
-    """One stopped completion, shared by text, RAG, vision and report analysis."""
-    completion = stopped_completion(exited=exited)
-    payload = {
-        'success': False,
-        'stopped': True,
-        'exit_confirmed': exited,
-        'status': completion.state,
-        'error': '已停止' if exited else '已请求停止，但底层请求线程尚未确认退出',
-    }
-    if not exited:
-        payload['unconfirmed_exit'] = True
-    return payload
-
-
 def first_local_provider(
     config: dict[str, Any],
     is_local: Callable[[str, dict[str, Any]], bool],
@@ -413,29 +398,9 @@ def first_local_provider(
     )
 
 
-def call_provider_chain(
-    provider_order: list[str],
-    providers: dict[str, dict[str, Any]],
-    invoke: Callable[[str, dict[str, Any]], dict[str, Any]],
-) -> dict[str, Any]:
-    errors = []
-    attempted = []
-    for index, provider_name in enumerate(provider_order):
-        attempted.append(provider_name)
-        provider_result = invoke(provider_name, providers.get(provider_name, {}))
-        stopped = provider_result.get('stopped') or provider_result.get('status') in {'stopped', 'stop_unconfirmed'}
-        if stopped or provider_result.get('success'):
-            return {
-                **provider_result,
-                'provider': provider_name,
-                'fallback_used': index > 0,
-                'provider_errors': errors,
-                'attempted_providers': attempted,
-            }
-        errors.append(f'{provider_name}: {provider_result.get("error", "分析失败")}')
-    return {
-        'success': False,
-        'error': '; '.join(errors) or '分析失败',
-        'provider_errors': errors,
-        'attempted_providers': attempted,
-    }
+__all__ = [
+    'UniversalAIAnalyzer',
+    'call_provider_chain',
+    'first_local_provider',
+    'stopped_gateway_result',
+]

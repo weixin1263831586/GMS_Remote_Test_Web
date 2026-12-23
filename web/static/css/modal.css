@@ -422,8 +422,7 @@ body.modal-open {
     min-width: 0;
 }
 .modal-check-field { cursor: pointer; }
-.modal-muted, .modal-empty-state, .modal-empty-cell { color: var(--text-secondary); }
-.modal-empty-state { padding: var(--ui-spacing-lg); text-align: center; }
+.modal-muted, .modal-empty-cell { color: var(--text-secondary); }
 .modal-empty-cell { text-align: center; }
 .modal-error-text { color: var(--danger-color); }
 

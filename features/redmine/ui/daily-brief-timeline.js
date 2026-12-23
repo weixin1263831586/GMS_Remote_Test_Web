@@ -122,11 +122,14 @@ function analysisTimelineMetaHtml(runStatus) {
     ? Math.floor(elapsed / 60) + 'm ' + (elapsed % 60) + 's'
     : elapsed + 's';
   var live = ['pending', 'snapshotting', 'analyzing'].indexOf(runStatus) >= 0;
+  var liveAttr = live && Number.isFinite(Number(state.openedAt))
+    ? ' data-live-elapsed-start="' + Number(state.openedAt) + '" data-live-elapsed-format="ms" data-live-elapsed-prefix="本次观察 "'
+    : '';
   return '<span>状态 ' + esc(analysisTimelineRunStateLabel(runStatus)) + '</span>'
     + '<span>工具调用 ' + started + '</span>'
     + '<span>成功 ' + done + '</span>'
     + '<span>失败 ' + failed + '</span>'
-    + (live ? '<span>本次观察 ' + elapsedText + '</span>' : '');
+    + (live ? '<span' + liveAttr + '>本次观察 ' + elapsedText + '</span>' : '');
 }
 
 // 实时弹框标题随 run 阶段切换：pending（排队等 Worker）→ snapshotting

@@ -6,29 +6,28 @@ import uuid
 from pathlib import Path
 
 from foundation.aoa_certification import build_certificate, validate_certificate
-from foundation.database import open_initialized_sqlite
 from foundation.error_model import ApiError
+from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import utc_iso
 
 
-class AoaCertificationStore:
-    def __init__(self, root: Path):
-        root.mkdir(parents=True, exist_ok=True)
-        self.db = root / "aoa_class_certificates.sqlite3"
-        self.connect().close()
+class AoaCertificationStore(SqliteStore):
+    _REQUIRED_TABLES = frozenset({"certificates"})
+    _SCHEMA_VERSION = 1
 
-    @staticmethod
-    def initialize(conn):
-        conn.execute("BEGIN IMMEDIATE")
+    def __init__(self, root: Path):
+        super().__init__(root / "aoa_class_certificates.sqlite3")
+        self.db = self.db_path
+
+    def _apply_schema(self, conn) -> None:
         conn.execute("""CREATE TABLE IF NOT EXISTS certificates (
             id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, label TEXT NOT NULL,
             certificate TEXT NOT NULL, command_ids TEXT NOT NULL,
             created_at TEXT NOT NULL, revoked_at TEXT NOT NULL DEFAULT '')""")
         conn.execute("CREATE INDEX IF NOT EXISTS cert_owner ON certificates(owner_id)")
-        conn.execute("PRAGMA user_version=1")
 
     def connect(self):
-        return open_initialized_sqlite(self.db, self.initialize)
+        return self._connect()
 
     def issue(self, owner_id, label, command_ids, load_command):
         """Issue a certificate from completed verification receipts.

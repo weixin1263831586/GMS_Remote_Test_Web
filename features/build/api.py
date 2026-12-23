@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
+import time
 from pathlib import Path
 from typing import Annotated, Any
 
 import paramiko
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from features.auth import (
@@ -298,6 +301,96 @@ async def tail_build_log(
     except BuildExecutionError as exc:
         return _build_error_response(exc, action="读取构建日志")
     return {"success": True, "data": {"text": text}}
+
+
+def _sse_frame(event: str, payload: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+@router.get("/jobs/{job_id}/log/stream")
+async def stream_build_log(
+    job_id: str,
+    request: Request,
+    byte_offset: int = Query(default=0, ge=0),
+    byte_limit: int = Query(default=256 * 1024, ge=1, le=BUILD_LOG_PAGE_MAX_BYTES),
+    expected_generation: int | None = Query(default=None, ge=0),
+    poll_interval: float = Query(default=0.75, ge=0.2, le=5.0),
+    _user: CurrentUser | None = Depends(
+        require_permission_when_auth_required("build.read")
+    ),
+):
+    """Incremental Server-Sent Events stream for build logs.
+
+    Reuses ``build_service.read_log_page`` byte-offset semantics so clients can
+    seamlessly fall back to paginated HTTP polling at the exact same cursor.
+    """
+    try:
+        _owned_build_job(job_id, request)
+    except BuildNotFoundError as exc:
+        return error_response(str(exc), 404)
+    except BuildExecutionError as exc:
+        return _build_error_response(exc, action="流式读取构建日志")
+
+    async def _event_stream():
+        cursor = int(byte_offset)
+        generation = expected_generation
+        last_emit = time.monotonic()
+        try:
+            while not await request.is_disconnected():
+                try:
+                    page = await run_in_threadpool(
+                        build_service.read_log_page,
+                        job_id,
+                        byte_offset=cursor,
+                        byte_limit=byte_limit,
+                        expected_generation=generation,
+                    )
+                except BuildLogPageConflictError as exc:
+                    yield _sse_frame("conflict", {"error": str(exc), "status": 409})
+                    return
+                except BuildNotFoundError as exc:
+                    yield _sse_frame("stream_error", {"error": str(exc), "status": 404})
+                    return
+                except BuildExecutionError as exc:
+                    yield _sse_frame("stream_error", {"error": str(exc), "status": 502})
+                    return
+
+                coverage = page.get("coverage") or {}
+                end = int(coverage.get("end", cursor))
+                total = int(coverage.get("total", end))
+                source_complete = coverage.get("source_complete") is True
+                if generation is None and page.get("attempt_generation") is not None:
+                    generation = int(page["attempt_generation"])
+
+                if end > cursor or source_complete:
+                    yield _sse_frame("chunk", page)
+                    cursor = end
+                    last_emit = time.monotonic()
+                    if end == total and source_complete:
+                        yield _sse_frame(
+                            "done",
+                            {"byte_offset": cursor, "source_complete": True},
+                        )
+                        return
+                    if end < total:
+                        continue
+
+                if time.monotonic() - last_emit >= 15.0:
+                    yield ": keepalive\n\n"
+                    last_emit = time.monotonic()
+                await asyncio.sleep(poll_interval)
+        except asyncio.CancelledError:
+            return
+
+    return StreamingResponse(
+        _event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.get(

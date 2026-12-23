@@ -1324,59 +1324,11 @@ class WorkerAgent:
             directory = self.config.data_root / "firmware" / stage_id
             directory.mkdir(parents=True, exist_ok=False)
             owns_directory = True
-            specs = list(payload.get("files") or [])
-            if not specs and "filename" in payload:
-                specs = [{"filename": payload["filename"],
-                          "size_bytes": payload["size_bytes"], "sha256": payload["sha256"],
-                          "kind": "firmware"}]
-            # local_sources: 镜像已在本 Worker 磁盘上（如集群模式从 Worker 目录
-            # 选择 GSI），拷贝进烧写 staging 并校验后直接使用，无需回传 Controller。
-            for source in payload.get("local_sources") or []:
-                kind = str(source.get("kind") or "")
-                if kind not in {"system", "vendor"}:
-                    raise ValueError("invalid local GSI source kind")
-                target = directory / f"{kind}.img"
-                max_bytes = int(env_get(
-                    "GMS_WORKER_GSI_STAGE_MAX_BYTES", str(20 * 1024 ** 3)))
-                staged = copy_image_into(
-                    str(source.get("path") or ""),
-                    target,
-                    max_bytes,
-                    allowed_roots=self._worker_allowed_roots(),
-                )
-                specs.append({"kind": kind, "filename": target.name, "local": True, **staged})
-            downloaded = {}
-            for spec in specs:
-                target = directory / Path(spec["filename"]).name
-                if spec.get("local"):
-                    downloaded[spec["kind"]] = target
-                    continue
-                endpoint = (f"/api/cluster/workers/{quote(self.config.worker_id)}/firmware/"
-                            f"{quote(payload['stage_id'])}?{urlencode({'filename': spec['filename']})}")
-                # 边下边限：声明大小 + 64MB 余量，防止超大响应填满磁盘。
-                from foundation.files import sha256_file
-
-                streamed_digest = self.client.download(
-                    endpoint, target,
-                    max_bytes=int(spec["size_bytes"]) + (64 * 1024 * 1024),
-                )
-                actual_digest = (
-                    streamed_digest
-                    if isinstance(streamed_digest, str) and re.fullmatch(r"[a-f0-9]{64}", streamed_digest)
-                    else sha256_file(target)
-                )
-                if target.stat().st_size != int(spec["size_bytes"]) or actual_digest != spec["sha256"]:
-                    raise ValueError("staged image checksum mismatch")
-                if payload.get("aoa_firmware_sha256"):
-                    from foundation.aoa_recovery_policy import require_firmware_digest
-
-                    require_firmware_digest({"sha256": payload["aoa_firmware_sha256"]}, actual_digest)
-                downloaded[spec["kind"]] = target
             # 烧写过程逐行上报 command events，浏览器可实时
-            # 看到 fastboot/upgrade_tool 输出（不再是结束后一次性 20KB）。
-            # 输出回调只入队，HTTP 上传在独立 uploader 线程执行——
-            # 日志上报绝不能阻塞 child process stdout 消费，
-            # 否则 pipe 填满会把 fastboot/upgrade_tool 卡死。
+            # 看到镜像准备、fastbootd 切换与 fastboot/upgrade_tool 输出
+            # （不再是结束后一次性 20KB）。输出回调只入队，HTTP 上传在
+            # 独立 uploader 线程执行——日志上报绝不能阻塞 child process
+            # stdout 消费，否则 pipe 填满会把 fastboot/upgrade_tool 卡死。
             event_sequence = [0]
             event_sequence_lock = threading.Lock()
             uploader = CommandEventUploader(
@@ -1394,6 +1346,74 @@ class WorkerAgent:
                     "message": line[:2000],
                     "payload": {},
                 })
+
+            specs = list(payload.get("files") or [])
+            if not specs and "filename" in payload:
+                specs = [{"filename": payload["filename"],
+                          "size_bytes": payload["size_bytes"], "sha256": payload["sha256"],
+                          "kind": "firmware"}]
+            # local_sources: 镜像已在本 Worker 磁盘上（如集群模式从 Worker 目录
+            # 选择 GSI），拷贝进烧写 staging 并校验后直接使用，无需回传 Controller。
+            for source in payload.get("local_sources") or []:
+                kind = str(source.get("kind") or "")
+                if kind not in {"system", "vendor"}:
+                    raise ValueError("invalid local GSI source kind")
+                source_path = str(source.get("path") or "")
+                target = directory / f"{kind}.img"
+                max_bytes = int(env_get(
+                    "GMS_WORKER_GSI_STAGE_MAX_BYTES", str(20 * 1024 ** 3)))
+                _report_flash_output(
+                    f"正在准备本机镜像 ({kind}): {Path(source_path).name}...",
+                    False,
+                )
+                staged = copy_image_into(
+                    source_path,
+                    target,
+                    max_bytes,
+                    allowed_roots=self._worker_allowed_roots(),
+                )
+                _report_flash_output(
+                    f"本机镜像准备完成 ({kind}): {target.name} "
+                    f"({int(staged['size_bytes']) / (1024 * 1024):.1f} MB)",
+                    False,
+                )
+                specs.append({"kind": kind, "filename": target.name, "local": True, **staged})
+            downloaded = {}
+            for spec in specs:
+                target = directory / Path(spec["filename"]).name
+                if spec.get("local"):
+                    downloaded[spec["kind"]] = target
+                    continue
+                endpoint = (f"/api/cluster/workers/{quote(self.config.worker_id)}/firmware/"
+                            f"{quote(payload['stage_id'])}?{urlencode({'filename': spec['filename']})}")
+                # 边下边限：声明大小 + 64MB 余量，防止超大响应填满磁盘。
+                from foundation.files import sha256_file
+
+                _report_flash_output(
+                    f"正在下载暂存镜像 ({spec['kind']}): {spec['filename']} "
+                    f"({int(spec['size_bytes']) / (1024 * 1024):.1f} MB)...",
+                    False,
+                )
+                streamed_digest = self.client.download(
+                    endpoint, target,
+                    max_bytes=int(spec["size_bytes"]) + (64 * 1024 * 1024),
+                )
+                actual_digest = (
+                    streamed_digest
+                    if isinstance(streamed_digest, str) and re.fullmatch(r"[a-f0-9]{64}", streamed_digest)
+                    else sha256_file(target)
+                )
+                if target.stat().st_size != int(spec["size_bytes"]) or actual_digest != spec["sha256"]:
+                    raise ValueError("staged image checksum mismatch")
+                if payload.get("aoa_firmware_sha256"):
+                    from foundation.aoa_recovery_policy import require_firmware_digest
+
+                    require_firmware_digest({"sha256": payload["aoa_firmware_sha256"]}, actual_digest)
+                _report_flash_output(
+                    f"暂存镜像校验完成 ({spec['kind']}): {spec['filename']}",
+                    False,
+                )
+                downloaded[spec["kind"]] = target
 
             recovery = payload.get("aoa_recovery")
             manual_gsi = command["command_type"] == "flash_gsi" and bool(recovery)

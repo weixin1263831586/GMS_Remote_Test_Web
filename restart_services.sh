@@ -79,9 +79,23 @@ CERT_KEY="${CERT_DIR}/gms-local.key"
 CERT_CRT="${CERT_DIR}/gms-local.crt"
 PORT="${GMS_PORT:-5001}"
 CONFIGURED_SERVER_HOSTNAME="$(
-    "${PYTHON_BIN}" -c \
-        'from foundation.config import config_manager; print(config_manager.load_config().get("ubuntu_host") or "")' \
-        2>/dev/null || true
+    "${PYTHON_BIN}" -c '
+from pathlib import Path
+from foundation.config_paths import config_root, static_config_path
+from foundation.private_config import read_json_object
+root = Path(".")
+host = ""
+for path in (config_root(root) / "local/deployment.json", static_config_path(root)):
+    try:
+        data = read_json_object(path)
+    except Exception:
+        continue
+    value = str(data.get("ubuntu_host") or "").strip()
+    if value and not value.startswith("${"):
+        host = value
+        break
+print(host)
+' 2>/dev/null || true
 )"
 SERVER_HOSTNAME="${GMS_SERVER_HOSTNAME:-${CONFIGURED_SERVER_HOSTNAME:-127.0.0.1}}"
 
@@ -111,7 +125,7 @@ systemctl_admin() {
         # 区分，会再跑 sudo/polkit 通道把同一操作重复执行最多三次。
         if sudo -n true 2>/dev/null; then
             sudo -n systemctl "$@"
-        elif sudo -v 2>/dev/null; then
+        elif [[ -t 0 ]] && sudo -v; then
             sudo systemctl "$@"
         else
             systemctl --no-ask-password "$@"

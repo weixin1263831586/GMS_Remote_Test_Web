@@ -96,7 +96,7 @@
   work fenced for reconciliation or `review_required`. Release only the
   matching claim when safe. Respect [USB/IP flash ownership](docs/architecture/adr/0005-usbip-firmware-ownership.md).
 
-## GMS ATS
+## 自动工坊 (Automation)
 
 - `features/automation/` owns runs and scheduled plans. Trace `service.py`
   (preflight and creation), `orchestrator.py` (stage transitions),

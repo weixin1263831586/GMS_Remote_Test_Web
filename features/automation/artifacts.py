@@ -232,19 +232,15 @@ def _transfer_progress_callback(
     result_key: str,
     expected_status: str,
 ) -> Callable[[dict[str, Any]], None]:
-    last_checked: float | None = None
     last_reported: float | None = None
 
     def report(value: dict[str, Any]) -> None:
-        nonlocal last_checked, last_reported
+        nonlocal last_reported
         progress = _normalize_progress(value)
         if not progress:
             return
         now = time.monotonic()
         complete = progress["downloaded_bytes"] == progress["total_bytes"]
-        if last_checked is not None and now - last_checked < 0.5 and not complete:
-            return
-        last_checked = now
         current = store.get_run(run_id)
         if (not current or current["status"] != expected_status
                 or current.get("lease_owner") != lease_owner):

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePath
 
 from foundation.command_result import CommandResult, remote_work_unconfirmed
+from foundation.common_utils import strip_ansi_codes
 from foundation.processes import run_local_command
 
 
@@ -16,6 +17,8 @@ __all__ = [
     "FastbootPreparer",
     "PreparedFastbootDevice",
     "Runner",
+    "build_gsi_burn_argv",
+    "diagnose_gsi_burn_failure",
     "resolve_bootloader_oem_profile",
     "subprocess_runner",
     "vendor_partition",
@@ -288,6 +291,7 @@ class FastbootPreparer:
         *,
         sleep: Callable[[float], None] = time.sleep,
         on_transport_reset: TransportResetCallback | None = None,
+        on_status: Callable[[str], None] | None = None,
         bootloader_timeout: int = 120,
         bootloader_probe_timeout: int = 8,
         monotonic: Callable[[], float] = time.monotonic,
@@ -295,12 +299,17 @@ class FastbootPreparer:
         self.runner = runner
         self.sleep = sleep
         self.on_transport_reset = on_transport_reset
+        self.on_status = on_status
         self.bootloader_timeout = max(1, int(bootloader_timeout))
         # 单笔 fastboot 探测子进程的超时（fastboot devices / getvar）。
         self.bootloader_probe_timeout = max(1, int(bootloader_probe_timeout))
         # 可注入单调时钟：默认 time.monotonic；测试用假时钟确定性推进
         # deadline，不引入真实等待；必须用单调时钟而非循环次数。
         self.monotonic = monotonic
+
+    def _emit_status(self, message: str) -> None:
+        if self.on_status:
+            self.on_status(message)
 
     def _notify_transport_reset(
         self,
@@ -426,16 +435,22 @@ class FastbootPreparer:
                 required=False,
             )
             vendor_api_level = self._parse_api_level(vendor_result.output)
+            self._emit_status(f"[{serial}] 正在重启设备进入 Bootloader Fastboot...")
             self._execute(["adb", "-s", serial, "reboot", "bootloader"])
             self._notify_transport_reset(serial)
             self._wait_for_bootloader(serial)
+            self._emit_status(f"[{serial}] 设备已进入 Bootloader Fastboot")
         elif mode == "userspace":
+            self._emit_status(f"[{serial}] 设备当前处于 Fastbootd，正在切换至 Bootloader Fastboot...")
             self._execute(
                 ["fastboot", "-s", serial, "reboot", "bootloader"],
                 required=False,
             )
             self._notify_transport_reset(serial)
             self._wait_for_bootloader(serial)
+            self._emit_status(f"[{serial}] 设备已进入 Bootloader Fastboot")
+        else:
+            self._emit_status(f"[{serial}] 设备已处于 Bootloader Fastboot")
 
         product = self._execute(
             ["fastboot", "-s", serial, "getvar", "product"],
@@ -508,7 +523,11 @@ class FastbootPreparer:
         self, prepared: PreparedFastbootDevice,
     ) -> None:
         """Unlock writes while the device is in bootloader Fastboot."""
+        self._emit_status(
+            f"[{prepared.serial}] 正在解锁 Bootloader ({prepared.oem_argument('unlock')})..."
+        )
         self.apply_oem_action(prepared, "unlock")
+        self._emit_status(f"[{prepared.serial}] Bootloader 解锁完成")
 
     def enter_fastbootd(
         self, prepared: PreparedFastbootDevice,
@@ -516,6 +535,7 @@ class FastbootPreparer:
         """Switch an unlocked bootloader-Fastboot device to Fastbootd."""
         # Some fastboot builds report a transport error after the reboot was
         # already accepted.  The subsequent mode wait is the source of truth.
+        self._emit_status(f"[{prepared.serial}] 正在切换设备进入 Fastbootd...")
         self._execute(
             ["fastboot", "-s", prepared.serial, "reboot", "fastboot"],
             timeout=30,
@@ -523,6 +543,7 @@ class FastbootPreparer:
         )
         self._notify_transport_reset(prepared.serial, "fastbootd")
         self._wait_for_fastbootd(prepared.serial)
+        self._emit_status(f"[{prepared.serial}] 设备已进入 Fastbootd，开始执行 GSI 烧写")
 
     def prepare_gsi_fastbootd(self, serial: str) -> PreparedFastbootDevice:
         """Prepare a device for dynamic-partition flashing in Fastbootd.
@@ -545,3 +566,65 @@ def vendor_partition(image_path: str, *, gki: bool | None = None) -> str:
         return "vendor_boot" if gki else "boot"
     name = PurePath(image_path).name.lower()
     return "boot" if name.startswith("boot") else "vendor_boot"
+
+
+def build_gsi_burn_argv(
+    script: str,
+    serial: str,
+    unlock_arg: str,
+    *,
+    system_img: str = "",
+    misc_img: str = "",
+    vendor_img: str = "",
+    gki: bool | None = None,
+    defer_reboot: bool = False,
+) -> list[str]:
+    """Construct the canonical ``run_GSI_Burn.sh`` argv shared by SSH and Worker paths."""
+    argv: list[str] = []
+    if defer_reboot:
+        argv.extend(["env", "GMS_GSI_DEFER_REBOOT=1"])
+    argv.extend([
+        str(script),
+        serial,
+        unlock_arg,
+        str(system_img) if system_img else "",
+        str(misc_img),
+    ])
+    if vendor_img:
+        partition = vendor_partition(str(vendor_img), gki=gki)
+        argv.extend([partition, str(vendor_img)])
+    return argv
+
+
+def diagnose_gsi_burn_failure(output: str) -> str:
+    """Convert common fastboot failures into an actionable user-facing message."""
+    clean_output = strip_ansi_codes(output or "").strip()
+    lowered = clean_output.lower()
+
+    if (
+        "command not available on locked devices" in lowered
+        or "download is not allowed on locked devices" in lowered
+        or "flashing is not allowed in lock state" in lowered
+    ):
+        return (
+            "设备 Bootloader 自动解锁未成功，仍禁止删除、调整或写入分区。"
+            "请确认设备允许 OEM 解锁并检查解锁命令输出。"
+        )
+
+    if "partition should be flashed in fastbootd" in lowered:
+        return "设备未处于 Fastbootd，无法写入动态分区；请重新进入 Fastbootd 后重试。"
+
+    if "no such file or directory" in lowered or "cannot load" in lowered:
+        return "GSI 镜像文件不存在或无法读取，请检查 System/Boot/Vendor Boot 镜像路径和权限。"
+
+    if "device " in lowered and " not found" in lowered:
+        return "Fastboot 未找到目标设备，请检查 USB 连接、设备序列号和当前 Fastboot/Fastbootd 状态。"
+
+    meaningful_lines = [
+        line.strip()
+        for line in clean_output.splitlines()
+        if line.strip() and not line.strip().startswith("< waiting for")
+    ]
+    if meaningful_lines:
+        return " ".join(meaningful_lines[-3:])[-600:]
+    return "GSI 烧写命令执行失败，未返回有效错误信息；请检查设备连接和 Fastboot 状态。"

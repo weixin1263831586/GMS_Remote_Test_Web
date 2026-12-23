@@ -7,10 +7,12 @@ import hmac
 import json
 import logging
 import os
+import queue
 import re
 import stat
 import tempfile
 import threading
+import time
 import urllib.parse
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -103,16 +105,99 @@ class SecurityAuditLogger:
         self._cache_records: list[dict[str, Any]] = []
         self._cache_stats: dict[str, int] = {'total': 0, 'web': 0, 'cli': 0, 'api': 0, 'page_view': 0, 'errors': 0}
         self._head_hash: str | None = None
+        self._async_queue: queue.Queue[dict[str, Any] | None] = queue.Queue(maxsize=2048)
+        self._async_lock = threading.Lock()
+        self._async_worker: threading.Thread | None = None
+        self._dropped_events = 0
+        self._last_drop_warn_monotonic = 0.0
+
+    def _ensure_async_worker(self) -> None:
+        with self._async_lock:
+            if self._async_worker is not None and self._async_worker.is_alive():
+                return
+            worker = threading.Thread(
+                target=self._async_writer_loop,
+                name='gms-audit-writer',
+                daemon=True,
+            )
+            self._async_worker = worker
+            worker.start()
+
+    def _async_writer_loop(self) -> None:
+        while True:
+            item = self._async_queue.get()
+            try:
+                if item is None:
+                    return
+                self.log_event(item)
+            except Exception:
+                logging.getLogger(__name__).exception('Async security audit write failed')
+            finally:
+                self._async_queue.task_done()
+
+    def enqueue_event(self, event: dict[str, Any]) -> bool:
+        """Queue an audit event for off-critical-path durable write."""
+        self._ensure_async_worker()
+        try:
+            self._async_queue.put_nowait(dict(event))
+            return True
+        except queue.Full:
+            now = time.monotonic()
+            with self._async_lock:
+                self._dropped_events += 1
+                dropped = self._dropped_events
+                should_warn = (now - self._last_drop_warn_monotonic) >= 30.0
+                if should_warn:
+                    self._last_drop_warn_monotonic = now
+            if should_warn:
+                logging.getLogger(__name__).warning(
+                    'Security audit async queue full; dropped %s event(s) so far',
+                    dropped,
+                )
+            return False
+
+    def flush(self, timeout: float = 5.0) -> bool:
+        """Wait until all currently queued async audit events are persisted."""
+        with self._async_lock:
+            worker = self._async_worker
+        if worker is None and self._async_queue.empty():
+            return True
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        with self._async_queue.all_tasks_done:
+            while self._async_queue.unfinished_tasks:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._async_queue.all_tasks_done.wait(timeout=remaining)
+        return True
+
+    def shutdown(self, timeout: float = 5.0) -> bool:
+        """Drain queued audit events and stop the background writer thread."""
+        drained = self.flush(timeout=timeout)
+        with self._async_lock:
+            worker = self._async_worker
+            self._async_worker = None
+        if worker is not None and worker.is_alive():
+            try:
+                self._async_queue.put_nowait(None)
+            except queue.Full:
+                pass
+            worker.join(timeout=min(2.0, max(0.1, float(timeout))))
+        return drained
 
     @contextmanager
     def _cross_process_lock(self, exclusive: bool = True):
         """Serialize audit reads/writes across uvicorn workers and processes."""
-        parent = os.path.dirname(self.lock_path)
-        if parent:
-            os.makedirs(parent, exist_ok=True)
-        descriptor = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o600)
         try:
-            os.chmod(self.lock_path, 0o600)
+            descriptor = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        except FileNotFoundError:
+            parent = os.path.dirname(self.lock_path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            descriptor = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            if stat.S_IMODE(os.fstat(descriptor).st_mode) != 0o600:
+                os.fchmod(descriptor, 0o600)
             fcntl.flock(
                 descriptor,
                 fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH,
@@ -224,13 +309,18 @@ class SecurityAuditLogger:
                 return value
         return 'GENESIS'
 
-    def _assert_active_key_matches_head_locked(self) -> None:
-        """Reject appends when the current key cannot authenticate the log head."""
+    def _assert_active_key_matches_head_locked(self) -> str:
+        """Reject appends when the current key cannot authenticate the log head.
+
+        Returns the verified head hash (or ``'GENESIS'`` when the log is empty
+        or absent) so ``log_event`` can chain directly without a second disk
+        read and JSON parse.
+        """
         if not os.path.exists(self.log_path):
-            return
+            return 'GENESIS'
         lines = self._tail_lines(1)
         if not lines:
-            return
+            return 'GENESIS'
         try:
             record = json.loads(lines[-1])
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -243,13 +333,14 @@ class SecurityAuditLogger:
             raise RuntimeError(
                 "active audit key does not match the current audit log head"
             )
+        return expected_hash
 
     def _tail_lines(self, limit: int) -> list[bytes]:
         """Read at most ``limit`` lines without scanning an ever-growing log."""
 
         if limit <= 0 or not os.path.exists(self.log_path):
             return []
-        block_size = 64 * 1024
+        block_size = 4096 if limit <= 4 else 64 * 1024
         with open(self.log_path, 'rb') as handle:
             handle.seek(0, os.SEEK_END)
             position = handle.tell()
@@ -387,12 +478,12 @@ class SecurityAuditLogger:
             **self.sanitize_mapping(event),
         }
         with self._lock, self._cross_process_lock():
-            self._assert_active_key_matches_head_locked()
-            self._rotate_if_needed_locked()
+            head_hash = self._assert_active_key_matches_head_locked()
+            rotated_head = self._rotate_if_needed_locked()
             # Another process may have appended since this logger instance last
-            # wrote. Never trust the process-local head across the file lock.
-            self._head_hash = None
-            record['previous_hash'] = self._last_hash_locked()
+            # wrote, so chain from the freshly verified on-disk head (or the
+            # rotated chain head) rather than a stale process-local cache.
+            record['previous_hash'] = rotated_head if rotated_head is not None else head_hash
             record['record_hash'] = self._record_hash(record)
             payload = json.dumps(record, ensure_ascii=False, separators=(',', ':')) + '\n'
             descriptor = os.open(
@@ -401,29 +492,30 @@ class SecurityAuditLogger:
                 0o600,
             )
             with os.fdopen(descriptor, 'wb') as handle:
+                if stat.S_IMODE(os.fstat(handle.fileno()).st_mode) != 0o600:
+                    os.fchmod(handle.fileno(), 0o600)
                 handle.write(payload.encode('utf-8'))
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.chmod(self.log_path, 0o600)
             self._head_hash = record['record_hash']
             self._cache_mtime = None
         return record
 
-    def _rotate_if_needed_locked(self) -> None:
+    def _rotate_if_needed_locked(self) -> str | None:
         """日志超限时保留尾部、重建 HMAC 链并备份原文件。"""
         try:
             size = os.path.getsize(self.log_path)
         except OSError:
-            return
+            return None
         if size <= self.MAX_LOG_BYTES:
-            return
+            return None
 
         # Read the whole file, then keep only the most recent tail.
         with open(self.log_path, 'rb') as handle:
             raw = handle.read()
         lines = raw.splitlines()
         if not lines:
-            return
+            return None
         # Never authenticate previously invalid data by re-signing it during rotation.
         result = self._verify_records(lines)
         if not result['valid']:
@@ -490,9 +582,12 @@ class SecurityAuditLogger:
         # new tail.
         self._head_hash = previous
         self._cache_mtime = None
+        return previous
 
     def verify_chain(self) -> dict[str, Any]:
         """Verify that every record belongs to one uninterrupted signed chain."""
+        if self._async_worker is not None:
+            self.flush(timeout=2.0)
         with self._lock, self._cross_process_lock(False):
             if not os.path.exists(self.log_path):
                 return {'valid': True, 'signed_records': 0, 'legacy_records': 0}
@@ -565,6 +660,9 @@ class SecurityAuditLogger:
         offset = max(0, int(offset or 0))
         empty_stats = {'total': 0, 'web': 0, 'cli': 0, 'api': 0, 'page_view': 0, 'errors': 0}
 
+        if self._async_worker is not None:
+            self.flush(timeout=2.0)
+
         cached_records, stats = self._load_parsed_cache()
         if not cached_records:
             return {'records': [], 'stats': empty_stats, 'offset': offset, 'limit': limit, 'has_more': False}
@@ -607,7 +705,11 @@ class SecurityAuditLogger:
         }
 
     def get_event(self, event_id: str) -> dict[str, Any] | None:
-        if not event_id or not os.path.exists(self.log_path):
+        if not event_id:
+            return None
+        if self._async_worker is not None:
+            self.flush(timeout=2.0)
+        if not os.path.exists(self.log_path):
             return None
 
         with self._lock, self._cross_process_lock(False):

@@ -235,22 +235,15 @@ class ClusterObservabilityRepositoryMixin:
                            AND status NOT IN ('completed','failed','cancelled')""",
                         (now, error, attempt_id),
                     )
-                leases = conn.execute(
-                    """SELECT device_id,id,generation FROM device_leases
-                       WHERE job_id=? AND status IN ('active','orphaned')""",
-                    (job_id,),
-                ).fetchall()
-                conn.execute(
-                    """UPDATE device_leases SET status='released',released_at=?
-                       WHERE job_id=? AND status IN ('active','orphaned')""",
-                    (now, job_id),
+                anchor_rows = self._job_claim_anchors(
+                    conn, attempt_id=attempt_id, job_id=job_id,
                 )
                 conn.executemany(
                     """UPDATE cluster_worker_devices SET state='available',updated_at=?
                        WHERE id=?""",
-                    [(now, item["device_id"]) for item in leases],
+                    [(now, item["device_id"]) for item in anchor_rows],
                 )
-                anchors = [(item["device_id"], item["id"], item["generation"]) for item in leases]
+                anchors = [(item["device_id"], item["id"], item["generation"]) for item in anchor_rows]
                 if anchors:
                     # A lost Worker cannot attest remote exit; keep surviving
                     # original groups rather than snapshotting a reused source.

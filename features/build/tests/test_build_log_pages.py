@@ -1202,3 +1202,44 @@ def test_digest_is_offered_only_for_a_terminal_log(log_api):
         params={"byte_offset": 1, "expected_sha256": "0" * 64},
     )
     assert wrong.status_code == 409
+
+
+def test_sse_stream_emits_incremental_chunks_and_done(log_api):
+    client, job, _other, _agent_job = log_api
+    service = build_api.build_service
+    service.store.update_job(job["id"], expected_status="running", status="completed")
+    Path(build_log_markers(job["id"], job["remote_log_path"])[1]).write_text(
+        "", encoding="utf-8"
+    )
+
+    with client.stream(
+        "GET",
+        f"/api/build/jobs/{job['id']}/log/stream",
+        params={"byte_offset": 0, "byte_limit": 10},
+    ) as resp:
+        assert resp.status_code == 200
+        assert "text/event-stream" in resp.headers["content-type"]
+        body = "".join(resp.iter_text())
+
+    events = []
+    for block in body.strip().split("\n\n"):
+        ev_type = None
+        ev_data = None
+        for line in block.splitlines():
+            if line.startswith("event: "):
+                ev_type = line[7:].strip()
+            elif line.startswith("data: "):
+                ev_data = json.loads(line[6:])
+        if ev_type:
+            events.append((ev_type, ev_data))
+
+    chunks = [payload for ev, payload in events if ev == "chunk"]
+    assert len(chunks) >= 2
+    stitched = b"".join(_decode(c) for c in chunks)
+    assert stitched == LOG_BYTES
+    assert events[-1][0] == "done"
+    assert events[-1][1]["source_complete"] is True
+    assert events[-1][1]["byte_offset"] == len(LOG_BYTES)
+
+    missing = client.get("/api/build/jobs/build_unknown/log/stream")
+    assert missing.status_code == 404

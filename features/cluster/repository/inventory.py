@@ -11,6 +11,7 @@ from foundation.events import (
     EVENT_WORKER_AVAILABILITY_CHANGED,
     event_bus,
 )
+from foundation.sqlite_store import ensure_columns
 from foundation.timestamps import utc_iso
 
 from ..config import ClusterConfig, normalize_max_jobs
@@ -20,21 +21,19 @@ from ..state_machine import InvalidJobTransitionError
 class ClusterInventoryRepositoryMixin:
     @staticmethod
     def _migrate_worker_metrics(conn: sqlite3.Connection) -> None:
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(cluster_workers)")}
-        additions = {
-            "memory_total_gb": "REAL NOT NULL DEFAULT 0",
-            "memory_available_gb": "REAL NOT NULL DEFAULT 0",
-            "load_1m": "REAL NOT NULL DEFAULT 0",
-            "external_jobs": "INTEGER NOT NULL DEFAULT 0",
-            "unknown_external_jobs": "INTEGER NOT NULL DEFAULT 0",
-            "disk_total_gb": "REAL NOT NULL DEFAULT 0",
-            "disk_percent": "INTEGER",
-        }
-        for name, definition in additions.items():
-            if name not in columns:
-                conn.execute(
-                    f"ALTER TABLE cluster_workers ADD COLUMN {name} {definition}"
-                )
+        ensure_columns(
+            conn,
+            "cluster_workers",
+            {
+                "memory_total_gb": "REAL NOT NULL DEFAULT 0",
+                "memory_available_gb": "REAL NOT NULL DEFAULT 0",
+                "load_1m": "REAL NOT NULL DEFAULT 0",
+                "external_jobs": "INTEGER NOT NULL DEFAULT 0",
+                "unknown_external_jobs": "INTEGER NOT NULL DEFAULT 0",
+                "disk_total_gb": "REAL NOT NULL DEFAULT 0",
+                "disk_percent": "INTEGER",
+            },
+        )
 
     def register_worker(self, data: dict[str, Any]) -> dict[str, Any]:
         now = utc_iso()
@@ -212,15 +211,11 @@ class ClusterInventoryRepositoryMixin:
                 ).fetchone()
                 if not job:
                     continue
-                lease_rows = conn.execute(
-                    """SELECT device_id,id,generation FROM device_leases
-                       WHERE attempt_id=? AND status IN ('active','orphaned')""",
-                    (attempt_id,),
-                ).fetchall()
+                anchor_rows = self._job_claim_anchors(conn, attempt_id=attempt_id)
                 if not self.renew_job_device_claim(
                     job["job_id"],
                     job["owner_id"],
-                    [item["device_id"] for item in lease_rows],
+                    [item["device_id"] for item in anchor_rows],
                 ):
                     revoked_attempt_ids.add(attempt_id)
                     try:
@@ -241,15 +236,10 @@ class ClusterInventoryRepositoryMixin:
                            SET status='failed',finished_at=?,error=? WHERE id=?""",
                         (now, "device fencing claim expired or was superseded", attempt_id),
                     )
-                    conn.execute(
-                        """UPDATE device_leases SET status='revoked',released_at=?
-                           WHERE attempt_id=? AND status IN ('active','orphaned')""",
-                        (now, attempt_id),
-                    )
                     # A running heartbeat is not evidence of remote exit.
                     # Revoke execution authority but preserve original claims.
                     self.claims.isolate_task_anchors(
-                        [(item["device_id"], item["id"], item["generation"]) for item in lease_rows],
+                        [(item["device_id"], item["id"], item["generation"]) for item in anchor_rows],
                         owner_id=job["owner_id"], source_id=f"job:{job['job_id']}",
                         reason="Worker heartbeat rejected: remote exit not confirmed",
                     )
@@ -275,18 +265,10 @@ class ClusterInventoryRepositoryMixin:
                     )
                 except InvalidJobTransitionError:
                     continue
-                conn.execute("""UPDATE device_leases SET status='active',
-                    heartbeat_at=?,expires_at=datetime('now',?),released_at=''
-                    WHERE attempt_id=? AND worker_id=? AND status='orphaned'""",
-                    (now, f"+{self.claim_lease_ttl_seconds} seconds", attempt_id, worker_id))
-                conn.execute("""UPDATE cluster_worker_devices SET state='allocated',updated_at=?
-                    WHERE id IN (SELECT device_id FROM device_leases
-                        WHERE attempt_id=? AND status='active')""", (now, attempt_id))
-                conn.execute("""UPDATE device_leases SET heartbeat_at=?,
-                    expires_at=datetime('now',?)
-                    WHERE attempt_id=? AND status='active'""", (
-                        now, f"+{self.claim_lease_ttl_seconds} seconds", attempt_id,
-                    ))
+                conn.executemany(
+                    "UPDATE cluster_worker_devices SET state='allocated',updated_at=? WHERE id=?",
+                    [(now, item["device_id"]) for item in anchor_rows],
+                )
             conn.execute(
                 """INSERT INTO cluster_worker_metrics
                    (worker_id,recorded_at,cpu_percent,memory_percent,
@@ -386,10 +368,6 @@ class ClusterInventoryRepositoryMixin:
                     )
                 except InvalidJobTransitionError:
                     continue
-                conn.execute(
-                    "UPDATE device_leases SET status='orphaned' WHERE job_id=? AND status='active'",
-                    (job["id"],),
-                )
             self._append_timeline_conn(
                 conn,
                 worker_id=worker_id,
@@ -417,16 +395,29 @@ class ClusterInventoryRepositoryMixin:
         external_serials: set[str] | None = None,
     ) -> None:
         external_serials = external_serials or set()
+        active_claims = {
+            str(item.get("device_key") or ""): item
+            for item in self.claims.list_active(worker_id=worker_id)
+        }
         seen = []
         for device in devices:
             serial = device["serial"]
             transport = device.get("transport", "local_usb")
             device_id = f"{worker_id}:{serial}"
-            reported_state = (
-                "external_busy"
-                if serial in external_serials
-                else device.get("state", "available")
-            )
+            claim = active_claims.get(device_id)
+            claim_source_type = str((claim or {}).get("source_type") or "")
+            claim_source_id = str((claim or {}).get("source_id") or "")
+            if claim and (claim_source_type == "cluster-job" or claim_source_id.startswith("job:")):
+                reported_state = "allocated"
+            elif claim and (
+                claim_source_type == "cluster-reservation"
+                or claim_source_id.startswith("reservation:")
+            ):
+                reported_state = "reserved"
+            elif serial in external_serials:
+                reported_state = "external_busy"
+            else:
+                reported_state = device.get("state", "available")
             seen.append(device_id)
             conn.execute(
                 """
@@ -436,23 +427,10 @@ class ClusterInventoryRepositoryMixin:
                 VALUES (?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(id) DO UPDATE SET
                     transport=excluded.transport,
-                    state=CASE WHEN EXISTS(
-                        SELECT 1 FROM device_leases
-                        WHERE device_id=excluded.id AND status='active'
-                    ) THEN 'allocated'
-                    WHEN EXISTS(
-                        SELECT 1 FROM cluster_device_reservations
-                        WHERE device_id=excluded.id AND status='active'
-                    ) THEN 'reserved'
-                    WHEN excluded.serial IN ({external_placeholders}) THEN 'external_busy'
-                    ELSE excluded.state END,
+                    state=excluded.state,
                     properties_json=excluded.properties_json,
                     last_seen_at=excluded.last_seen_at,updated_at=excluded.updated_at
-                """.format(
-                    external_placeholders=(
-                        ",".join("?" for _ in external_serials) or "NULL"
-                    )
-                ),
+                """,
                 (
                     device_id,
                     worker_id,
@@ -463,7 +441,6 @@ class ClusterInventoryRepositoryMixin:
                     now,
                     now,
                     now,
-                    *sorted(external_serials),
                 ),
             )
         if seen:
@@ -612,6 +589,7 @@ class ClusterInventoryRepositoryMixin:
             if claim is not None:
                 device["claim_status"] = claim["status"]
                 device["claim_source_type"] = claim.get("source_type") or ""
+                device["claim_source_id"] = claim.get("source_id") or ""
                 device["claim_owner_id"] = claim.get("owner_id") or ""
                 device["claim_username"] = claim.get("username") or ""
         return devices

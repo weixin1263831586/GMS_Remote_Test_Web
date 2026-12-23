@@ -142,3 +142,25 @@ class StagingClaimReleaseTests(ClusterApiHardeningFixture, unittest.TestCase):
         ):
             with self.subTest(post=post.__name__):
                 self._post_releases_current_claim(post)
+
+    def test_manual_gsi_recovery_allows_profile_without_gsi_compatibility(self):
+        from features.cluster.transfers import staging
+
+        snapshot = {
+            "profile_id": "prof-1",
+            "profile_revision": 2,
+            "boot_wait_seconds": 60,
+            "usb_port_path": "1-13",
+            "gsi_compatibility": None,
+        }
+        intent = staging._gsi_recovery_intent(snapshot)
+        self.assertEqual(intent["profile_id"], "prof-1")
+        self.assertIsNone(intent["base_command_id"])
+
+        with patch.object(staging, "freeze_manual_gsi_recovery", return_value=snapshot):
+            payload = staging._manual_gsi_recovery_payload(
+                object(), WORKER, DEVICE, "prof-1", 60, True,
+                files=[], local_sources=[{"kind": "system", "path": "/srv/gsi/system.img"}],
+            )
+        self.assertEqual(payload["aoa_recovery"], snapshot)
+        self.assertEqual(payload["usb_port_path"], "1-13")

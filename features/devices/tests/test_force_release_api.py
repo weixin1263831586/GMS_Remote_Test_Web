@@ -78,6 +78,57 @@ def test_wrapper_routes_only_local_device_action_to_cluster(monkeypatch):
     release.assert_called_once_with("local:ABC", "local")
 
 
+def test_wrapper_routes_standalone_firmware_claim_to_cluster(monkeypatch):
+    locks = DeviceLockManager(local_worker_id="local")
+    locks.lock_device("ABC", "alice", source_type="cluster-firmware", source_id="operation:fw-123")
+    release = Mock(return_value=(False, "已转入待审核释放"))
+    service = service_double(config=SimpleNamespace(local_worker_id="local"),
+                              repository=SimpleNamespace(force_release_firmware_operation=release))
+    monkeypatch.setattr(operations_api, "device_lock_manager", locks)
+    monkeypatch.setattr(operations_api, "get_cluster_service", lambda: service)
+    ok, msg = force_release_device_lock("local:ABC")
+    assert ok is False and "待审核释放" in (msg or "")
+    release.assert_called_once_with("local:ABC")
+
+
+def test_wrapper_releases_stale_reservation_when_automation_run_is_terminal(monkeypatch):
+    locks = DeviceLockManager(local_worker_id="local")
+    locks.lock_device("ABC", "alice", source_type="cluster-reservation", source_id="reservation:res-1")
+    release_stale = Mock(return_value=(True, "已释放残留预约占用"))
+    service = service_double(
+        config=SimpleNamespace(local_worker_id="local"),
+        repository=SimpleNamespace(
+            get_reservation=lambda res_id: {"id": res_id, "source_id": "ats_failed_1"},
+            force_release_stale_reservation=release_stale,
+        ),
+    )
+    monkeypatch.setattr(operations_api, "device_lock_manager", locks)
+    monkeypatch.setattr(operations_api, "get_cluster_service", lambda: service)
+    monkeypatch.setattr(operations_api.automation_port, "active_run_ids", lambda: {"ats_other_active"})
+    ok, msg = force_release_device_lock("local:ABC")
+    assert ok is True and "残留预约" in (msg or "")
+    release_stale.assert_called_once_with("local:ABC")
+
+
+def test_wrapper_blocks_reservation_when_automation_run_is_active(monkeypatch):
+    locks = DeviceLockManager(local_worker_id="local")
+    locks.lock_device("ABC", "alice", source_type="cluster-reservation", source_id="reservation:res-1")
+    release_stale = Mock(return_value=(True, "已释放残留预约占用"))
+    service = service_double(
+        config=SimpleNamespace(local_worker_id="local"),
+        repository=SimpleNamespace(
+            get_reservation=lambda res_id: {"id": res_id, "source_id": "ats_running_1"},
+            force_release_stale_reservation=release_stale,
+        ),
+    )
+    monkeypatch.setattr(operations_api, "device_lock_manager", locks)
+    monkeypatch.setattr(operations_api, "get_cluster_service", lambda: service)
+    monkeypatch.setattr(operations_api.automation_port, "active_run_ids", lambda: {"ats_running_1"})
+    ok, msg = force_release_device_lock("local:ABC")
+    assert ok is False and "ats_running_1" in (msg or "")
+    release_stale.assert_not_called()
+
+
 def test_wrapper_never_falls_back_to_force_unlock_when_cluster_is_unavailable(monkeypatch):
     locks = DeviceLockManager(local_worker_id="local")
     locks.lock_device("ABC", "alice", source_type="cluster-device-action", source_id="operation:aoa")

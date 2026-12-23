@@ -5,18 +5,15 @@ from __future__ import annotations
 import json
 import logging
 import re
-import time
 from collections.abc import Callable
 
-import requests
-
 from features.kkagent import (
-    ModelCallStoppedError,
     UniversalAIAnalyzer,
-    build_chat_request,
+)
+from foundation.ai_runtime import (
     call_provider_chain,
-    interpret_chat_response,
-    output_budget,
+    extract_json_object,
+    invoke_chat_completion,
     stopped_gateway_result,
 )
 from foundation.redaction import redact_sensitive_text
@@ -144,56 +141,30 @@ class ReportFailureAnalyzer(UniversalAIAnalyzer):
                 **({'evidence_signals': evidence_signals} if evidence_signals else {}),
             )
 
-            url, headers, data, api_format = build_chat_request(
+            completion = invoke_chat_completion(
                 provider_name,
                 config,
                 messages=[{'role': 'user', 'content': prompt}],
-                max_tokens=output_budget(config, config.get('max_tokens')),
+                max_tokens=config.get('max_tokens'),
+                timeout=self.timeout,
+                max_retries=2,
+                retry_delay=1.0,
+                stop=stop,
+                post_fn=self._post_chat,
             )
-
-            logger.info(f'[{provider_name}] Request URL: {url}, Model: {model}, Format: {api_format}')
-
-            max_retries = 2
-            retry_delay = 1
-
-            for attempt in range(max_retries):
-                if stop is not None and stop():
-                    return stopped_gateway_result()
-                try:
-                    response = self._post_chat(url, headers, data, api_format, stop=stop)
-                    break
-                except ModelCallStoppedError as exc:
-                    if not exc.exited:
-                        logger.warning('[%s] model call stop unconfirmed (transport still open)', provider_name)
-                    return stopped_gateway_result(exited=exc.exited)
-                except requests.ConnectionError as e:
-                    if attempt < max_retries - 1:
-                        logger.warning(
-                            f'[{provider_name}] 连接失败，{retry_delay}秒后重试 ({attempt + 1}/{max_retries}): {redact_sensitive_text(e)[:100]}'
-                        )
-                        time.sleep(retry_delay)
-                        retry_delay *= 2
-                    else:
-                        return {'success': False, 'error': f'连接失败: {redact_sensitive_text(e)}', 'status': 'failed'}
-                except requests.Timeout as e:
-                    if attempt < max_retries - 1:
-                        logger.warning(
-                            f'[{provider_name}] 请求超时，{retry_delay}秒后重试 ({attempt + 1}/{max_retries})'
-                        )
-                        time.sleep(retry_delay)
-                        retry_delay *= 2
-                    else:
-                        return {'success': False, 'error': f'请求超时: {redact_sensitive_text(e)}', 'status': 'failed'}
-
-            if stop is not None and stop():
-                return stopped_gateway_result()
-            completion = interpret_chat_response(response, api_format)
+            if completion.stopped:
+                return stopped_gateway_result(exited=completion.exit_confirmed)
             if not completion.success:
                 detail = completion.error or f'HTTP {completion.status_code}'
+                error_msg = (
+                    detail
+                    if detail.startswith((f'{provider_name} ', '连接失败:', '请求超时:'))
+                    else f'{provider_name} API错误: {redact_sensitive_text(detail)}'
+                )
                 return {
                     'success': False,
                     'status': completion.state,
-                    'error': f'{provider_name} API错误: {redact_sensitive_text(detail)}',
+                    'error': error_msg,
                 }
 
             content = completion.text
@@ -206,24 +177,10 @@ class ReportFailureAnalyzer(UniversalAIAnalyzer):
             # 检查是否包含推理过程文本（如 "Thinking Process"）
             if 'Thinking Process' in content or 'thinking_process' in content.lower():
                 logger.info(f'[{provider_name}] 检测到推理过程文本，尝试提取最终结果')
-
-                # 尝试提取推理过程后的最终 JSON
-                thinking_end = content.lower().find('thinking process')
-                if thinking_end >= 0:
-                    after_thinking = content[thinking_end + len('thinking process') :]
-                    json_start = after_thinking.find('{')
-                    if json_start >= 0:
-                        potential_json = after_thinking[json_start:]
-                        json_end = potential_json.rfind('}') + 1
-                        if json_end > 0:
-                            extracted_content = potential_json[:json_end]
-                            try:
-                                test_parse = json.loads(extracted_content)
-                                if isinstance(test_parse, dict) and 'root_cause' in test_parse:
-                                    content = extracted_content
-                                    logger.info(f'[{provider_name}] 成功从推理过程中提取最终 JSON')
-                            except Exception:
-                                logger.warning(f'[{provider_name}] 提取的 JSON 无效，使用原始内容')
+                extracted_obj = extract_json_object(content, required_keys=('root_cause',))
+                if extracted_obj is not None:
+                    content = json.dumps(extracted_obj, ensure_ascii=False)
+                    logger.info(f'[{provider_name}] 成功从推理过程中提取最终 JSON')
 
             parsed = self._parse_response(content)
 

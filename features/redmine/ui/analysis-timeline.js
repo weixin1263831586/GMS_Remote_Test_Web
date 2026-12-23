@@ -242,6 +242,7 @@ async function loadAnalysisTimelineHistory() {
   renderAnalysisTimelineBox();
   var meta = document.getElementById(modalId + '-meta');
   if (meta) meta.innerHTML = analysisTimelineMetaHtml(state.runStatus);
+  window.GmsLiveClock?.sync();
   setAnalysisTimelineFooterView('timeline');
 }
 
@@ -311,6 +312,7 @@ async function setAnalysisTimelineView(view) {
   }
   renderAnalysisTimelineBox(true);
   meta.innerHTML = analysisTimelineMetaHtml(state.runStatus);
+  window.GmsLiveClock?.sync();
   analysisTimelineSetTitle('timeline', analysisTimelineRunStateLabel(state.runStatus));
   setAnalysisTimelineFooterView('timeline');
 }
@@ -327,7 +329,7 @@ function showAnalysisTimelineModal(runId, issueId, options) {
   state.modalId = modalId;
   state.runId = String(runId || '');
   state.issueId = Number(issueId) || 0;
-  state.openedAt = Date.now();
+  state.openedAt = window.GmsLiveClock ? window.GmsLiveClock.now() : Date.now();
   // 历史模式：终态 run 的完整时间线回看。不轮询、无停止按钮，终态时不
   // 自动切换报告；「查看报告 / 查看过程」可互相切换。
   state.history = Boolean(options.history);
@@ -353,6 +355,7 @@ function showAnalysisTimelineModal(runId, issueId, options) {
     + (state.history ? '' : '<button class="ka-btn" data-busy-size="plain" data-analysis-timeline-stop data-a0="' + esc(state.runId) + '">停止分析</button>')
     + '<button class="secondary" data-busy-size="short" data-click="removeDynamicModal" data-a0="' + modalId + '" data-analysis-timeline-close>关闭</button></div></div>';
   showDailyBriefAnalysisModal(modal);
+  window.GmsLiveClock?.sync();
   if (state.history) loadAnalysisTimelineHistory(); else pollAnalysisTimeline();
 }
 
@@ -408,6 +411,7 @@ async function pollAnalysisTimeline() {
     }
     var meta = document.getElementById(state.modalId + '-meta');
     if (meta) meta.innerHTML = analysisTimelineMetaHtml(runStatus);
+    window.GmsLiveClock?.sync();
     if (data.terminal) {
       await finishAnalysisTimeline(modalId, runId, issueId);
       return;

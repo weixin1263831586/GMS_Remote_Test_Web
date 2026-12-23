@@ -1,6 +1,6 @@
 """WorkflowDraft 执行与计划操作（从 api.py 拆出，file-size baseline）。
 
-职责：把已确认的 WorkflowDraft 提交到 GMS ATS（唯一执行通道），跟踪
+职责：把已确认的 WorkflowDraft 提交到自动工坊（唯一执行通道），跟踪
 run 终态，并处理待确认草案的 plan.update/replan/cancel/status 操作。
 本模块不实现任何编排状态机；资源预检只读。
 """
@@ -100,7 +100,7 @@ def workflow_plan_busy_hint(tool_display: str) -> str:
 
 
 # automation/ui/state.js STAGE_LABELS_ZH 的后端镜像：步骤面板的实时进展
-# 文案需要中文阶段名，与 GMS ATS 页显示保持一致。
+# 文案需要中文阶段名，与自动工坊页显示保持一致。
 RUN_STAGE_LABELS_ZH = {
     "queued": "排队", "jenkins_queued": "构建排队", "jenkins_building": "编译中",
     "artifact_fetching": "固件下载中",
@@ -566,7 +566,7 @@ async def execute_workflow_plan(
         if not run:
             return {
                 "success": False,
-                "error": "同一操作标识已被占用，无法安全确认任务归属，请到 GMS ATS 页面核对",
+                "error": "同一操作标识已被占用，无法安全确认任务归属，请到自动工坊页面核对",
             }
     except Exception as exc:
         message = record_internal_error(logger, "工作流创建", "[Agent] workflow run create failed")
@@ -593,9 +593,9 @@ async def execute_workflow_plan(
     _append_step(
         session, WORKFLOW_CREATE_STEP_TITLE, "running",
         (
-            f"Run {run.get('id')}（Wi-Fi → 测试 → Retry，状态机推进由 GMS ATS 执行）"
+            f"Run {run.get('id')}（Wi-Fi → 测试 → Retry，状态机推进由自动工坊执行）"
             if plain_test else
-            f"Run {run.get('id')}（烧写 → AOA → 测试，状态机推进由 GMS ATS 执行）"
+            f"Run {run.get('id')}（烧写 → AOA → 测试，状态机推进由自动工坊执行）"
         ),
         {"automation_run_id": run.get("id"), "status": run.get("status"),
          "progress": workflow_run_progress(run)},
@@ -720,10 +720,10 @@ async def monitor_workflow_run(
             monitor_token=monitor_token,
         )
         closing_hint = (
-            "可在 GMS ATS 页查看时间线。" if not failed and not cancelled
-            else "Run 已取消，可在 GMS ATS 页确认设备与任务状态。"
+            "可在自动工坊页查看时间线。" if not failed and not cancelled
+            else "Run 已取消，可在自动工坊页确认设备与任务状态。"
             if cancelled
-            else "可在 GMS ATS 页查看失败原因或发起 retry。"
+            else "可在自动工坊页查看失败原因或发起 retry。"
         )
         _append_message(
             session, "assistant",
@@ -736,7 +736,7 @@ async def monitor_workflow_run(
     except asyncio.CancelledError:
         if _monitor_run_is_current(session, monitor_token):
             _finish_run_state(session, "cancelled", monitor_token=monitor_token)
-            _append_step(session, "Agent 监控已停止", "warning", "用户取消了工作流监控；Run 本身未取消，可在 GMS ATS 页停止")
+            _append_step(session, "Agent 监控已停止", "warning", "用户取消了工作流监控；Run 本身未取消，可在自动工坊页停止")
         raise
     except Exception:
         if _monitor_run_is_current(session, monitor_token):

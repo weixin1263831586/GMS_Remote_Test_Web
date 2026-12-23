@@ -13,6 +13,7 @@ from features.cluster import api as cluster_api
 from features.cluster.repository import ClusterRepository
 from features.cluster.service import ClusterService
 from foundation.remote_execution import bind_remote_execution_journal
+from foundation.transfer import TransferStore
 
 
 class ClusterApiHardeningFixture:
@@ -65,13 +66,34 @@ class ClusterApiHardeningFixture:
             "os.environ", {"GMS_WORKER_TOKENS_FILE": str(self.tokens_path)}
         )
         self.env.start()
+        self.transfer_store = TransferStore(Path(self.temp.name) / "unified_transfers")
+        self.transfer_store_patch = patch(
+            "features.cluster.transfers.ingest.get_active_transfer_store",
+            return_value=self.transfer_store,
+        )
+        self.transfer_store_patch.start()
 
     def tearDown(self):
+        self.transfer_store_patch.stop()
         self.env.stop()
         self.client.close()
         bind_remote_execution_journal(None)
         cluster_api.cluster_service = self.previous_service
         self.temp.cleanup()
+
+    def ingest_unified_transfer(
+        self,
+        content: bytes,
+        *,
+        worker_id: str = "worker-246",
+        filename: str = "report.zip",
+    ):
+        return self.transfer_store.ingest_bytes_stream(
+            iter([content]),
+            owner_id=f"worker:{worker_id}",
+            filename=filename,
+            size_bytes=len(content),
+        )
 
     def worker_headers(self):
         return {

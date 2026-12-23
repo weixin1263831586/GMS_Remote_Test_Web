@@ -6,13 +6,12 @@ import json
 import logging
 import shutil
 import sqlite3
-import threading
 import time
 import uuid
-from pathlib import Path
 from typing import Any
 
-from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.database import sqlite_transaction
+from foundation.sqlite_store import SqliteStore
 from foundation.task_lifecycle import idempotency_key, validate_transition
 from foundation.task_mirror import (
     bound_task_registry,
@@ -64,46 +63,26 @@ ORPHAN_UPLOAD_COOLDOWN_SECONDS = 24 * 60 * 60
 UPLOAD_SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
 
 
-class ApkTaskStore:
-    def __init__(self, db_path: str | Path):
-        self.db_path = Path(db_path)
-        self._schema_lock = threading.RLock()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._initialize()
+class ApkTaskStore(SqliteStore):
+    _REQUIRED_TABLES = frozenset({"apk_analysis_tasks"})
+    _FILE_MODE = 0o600
+    _BEGIN_IMMEDIATE_SCHEMA = False
 
-    def _initialize(self) -> None:
-        with self._schema_lock, sqlite_transaction(self._open_connection()) as conn:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS apk_analysis_tasks (
-                    task_id TEXT PRIMARY KEY,
-                    owner_id TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    timestamp REAL NOT NULL,
-                    payload_json TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_apk_tasks_owner_timestamp
-                    ON apk_analysis_tasks(owner_id, timestamp DESC);
-                """
-            )
-            ensure_task_outbox(conn)
-        self.db_path.chmod(0o600)
-
-    def _open_connection(self) -> sqlite3.Connection:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        return open_write_sqlite(self.db_path)
-
-    def _connect(self) -> sqlite3.Connection:
-        conn = self._open_connection()
-        schema_exists = conn.execute(
-            """SELECT 1 FROM sqlite_master
-               WHERE type='table' AND name='apk_analysis_tasks'"""
-        ).fetchone() is not None
-        if not schema_exists:
-            conn.close()
-            self._initialize()
-            conn = self._open_connection()
-        return conn
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS apk_analysis_tasks (
+                task_id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                timestamp REAL NOT NULL,
+                payload_json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_apk_tasks_owner_timestamp
+                ON apk_analysis_tasks(owner_id, timestamp DESC);
+            """
+        )
+        ensure_task_outbox(conn)
 
     @staticmethod
     def _serializable(task: dict[str, Any]) -> dict[str, Any]:

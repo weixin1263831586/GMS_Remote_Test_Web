@@ -98,7 +98,7 @@ function renderSystemModelCatalog(output, data) {
     if (!providers.length) {
         const cell = body.insertRow().insertCell();
         cell.colSpan = 5;
-        cell.className = 'settings-empty-state';
+        cell.className = 'ui-empty-state ui-empty-state--compact';
         cell.textContent = '未配置模型。';
     }
     wrapper.append(table);
@@ -290,7 +290,7 @@ async function loadSystemRuntimeConfig() {
                 </label>
             </div>
             <div id="email-outbox-list" class="settings-outbox-list">
-                <div class="settings-empty-state">点击「刷新历史邮件」查看本人邮件记录</div>
+                <div class="ui-empty-state ui-empty-state--compact">点击「刷新历史邮件」查看本人邮件记录</div>
             </div>
             <small>记录每次出站邮件（含失败尝试）：时间、通道、收件人、主题与结果；正文仅存预览。自动化/运维邮件回链到对应任务/事件。</small>
         </form>
@@ -393,7 +393,7 @@ async function loadEmailOutbox() {
     const request = ++emailOutboxRequest;
     const channel = document.getElementById('email-outbox-channel')?.value || '';
     const sent = document.getElementById('email-outbox-sent')?.value || '';
-    listEl.innerHTML = '<div class="settings-empty-state">加载中...</div>';
+    listEl.innerHTML = '<div class="ui-empty-state ui-empty-state--compact">加载中...</div>';
     try {
         const params = new URLSearchParams({limit: '30'});
         if (channel) params.set('channel', channel);
@@ -403,7 +403,7 @@ async function loadEmailOutbox() {
         const data = result?.data || {};
         const items = Array.isArray(data.items) ? data.items : [];
         if (!items.length) {
-            listEl.innerHTML = '<div class="settings-empty-state">暂无发件记录（筛选条件下无匹配）</div>';
+            listEl.innerHTML = '<div class="ui-empty-state ui-empty-state--compact">暂无发件记录（筛选条件下无匹配）</div>';
             return;
         }
         const rows = items.map((item) => {
@@ -436,7 +436,7 @@ async function loadEmailOutbox() {
             <div class="history-mail-count" style="padding:4px 6px;color:var(--text-muted);">共 ${Number(data.total) || 0} 条，显示最近 ${items.length} 条</div>`;
     } catch (error) {
         if (request !== emailOutboxRequest || !listEl.isConnected) return;
-        listEl.innerHTML = `<div class="settings-empty-state settings-empty-error">加载历史邮件失败: ${escapeJsAttr(error.message)}</div>`;
+        listEl.innerHTML = `<div class="ui-empty-state ui-empty-state--compact is-error">加载历史邮件失败: ${escapeJsAttr(error.message)}</div>`;
     }
 }
 

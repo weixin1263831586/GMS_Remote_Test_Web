@@ -1117,7 +1117,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             self.assertEqual(len(tick_attempts), 2)
             self.assertEqual(
                 result["labels"],
-                ["执行 GMS ATS 管理操作"],
+                ["执行自动工坊管理操作"],
             )
             self.assertEqual(result["allocatedLabel"], "已分配")
             self.assertEqual(result["failedLabel"], "测试失败")

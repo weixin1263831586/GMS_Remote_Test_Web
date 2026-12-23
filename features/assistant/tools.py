@@ -874,7 +874,7 @@ def _register_extra_tools(registry: ToolRegistry) -> None:
         AgentTool(
             name="automation_dashboard",
             category="automation",
-            description="查看 GMS ATS 流水线总览",
+            description="查看自动工坊流水线总览",
             api_path="/api/automation/dashboard",
             method="GET",
             params=[],
@@ -888,7 +888,7 @@ def _register_extra_tools(registry: ToolRegistry) -> None:
         AgentTool(
             name="automation_runs",
             category="automation",
-            description="查询 GMS ATS 运行记录",
+            description="查询自动工坊运行记录",
             api_path="/api/automation/runs",
             method="GET",
             params=[
@@ -905,7 +905,7 @@ def _register_extra_tools(registry: ToolRegistry) -> None:
         AgentTool(
             name="automation_run_cancel",
             category="automation",
-            description="取消指定 GMS ATS 运行",
+            description="取消指定自动工坊运行",
             api_path="/api/automation/runs/{run_id}/cancel",
             method="POST",
             params=[{"name": "run_id", "type": "string", "required": True, "desc": "ATS Run ID"}],
@@ -919,7 +919,7 @@ def _register_extra_tools(registry: ToolRegistry) -> None:
         AgentTool(
             name="automation_run_retry",
             category="automation",
-            description="重试指定的终态 GMS ATS 运行",
+            description="重试指定的终态自动工坊运行",
             api_path="/api/automation/runs/{run_id}/retry",
             method="POST",
             params=[{"name": "run_id", "type": "string", "required": True, "desc": "ATS Run ID"}],

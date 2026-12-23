@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from foundation.sqlite_store import ensure_columns
+
 
 KNOWLEDGE_REQUIRED_TABLES = frozenset({
     "knowledge_spaces", "knowledge_nodes", "knowledge_docs", "knowledge_tags",
@@ -166,14 +168,23 @@ def initialize_knowledge_schema(conn: sqlite3.Connection) -> None:
     # executescript commits before running its statements. Take the write
     # lock here so each process checks the columns after prior migrations.
     conn.execute("BEGIN IMMEDIATE")
-    columns = {row[1] for row in conn.execute('PRAGMA table_info(knowledge_docs)')}
-    for name in ('original_attachment_id', 'original_sha256', 'attachment_revision'):
-        if name not in columns:
-            conn.execute(f"ALTER TABLE knowledge_docs ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
+    ensure_columns(
+        conn,
+        "knowledge_docs",
+        {
+            "original_attachment_id": "TEXT NOT NULL DEFAULT ''",
+            "original_sha256": "TEXT NOT NULL DEFAULT ''",
+            "attachment_revision": "TEXT NOT NULL DEFAULT ''",
+        },
+    )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_knowledge_docs_import_hash ON knowledge_docs(user_id, space_id, original_sha256)")
-    attachment_columns = {row[1] for row in conn.execute('PRAGMA table_info(knowledge_attachments)')}
-    for name, definition in (('sha256', "TEXT NOT NULL DEFAULT ''"), ('active', 'INTEGER NOT NULL DEFAULT 1'),
-                             ('inline_image', 'INTEGER NOT NULL DEFAULT 0')):
-        if name not in attachment_columns:
-            conn.execute(f"ALTER TABLE knowledge_attachments ADD COLUMN {name} {definition}")
+    ensure_columns(
+        conn,
+        "knowledge_attachments",
+        {
+            "sha256": "TEXT NOT NULL DEFAULT ''",
+            "active": "INTEGER NOT NULL DEFAULT 1",
+            "inline_image": "INTEGER NOT NULL DEFAULT 0",
+        },
+    )
     conn.commit()

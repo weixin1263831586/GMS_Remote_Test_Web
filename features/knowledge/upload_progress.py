@@ -17,8 +17,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from threading import Event, Lock
 
-from fastapi import HTTPException
-
 from foundation.database import connect_readonly, connect_sqlite
 from foundation.document_progress import DocumentDecodeCancelledError, document_cancellation
 from foundation.error_model import ApiError
@@ -164,7 +162,7 @@ def track_upload(owner_id, upload_id, *, actor_id):
     # Omitting the optional browser progress ID must not bypass capacity limits.
     upload_id = upload_id or uuid.uuid4().hex
     if not re.fullmatch(r'[a-f0-9]{32}', upload_id):
-        raise HTTPException(422, '无效的上传进度标识')
+        raise ApiError.invalid_semantics('无效的上传进度标识')
     identity = _identity(owner_id, upload_id)
     handle = OwnedExecution(
         IMPORT_LIFECYCLE.kind,
@@ -176,16 +174,16 @@ def track_upload(owner_id, upload_id, *, actor_id):
     )
     with _lock:
         if identity in _active:
-            raise HTTPException(409, '文件正在上传解析')
+            raise ApiError.conflict('文件正在上传解析')
         if len(_active) >= _MAX_ACTIVE:
-            raise HTTPException(429, '上传任务过多')
+            raise ApiError.rate_limited('上传任务过多')
     try:
         existing = _registry().get(_registry_id(identity), owner_id=owner_id)
     except (TaskRegistryError, OSError, sqlite3.Error) as exc:
         logger.exception('Unable to register knowledge import')
         raise ApiError.dependency_unavailable('上传任务登记失败') from exc
     if existing is not None:
-        raise HTTPException(409, '上传任务标识已使用，请重新发起上传')
+        raise ApiError.conflict('上传任务标识已使用，请重新发起上传')
     record = UploadProgress(identity, actor_id, handle)
     with _lock:
         _active[identity] = record
@@ -196,7 +194,7 @@ def track_upload(owner_id, upload_id, *, actor_id):
     except ApiError as exc:
         _unregister(record)
         if exc.code == 'STATE_CONFLICT':
-            raise HTTPException(409, '上传任务标识已使用，请重新发起上传') from exc
+            raise ApiError.conflict('上传任务标识已使用，请重新发起上传') from exc
         logger.exception('Unable to register knowledge import')
         raise ApiError.dependency_unavailable('上传任务登记失败') from exc
     except (TaskRegistryError, OSError, sqlite3.Error) as exc:
@@ -539,7 +537,7 @@ async def decode_upload(request, decode, *args, **kwargs):
             raise ApiError.dependency_unavailable('上传任务执行权已失效') from exc
         if not record.receipt_committed:
             finish_upload('cancelled')
-        raise HTTPException(409, '文档解析已取消') from exc
+        raise ApiError.conflict('文档解析已取消') from exc
     finally:
         with _lock:
             record.cancel_event = None

@@ -359,4 +359,129 @@
             return {...live, scopes: scopes.size};
         }
     };
+
+    // Single page-wide 1-second elapsed-time ticker for all features.
+    // Any live element declares data-live-elapsed-start="<epoch_ms>" (and optional
+    // data-live-elapsed-format / prefix / suffix). Zero extra network requests,
+    // zero innerHTML rebuilds, auto-sleeps when hidden or no live nodes exist.
+    let releaseLiveClockInterval = null;
+    let serverOffsetMs = 0;
+
+    function liveNow() {
+        return Date.now() + serverOffsetMs;
+    }
+
+    function calibrateFromHeader(dateHeader) {
+        if (!dateHeader) return;
+        const serverMs = Date.parse(String(dateHeader));
+        if (!Number.isFinite(serverMs)) return;
+        const diff = serverMs - Date.now();
+        // Ignore sub-2s jitter from HTTP Date 1-second resolution and RTT.
+        serverOffsetMs = Math.abs(diff) >= 2000 ? diff : 0;
+    }
+
+    function formatLiveElapsed(seconds, style = 'clock') {
+        const total = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
+        if (style === 'sec') return String(total);
+        if (style === 'ms') {
+            return total >= 60 ? `${Math.floor(total / 60)}m ${total % 60}s` : `${total}s`;
+        }
+        if (style === 'hms') {
+            const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+            return [h ? `${h}h` : '', `${m}m`, `${s}s`].filter(Boolean).join(' ');
+        }
+        if (style === 'cn') {
+            return total < 60
+                ? `${total} 秒`
+                : `${Math.floor(total / 60)} 分 ${total % 60} 秒`;
+        }
+        if ((style === 'agent' || style === 'compact') && typeof window.formatDuration === 'function') {
+            return window.formatDuration(total, {unit: 's', style, fallback: ''});
+        }
+        const hours = Math.floor(total / 3600);
+        const mins = Math.floor((total % 3600) / 60);
+        const secs = total % 60;
+        const pad = n => String(n).padStart(2, '0');
+        if (style === 'clock_full') {
+            return (hours ? `${hours}:` : '') + `${pad(mins)}:${pad(secs)}`;
+        }
+        if (hours > 0) return `${hours}h ${pad(mins)}m`;
+        return `${pad(mins)}:${pad(secs)}`;
+    }
+
+    function stopLiveClock() {
+        if (releaseLiveClockInterval) {
+            releaseLiveClockInterval();
+            releaseLiveClockInterval = null;
+        }
+    }
+
+    function tickLiveClock() {
+        if (document.hidden) {
+            stopLiveClock();
+            return 0;
+        }
+        const nodes = document.querySelectorAll('[data-live-elapsed-start]');
+        if (!nodes.length) {
+            stopLiveClock();
+            return 0;
+        }
+        const nowMs = liveNow();
+        let activeCount = 0;
+        for (const el of nodes) {
+            if (!el.isConnected || el.closest('[hidden]')) continue;
+            const startMs = Number(el.dataset.liveElapsedStart);
+            if (!Number.isFinite(startMs)) continue;
+            activeCount += 1;
+            const formatted = formatLiveElapsed((nowMs - startMs) / 1000, el.dataset.liveElapsedFormat || 'clock');
+            if (!formatted) continue;
+            const nextText = (el.dataset.liveElapsedPrefix || '') + formatted + (el.dataset.liveElapsedSuffix || '');
+            if (el.textContent !== nextText) el.textContent = nextText;
+        }
+        if (activeCount === 0) stopLiveClock();
+        return activeCount;
+    }
+
+    function syncLiveClock() {
+        if (document.hidden) {
+            stopLiveClock();
+            return;
+        }
+        const nodes = document.querySelectorAll('[data-live-elapsed-start]');
+        let hasActive = false;
+        for (const el of nodes) {
+            if (el.isConnected && !el.closest('[hidden]') && Number.isFinite(Number(el.dataset.liveElapsedStart))) {
+                hasActive = true;
+                break;
+            }
+        }
+        if (!hasActive) {
+            stopLiveClock();
+            return;
+        }
+        if (!releaseLiveClockInterval) {
+            releaseLiveClockInterval = documentScope.interval(tickLiveClock, 1000);
+        }
+    }
+
+    documentScope.listen(document, 'visibilitychange', () => {
+        if (document.hidden) {
+            stopLiveClock();
+        } else if (tickLiveClock() > 0) {
+            syncLiveClock();
+        }
+    });
+
+    window.GmsLiveClock = Object.freeze({
+        now: liveNow,
+        calibrateFromHeader,
+        format: formatLiveElapsed,
+        startMsFromElapsed(elapsedSeconds, nowMs = liveNow()) {
+            const sec = Number(elapsedSeconds);
+            return Number.isFinite(sec) && sec >= 0 ? Math.round(nowMs - sec * 1000) : NaN;
+        },
+        sync: syncLiveClock,
+        tick: tickLiveClock,
+        stop: stopLiveClock,
+    });
 })();

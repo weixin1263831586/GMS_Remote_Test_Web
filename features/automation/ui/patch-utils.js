@@ -113,7 +113,7 @@ async function readClusterWorkers(signal) {
         if (!status.enabled) {
             select.innerHTML = `<option value="${esc(atsLocalWorkerId)}">Controller / Local Worker（需启用集群 Agent）</option>`;
             select.disabled = true;
-            select.title = 'GMS ATS 使用持久化任务队列，请先启用集群能力和 Worker Agent';
+            select.title = '自动工坊使用持久化任务队列，请先启用集群能力和 Worker Agent';
             return;
         }
         const payload = await window.GmsApi.requestJson('/api/cluster/workers', {cache: 'no-store', signal});

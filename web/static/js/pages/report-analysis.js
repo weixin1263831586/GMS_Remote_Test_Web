@@ -1220,7 +1220,7 @@ function renderReportDiagnosis(data) {
                             <b class="dx-exempt-id">exemption ${escapeHtml(String(item.exemption_id || ''))}</b>
                             <span class="dx-exempt-meta">${escapeHtml([item.issue_type, item.test_module].filter(Boolean).join(' · '))}</span>
                             ${item.match_kind === 'fuzzy' ? '<span class="dx-exempt-kind">模糊匹配</span>' : ''}
-                            ${sourceUrl ? `<a class="dx-link" href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener">来源</a>` : ''}
+                            ${sourceUrl ? `<a class="dx-link" href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer">来源</a>` : ''}
                         </div>
                         <div class="dx-exempt-case">${escapeHtml(item.test_case || '')}</div>
                         ${item.issue_text ? `<div class="dx-exempt-text">${escapeHtml(String(item.issue_text).slice(0, 280))}</div>` : ''}

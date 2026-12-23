@@ -200,6 +200,12 @@ async def summarize_audit_request(request: Request, should_audit: bool) -> dict[
         summary['body'] = {'body_type': 'multipart', 'captured': False, 'reason': '文件上传内容不记录'}
         return summary
 
+    transfer_encoding = (request.headers.get('transfer-encoding') or '').lower()
+    raw_content_length = request.headers.get('content-length')
+    if 'chunked' in transfer_encoding or raw_content_length is None:
+        summary['body'] = {'captured': False, 'reason': '分块传输或未知长度请求体不记录'}
+        return summary
+
     if content_length > MAX_AUDIT_REQUEST_BODY_BYTES:
         summary['body'] = {'captured': False, 'reason': f'请求体超过 {MAX_AUDIT_REQUEST_BODY_BYTES} 字节'}
         return summary
@@ -218,6 +224,10 @@ async def summarize_audit_request(request: Request, should_audit: bool) -> dict[
         return {'type': 'http.request', 'body': body, 'more_body': False}
 
     request._receive = replay_body
+
+    if len(body) > MAX_AUDIT_REQUEST_BODY_BYTES:
+        summary['body'] = {'captured': False, 'reason': f'请求体超过 {MAX_AUDIT_REQUEST_BODY_BYTES} 字节'}
+        return summary
 
     if 'application/json' in content_type:
         summary['body'] = security_audit_logger.summarize_json_body(body)

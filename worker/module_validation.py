@@ -76,7 +76,7 @@ def validate_module_name(
             suite_tools_path,
         )
         return None
-    modules = list_suite_modules(testcases)
+    modules = list_suite_modules(suite_tools_path)
     if module in modules:
         return None
     lowered = {name.lower(): name for name in modules}

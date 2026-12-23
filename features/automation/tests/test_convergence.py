@@ -565,3 +565,336 @@ def test_multi_case_and_multi_module_include_filters_end_to_end():
             "retry_dir": "2026.12.21_10.00.00",
             "include_filters": ["CtsSensorTestCases"],
         })
+
+
+def test_cluster_report_failures_non_completed_without_report_blocks_false_convergence():
+    triage = cluster_report_failures(
+        None,
+        run={"status": "test_failed", "error": "Tradefed crashed before XML export"},
+    )
+    assert triage["triage_kind"] == "environment_failure"
+    assert "Tradefed crashed" in triage["environment_reason"]
+
+
+def test_plan_incremental_strategy_maps_rockchip_sepolicy_before_generic_device():
+    strategy = plan_incremental_strategy(["device/rockchip/common/sepolicy/vendor/hal_audio.te"])
+    assert strategy["build_targets"] == ["systemimage"]
+    assert strategy["flash_partitions"] == ["system"]
+    assert strategy["strategy_label"] == "sepolicy"
+
+
+def test_single_case_strips_module_prefix_and_full_regression_failure_surfaces_clusters(tmp_path: Path):
+    store = AutomationStore(tmp_path / "automation.sqlite3")
+    auto_svc = AutomationService(store=store, profiles_path=tmp_path / "profiles.json")
+    human = _make_human()
+    agent = _make_agent()
+    reports: dict[str, dict] = {}
+    conv = ConvergenceService(auto_svc, report_loader=lambda run: reports.get(run["id"]))
+
+    base_run = _seed_baseline_run(auto_svc)
+    reports[base_run["id"]] = {
+        "report_id": base_run["report_id"],
+        "failures": [
+            {
+                "module": "CtsWindowManagerDeviceTestCases",
+                "test_class": "android.server.wm.DisplayPolicyTests",
+                "test_name": "testInsetsA",
+                "error_message": "AssertionError: missing inset",
+            }
+        ],
+    }
+
+    session = conv.create_session(
+        ConvergenceSessionCreateRequest(
+            name="Single Case & Full Regression Audit",
+            base_run_id=base_run["id"],
+            policy=ConvergencePolicy(auto_approve_within_allowlist=False),
+        ),
+        human,
+    )
+    proposal = conv.submit_patch_proposal(
+        session["id"],
+        PatchProposalRequest(summary="Fix single case", unified_diff=VALID_FRAMEWORK_DIFF),
+        agent,
+    )
+    approved = conv.approve_iteration(session["id"], proposal["iteration"]["id"], human)
+    assert approved["auto_approved"] is False
+    verify_plan = json.loads(auto_svc.get_run(approved["run_id"])["test_plan_json"])
+    assert verify_plan["test_module"] == "CtsWindowManagerDeviceTestCases"
+    assert verify_plan["test_case"] == "android.server.wm.DisplayPolicyTests#testInsetsA"
+
+    # Targeted verification passes -> ready for full regression
+    seed_run(store, approved["run_id"], status="completed", report_id="rep-v1")
+    reports[approved["run_id"]] = {"report_id": "rep-v1", "failures": []}
+    session = conv.get_session(session["id"], agent, sync=True)
+    assert session["status"] == SESSION_STATUS_READY_FULL_REGRESSION
+
+    # Full regression surfaces a newly exposed failure -> must update clusters/current_failures
+    full_res = conv.trigger_full_regression(session["id"], agent)
+    assert full_res["auto_approved"] is False
+    seed_run(store, full_res["run_id"], status="completed", report_id="rep-full-fail")
+    reports[full_res["run_id"]] = {
+        "report_id": "rep-full-fail",
+        "failures": [
+            {
+                "module": "CtsSensorTestCases",
+                "test_class": "android.hardware.cts.SensorTest",
+                "test_name": "testBatching",
+                "error_message": "AssertionError: batch timeout",
+            }
+        ],
+    }
+    session = conv.get_session(session["id"], agent, sync=True)
+    assert session["status"] == SESSION_STATUS_AWAITING_TRIAGE
+    assert session["current_failure_count"] == 1
+    assert len(session["latest_clusters"]) == 1
+    assert session["iterations"][-1]["status"] == "completed"
+    assert session["iterations"][-1]["decision"] == "full_regression_failed"
+
+    # Second full regression passes -> converged -> cancel must be rejected
+    full_res_2 = conv.trigger_full_regression(session["id"], agent)
+    seed_run(store, full_res_2["run_id"], status="completed", report_id="rep-full-pass")
+    reports[full_res_2["run_id"]] = {"report_id": "rep-full-pass", "failures": []}
+    session = conv.get_session(session["id"], agent, sync=True)
+    assert session["status"] == SESSION_STATUS_CONVERGED
+    with pytest.raises(ValueError, match="terminal status"):
+        conv.cancel_session(session["id"], human, reason="too late")
+
+
+# ---------------------------------------------------------------------------
+# Breakpoint 6: Logcat evidence, read-only SDK source reader & auto-wake driver
+# ---------------------------------------------------------------------------
+
+
+def test_evidence_bundle_attaches_logcat_snippets_and_sdk_source_hints(tmp_path: Path):
+    store = AutomationStore(tmp_path / "automation.sqlite3")
+    auto_svc = AutomationService(store=store, profiles_path=tmp_path / "profiles.json")
+    human = _make_human()
+    agent = _make_agent()
+
+    sdk_root = tmp_path / "android_sdk"
+    src_file = sdk_root / "frameworks/base/services/core/java/com/android/server/wm/DisplayPolicy.java"
+    src_file.parent.mkdir(parents=True, exist_ok=True)
+    src_file.write_text("package com.android.server.wm;\nclass DisplayPolicy {\n    void updateLayout() {}\n}\n", encoding="utf-8")
+
+    log_dir = tmp_path / "report_logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    (log_dir / "device_logcat_test_001.txt").write_text(
+        "12-22 10:00:01.000 I/ActivityManager: boot complete\n"
+        "12-22 10:00:02.123 E/AndroidRuntime: FATAL EXCEPTION: main\n"
+        "12-22 10:00:02.124 E/AndroidRuntime: java.lang.NullPointerException in DisplayPolicy.updateLayout\n"
+        "12-22 10:00:02.125 E/AndroidRuntime:     at com.android.server.wm.DisplayPolicy.updateLayout(DisplayPolicy.java:42)\n",
+        encoding="utf-8",
+    )
+
+    run_id = auto_svc.new_run_id()
+    req = AutomationRunCreateRequest(
+        profile_id="manual",
+        source_type="manual",
+        source_key=f"manual:{run_id}",
+        project="rk3588-sdk",
+        branch="android15",
+        devices=["RK3588DEV01"],
+        test_plan={
+            "test_type": "CTS",
+            "build": {
+                "sdk_source_id": "rk3588-aosp",
+                "sdk_revision": "main",
+                "parameters": {"sdk_path": str(sdk_root)},
+            },
+        },
+    )
+    run_dict = req.to_run_dict(run_id)
+    run_dict["created_by"] = human.id
+    run_dict["created_by_username"] = human.username
+    run_dict["actor_id"] = human.id
+    with store._connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        insert_prepared_run(conn, {"run": run_dict, "secrets": {}})
+        conn.commit()
+    base_run = seed_run(store, run_id, status="completed", report_id="rep-bp6")
+
+    reports = {
+        base_run["id"]: {
+            "report_id": "rep-bp6",
+            "log_dir": str(log_dir),
+            "device_log_errors": {"errors": ["FATAL EXCEPTION: DisplayPolicy NPE"], "total_errors": 1},
+            "host_log_errors": {"errors": ["ModuleListener FAILURE: testInsetsA"], "total_errors": 1},
+            "failures": [
+                {
+                    "module": "CtsWindowManagerDeviceTestCases",
+                    "test_class": "com.android.server.wm.DisplayPolicy",
+                    "test_name": "testInsetsA",
+                    "error_message": "NullPointerException in com.android.server.wm.DisplayPolicy",
+                }
+            ],
+        }
+    }
+    conv = ConvergenceService(auto_svc, report_loader=lambda run: reports.get(run["id"]))
+    session = conv.create_session(
+        ConvergenceSessionCreateRequest(
+            name="BP6 Evidence Test",
+            base_run_id=base_run["id"],
+            policy=ConvergencePolicy(allowed_path_prefixes=["frameworks/base/"]),
+        ),
+        human,
+    )
+
+    evidence = conv.get_evidence_bundle(session["id"], agent)
+    assert evidence["log_evidence"]["has_logcat"] is True
+    assert "FATAL EXCEPTION: DisplayPolicy NPE" in evidence["log_evidence"]["device_log_errors"]
+    assert "ModuleListener FAILURE: testInsetsA" in evidence["log_evidence"]["host_log_errors"]
+    assert len(evidence["log_evidence"]["logcat_snippets"]) >= 1
+    assert "DisplayPolicy" in evidence["log_evidence"]["logcat_snippets"][0]["excerpt"]
+
+    sdk_ctx = evidence["sdk_context"]
+    assert sdk_ctx["sdk_source_id"] == "rk3588-aosp"
+    assert sdk_ctx["sdk_path"] == str(sdk_root)
+    assert sdk_ctx["can_read_via_convergence_source"] is True
+    assert sdk_ctx["can_search_via_sdk_tools"] is True
+    assert any(
+        h["candidate_java_suffix"] == "com/android/server/wm/DisplayPolicy.java"
+        for h in sdk_ctx["source_lookup_hints"]
+    )
+
+    # Read bounded lines via ConvergenceService.read_source_file
+    src = conv.read_source_file(
+        session["id"],
+        agent,
+        path="frameworks/base/services/core/java/com/android/server/wm/DisplayPolicy.java",
+        start_line=2,
+        end_line=3,
+    )
+    assert src["source_mode"] == "local"
+    assert src["total_lines"] == 4
+    assert src["truncated"] is True
+    assert "2: class DisplayPolicy {" in src["content"]
+    assert "3:     void updateLayout() {}" in src["content"]
+
+    # Path traversal and secret files must be rejected
+    with pytest.raises(ValueError, match="traversal"):
+        conv.read_source_file(session["id"], agent, path="../../etc/passwd")
+    with pytest.raises(ValueError, match="sensitive"):
+        conv.read_source_file(session["id"], agent, path="secrets/.env")
+
+
+def test_auto_wake_dispatches_on_state_transitions_and_deduplicates(tmp_path: Path):
+    from features.automation.convergence_wake import ConvergenceWakeDispatcher
+
+    store = AutomationStore(tmp_path / "automation.sqlite3")
+    auto_svc = AutomationService(store=store, profiles_path=tmp_path / "profiles.json")
+    human = _make_human()
+    agent = _make_agent()
+
+    wakes: list[dict] = []
+
+    class _RecordingWakeDispatcher:
+        def dispatch(self, session, *, policy=None, force=False):
+            rec = {
+                "session_id": session["id"],
+                "status": session["status"],
+                "iteration_count": session["iteration_count"],
+                "force": force,
+            }
+            wakes.append(rec)
+            return {"dispatched": True, "reason": "recorded", "event": f"convergence.{session['status']}", "channels": []}
+
+    reports: dict[str, dict] = {}
+    conv = ConvergenceService(
+        auto_svc,
+        report_loader=lambda run: reports.get(run["id"]),
+        wake_dispatcher=_RecordingWakeDispatcher(),
+    )
+    base_run = _seed_baseline_run(auto_svc)
+    reports[base_run["id"]] = {
+        "report_id": base_run["report_id"],
+        "failures": [
+            {
+                "module": "CtsWindowManagerDeviceTestCases",
+                "test_class": "android.server.wm.DisplayPolicyTests",
+                "test_name": "testInsetsA",
+                "error_message": "AssertionError: missing inset",
+            }
+        ],
+    }
+
+    session = conv.create_session(
+        ConvergenceSessionCreateRequest(
+            name="BP6 Auto-Wake Test",
+            base_run_id=base_run["id"],
+            policy=ConvergencePolicy(
+                auto_approve_within_allowlist=True,
+                allowed_path_prefixes=["frameworks/base/"],
+                auto_wake_enabled=True,
+            ),
+        ),
+        human,
+    )
+    assert session["status"] == SESSION_STATUS_AWAITING_TRIAGE
+    assert len(wakes) == 1
+    assert wakes[0]["status"] == SESSION_STATUS_AWAITING_TRIAGE
+
+    # Submit patch -> auto-approved -> verifying -> passes -> transitions to ready_full_regression -> wakes again
+    res = conv.submit_patch_proposal(
+        session["id"],
+        PatchProposalRequest(summary="Fix insets", unified_diff=VALID_FRAMEWORK_DIFF),
+        agent,
+    )
+    seed_run(store, res["run_id"], status="completed", report_id="rep-v1")
+    reports[res["run_id"]] = {"report_id": "rep-v1", "failures": []}
+    tick_out = conv.tick()
+    assert tick_out["transitioned_sessions"] == 1
+    assert tick_out["woken_sessions"] == 1
+    assert len(wakes) == 2
+    assert wakes[1]["status"] == SESSION_STATUS_READY_FULL_REGRESSION
+
+    # Manual trigger_wake works with force=True
+    manual_receipt = conv.trigger_wake(session["id"], agent, force=True)
+    assert manual_receipt["dispatched"] is True
+    assert wakes[-1]["force"] is True
+
+    # Real ConvergenceWakeDispatcher deduplicates identical transitions
+    real_dispatcher = ConvergenceWakeDispatcher()
+    ok1, reason1 = real_dispatcher.should_dispatch(session, cooldown_seconds=120)
+    assert ok1 is True and reason1 == "ready"
+    real_dispatcher._record_dispatched(session)
+    ok2, reason2 = real_dispatcher.should_dispatch(session, cooldown_seconds=120)
+    assert ok2 is False and reason2 == "duplicate_transition"
+    ok3, reason3 = real_dispatcher.should_dispatch(session, cooldown_seconds=120, force=True)
+    assert ok3 is True and reason3 == "forced"
+
+
+def test_mcp_convergence_read_source_adapter_and_schema():
+    import importlib.util
+
+    repo_root = Path(__file__).resolve().parents[3]
+    schema_path = repo_root / "agent/gms-remote-test/runtime/cli/mcp-tool-schemas.json"
+    tools = json.loads(schema_path.read_text(encoding="utf-8"))
+    by_name = {t["name"]: t for t in tools}
+    assert "gms_rt_convergence_read_source" in by_name
+    assert by_name["gms_rt_convergence_read_source"]["handler"] == "convergence_read_source_tool"
+
+    mod_path = repo_root / "agent/gms-remote-test/runtime/mcp_convergence_tools.py"
+    spec = importlib.util.spec_from_file_location("mcp_convergence_tools", mod_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    captured = {}
+
+    def _fake_api(method, path, *, params=None, body=None):
+        captured["method"] = method
+        captured["path"] = path
+        captured["params"] = params
+        return '{"ok": true}', False
+
+    _text, is_err = mod.convergence_read_source_tool(
+        _fake_api,
+        {"session_id": "conv_123", "path": "frameworks/base/Foo.java", "start_line": 10, "end_line": 50},
+    )
+    assert is_err is False
+    assert captured == {
+        "method": "GET",
+        "path": "/automation/convergence/sessions/conv_123/source",
+        "params": {"path": "frameworks/base/Foo.java", "start_line": 10, "end_line": 50},
+    }

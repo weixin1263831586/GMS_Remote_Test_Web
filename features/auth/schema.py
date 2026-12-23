@@ -4,6 +4,7 @@ from contextlib import closing
 from pathlib import Path
 
 from foundation.database import open_write_sqlite
+from foundation.sqlite_store import ensure_columns
 
 from .rate_limit import initialize_auth_attempt_schema
 
@@ -88,14 +89,14 @@ def initialize_auth_schema(db_path: Path) -> None:
             "CREATE INDEX IF NOT EXISTS idx_platform_sessions_user ON platform_sessions(user_id)"
         )
         initialize_auth_attempt_schema(conn)
-        existing_cols = {
-            row[1]
-            for row in conn.execute("PRAGMA table_info('platform_sessions')").fetchall()
-        }
-        if "elevated_until" not in existing_cols:
-            conn.execute("ALTER TABLE platform_sessions ADD COLUMN elevated_until TEXT")
-        if "elevated_by_user_id" not in existing_cols:
-            conn.execute("ALTER TABLE platform_sessions ADD COLUMN elevated_by_user_id TEXT")
+        ensure_columns(
+            conn,
+            "platform_sessions",
+            {
+                "elevated_until": "TEXT",
+                "elevated_by_user_id": "TEXT",
+            },
+        )
         # Agent Service Token (ADR 0006): long-lived credentials
         # for build-server agents. Only SHA256(token) is stored; the raw token
         # is returned once at creation and kept in a 0600 file client-side.

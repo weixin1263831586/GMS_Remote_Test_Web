@@ -21,6 +21,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from features.auth import AGENT_ROLE, CurrentUser, is_machine_principal
+from foundation.runtime_env import env_get
 
 from .convergence_analysis import (
     cluster_report_failures,
@@ -30,7 +31,16 @@ from .convergence_analysis import (
     select_verification_scope,
     validate_patch_proposal,
 )
+from .convergence_evidence import (
+    build_sdk_source_context,
+    extract_log_evidence,
+    read_sdk_source_file,
+)
 from .convergence_store import ConvergenceStore
+from .convergence_wake import (
+    WAKEABLE_SESSION_STATUSES,
+    default_wake_dispatcher,
+)
 from .models import (
     TERMINAL_STATUSES,
     AutomationRunCreateRequest,
@@ -77,6 +87,9 @@ class ConvergencePolicy(BaseModel):
     max_files_per_patch: int = Field(default=20, ge=1, le=100)
     max_lines_per_patch: int = Field(default=1200, ge=10, le=10000)
     exempted_cases: list[str] = Field(default_factory=list)
+    auto_wake_enabled: bool = Field(default=False)
+    wake_webhook_url: str = Field(default="", max_length=512)
+    wake_cooldown_seconds: int = Field(default=120, ge=5, le=86400)
 
 
 class ConvergenceSessionCreateRequest(BaseModel):
@@ -167,10 +180,14 @@ class ConvergenceService:
         automation_service,
         *,
         report_loader: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
+        wake_dispatcher: Any | None = None,
+        source_reader: Callable[..., dict[str, Any]] | None = None,
     ):
         self.automation_service = automation_service
         self.store = ConvergenceStore(automation_service.store)
         self.report_loader = report_loader or _default_report_loader
+        self.wake_dispatcher = wake_dispatcher or default_wake_dispatcher
+        self.source_reader = source_reader or read_sdk_source_file
 
     @staticmethod
     def _require_human(principal: CurrentUser | None, action: str = "this operation") -> CurrentUser:
@@ -323,6 +340,31 @@ class ConvergenceService:
 
         iterations = self.store.list_iterations(session_id)
         last_iter = iterations[-1] if iterations else None
+
+        latest_run: dict[str, Any] | None = None
+        base_run: dict[str, Any] | None = None
+        report_payload: dict[str, Any] | None = None
+        try:
+            latest_run_id = str(session.get("latest_run_id") or session.get("base_run_id") or "")
+            if latest_run_id:
+                latest_run = self.automation_service.get_run(latest_run_id)
+                report_payload = self.report_loader(latest_run)
+        except Exception:
+            logger.debug("Failed to load latest run/report for evidence bundle", exc_info=True)
+        try:
+            base_run_id = str(session.get("base_run_id") or "")
+            if base_run_id:
+                base_run = (
+                    latest_run
+                    if latest_run is not None and latest_run.get("id") == base_run_id
+                    else self.automation_service.get_run(base_run_id)
+                )
+        except Exception:
+            logger.debug("Failed to load base run for SDK context", exc_info=True)
+
+        log_evidence = extract_log_evidence(report_payload, clusters=clusters)
+        sdk_context = build_sdk_source_context(base_run, session.get("policy"), clusters)
+
         return {
             "session_id": session["id"],
             "status": session["status"],
@@ -333,6 +375,8 @@ class ConvergenceService:
             "baseline_failure_count": len(session.get("baseline_failures") or []),
             "current_failure_count": len(session.get("current_failures") or []),
             "clusters": clusters,
+            "log_evidence": log_evidence,
+            "sdk_context": sdk_context,
             "flaky_cases": session.get("flaky_cases") or [],
             "active_patch_stack": [
                 {
@@ -356,6 +400,87 @@ class ConvergenceService:
             "last_decision": last_iter.get("decision", "") if last_iter else "",
             "halt_reason": session.get("halt_reason", ""),
         }
+
+    def read_source_file(
+        self,
+        session_id: str,
+        principal: CurrentUser,
+        *,
+        path: str,
+        start_line: int = 1,
+        end_line: int = 200,
+    ) -> dict[str, Any]:
+        """Breakpoint 6: Read a bounded, read-only slice of an SDK source file for this session."""
+        session = self._require_session_access(session_id, principal)
+        base_run = self.automation_service.get_run(session["base_run_id"])
+        result = self.source_reader(
+            base_run,
+            path,
+            start_line=start_line,
+            end_line=end_line,
+            automation_store=self.automation_service.store,
+        )
+        return {
+            "session_id": session["id"],
+            **result,
+        }
+
+    def _should_auto_wake(self, policy: ConvergencePolicy) -> bool:
+        if policy.auto_wake_enabled:
+            return True
+        global_flag = str(env_get("GMS_CONVERGENCE_AUTO_WAKE", "") or "").strip().lower()
+        return global_flag in {"1", "true", "yes", "on"}
+
+    def _maybe_wake_agent(
+        self,
+        session: dict[str, Any],
+        *,
+        prev_status: str = "",
+        force: bool = False,
+    ) -> dict[str, Any] | None:
+        status = str(session.get("status") or "")
+        if status not in WAKEABLE_SESSION_STATUSES:
+            return None
+        if not force and prev_status == status:
+            return None
+        policy = ConvergencePolicy.model_validate(session.get("policy") or {})
+        if not force and not self._should_auto_wake(policy):
+            return None
+        try:
+            return self.wake_dispatcher.dispatch(
+                session,
+                policy=policy.model_dump(),
+                force=force,
+            )
+        except Exception:
+            logger.warning(
+                "[ConvergenceService] wake dispatch failed for session %s",
+                session.get("id"),
+                exc_info=True,
+            )
+            return None
+
+    def trigger_wake(
+        self,
+        session_id: str,
+        principal: CurrentUser,
+        *,
+        force: bool = True,
+    ) -> dict[str, Any]:
+        """Manually trigger an Agent wake-up notification for an actionable convergence session."""
+        session = self._require_session_access(session_id, principal)
+        if session["status"] in ACTIVE_POLL_SESSION_STATUSES:
+            session = self.sync_session(session_id)
+        if session["status"] not in WAKEABLE_SESSION_STATUSES:
+            raise ValueError(
+                f"Session '{session_id}' is in status '{session['status']}' and is not awaiting Agent action"
+            )
+        policy = ConvergencePolicy.model_validate(session.get("policy") or {})
+        return self.wake_dispatcher.dispatch(
+            session,
+            policy=policy.model_dump(),
+            force=force,
+        )
 
     def submit_patch_proposal(
         self,
@@ -534,6 +659,7 @@ class ConvergenceService:
             session_id,
             status=SESSION_STATUS_AWAITING_TRIAGE,
         )
+        self._maybe_wake_agent(session, prev_status=SESSION_STATUS_AWAITING_APPROVAL)
         return {"session": self._decorate_session(session), "iteration": iteration}
 
     def trigger_full_regression(
@@ -658,7 +784,12 @@ class ConvergenceService:
                 else:
                     new_plan.pop("test_module", None)
             if len(cases) == 1:
-                new_plan["test_case"] = cases[0]
+                single_case = str(cases[0] or "").strip()
+                new_plan["test_case"] = (
+                    single_case.split("::", 1)[1].strip()
+                    if "::" in single_case
+                    else single_case
+                )
             else:
                 new_plan.pop("test_case", None)
             if cases:
@@ -741,6 +872,13 @@ class ConvergenceService:
         session = self.store.get_session(session_id)
         if session is None:
             raise LookupError(f"Convergence session not found: {session_id}")
+        prev_status = str(session.get("status") or "")
+        updated = self._sync_session_inner(session_id, session)
+        if updated.get("status") != prev_status:
+            self._maybe_wake_agent(updated, prev_status=prev_status)
+        return updated
+
+    def _sync_session_inner(self, session_id: str, session: dict[str, Any]) -> dict[str, Any]:
         if session["status"] not in ACTIVE_POLL_SESSION_STATUSES:
             return session
 
@@ -1135,6 +1273,7 @@ class ConvergenceService:
         """Worker maintenance hook: advance all active convergence sessions."""
         synced = 0
         transitioned = 0
+        woken = 0
         for session in self.store.list_sessions(active_only=True, limit=200):
             if session["status"] not in ACTIVE_POLL_SESSION_STATUSES:
                 continue
@@ -1144,10 +1283,16 @@ class ConvergenceService:
                 synced += 1
                 if updated["status"] != prev_status:
                     transitioned += 1
+                    if updated["status"] in WAKEABLE_SESSION_STATUSES:
+                        woken += 1
             except Exception:
                 logger.warning(
                     "[ConvergenceService] failed to sync session %s",
                     session.get("id"),
                     exc_info=True,
                 )
-        return {"synced_sessions": synced, "transitioned_sessions": transitioned}
+        return {
+            "synced_sessions": synced,
+            "transitioned_sessions": transitioned,
+            "woken_sessions": woken,
+        }

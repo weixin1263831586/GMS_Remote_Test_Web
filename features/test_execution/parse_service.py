@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from foundation.execution_spec import normalize_retry_dir
+
 from . import runtime
 from .models import TestParseArgsResponse
 from .suite_helpers import resolve_suite_reference
@@ -83,7 +85,7 @@ def parse_test_args(params: list[str]) -> ParsedTestArgs:
     if first_param == "--retry":
         if len(resolved) < 2:
             raise ParseArgsError("Report timestamp required for retry mode")
-        retry_dir = resolved[1]
+        retry_dir = normalize_retry_dir(resolved[1], strict=False) or resolved[1].strip()
         device = resolved[2] if len(resolved) > 2 else ""
         test_type = ""
         test_suite = ""

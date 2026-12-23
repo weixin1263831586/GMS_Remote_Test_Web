@@ -96,6 +96,50 @@ class CommandEventUploaderOrderingTests(unittest.TestCase):
         uploader.flush(timeout=6)
         self.assertGreaterEqual(time.monotonic() - started, 0.4)
 
+    def test_command_event_idle_before_first_event_never_uploads_empty_batch(self):
+        uploaded: list[int] = []
+
+        def upload(batch):
+            if not batch:
+                raise RuntimeError("422 empty batch")
+            uploaded.extend(event["sequence"] for event in batch)
+
+        uploader = CommandEventUploader(upload, batch_size=5)
+        time.sleep(0.8)  # 超过 _collect_batch 0.5s 超时，模拟烧写前置等待
+        uploader.submit({"sequence": 0})
+        uploader.submit({"sequence": 1})
+        uploader.flush(timeout=5)
+        self.assertEqual(uploaded, [0, 1])
+
+    def test_fastboot_preparer_emits_stage_status_lines(self):
+        from foundation.command_result import CommandResult
+        from foundation.fastboot_workflow import FastbootPreparer
+
+        statuses: list[str] = []
+        state = {"mode": "adb"}
+
+        def runner(argv, _timeout):
+            if argv[:2] == ["fastboot", "devices"]:
+                if state["mode"] == "bootloader":
+                    return CommandResult(0, "DEV1\tfastboot\n")
+                if state["mode"] == "fastbootd":
+                    return CommandResult(0, "DEV1\tfastbootd\n")
+                return CommandResult(0, "")
+            if argv[:4] == ["fastboot", "-s", "DEV1", "getvar"]:
+                return CommandResult(0, "is-userspace: no\n" if argv[4] == "is-userspace" else "product: rk3588\n")
+            if argv[:4] == ["adb", "-s", "DEV1", "reboot"]:
+                state["mode"] = "bootloader"
+                return CommandResult(0, "")
+            if argv[:4] == ["fastboot", "-s", "DEV1", "reboot"]:
+                state["mode"] = "fastbootd"
+                return CommandResult(0, "")
+            return CommandResult(0, "OKAY\n")
+
+        FastbootPreparer(runner, sleep=lambda _s: None, on_status=statuses.append).prepare_gsi_fastbootd("DEV1")
+        self.assertTrue(any("Bootloader Fastboot" in line for line in statuses))
+        self.assertTrue(any("解锁 Bootloader" in line for line in statuses))
+        self.assertTrue(any("Fastbootd" in line for line in statuses))
+
 
 class UseLeasedBorrowTests(unittest.TestCase):
     """普通 user 借用自己已有 claim，不再被 acquire 自冲突 409。"""

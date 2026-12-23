@@ -10,6 +10,18 @@ from pathlib import Path
 from typing import Any
 
 from foundation.database import ensure_schema, open_memory_sqlite, open_write_sqlite
+from foundation.device_claim_policy import (
+    EXPIRY_RISK_CONFIRM_EXIT,
+    EXPIRY_RISK_SAFE_RELEASE,
+    classify_expiry_risk_from_policy,
+)
+from foundation.device_claim_policy import (
+    EXPIRY_RISK_UNKNOWN as EXPIRY_RISK_UNKNOWN,
+)
+from foundation.device_claim_policy import (
+    VALID_EXPIRY_RISKS as VALID_EXPIRY_RISKS,
+)
+from foundation.sqlite_store import ensure_columns
 from foundation.timestamps import utc_iso, utc_now
 
 
@@ -17,60 +29,12 @@ def _expires(ttl_seconds: int) -> str:
     return utc_iso(utc_now() + timedelta(seconds=max(30, int(ttl_seconds))))
 
 
-EXPIRY_RISK_SAFE_RELEASE = "safe_release"
-EXPIRY_RISK_CONFIRM_EXIT = "confirm_exit"
-EXPIRY_RISK_UNKNOWN = "unknown"
-
-VALID_EXPIRY_RISKS = frozenset({
-    EXPIRY_RISK_SAFE_RELEASE,
-    EXPIRY_RISK_CONFIRM_EXIT,
-    EXPIRY_RISK_UNKNOWN,
-})
-
-# Passive holds may expire back to idle on TTL without leaving remote work
-# running on hardware. Side-effecting or unrecognized operations fail closed to
-# review_required until an elevated administrator audits device state.
-_SAFE_RELEASE_SOURCE_TYPES = frozenset({
-    "local",
-    "cluster-reservation",
-    "read_only",
-    "read-only",
-})
-
-_CONFIRM_EXIT_SOURCE_TYPES = frozenset({
-    "aoa",
-    "aoa-stream-start",
-    "apk-deploy",
-    "cluster-device-action",
-    "cluster-device-export",
-    "cluster-firmware",
-    "cluster-job",
-    "cluster-usbip",
-    "debug-session",
-    "device_action",
-    "firmware",
-    "gsi",
-    "terminal",
-    "test",
-})
-
-
 def classify_claim_expiry_risk(
     source_type: str | None,
     expiry_risk: str | None = None,
 ) -> str:
-    """Resolve lease expiry policy from operation risk, failing closed."""
-    if expiry_risk is not None:
-        candidate = str(expiry_risk).strip().lower()
-        if candidate in VALID_EXPIRY_RISKS:
-            return candidate
-        return EXPIRY_RISK_UNKNOWN
-    normalized = str(source_type or "").strip().lower()
-    if normalized in _SAFE_RELEASE_SOURCE_TYPES:
-        return EXPIRY_RISK_SAFE_RELEASE
-    if normalized in _CONFIRM_EXIT_SOURCE_TYPES or normalized.startswith("local-"):
-        return EXPIRY_RISK_CONFIRM_EXIT
-    return EXPIRY_RISK_UNKNOWN
+    """Resolve lease expiry policy from the unified claim policy table, failing closed."""
+    return classify_expiry_risk_from_policy(source_type, expiry_risk)
 
 
 class DeviceClaimRegistry:
@@ -148,21 +112,19 @@ class DeviceClaimRegistry:
             )
             user_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
             if user_version < 2:
-                cols = {
-                    row[1]
-                    for row in conn.execute("PRAGMA table_info(device_claims)").fetchall()
-                }
-                added_risk = "expiry_risk" not in cols
-                for col, ddl in (
-                    ("expiry_risk", "TEXT NOT NULL DEFAULT 'unknown'"),
-                    ("task_id", "TEXT NOT NULL DEFAULT ''"),
-                    ("review_actor_id", "TEXT NOT NULL DEFAULT ''"),
-                    ("review_reason", "TEXT NOT NULL DEFAULT ''"),
-                    ("reviewed_at", "TEXT NOT NULL DEFAULT ''"),
-                ):
-                    if col not in cols:
-                        conn.execute(f"ALTER TABLE device_claims ADD COLUMN {col} {ddl}")
-                if added_risk:
+                added = ensure_columns(
+                    conn,
+                    "device_claims",
+                    {
+                        "expiry_risk": "TEXT NOT NULL DEFAULT 'unknown'",
+                        "task_id": "TEXT NOT NULL DEFAULT ''",
+                        "review_actor_id": "TEXT NOT NULL DEFAULT ''",
+                        "review_reason": "TEXT NOT NULL DEFAULT ''",
+                        "reviewed_at": "TEXT NOT NULL DEFAULT ''",
+                    },
+                    return_added=True,
+                )
+                if "expiry_risk" in added:
                     for row in conn.execute(
                         "SELECT id, source_type FROM device_claims"
                     ).fetchall():
@@ -197,9 +159,12 @@ class DeviceClaimRegistry:
             )
             # A group identifies one acquisition, never a reusable owner/source.
             # Legacy firmware AOA sources embed the exact parent claim ID.
-            cols = {row[1] for row in conn.execute("PRAGMA table_info(device_claims)")}
-            if "claim_group_id" not in cols:
-                conn.execute("ALTER TABLE device_claims ADD COLUMN claim_group_id TEXT NOT NULL DEFAULT ''")
+            if ensure_columns(
+                conn,
+                "device_claims",
+                {"claim_group_id": "TEXT NOT NULL DEFAULT ''"},
+                return_added=True,
+            ):
                 conn.execute("UPDATE device_claims SET claim_group_id=id")
                 conn.execute("""
                     UPDATE device_claims AS child SET claim_group_id=(
@@ -852,6 +817,22 @@ class DeviceClaimRegistry:
                 self._expire(conn, now)
                 rows = conn.execute(
                     "SELECT * FROM device_claims WHERE source_id=? AND status='active'",
+                    (source_id,),
+                ).fetchall()
+                conn.commit()
+                return [self._claim_dict(row) for row in rows]
+            finally:
+                self._close(conn)
+
+    def list_source_claims(self, source_id: str) -> list[dict[str, Any]]:
+        """All claims (active and historical) recorded under one source_id."""
+        now = utc_iso()
+        with self._lock:
+            conn = self._connect()
+            try:
+                self._expire(conn, now)
+                rows = conn.execute(
+                    "SELECT * FROM device_claims WHERE source_id=? ORDER BY acquired_at ASC, id ASC",
                     (source_id,),
                 ).fetchall()
                 conn.commit()

@@ -40,8 +40,15 @@ select = [
     "N",    # pep8-naming
     "UP",   # pyupgrade
     "B",    # flake8-bugbear
-    "SIM",  # flake8-simplify
-    "RUF",  # ruff-specific rules
+    "SIM",   # flake8-simplify
+    "RUF",   # ruff-specific rules
+    "ASYNC", # flake8-async (防止在 async 路径中阻塞事件循环)
+    "S102",  # exec-builtin
+    "S301",  # suspicious-pickle-usage
+    "S307",  # suspicious-eval-usage
+    "S506",  # unsafe-yaml-load
+    "S602",  # subprocess-popen-with-shell-equals-true
+    "S701",  # jinja2-autoescape-false
 ]
 # 忽略的规则
 ignore = [
@@ -58,10 +65,16 @@ ignore = [
     "SIM105", # suppressible exception（保留显式异常处理）
     "RUF012", # mutable class defaults（兼容现有工具类定义）
     "RUF013", # implicit optional（兼容现有 Python API）
-    "RUF001", # unicode characters in strings (中文字符串)
-    "RUF002", # unicode characters in docstrings (中文文档)
-    "RUF003", # unicode characters in comments (中文注释)
+    "RUF001",   # unicode characters in strings (中文字符串)
+    "RUF002",   # unicode characters in docstrings (中文文档)
+    "RUF003",   # unicode characters in comments (中文注释)
+    "ASYNC230", # blocking open() in async（存量流式写入待渐进迁移）
+    "ASYNC240", # blocking os.path/Path stat in async（存量本地路径探测）
 ]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S102", "S602", "ASYNC110", "ASYNC221", "ASYNC251"]
+"**/tests/**/*.py" = ["S102", "S602", "ASYNC110", "ASYNC221", "ASYNC251"]
 
 [tool.ruff.lint.isort]
 # import 排序配置

@@ -514,12 +514,12 @@ async function loadTestResults(force = false, showSpinner = true) {
     }
 
     if (!suitePath) {
-        if (listEl) listEl.innerHTML = '<div class="modal-empty-state">请先选择测试套件</div>';
+        if (listEl) listEl.innerHTML = '<div class="ui-empty-state ui-empty-state--compact">请先选择测试套件</div>';
         return;
     }
 
     if (showSpinner) {
-        if (listEl) listEl.innerHTML = '<div class="modal-empty-state">查询 tradefed list results 中...</div>';
+        if (listEl) listEl.innerHTML = '<div class="ui-empty-state ui-empty-state--compact">查询 tradefed list results 中...</div>';
         if (statusEl) statusEl.textContent = '正在执行 tradefed list results，可能需要数秒...';
     }
 
@@ -538,7 +538,7 @@ async function loadTestResults(force = false, showSpinner = true) {
             : await apiCall(`/api/test/suites/result${forceParam}`, 'POST', {suite_path: suitePath});
         if (!payload || !payload.success) {
             const msg = (payload && (payload.error || payload.message)) || '查询失败';
-            if (listEl) listEl.innerHTML = `<div class="modal-empty-state modal-state-error">查询失败: ${escapeHtml(msg)}</div>`;
+            if (listEl) listEl.innerHTML = `<div class="ui-empty-state ui-empty-state--compact is-error">查询失败: ${escapeHtml(msg)}</div>`;
             if (statusEl) statusEl.textContent = '查询失败';
             return;
         }
@@ -557,7 +557,7 @@ async function loadTestResults(force = false, showSpinner = true) {
         const actionHint = picker ? '点击某一行选择该测试报告' : '点击行跳转目录';
         if (statusEl) statusEl.textContent = `共 ${payload.count || 0} 条结果 · ${actionHint}${cacheTag}`;
     } catch (error) {
-        if (listEl) listEl.innerHTML = `<div class="modal-empty-state modal-state-error">加载失败: ${escapeHtml(error.message || String(error))}</div>`;
+        if (listEl) listEl.innerHTML = `<div class="ui-empty-state ui-empty-state--compact is-error">加载失败: ${escapeHtml(error.message || String(error))}</div>`;
         if (statusEl) statusEl.textContent = '加载失败';
     }
 }
@@ -607,7 +607,7 @@ function renderTestResults(results, columns) {
     if (!listEl) return;
 
     if (!results.length) {
-        listEl.innerHTML = '<div class="modal-empty-state">暂无测试结果</div>';
+        listEl.innerHTML = '<div class="ui-empty-state ui-empty-state--compact">暂无测试结果</div>';
         return;
     }
 

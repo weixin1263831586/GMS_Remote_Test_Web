@@ -150,7 +150,7 @@ async def _await_until_stop(invoke: Callable[[], asyncio.Future], timeout_second
 
 
 async def _poll_stop(stop: Callable[[], bool]) -> None:
-    while not stop():
+    while not stop():  # noqa: ASYNC110  # 轮询外部同步回调，无 asyncio.Event
         await asyncio.sleep(0.05)
 
 

@@ -120,8 +120,8 @@ class HostLogParser:
         for suite in ('CTS', 'VTS', 'GTS', 'STS'):
             if suite.lower() in dir_name:
                 return suite
-        for suite in ('VTS', 'CTS', 'GTS'):
-            if suite in log_content or suite.lower() in log_content:
+        for suite in ('VTS', 'CTS', 'GTS', 'STS'):
+            if re.search(rf'(?:\b|android-){suite.lower()}\b', lower_content):
                 return suite
         return 'UNKNOWN'
 

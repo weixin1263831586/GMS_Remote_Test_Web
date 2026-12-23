@@ -54,6 +54,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.database import connect_sqlite
+from foundation.sqlite_store import ensure_columns
 from foundation.task_lifecycle import (
     TaskKindContract,
     TaskPhase,
@@ -252,15 +253,11 @@ class AIExecutionLedger:
                 conn.execute("BEGIN IMMEDIATE")
                 for statement in _SCHEMA:
                     conn.execute(statement)
-                if "actor_id" not in {
-                    row[1] for row in conn.execute(
-                        "PRAGMA table_info(redmine_ai_execution_receipts)"
-                    )
-                }:
-                    conn.execute(
-                        "ALTER TABLE redmine_ai_execution_receipts "
-                        "ADD COLUMN actor_id TEXT NOT NULL DEFAULT ''"
-                    )
+                ensure_columns(
+                    conn,
+                    "redmine_ai_execution_receipts",
+                    {"actor_id": "TEXT NOT NULL DEFAULT ''"},
+                )
                 ensure_task_outbox(conn)
                 active = conn.execute(
                     "SELECT * FROM redmine_ai_execution_receipts "

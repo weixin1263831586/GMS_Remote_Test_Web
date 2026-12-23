@@ -802,6 +802,7 @@ function renderAgentSteps(session) {
     if (!steps.length) {
         stepsEl.innerHTML = '<div class="suite-empty">等待任务</div>';
         stepsEl.scrollTop = 0;
+        window.GmsLiveClock?.sync();
         return;
     }
 
@@ -821,13 +822,16 @@ function renderAgentSteps(session) {
                 : presentationByStatus[step.status] || ['neutral', 'clock', '待执行'];
         const waitStarted = parseTimestampMillis(step.data?.started_at);
         const waiting = step.status === 'running' && step.data?.kind === 'agent_model_wait' && Number.isFinite(waitStarted);
-        const waitDetail = waiting ? ` · 已等待 ${Math.max(0, Math.floor((Date.now() - waitStarted) / 1000))} 秒` : '';
-        // 耗时：终态用后端落盘的 duration_seconds；运行中从 started_at
-        // 实时累计（轮询刷新时自动更新）。取不到起点则不显示。
+        const waitDetailHtml = waiting
+            ? `<span data-live-elapsed-start="${waitStarted}" data-live-elapsed-format="sec" data-live-elapsed-prefix=" · 已等待 " data-live-elapsed-suffix=" 秒"> · 已等待 ${Math.max(0, Math.floor((Date.now() - waitStarted) / 1000))} 秒</span>`
+            : '';
+        // 耗时：终态用后端落盘的 duration_seconds；运行中挂接全局 GmsLiveClock 按秒递增。
         let durationText = '';
+        let durationLiveAttr = '';
         const startMs = parseTimestampMillis(step.started_at || step.created_at);
         if (step.status === 'running' && Number.isFinite(startMs)) {
             durationText = `已进行 ${formatAgentDuration((Date.now() - startMs) / 1000)}`;
+            durationLiveAttr = ` data-live-elapsed-start="${startMs}" data-live-elapsed-format="agent" data-live-elapsed-prefix="已进行 "`;
         } else if (step.duration_seconds !== undefined && step.duration_seconds !== null) {
             durationText = `耗时 ${formatAgentDuration(step.duration_seconds)}`;
         }
@@ -861,14 +865,15 @@ function renderAgentSteps(session) {
                         <span class="agent-step-title">${escapeHtml(step.title || '')}</span>
                         ${GmsUi.badge(...presentation)}
                     </div>
-                    <div class="agent-step-detail">${escapeHtml(recovering ? '正在重新连接后台任务，确认实际执行进度…' : formatAgentStepDetail(step) + waitDetail)}</div>
-                    <time class="agent-step-time"><span>${escapeHtml(formatAgentTime(step.created_at))}</span>${durationText ? `<span class="agent-step-duration">${escapeHtml(durationText)}</span>` : ''}</time>
+                    <div class="agent-step-detail">${escapeHtml(recovering ? '正在重新连接后台任务，确认实际执行进度…' : formatAgentStepDetail(step))}${recovering ? '' : waitDetailHtml}</div>
+                    <time class="agent-step-time"><span>${escapeHtml(formatAgentTime(step.created_at))}</span>${durationText ? `<span class="agent-step-duration"${durationLiveAttr}>${escapeHtml(durationText)}</span>` : ''}</time>
                     ${runLink}
                 </div>
             </article>
         `;
     }).join('');
     stepsEl.scrollTop = followLatest ? stepsEl.scrollHeight : previousTop;
+    window.GmsLiveClock?.sync();
 }
 
 function openAgentRunInAts(runId) {

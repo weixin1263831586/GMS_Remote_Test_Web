@@ -17,15 +17,15 @@ MAX_AGENT_RETRIES = 3
 def validate_plain_test_plan(plan: dict[str, Any]) -> str:
     """Reject unsupported stages before the Agent submits to the ATS run contract."""
     if plan.get("type") not in (None, "test_execution"):
-        return "此计划不是普通测试计划，请通过 GMS ATS 工作流执行"
+        return "此计划不是普通测试计划，请通过自动工坊工作流执行"
     if any(plan.get(name) for name in ("flash", "firmware", "aoa", "build", "workflow_draft")):
-        return "编译、固件和 AOA 阶段只能通过 GMS ATS 工作流执行"
+        return "编译、固件和 AOA 阶段只能通过自动工坊工作流执行"
     actions = plan.get("pre_actions") or []
     if not isinstance(actions, list):
         return "测试前置阶段格式无效，请重新生成执行计划"
     for action in actions:
         if not isinstance(action, dict) or action.get("type") != "connect_wifi":
-            return "测试前置阶段不受旧执行入口支持，请改用 GMS ATS 工作流"
+            return "测试前置阶段不受旧执行入口支持，请改用自动工坊工作流"
         if not str(action.get("ssid") or "").strip():
             return "测试前连接 Wi-Fi 缺少 SSID，请先配置网络"
     return ""

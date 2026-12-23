@@ -368,6 +368,20 @@ def force_release_local_aoa_operation(
     return service.devices.release_local_aoa(device_key, local_worker_id)
 
 
+def force_release_firmware_operation(
+    service: ClusterServiceContract, device_key: str,
+) -> tuple[bool, str]:
+    """Cancel or isolate a standalone firmware/GSI operation claim."""
+    return service.devices.release_firmware_operation(device_key)
+
+
+def force_release_stale_reservation(
+    service: ClusterServiceContract, device_key: str,
+) -> tuple[bool, str]:
+    """Release or isolate a leftover reservation claim for a terminal run."""
+    return service.devices.release_stale_reservation(device_key)
+
+
 def cluster_data_root(service: ClusterServiceContract) -> Path:
     """Directory holding cluster runtime state (transfers, artifacts, deployments)."""
     return service.data_root

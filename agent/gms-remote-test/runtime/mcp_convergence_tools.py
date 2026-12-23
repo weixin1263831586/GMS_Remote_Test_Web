@@ -84,3 +84,18 @@ def convergence_export_patches_tool(call_api, arguments):
     if err:
         return err, True
     return call_api("GET", f"/automation/convergence/sessions/{sid}/export-patches")
+
+
+def convergence_read_source_tool(call_api, arguments):
+    sid, err = _segment(arguments.get("session_id"), "session_id")
+    if err:
+        return err, True
+    rel_path = str(arguments.get("path") or "").strip()
+    if not rel_path:
+        return "path is required", True
+    params: dict[str, object] = {"path": rel_path}
+    if "start_line" in arguments and arguments["start_line"] is not None:
+        params["start_line"] = int(arguments["start_line"])
+    if "end_line" in arguments and arguments["end_line"] is not None:
+        params["end_line"] = int(arguments["end_line"])
+    return call_api("GET", f"/automation/convergence/sessions/{sid}/source", params=params)

@@ -389,6 +389,10 @@ async def device_action(body: ClusterDeviceAction, request: Request):
     action_payload["skip_if_adb_online"] = (
         bool(automation_run_id) and body.action == "aoa_sequence" and not body.aoa_run_when_adb_online
     )
+    if automation_run_id and body.action == "aoa_sequence":
+        # 不透传 automation_run_id（避免干扰 bootloader device_action 关联查询），
+        # 改用独立标记通知 Worker 进入烧写后重启等待门 wait_for_boot_identity。
+        action_payload["automation_boot_wait"] = True
     needs_mapping = (body.aoa_touch_mapping is not None or body.aoa_source_touch_mapping is not None
         or body.aoa_mapping_policy in {"unsupported", "direct_calibrated", "pointer_calibrated"}
         or (body.action == "aoa_record_input" and (body.aoa_record.get("touch_mapping") is not None

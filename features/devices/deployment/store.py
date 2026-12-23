@@ -6,8 +6,8 @@ import json
 import time
 from pathlib import Path
 
-from foundation.database import open_initialized_sqlite
 from foundation.error_model import ApiError
+from foundation.sqlite_store import SqliteStore, ensure_columns
 
 
 def _presented_token_matches(stored: str, presented: str | None) -> bool:
@@ -21,38 +21,41 @@ def _presented_token_matches(stored: str, presented: str | None) -> bool:
     return presented == stored
 
 
-class DeploymentStore:
+class DeploymentStore(SqliteStore):
+    _REQUIRED_TABLES = frozenset({"deployments"})
+    _SCHEMA_VERSION = 2
+
     def __init__(self, root: Path):
         self.root = root
-        root.mkdir(parents=True, exist_ok=True)
-        self.db = root / "requests.sqlite3"
-        self.connect().close()
+        super().__init__(root / "requests.sqlite3")
+        self.db = self.db_path
 
-    @staticmethod
-    def _initialize_schema(conn):
-        conn.execute("BEGIN IMMEDIATE")
+    def _apply_schema(self, conn) -> None:
         conn.execute("""CREATE TABLE IF NOT EXISTS deployments (
                 id TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
                 status TEXT NOT NULL, expires_at REAL NOT NULL,
                 payload TEXT NOT NULL, result TEXT NOT NULL DEFAULT '{}',
                 execution_token TEXT NOT NULL DEFAULT ''
             )""")
-        columns = {row["name"] for row in conn.execute("PRAGMA table_info(deployments)")}
-        if "execution_token" not in columns:
-            conn.execute("ALTER TABLE deployments ADD COLUMN execution_token TEXT NOT NULL DEFAULT ''")
-        if "claim_receipt" not in columns:
-            conn.execute("ALTER TABLE deployments ADD COLUMN claim_receipt TEXT NOT NULL DEFAULT '{}'")
-        if "remote_pending" not in columns:
-            conn.execute("ALTER TABLE deployments ADD COLUMN remote_pending INTEGER NOT NULL DEFAULT 0")
+        added = ensure_columns(
+            conn,
+            "deployments",
+            {
+                "execution_token": "TEXT NOT NULL DEFAULT ''",
+                "claim_receipt": "TEXT NOT NULL DEFAULT '{}'",
+                "remote_pending": "INTEGER NOT NULL DEFAULT 0",
+            },
+            return_added=True,
+        )
+        if "remote_pending" in added:
             # Legacy running rows never recorded a mutation receipt. Unknown
             # is not equivalent to a confirmed exit after a schema upgrade.
             conn.execute("""UPDATE deployments SET remote_pending=1
                             WHERE status='running' OR (status='interrupted'
                             AND COALESCE(json_extract(result,'$.execution_phase'),'running')!='queued')""")
-        conn.execute('PRAGMA user_version = 2')
 
     def connect(self):
-        return open_initialized_sqlite(self.db, self._initialize_schema)
+        return self._connect()
 
     def create(self, payload: dict):
         with self.connect() as conn:

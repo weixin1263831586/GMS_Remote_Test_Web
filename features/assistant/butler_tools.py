@@ -596,7 +596,7 @@ def _automation_extended_tools() -> list[dict[str, Any]]:
         _tool(
             name="automation_plans_list",
             category="automation",
-            description="列出 GMS ATS 自动化计划（含定时与批量执行计划）",
+            description="列出自动工坊自动化计划（含定时与批量执行计划）",
             api_path="/api/automation/plans",
             method="GET",
             params=[{"name": "label", "type": "string", "required": False, "desc": "可选按标签过滤"}],
@@ -607,7 +607,7 @@ def _automation_extended_tools() -> list[dict[str, Any]]:
         _tool(
             name="automation_plan_create",
             category="automation",
-            description="新建 GMS ATS 自动化计划",
+            description="新建自动工坊自动化计划",
             api_path="/api/automation/plans",
             method="POST",
             params=[
@@ -625,7 +625,7 @@ def _automation_extended_tools() -> list[dict[str, Any]]:
         _tool(
             name="automation_plan_update",
             category="automation",
-            description="更新指定的 GMS ATS 自动化计划",
+            description="更新指定的自动工坊自动化计划",
             api_path="/api/automation/plans/{plan_id}",
             method="PUT",
             params=[
@@ -660,7 +660,7 @@ def _automation_extended_tools() -> list[dict[str, Any]]:
         _tool(
             name="automation_plan_run",
             category="automation",
-            description="立即触发运行指定的 GMS ATS 自动化计划",
+            description="立即触发运行指定的自动工坊自动化计划",
             api_path="/api/automation/plans/{plan_id}/run",
             method="POST",
             params=[{"name": "plan_id", "type": "string", "required": True, "desc": "计划 ID"}],
@@ -700,7 +700,7 @@ def _automation_extended_tools() -> list[dict[str, Any]]:
         _tool(
             name="automation_profiles_list",
             category="automation",
-            description="列出 GMS ATS 自动化流水线配置方案（Profiles）",
+            description="列出自动工坊流水线配置方案（Profiles）",
             api_path="/api/automation/profiles",
             method="GET",
             params=[{"name": "enabled_only", "type": "boolean", "required": False, "desc": "是否仅返回已启用方案"}],
@@ -725,7 +725,7 @@ def _automation_extended_tools() -> list[dict[str, Any]]:
         _tool(
             name="automation_run_detail",
             category="automation",
-            description="查询单个 GMS ATS 自动化任务的完整详情",
+            description="查询单个自动工坊自动化任务的完整详情",
             api_path="/api/automation/runs/{run_id}",
             method="GET",
             params=[{"name": "run_id", "type": "string", "required": True, "desc": "自动化任务 run_id"}],

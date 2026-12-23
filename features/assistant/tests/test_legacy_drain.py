@@ -6,7 +6,7 @@
   ``current_attempt_id``，不得落到旧锚点 ``attempt_id`` 关联的过期报告；
 - 旧集群记录缺少 ``current_attempt_id`` 时，锚点 ``attempt_id`` 作为兼容
   兜底；
-- 失败报告只记录结果并引导到 GMS ATS，绝不复用旧同意重新派发 Retry，
+- 失败报告只记录结果并引导到自动工坊，绝不复用旧同意重新派发 Retry，
   终态照常清理 active_run 与恢复锚点。
 """
 
@@ -161,7 +161,7 @@ async def test_missing_current_attempt_id_falls_back_to_anchor_attempt(
 async def test_failed_report_records_result_and_defers_retry_to_ats(
     tmp_path, monkeypatch,
 ):
-    """失败报告只记录结果并引导到 GMS ATS，不复用旧同意派发 Retry。"""
+    """失败报告只记录结果并引导到自动工坊，不复用旧同意派发 Retry。"""
     from features.assistant import session_store, test_runs
 
     session = _recovered_session("s-drain-failed", "job-3", "attempt-3")
@@ -192,7 +192,7 @@ async def test_failed_report_records_result_and_defers_retry_to_ats(
     failure = next(
         item for item in session["messages"] if "历史集群测试失败" in item.get("content", "")
     )
-    assert "GMS ATS" in failure["content"]
+    assert "自动工坊" in failure["content"]
     result_step = next(
         item for item in session["steps"] if item.get("title") == "读取集群测试结果"
     )

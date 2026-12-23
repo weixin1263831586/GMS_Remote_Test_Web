@@ -737,6 +737,8 @@ class ClusterRepositoryTests(unittest.TestCase):
         self.assertEqual(self.repo.list_artifacts(job["id"])[0]["sha256"], digest)
 
     def test_stale_connection_generation_cannot_complete_transfer(self):
+        from foundation.transfer import TransferStore
+
         self.repo.register_worker({
             "worker_id": "worker-246", "name": "remote", "hostname": "ats-246",
             "address": "172.16.14.246", "agent_version": "1", "max_jobs": 1,
@@ -745,6 +747,13 @@ class ClusterRepositoryTests(unittest.TestCase):
         transfer = self.repo.create_transfer("worker-246", owner_id="tester")
         content = b"one"
         digest = hashlib.sha256(content).hexdigest()
+        store = TransferStore(self.repo.db_path.parent / "unified_transfers")
+        session = store.ingest_bytes_stream(
+            iter([content]),
+            owner_id="worker:worker-246",
+            filename="report.zip",
+            size_bytes=len(content),
+        )
         previous = cluster_api.cluster_service
         cluster_api.cluster_service = ClusterService(self.repo)
         try:
@@ -754,6 +763,9 @@ class ClusterRepositoryTests(unittest.TestCase):
             app.include_router(cluster_api.router)
             with patch(
                 "features.cluster.transfers.ingest._authenticate", return_value=None,
+            ), patch(
+                "features.cluster.transfers.ingest.get_active_transfer_store",
+                return_value=store,
             ), TestClient(app) as client:
                 live = {
                     "Authorization": "Bearer token",
@@ -762,8 +774,6 @@ class ClusterRepositoryTests(unittest.TestCase):
                     "X-GMS-Worker-Generation": "1",
                 }
                 endpoint = f"/api/cluster/transfers/{transfer['id']}"
-                uploaded = client.put(f"{endpoint}/chunks/0", headers=live, content=content)
-                self.assertEqual(uploaded.status_code, 200, uploaded.text)
                 self.repo.register_worker({
                     "worker_id": "worker-246", "name": "remote", "hostname": "ats-246",
                     "address": "172.16.14.246", "agent_version": "1", "max_jobs": 1,
@@ -771,19 +781,15 @@ class ClusterRepositoryTests(unittest.TestCase):
                 })
                 stale = {**live, "X-GMS-Worker-Generation": "1"}
                 current = {**live, "X-GMS-Worker-Session": "session-b", "X-GMS-Worker-Generation": "2"}
-                stale_chunk = client.put(f"{endpoint}/chunks/1", headers=stale, content=b"x")
-                self.assertEqual(stale_chunk.status_code, 409, stale_chunk.text)
-                chunk_dir = self.repo.db_path.parent / "transfers" / transfer["id"] / "chunks"
-                self.assertEqual([path.name for path in chunk_dir.glob("*.part")], ["00000000.part"])
                 payload = {
                     "filename": "report.zip",
                     "size_bytes": len(content),
                     "sha256": digest,
-                    "chunk_count": 1,
+                    "unified_transfer_id": session.transfer_id,
                 }
                 stale_complete = client.post(f"{endpoint}/complete", headers=stale, json=payload)
                 self.assertEqual(stale_complete.status_code, 409, stale_complete.text)
-                self.assertEqual(self.repo.get_transfer(transfer["id"])["status"], "uploading")
+                self.assertEqual(self.repo.get_transfer(transfer["id"])["status"], "created")
                 published = client.post(f"{endpoint}/complete", headers=current, json=payload)
         finally:
             cluster_api.cluster_service = previous

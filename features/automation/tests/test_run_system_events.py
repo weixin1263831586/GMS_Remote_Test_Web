@@ -347,7 +347,8 @@ def test_run_timeline_merges_and_deduplicates_flash_gsi_and_aoa_command_events(
             'payload': {'owner_id': 'alice', 'automation_run_id': 'ats_sys_events'},
         })
 
-        service.store.update_run(
+        seed_run(
+            service.store,
             'ats_sys_events',
             flash_command_id=flash_cmd['id'],
             aoa_command_id=aoa_cmd['id'],

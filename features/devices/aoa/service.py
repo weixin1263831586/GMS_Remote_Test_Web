@@ -23,23 +23,23 @@ from pathlib import Path
 from typing import Any
 
 from foundation import aoa_profile
-from foundation.database import open_initialized_sqlite
 from foundation.error_model import ApiError
+from foundation.sqlite_store import SqliteStore, ensure_columns
 from foundation.timestamps import utc_iso
 
 
-class AoaProfileStore:
+class AoaProfileStore(SqliteStore):
     """SQLite 存储的 AOA Profile（owner 隔离、进程安全）。"""
 
-    def __init__(self, root: Path):
-        root.mkdir(parents=True, exist_ok=True)
-        self.db = root / "aoa_profiles.sqlite3"
-        self._lock = threading.Lock()
-        self.connect().close()
+    _REQUIRED_TABLES = frozenset({"aoa_profiles"})
+    _SCHEMA_VERSION = 2
 
-    @staticmethod
-    def _initialize_schema(conn):
-        conn.execute("BEGIN IMMEDIATE")
+    def __init__(self, root: Path):
+        self._lock = threading.Lock()
+        super().__init__(root / "aoa_profiles.sqlite3")
+        self.db = self.db_path
+
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
         conn.execute("""CREATE TABLE IF NOT EXISTS aoa_profiles (
                 id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL,
                 description TEXT NOT NULL DEFAULT '',
@@ -47,15 +47,17 @@ class AoaProfileStore:
                 created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
                 UNIQUE(owner_id, name)
             )""")
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(aoa_profiles)")}
-        if "metadata" not in columns:
-            conn.execute("ALTER TABLE aoa_profiles ADD COLUMN metadata TEXT NOT NULL DEFAULT '{}'")
-        if "revision" not in columns:
-            conn.execute("ALTER TABLE aoa_profiles ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
-        conn.execute('PRAGMA user_version = 2')
+        ensure_columns(
+            conn,
+            "aoa_profiles",
+            {
+                "metadata": "TEXT NOT NULL DEFAULT '{}'",
+                "revision": "INTEGER NOT NULL DEFAULT 1",
+            },
+        )
 
     def connect(self):
-        return open_initialized_sqlite(self.db, self._initialize_schema)
+        return self._connect()
 
     @staticmethod
     def _decode(row) -> dict[str, Any]:

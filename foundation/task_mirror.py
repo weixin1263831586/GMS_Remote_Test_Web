@@ -16,6 +16,7 @@ from typing import Any
 
 from foundation.database import connect_readonly, connect_sqlite
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
+from foundation.sqlite_store import ensure_columns
 from foundation.task_lifecycle import idempotency_key, normalize_progress, task_kind
 from foundation.task_registry import (
     TaskCapacityError,
@@ -256,14 +257,17 @@ def ensure_task_outbox(conn: sqlite3.Connection) -> None:
     if not _outbox_has_conflict_column(conn):
         if not conn.in_transaction:
             conn.execute('BEGIN IMMEDIATE')
-        if not _outbox_has_conflict_column(conn):
-            conn.execute("ALTER TABLE task_status_outbox ADD COLUMN conflict_reason TEXT NOT NULL DEFAULT ''")
+        ensure_columns(
+            conn,
+            'task_status_outbox',
+            {'conflict_reason': "TEXT NOT NULL DEFAULT ''"},
+        )
     conn.execute("""CREATE INDEX IF NOT EXISTS task_status_outbox_identity
         ON task_status_outbox(kind, task_id, owner_id, seq)""")
 
 
 def _outbox_has_conflict_column(conn: sqlite3.Connection) -> bool:
-    return any(row[1] == 'conflict_reason' for row in conn.execute('PRAGMA table_info(task_status_outbox)'))
+    return 'conflict_reason' in ensure_columns(conn, 'task_status_outbox', {})
 
 
 def stage_task_mirror(

@@ -87,12 +87,10 @@
          上面的设备 UI 控制/Worker 轮询函数，但不参与 14 段运行时打包。
          回放、调试与录制器先声明函数，主脚本初始化时再使用共享状态。 -->
     <script src="/static/js/shell/aoa-playback.js" defer></script>
-    <script src="/static/js/shell/aoa-command-comments.js" defer></script>
     <script src="/static/js/shell/aoa-debug.js" defer></script>
     <script src="/static/js/shell/aoa-recorder.js" defer></script>
     <script src="/static/js/shell/aoa-calibrate.js" defer></script>
     <script src="/static/js/shell/shell-aoa.js" defer></script>
-    <script src="/static/js/shell/aoa-semantic.js" defer></script>
     <script src="/static/js/shell/aoa-live-screen.js" defer></script>
     <script src="/static/js/shell/aoa-screen-grid.js" defer></script>
     <script src="/static/js/chunk-upload.js" defer></script>
@@ -104,6 +102,8 @@
     <!-- Shell 模块（自 navigation.js 拆分）：日志/轮询/通用 UI 反馈，
          依赖 state.js 与 api.js，必须在 navigation.js 之前加载 -->
     <script src="/static/js/shell/act-bridge.js" defer></script>
+    <script src="/static/js/embedded-ui/log-viewer.js" defer></script>
+    <script src="/static/js/embedded-ui/empty-state.js" defer></script>
     <script src="/static/js/shell/logging.js" defer></script>
     <script src="/static/js/shell/status-polling.js" defer></script>
     <script src="/static/js/toast.js" defer></script>

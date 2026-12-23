@@ -5,11 +5,70 @@ firmware upgrade. Persisted commands must reject unsupported intent before
 downloading an image or dispatching any destructive device operation.
 """
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
+from foundation.common_utils import strip_ansi_codes
+
 
 GSI_PARTITION_OPTIONS = frozenset({"gki", "vendor_img", "vendor_partition", "system_img", "misc_img"})
+
+_ROCKUSB_CONNECTED_RE = re.compile(r"List of rockusb connected\s*\(\s*(\d+)\s*\)", re.I)
+_ROCKUSB_ROW_RE = re.compile(
+    r"\bDevNo\s*=\s*\d+[^\r\n]*?\bLocationID\s*=\s*([0-9A-Fa-f]+)\s+Mode\s*=\s*(Loader|Maskrom)\b",
+    re.I,
+)
+_ERASE_FLASH_OK_RE = re.compile(r"erase\s*flash\s*(?:ok|success(?:ful(?:ly)?)?)\b", re.I)
+_UPGRADE_FIRMWARE_OK_RE = re.compile(r"upgrade\s*firmware\s*(?:ok|success(?:ful(?:ly)?)?)\b", re.I)
+
+
+def parse_rockusb_ld_count(output: str) -> int | None:
+    """Parse connected RockUSB device count from ``upgrade_tool ld`` output."""
+    clean = strip_ansi_codes(output or "")
+    match = _ROCKUSB_CONNECTED_RE.search(clean)
+    return int(match.group(1)) if match else None
+
+
+def parse_single_rockusb_location(output: str) -> tuple[str, str] | None:
+    """Fail closed on ambiguous, malformed, or serial-less extra devices in ``upgrade_tool ld``."""
+    clean = strip_ansi_codes(output or "")
+    count = parse_rockusb_ld_count(clean)
+    rows = _ROCKUSB_ROW_RE.findall(clean)
+    if count != 1 or len(rows) != 1:
+        return None
+    return rows[0][0], rows[0][1].lower()
+
+
+def is_rockusb_ld_empty(output: str) -> bool:
+    """Return True only when ``upgrade_tool ld`` explicitly reports 0 connected devices."""
+    return parse_rockusb_ld_count(output) == 0
+
+
+def confirm_upgrade_tool_stage_output(stage: str, output: str) -> bool:
+    """Verify explicit success text in ``upgrade_tool`` output for destructive flash stages."""
+    clean = strip_ansi_codes(output or "")
+    if stage == "ERASE_FLASH":
+        return bool(_ERASE_FLASH_OK_RE.search(clean))
+    if stage in {"UPGRADE_FIRMWARE", "FLASHING"}:
+        return bool(_UPGRADE_FIRMWARE_OK_RE.search(clean))
+    return True
+
+
+def format_rockusb_loader_listing_error(
+    output: str,
+    *,
+    ok: bool,
+    count: int | None,
+) -> str:
+    """Preserve raw rkdeveloptool/upgrade_tool listing in loader-count failures."""
+    count_label = str(count) if count is not None else "unknown"
+    listing = strip_ansi_codes(output or "").strip()[:800]
+    return (
+        f"expected exactly one RockUSB loader device on Worker "
+        f"(count={count_label}, rkdeveloptool_ok={ok}):\n"
+        f"{listing or '(no rkdeveloptool output)'}"
+    )
 
 
 def validate_staged_firmware_options(options: Mapping[str, Any], *, gsi: bool = False) -> None:
@@ -32,8 +91,6 @@ def gsi_partition_targets(hashes: Mapping[str, str], gki: bool) -> dict[str, str
     """Canonical requested partition names, independent of upload filenames."""
     if type(gki) is not bool or not hashes or set(hashes) - {"system", "vendor"}:
         raise ValueError("Invalid GSI partition identity")
-    import re
-
     if any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value)
            for value in hashes.values()):
         raise ValueError("Invalid GSI image digest")

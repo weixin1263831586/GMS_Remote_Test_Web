@@ -172,5 +172,8 @@ class RuntimeConfigStore:
             self._finish_transaction()
 
     def stamp(self) -> tuple[tuple[int, int, int, int, int] | None, ...]:
-        with self.locked():
-            return tuple(config_file_stamp(path) for path in self.paths.values())
+        """Return lock-free file identity stamps for partitions and any active journal."""
+        return (
+            *(config_file_stamp(path) for path in self.paths.values()),
+            config_file_stamp(self.journal),
+        )

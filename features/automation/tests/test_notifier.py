@@ -187,7 +187,7 @@ class AutomationNotifierTests(unittest.TestCase):
         self.assertTrue(result['sent'][0]['sent'])
         client.update_issue.assert_awaited_once()
         self.assertEqual(client.update_issue.await_args.args[0], '456')
-        self.assertIn('GMS ATS', client.update_issue.await_args.kwargs['notes'])
+        self.assertIn('自动工坊', client.update_issue.await_args.kwargs['notes'])
 
     def test_required_transport_failure_is_explicit(self):
         run = {

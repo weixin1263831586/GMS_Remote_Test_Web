@@ -486,6 +486,7 @@ function workspaceDeviceStatus(device) {
         if (device.protocol === 'fastboot') return 'fastboot';
         if (device.protocol === 'rockusb-loader') return 'loader';
     }
+    if (['rockusb-loader', 'loader', 'maskrom'].includes(status)) return 'loader';
     return status === 'device' ? 'online' : status;
 }
 
@@ -518,10 +519,8 @@ function isSelectableWorkspaceDevice(device) {
         return !device.locked && device.transport !== 'adb_proxy';
     }
     if (status === 'loader') {
-        // 当前 GSI 直刷 Fastbootd 仅由本机 /api/burn/gsi 支持；
-        // 远端 Worker 仍需从 available 状态发起。
-        // Loader/MaskROM 设备由固件烧写链路直接处理（跳过 reboot loader）。
-        return !device.locked && !device.cluster_worker_id;
+        // Loader/MaskROM 设备由本机或远端 Worker 固件烧写链路直接处理（跳过 reboot loader）。
+        return !device.locked && device.transport !== 'adb_proxy';
     }
     return !device.locked && ['online', 'available'].includes(status);
 }
@@ -530,9 +529,12 @@ function isSelectableBurnStateDevice(device) {
     if (typeof device === 'string') return true;
     if (device.transport === 'adb_proxy') return false;
     const status = workspaceDeviceStatus(device);
-    // Fastboot 设备烧写前由后端 fastboot reboot 回 ADB 再进 Loader；
-    // Loader/MaskROM 设备直接进入 upgrade_tool uf。
-    return ['fastboot', 'loader'].includes(status)
+    // Loader/MaskROM 设备直接进入 upgrade_tool uf（本机与 Worker 均可直接烧写）。
+    if (status === 'loader') {
+        return !device.locked;
+    }
+    // Fastboot 设备烧写前由后端 fastboot reboot 回 ADB 再进 Loader，目前仅本机直连放行。
+    return status === 'fastboot'
         && !device.locked
         && !device.cluster_worker_id;
 }

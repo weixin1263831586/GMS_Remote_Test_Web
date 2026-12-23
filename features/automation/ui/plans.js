@@ -145,9 +145,14 @@ function renderPlanTable() {
     empty.hidden = page.length > 0;
     qs('plan-list-empty-message').textContent = query || status ? '没有匹配的计划，可调整筛选条件。' : '暂无定时计划';
     qs('plan-empty-create').hidden = Boolean(query || status || page.length);
-    qs('plan-page-label').textContent = `共 ${matches.length} 项 · 第 ${planPage + 1} 页`;
-    qs('plan-page-prev').disabled = !planPage;
-    qs('plan-page-next').disabled = (planPage + 1) * limit >= matches.length;
+    const hasPrev = planPage > 0;
+    const hasNext = (planPage + 1) * limit < matches.length;
+    const label = qs('plan-page-label');
+    const pager = label?.closest('.ui-pagination-footer');
+    if (pager) pager.hidden = !(hasPrev || hasNext);
+    label.textContent = `共 ${matches.length} 项 · 第 ${planPage + 1} 页`;
+    qs('plan-page-prev').disabled = !hasPrev;
+    qs('plan-page-next').disabled = !hasNext;
     syncPlanSelection();
 }
 

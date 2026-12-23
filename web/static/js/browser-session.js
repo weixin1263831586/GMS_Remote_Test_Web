@@ -338,6 +338,7 @@
         } finally {
             release?.();
         }
+        window.GmsLiveClock?.calibrateFromHeader?.(response.headers.get('date'));
         checkDeployment(response.headers.get('X-GMS-Browser-Generation'));
         if (response.headers.get('X-GMS-Identity-Changed') === '1'
                 || response.headers.get('X-GMS-Deployment-Changed') === '1') reloadIdentity();

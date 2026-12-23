@@ -6,6 +6,7 @@ import json
 import sqlite3
 from typing import Any
 
+from foundation.sqlite_store import ensure_columns
 from foundation.task_mirror import flush_task_outbox
 
 from .models import TERMINAL_STATUSES, utc_now_iso, validate_run_transition
@@ -34,11 +35,17 @@ def initialize_plan_schema(conn: sqlite3.Connection) -> None:
         status TEXT NOT NULL, created_at TEXT NOT NULL, finished_at TEXT NOT NULL DEFAULT '',
         had_failures INTEGER NOT NULL DEFAULT 0
     )''')
-    if 'had_failures' not in {row['name'] for row in conn.execute('PRAGMA table_info(automation_plan_batches)')}:
-        conn.execute('ALTER TABLE automation_plan_batches ADD COLUMN had_failures INTEGER NOT NULL DEFAULT 0')
+    ensure_columns(
+        conn,
+        'automation_plan_batches',
+        {'had_failures': 'INTEGER NOT NULL DEFAULT 0'},
+    )
     conn.execute('CREATE INDEX IF NOT EXISTS idx_test_plans_due ON automation_test_plans(enabled, next_run_at)')
-    if 'labels_json' not in {row['name'] for row in conn.execute('PRAGMA table_info(automation_test_plans)')}:
-        conn.execute("ALTER TABLE automation_test_plans ADD COLUMN labels_json TEXT NOT NULL DEFAULT '[]'")
+    ensure_columns(
+        conn,
+        'automation_test_plans',
+        {'labels_json': "TEXT NOT NULL DEFAULT '[]'"},
+    )
     conn.execute('CREATE INDEX IF NOT EXISTS idx_plan_batches_active ON automation_plan_batches(status)')
     conn.execute('CREATE INDEX IF NOT EXISTS idx_runs_followup ON automation_runs(followup_state, status)')
     conn.execute("CREATE INDEX IF NOT EXISTS idx_runs_pending_followup ON automation_runs(updated_at,id) "

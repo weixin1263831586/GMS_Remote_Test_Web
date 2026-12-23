@@ -74,12 +74,13 @@ function renderDashboard(){
    sortedWorkers.forEach(wid=>{
     const worker=state.workers.find(w=>w.id===wid);
     html+=`<div class="dash-test-group"><div class="dash-test-group-title">${esc(worker?.name||wid)}</div>`;
-    byWorker[wid].forEach(t=>{const ext=t.source==='external';html+=`<div class="dash-test-row"><span class="badge-mini ${ext?'ext':'mgd'}">${ext?'外部':'平台'}</span><strong>${esc(t.suite_type||'XTS')} · ${esc((t.devices||[]).join(', ')||'未识别设备')}</strong><span class="dev">${esc(worker?.name||wid)} · ${ext?'外部执行':'平台执行'}</span><span class="dur">${compactDuration(t.elapsed_seconds)}</span></div>`});
+    byWorker[wid].forEach(t=>{const ext=t.source==='external';const startMs=window.GmsLiveClock?window.GmsLiveClock.startMsFromElapsed(t.elapsed_seconds):NaN;const liveAttr=Number.isFinite(startMs)?` data-live-elapsed-start="${startMs}" data-live-elapsed-format="compact"`:'';html+=`<div class="dash-test-row"><span class="badge-mini ${ext?'ext':'mgd'}">${ext?'外部':'平台'}</span><strong>${esc(t.suite_type||'XTS')} · ${esc((t.devices||[]).join(', ')||'未识别设备')}</strong><span class="dev">${esc(worker?.name||wid)} · ${ext?'外部执行':'平台执行'}</span><span class="dur"${liveAttr}>${compactDuration(t.elapsed_seconds)}</span></div>`});
     html+='</div>';
    });
   }
   html+='</div>';
   testsEl.innerHTML=html;
+  window.GmsLiveClock?.sync();
  }
  scheduleDashboardChartsResize();
 }

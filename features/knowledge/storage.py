@@ -7,7 +7,6 @@ import os
 import re
 import shutil
 import sqlite3
-import threading
 import uuid
 from collections.abc import Callable
 from contextlib import closing, contextmanager
@@ -17,9 +16,10 @@ from typing import Any
 
 from features.retrieval import PASSAGE_SIZE, passage_match, split_document
 from foundation.config import settings
-from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.database import sqlite_transaction
 from foundation.files import sha256_file
 from foundation.redaction import redact_sensitive_text
+from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import register_sqlite_time_functions, utc_iso
 
 from .schema import KNOWLEDGE_REQUIRED_TABLES, initialize_knowledge_schema
@@ -128,42 +128,29 @@ def _csv(value: Any) -> list[str]:
     return result
 
 
-class KnowledgeStore(KnowledgeVersionMixin):
+class KnowledgeStore(KnowledgeVersionMixin, SqliteStore):
     _REQUIRED_TABLES = KNOWLEDGE_REQUIRED_TABLES
+    _BEGIN_IMMEDIATE_SCHEMA = False
 
     def __init__(self, db_path: Path = DB_PATH, attachment_dir: Path = ATTACHMENT_DIR) -> None:
-        self.db_path = Path(db_path)
         self.attachment_dir = Path(attachment_dir)
-        self._schema_lock = threading.RLock()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.attachment_dir.mkdir(parents=True, exist_ok=True)
         # 已完成公共空间初始化或旧空分类清理的账号集合。
         self._ensured_users: set[str] = set()
-        self._initialize_schema()
+        super().__init__(db_path)
 
     def _open_connection(self) -> sqlite3.Connection:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.attachment_dir.mkdir(parents=True, exist_ok=True)
-        conn = open_write_sqlite(self.db_path)
+        conn = super()._open_connection()
         register_sqlite_time_functions(conn)
         return conn
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = self._open_connection()
-        existing_tables = {
-            str(row[0]) for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
-        }
-        if not self._REQUIRED_TABLES.issubset(existing_tables):
-            conn.close()
-            self._initialize_schema()
-            conn = self._open_connection()
-        return conn
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
+        initialize_knowledge_schema(conn)
+        self._apply_version_schema(conn)
+        self._ensured_users.clear()
 
-    def _initialize_schema(self) -> None:
-        with self._schema_lock:
-            self.init_db()
-            self.init_version_db()
-            self._ensured_users.clear()
+    _initialize_schema = SqliteStore._init_schema
 
     def init_db(self) -> None:
         with sqlite_transaction(self._open_connection()) as conn:

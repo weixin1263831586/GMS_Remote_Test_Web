@@ -2206,5 +2206,42 @@
       "additionalProperties": false
     },
     "handler": "convergence_export_patches_tool"
+  },
+  {
+    "name": "gms_rt_convergence_read_source",
+    "description": "Read a bounded read-only line range (up to 400 lines) of an SDK source file from the convergence session's baseline build workspace (local or remote SSH). Requires automation.read scope.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Convergence session ID."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "SDK-root-relative file path (e.g. frameworks/base/services/core/java/com/android/server/wm/DisplayPolicy.java)."
+        },
+        "start_line": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based starting line number (default 1)."
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based ending line number (default 200; capped at 400 lines per call)."
+        }
+      },
+      "required": [
+        "session_id",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "handler": "convergence_read_source_tool"
   }
 ]

@@ -542,7 +542,7 @@ class HttpAutomationExecutorTests(unittest.TestCase):
                 return_value={"firmware_shares": {"allowed_prefixes": [tmp]}},
             ):
                 flash = executor.flash(run)
-            start = executor.start_test(run)
+                start = executor.start_test(run)
             run["cluster_job_id"] = start["cluster_job_id"]
             run["attempt_id"] = start["attempt_id"]
             poll = executor.poll_test(run)

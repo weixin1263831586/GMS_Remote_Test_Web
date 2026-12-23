@@ -113,7 +113,7 @@ def _wecom_payload(text: str) -> dict[str, Any]:
 
 
 def _dingtalk_payload(text: str) -> dict[str, Any]:
-    return {"msgtype": "markdown", "markdown": {"title": "GMS ATS 运维告警", "text": text}}
+    return {"msgtype": "markdown", "markdown": {"title": "自动工坊运维告警", "text": text}}
 
 
 def _feishu_payload(text: str) -> dict[str, Any]:
@@ -203,7 +203,7 @@ def send_email(incident: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
         # 台账回链：channel=ops + ref 指向触发本告警的 incident。
         result = send_email_message(
             to,
-            f"[GMS ATS 运维告警] {incident.get('kind', 'incident')} {incident.get('subject', '')}".strip(),
+            f"[自动工坊运维告警] {incident.get('kind', 'incident')} {incident.get('subject', '')}".strip(),
             _incident_text(incident),
             channel="ops",
             ref_type="ops_event",

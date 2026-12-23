@@ -508,12 +508,6 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
     border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-control);
 }
-.settings-empty-state {
-    padding: var(--ui-spacing-xs, 4px) var(--ui-spacing-sm, 8px);
-    text-align: center;
-    color: var(--text-muted);
-}
-.settings-empty-error { color: var(--danger-color); }
 
 
 /* Shared compact horizontal settings fields, with room for explanatory text. */

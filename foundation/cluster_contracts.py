@@ -96,6 +96,12 @@ class DeviceResourcesContract(Protocol):
     def release_local_aoa(
         self, device_key: str, local_worker_id: str,
     ) -> tuple[bool, str]: ...
+    def release_firmware_operation(
+        self, device_key: str,
+    ) -> tuple[bool, str]: ...
+    def release_stale_reservation(
+        self, device_key: str,
+    ) -> tuple[bool, str]: ...
 
 
 class ClusterServiceContract(Protocol):

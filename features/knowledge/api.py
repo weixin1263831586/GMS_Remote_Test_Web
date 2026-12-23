@@ -18,7 +18,7 @@ from typing import Annotated, Any
 from urllib.parse import quote
 from zipfile import BadZipFile
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, Response
 
 from features.auth import require_elevated_admin, require_human_principal, require_human_principal_when_auth_required
@@ -128,7 +128,7 @@ async def _stage_upload(file: UploadFile, user_id: str, *, limit: int = MAX_UPLO
             await save_upload_to_path(file, str(tmp_path), limit)
         except ValueError as exc:
             if limit == MAX_IMPORT_BYTES:
-                raise HTTPException(413, "授权规范文件超过 12 MB") from exc
+                raise ApiError.payload_too_large("授权规范文件超过 12 MB") from exc
             raise
         yield tmp_path, safe_name
     finally:

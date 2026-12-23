@@ -31,11 +31,17 @@ from foundation.device_action_spec import (
 from foundation.fastboot_workflow import (
     FastbootPreparationError,
     FastbootPreparer,
+    build_gsi_burn_argv,
+    diagnose_gsi_burn_failure,
     factory_reset_with_runner,
     fastboot_failure_detail,
     fastboot_lists_serial,
     subprocess_runner,
     vendor_partition,
+)
+from foundation.firmware_flash_policy import (
+    format_rockusb_loader_listing_error,
+    parse_rockusb_ld_count,
 )
 from foundation.host_metrics import collect_host_metrics
 from foundation.native_tools import resolve_native_tool
@@ -281,6 +287,27 @@ _USB_UART_BRIDGE_VENDORS = frozenset({
 })
 
 
+_ROCKUSB_VENDOR_ID = "2207"
+_ROCKUSB_HEALTHY_PIDS = frozenset({"0006", "0007"})
+_ROCKUSB_LOADER_PIDS = frozenset({"351a"})
+_ROCKUSB_LOADER_MARKERS = (
+    "usb download gadget",
+    "maskrom",
+    "rockusb device",
+)
+
+
+def _is_rockusb_loader_usb(vendor: str, product_id: str, product_name: str) -> bool:
+    """判定 sysfs USB 条目是否为 Rockchip Loader/MaskROM 烧写模式设备。"""
+    if vendor != _ROCKUSB_VENDOR_ID or product_id in _ROCKUSB_HEALTHY_PIDS:
+        return False
+    normalized = (product_name or "").strip().lower()
+    return (
+        product_id in _ROCKUSB_LOADER_PIDS
+        or any(marker in normalized for marker in _ROCKUSB_LOADER_MARKERS)
+    )
+
+
 def _probe_usb_only_devices(
     known_serials: set[str],
     sysfs_root: Path = Path("/sys/bus/usb/devices"),
@@ -321,18 +348,31 @@ def _probe_usb_only_devices(
             )
         except OSError:
             vendor_specific = False
-        if not vendor_specific and vendor not in {"18d1", "2207"}:
+        try:
+            product_name = (device_path / "product").read_text().strip()
+        except OSError:
+            product_name = ""
+        is_loader = _is_rockusb_loader_usb(vendor, product, product_name)
+        if not is_loader and not vendor_specific and vendor not in {"18d1", "2207"}:
             continue
+        properties: dict[str, Any] = {
+            "usb": device_path.name,
+            "usb_vendor_id": vendor,
+            "usb_product_id": product,
+        }
+        if is_loader:
+            properties["protocol"] = "rockusb-loader"
+            if product_name:
+                properties["usb_product"] = product_name
+            state = "rockusb-loader"
+        else:
+            properties["aoa_recovery_candidate"] = "true"
+            state = "usb_only"
         discovered.append({
             "serial": serial,
             "transport": "local_usb",
-            "state": "usb_only",
-            "properties": {
-                "usb": device_path.name,
-                "usb_vendor_id": vendor,
-                "usb_product_id": product,
-                "aoa_recovery_candidate": "true",
-            },
+            "state": state,
+            "properties": properties,
         })
     return discovered
 
@@ -697,19 +737,15 @@ def execute_device_action(
                       options.get("_validate_fencing"), probe_devices, progress_event_callback,
                       kick=_post_flash_boot_kick(),
                       boot_completed=_post_flash_boot_completed())
-    elif action == "aoa_sequence" and options.get("automation_recovery_stage"):
-        from .firmware_recovery import wait_for_boot_identity
-
-        wait_for_boot_identity(device_ids, str(options.get("usb_port_path") or ""), 60,
-                               len(options.get("aoa_commands") or []), options.get("_validate_fencing"),
-                               probe_devices, progress_event_callback, kick=_post_flash_boot_kick(),
-                               boot_completed=_post_flash_boot_completed())
-    elif action == "aoa_sequence" and options.get("automation_run_id"):
-        # 自动化主 AOA 恢复与恢复阶段面对同样的烧写后枚举竞态：设备正在
-        # 重启时按串号探测会缺席，一次缺席不应直接判 aoa_failed。与恢复
-        # 阶段共用 wait_for_boot_identity：等设备回到冻结的物理端口再回放
-        # （物理身份变化仍然拦截）。automation_run_id 只由自动化链路携带，
-        # 手动 AOA 排查不受影响。
+    elif action == "aoa_sequence" and (
+        options.get("automation_recovery_stage")
+        or options.get("automation_run_id")
+        or options.get("automation_boot_wait")
+    ):
+        # 自动化主 AOA 恢复与分阶段恢复面对同样的烧写后枚举竞态：设备正在
+        # 重启时按串号探测会缺席，一次缺席不应直接判 aoa_failed。统一共用
+        # wait_for_boot_identity：等设备回到冻结的物理端口再回放（物理身份变化
+        # 仍然拦截）。手动 AOA 排查不带这些字段，不受影响。
         from .firmware_recovery import wait_for_boot_identity
 
         wait_for_boot_identity(device_ids, str(options.get("usb_port_path") or ""), 60,
@@ -977,14 +1013,18 @@ def execute_device_action(
             if callable(validate_fencing):
                 validate_fencing()
             if verified_mode and (not enabled.ok or remote_work_unconfirmed(enabled)):
+                detail = (enabled.stderr or enabled.stdout or "set-wifi-enabled failed").strip()
                 results.append({"device": serial, "success": False, "verified": False,
-                                **_unconfirmed_exit(enabled)})
+                                "ssid": ssid, "reason": "wifi_enable_failed",
+                                "output": detail[:400], **_unconfirmed_exit(enabled)})
                 continue
             connected = run_local_command(
                 ["adb", "-s", serial, "shell"], input_text=remote_cmd + "\n", timeout=30,
             )
             if verified_mode:
                 verified = False
+                last_status = ""
+                reason = ""
                 if connected.ok and not remote_work_unconfirmed(connected):
                     deadline = time.monotonic() + 45
                     while time.monotonic() < deadline:
@@ -994,9 +1034,22 @@ def execute_device_action(
                         if observed.ok and connectivity.ok and wifi_connection_verified(ssid, observed.stdout, connectivity.stdout):
                             verified = True
                             break
+                        if observed.ok:
+                            headline = next((line.strip() for line in observed.stdout.splitlines() if line.strip()), "")
+                            last_status = headline[:200]
                         time.sleep(2)
+                    if not verified:
+                        reason = (
+                            f"timed out waiting for validated Wi-Fi on '{ssid}'"
+                            + (f" (last status: {last_status})" if last_status else "")
+                        )
+                else:
+                    detail = (connected.stderr or connected.stdout or "connect-network command failed").strip()
+                    reason = f"connect-network failed: {detail[:200]}"
                 results.append({"device": serial, "success": verified, "verified": verified,
-                                "ssid": ssid, **_unconfirmed_exit(enabled, connected)})
+                                "ssid": ssid,
+                                **({} if verified else {"reason": reason, "output": reason}),
+                                **_unconfirmed_exit(enabled, connected)})
                 continue
             results.append({"device": serial,
                 "success": enabled.ok and connected.ok,
@@ -1085,12 +1138,13 @@ def _run_with_output_stream(
     return run_local_stream(argv, timeout=timeout, on_line=lambda line: on_output(line, False))
 
 
-def _loader_listing_error(listed: CommandResult, match: re.Match[str] | None) -> str:
+def _loader_listing_error(listed: CommandResult, count: int | None) -> str:
     """Preserve the raw rkdeveloptool listing in loader-count failures."""
-    count = match.group(1) if match else "unknown"
-    listing = ((listed.stdout or "").strip() or (listed.stderr or "").strip())[:800]
-    return (f"expected exactly one RockUSB loader device on Worker "
-            f"(count={count}, rkdeveloptool_ok={listed.ok}):\n{listing or '(no rkdeveloptool output)'}")
+    return format_rockusb_loader_listing_error(
+        listed.stdout or listed.stderr or "",
+        ok=listed.ok,
+        count=count,
+    )
 
 
 def _wait_until_single_loader(tool: Path) -> None:
@@ -1103,13 +1157,13 @@ def _wait_until_single_loader(tool: Path) -> None:
     deadline = time.monotonic() + 60
     while True:
         listed = run_local_command([str(tool), "ld"], timeout=20)
-        match = re.search(r"List of rockusb connected\((\d+)\)", listed.stdout or "")
-        if listed.ok and match and int(match.group(1)) == 1:
+        count = parse_rockusb_ld_count(listed.stdout or "")
+        if listed.ok and count == 1:
             return
-        if match and int(match.group(1)) > 1:
-            raise RuntimeError(_loader_listing_error(listed, match))
+        if count is not None and count > 1:
+            raise RuntimeError(_loader_listing_error(listed, count))
         if time.monotonic() >= deadline:
-            raise RuntimeError(_loader_listing_error(listed, match))
+            raise RuntimeError(_loader_listing_error(listed, count))
         time.sleep(3)
 
 
@@ -1149,9 +1203,10 @@ def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
                     "Fastboot device did not return to ADB; enter Loader/MaskROM manually"
                 )
             time.sleep(2)
-    reboot = run_local_command(["adb", "-s", serial, "reboot", "loader"], timeout=30)
-    if not reboot.ok:
-        raise RuntimeError((reboot.stderr or reboot.stdout or "failed to enter loader").strip())
+    if attached[serial].get("state") not in {"rockusb-loader", "loader", "maskrom"}:
+        reboot = run_local_command(["adb", "-s", serial, "reboot", "loader"], timeout=30)
+        if not reboot.ok:
+            raise RuntimeError((reboot.stderr or reboot.stdout or "failed to enter loader").strip())
     # 固定 argv 调用 Worker 本机 rkdeveloptool，无 shell；tool 为服务端
     # 解析的本地工具路径，非用户自由输入。
     _wait_until_single_loader(tool)
@@ -1167,7 +1222,8 @@ def flash_gsi(config: WorkerConfig, system_img: Path | None, vendor_img: Path | 
               validate_fencing: Callable[[], None] | None = None) -> dict[str, Any]:
     if len(device_ids) != 1:
         raise ValueError("GSI flashing requires exactly one device")
-    partition = vendor_partition(str(vendor_img), gki=gki) if vendor_img else ""
+    if vendor_img:
+        vendor_partition(str(vendor_img), gki=gki)
     if system_img is None and vendor_img is None:
         raise ValueError("GSI flashing requires a system or vendor image")
     serial = str(device_ids[0]).split(":", 1)[-1]
@@ -1208,22 +1264,27 @@ def flash_gsi(config: WorkerConfig, system_img: Path | None, vendor_img: Path | 
             validate_fencing()
         return subprocess_runner(argv, timeout)
 
-    prepared = FastbootPreparer(fenced_runner if validate_fencing else subprocess_runner).prepare_gsi_fastbootd(serial)
-    argv = [
+    prepared = FastbootPreparer(
+        fenced_runner if validate_fencing else subprocess_runner,
+        on_status=(lambda line: on_output(line, False)) if on_output else None,
+    ).prepare_gsi_fastbootd(serial)
+    argv = build_gsi_burn_argv(
         str(script),
         serial,
         prepared.oem_argument("unlock"),
-        str(system_img) if system_img else "",
-        str(misc_img),
-    ]
-    if vendor_img:
-        argv.extend([partition, str(vendor_img)])
+        system_img=str(system_img) if system_img else "",
+        misc_img=str(misc_img),
+        vendor_img=str(vendor_img) if vendor_img else "",
+        gki=gki,
+        defer_reboot=False,
+    )
     if callable(validate_fencing):
         validate_fencing()
     completed = _run_with_output_stream(argv, timeout=1800, on_output=on_output)
     confirmed = completed.ok and not remote_work_unconfirmed(completed)
     result = {"device": serial, "success": confirmed,
               "exit_code": completed.code, "output": completed.output[-20000:],
+              **({} if confirmed else {"error": diagnose_gsi_burn_failure(completed.output)}),
               **_unconfirmed_exit(completed)}
     if confirmed and expected_sha256 is not None:
         result["partition_execution"] = {

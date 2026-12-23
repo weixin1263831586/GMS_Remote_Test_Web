@@ -1455,6 +1455,7 @@ convergence_evidence_tool = functools.partial(mcp_convergence_tools.convergence_
 convergence_propose_patch_tool = functools.partial(mcp_convergence_tools.convergence_propose_patch_tool, _call_convergence_api)
 convergence_full_regression_tool = functools.partial(mcp_convergence_tools.convergence_full_regression_tool, _call_convergence_api)
 convergence_export_patches_tool = functools.partial(mcp_convergence_tools.convergence_export_patches_tool, _call_convergence_api)
+convergence_read_source_tool = functools.partial(mcp_convergence_tools.convergence_read_source_tool, _call_convergence_api)
 
 
 # Handler identifiers in cli/mcp-tool-schemas.json resolve only through this
@@ -1533,6 +1534,7 @@ _ADAPTERS = {
     "convergence_propose_patch_tool": convergence_propose_patch_tool,
     "convergence_full_regression_tool": convergence_full_regression_tool,
     "convergence_export_patches_tool": convergence_export_patches_tool,
+    "convergence_read_source_tool": convergence_read_source_tool,
 }
 
 

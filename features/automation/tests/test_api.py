@@ -287,6 +287,60 @@ class AutomationApiTests(unittest.TestCase):
                     ','.join(expected_caps),
                 )
 
+    def test_resume_gsi_run_triggers_403_elevation_when_expired(self):
+        # 回归：带 GSI 的任务在临时提权过期后点击「继续执行」应返回 403 + elevation_required
+        # 以便前端自动弹出管理员提权框，而不是返回 409 Conflict。
+        import json
+
+        plan = {
+            'artifact_path': '/tmp/update.img',
+            'devices': ['RK3588GMS1'],
+            'test_plan': {
+                'test_type': 'VTS',
+                'flash': {'mode': 'flash_and_verify'},
+                'aoa': {'mode': 'user_build_recovery'},
+                'gsi': {'vendor_from_build': True, 'gki': True},
+            },
+        }
+        with TemporaryDirectory() as tmp:
+            service = build_service(tmp)
+            elevated_req = self.request_for('alice', role='client')
+            elevated_req.state.is_elevated = True
+            principal = elevated_req.state.current_user
+            original = service.create_run(plan, created_by='id-alice', principal=principal, elevated=True)
+            seed_run(
+                service.store,
+                original['id'],
+                status='aoa_failed',
+                current_stage='aoa_failed',
+                result_json=json.dumps({
+                    'failure_checkpoint': {'stage': 'aoa_recovering', 'reconcile_required': False},
+                    'flash_receipt': {'command_id': 'cmd-1', 'firmware_sha256': 'a' * 64},
+                }),
+            )
+
+            with patch.object(automation_api, 'automation_service', service):
+                from foundation.error_model import ApiError
+
+                expired = self.request_for('alice')
+                with self.assertRaises(ApiError) as denied:
+                    asyncio.run(
+                        automation_api.resume_automation_run(original['id'], expired)
+                    )
+                self.assertEqual(denied.exception.status_code, 403)
+                self.assertTrue(denied.exception.details['elevation_required'])
+                self.assertIn('firmware.gsi', denied.exception.details['missing_capabilities'])
+
+                re_elevated = self.request_for('alice')
+                re_elevated.state.is_elevated = True
+                resumed = asyncio.run(
+                    automation_api.resume_automation_run(original['id'], re_elevated)
+                )
+                self.assertEqual(resumed['data']['retry_of_run_id'], original['id'])
+                self.assertEqual(resumed['data']['status'], 'waiting_device')
+                resumed_result = json.loads(resumed['data']['result_json'])
+                self.assertEqual(resumed_result['resume_target_stage'], 'aoa_recovering')
+
     def test_retry_rejects_machine_principal_at_service_layer(self):
         # 审核回归：人类身份约束由 Service 公共方法统一执行（与 create_run
         # 同一卡点），不依赖每个调用方记得先过 Web 路由检查。
@@ -644,7 +698,7 @@ class AutomationApiTests(unittest.TestCase):
         response = asyncio.run(automation_api.automation_page(self.request_for('alice')))
         html = response.body.decode('utf-8')
         self.assertIn('name="gms-document-actor" content="user:id-alice"', html)
-        self.assertIn('role="tablist" aria-label="GMS ATS workflow"', html)
+        self.assertIn('role="tablist" aria-label="自动工坊工作流"', html)
         self.assertIn('data-workflow="create"', html)
         self.assertIn('id="automation-preflight-run"', html)
         self.assertIn('id="automation-flash-mode"', html)

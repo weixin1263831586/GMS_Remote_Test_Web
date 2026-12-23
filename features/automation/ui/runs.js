@@ -44,6 +44,13 @@ async function readRuns(signal) {
     qs('task-list-empty-message').textContent = filtered ? '没有匹配的任务，可调整筛选条件。' : '暂无自动化任务';
     qs('task-empty-create').hidden = Boolean(filtered || atsRuns.length);
     if (!atsRuns.length) { list.replaceChildren(); return true; }
+    const resumedChildrenBySource = new Map();
+    for (const item of atsRuns) {
+        const srcId = item.resume_origin?.source_run_id;
+        if (srcId && !resumedChildrenBySource.has(srcId)) {
+            resumedChildrenBySource.set(srcId, item);
+        }
+    }
     const html = atsRuns.map(run => {
         const profileName = atsProfiles.find(profile => profile.id === run.profile_id)?.name || run.profile_id || '手动任务';
         const creator = run.created_by_username || run.created_by || '-';
@@ -52,12 +59,23 @@ async function readRuns(signal) {
         const stage = run.current_stage && run.current_stage !== run.status ? statusLabel(run.current_stage) : '';
         const staging = run.status === 'flashing' && run.flash_staging_progress?.percent < 100;
         const status = staging ? '固件暂存中' : statusLabel(run.status);
+        const resumeOrigin = run.resume_origin?.source_run_id ? run.resume_origin : null;
+        const resumedChild = resumedChildrenBySource.get(run.id) || null;
+        const supersededByResume = Boolean(
+            resumedChild && (!TERMINAL_STATUSES.has(resumedChild.status) || resumedChild.status === 'completed')
+        );
+        const resumeBadge = resumeOrigin
+            ? `<span class="badge ui-status info task-resume-tag" title="${esc(`续跑自 ${resumeOrigin.source_run_id} · 跳过：${(resumeOrigin.skipped_stages || []).join('、') || '无'}`)}">续跑 · ${esc(resumeOrigin.stage_label || resumeOrigin.target_stage)}</span>`
+            : resumedChild
+                ? `<button type="button" class="btn-xs task-resumed-jump" data-click="loadEvents" data-a0="${esc(resumedChild.id)}" title="${esc(`已由 ${resumedChild.id} 继续执行（${statusLabel(resumedChild.status)}），点击查看续跑任务`)}" data-busy-size="plain">已续跑 ↗</button>`
+                : '';
         return `
-        <tr class="task-row" aria-selected="${run.id === selectedRunId}" data-run-key="${esc(run.id)}">
+        <tr class="task-row${supersededByResume ? ' task-row--superseded' : ''}" aria-selected="${run.id === selectedRunId}" data-run-key="${esc(run.id)}">
             <td class="task-identity-cell" title="${esc(`${profileName} · ${run.id} · 创建者 ${creator}${run.plan_batch_id ? ` · 计划批次 ${run.plan_batch_id}` : ''}`)}">
                 <div class="task-line">
                     <span class="task-cell-primary">${esc(profileName)}</span>
                     <code class="task-run-id">${esc(run.id)}</code>
+                    ${resumeBadge}
                     ${run.source_type === 'assistant_chat' ? `<button type="button" class="btn-xs" data-click="jumpToAgentConversation" data-a0="${esc(run.id)}" data-busy-size="plain">私人助理 ↗</button>` : ''}
                 </div>
             </td>
@@ -190,9 +208,14 @@ function renderRunHistoryPager(view, busy = false) {
     const previous = qs(`history-previous-${view}`);
     const next = qs(`history-next-${view}`);
     const first = qs(`history-first-${view}`);
+    const label = qs(`history-page-${view}`);
+    const canPrevious = state.index > 0;
+    const canNext = Boolean(state.hasMore);
+    const pager = label?.closest('.ui-pagination-footer');
+    if (pager) pager.hidden = !(canPrevious || canNext);
     renderPagerControls({
-        first, previous, next, label: qs(`history-page-${view}`),
-        canPrevious: state.index > 0, canNext: state.hasMore, busy,
+        first, previous, next, label,
+        canPrevious, canNext, busy,
         text: `第 ${state.index + 1} 页 · 每页 ${state.limit} 条`,
     });
 }
@@ -218,6 +241,45 @@ async function jumpToAgentConversation(runId) {
         if (!run || signal.aborted || !window.GmsEmbeddedWorkspace.isVisible()) return;
         window.GmsEmbeddedWorkspace?.navigate('agent', atsRunNavigationContext(run));
     });
+}
+
+async function resumeRun(runId) {
+    const target = manageableRun(runId);
+    if (target?.permissions?.can_manage !== true) {
+        toast('仅运行创建者或管理员可操作');
+        return;
+    }
+    const resumeInfo = target?.resume_info;
+    if (!resumeInfo?.can_resume) {
+        toast('当前任务状态不支持断点续跑，请使用重新执行');
+        return;
+    }
+    try {
+        const skippedText = Array.isArray(resumeInfo.skipped_stages) && resumeInfo.skipped_stages.length
+            ? resumeInfo.skipped_stages.join('、')
+            : '已完成阶段';
+        const message = {
+            confirmLabel: '继续执行',
+            sections: [{
+                fields: [
+                    {label: '来源 Run', value: runId, fullWidth: true},
+                    {label: '续跑起点', value: resumeInfo.stage_label || resumeInfo.target_stage, fullWidth: true},
+                    {label: '跳过已完成阶段', value: skippedText, fullWidth: true},
+                ],
+            }],
+            message: '将基于原任务已完成的构建与烧写结果，从失败阶段继续向后执行并保留来源记录。',
+            risks: ['执行前会重新申请设备占用锁；请确保目标设备已恢复在线。'],
+        };
+        const confirmed = await GmsDialogs.confirm('继续执行任务', message);
+        if (!confirmed) return;
+        const run = await api(`/api/automation/runs/${encodeURIComponent(runId)}/resume`, {method: 'POST'});
+        resetRunHistoryPage('runs');
+        setStatusFilter('', {load: false});
+        switchWorkflowPane('runs', {load: false});
+        toast(`已从「${resumeInfo.stage_label || resumeInfo.target_stage}」继续执行 (${run.id})`);
+        await loadRuns();
+        await loadEvents(run.id);
+    } catch (err) { toast(err.message); }
 }
 
 async function retryRun(runId) {
@@ -337,6 +399,13 @@ function refreshRunConvergenceButtons() {
 
 function runManagementActions(run) {
     const convergenceAction = runConvergenceAction(run);
+    const activeOrDoneResumeChild = Array.isArray(atsRuns)
+        ? atsRuns.find(item => item.resume_origin?.source_run_id === run.id
+            && (!TERMINAL_STATUSES.has(item.status) || item.status === 'completed'))
+        : null;
+    const resumeAction = run.resume_info?.can_resume === true && !activeOrDoneResumeChild
+        ? `<button type="button" class="btn-xs btn-tone-info" data-click="resumeRun" data-a0="${esc(run.id)}" title="从「${esc(run.resume_info.stage_label || run.resume_info.target_stage)}」继续执行，跳过已完成阶段（${esc((run.resume_info.skipped_stages || []).join('、'))}）" data-busy-size="long">继续执行</button>`
+        : '';
     const terminalCleanup = run.device_reservation_id && run.resource_cleanup_state !== 'released'
         ? (run.status === 'completed'
             ? `<button type="button" class="btn-xs btn-danger" data-click="releaseRunReservation" data-a0="${esc(run.id)}"  title="核对预约归属与设备命令结束状态后，释放这笔已完成运行的遗留预约" data-busy-size="plain">释放预约</button>`
@@ -347,7 +416,7 @@ function runManagementActions(run) {
     return `${run.permissions?.can_manage !== true
                     ? `${convergenceAction}<span class="muted" title="仅运行创建者或管理员可操作">只读</span>`
                     : TERMINAL_STATUSES.has(run.status)
-                    ? `${convergenceAction}<button type="button" class="btn-xs" data-click="retryRun" data-a0="${esc(run.id)}"  title="使用原配置重跑全链路（构建→烧写→测试）；区别于失败用例自动 Retry，这里会重新构建和烧写" data-busy-size="long">重新执行</button>
+                    ? `${convergenceAction}${resumeAction}<button type="button" class="btn-xs" data-click="retryRun" data-a0="${esc(run.id)}"  title="使用原配置重跑全链路（构建→烧写→测试）；区别于失败用例自动 Retry，这里会重新构建和烧写" data-busy-size="long">重新执行</button>
                        ${terminalCleanup}`
                     : ['flashing', 'gsi_flashing', 'gsi_verifying', 'bootloader_preparing', 'bootloader_verifying', 'aoa_recovering', 'wifi_connecting'].includes(run.status)
                     ? `${convergenceAction}<button type="button" class="btn-xs danger" disabled title="设备操作完成前不能安全中止" data-busy-size="long">设备操作中不可取消</button>`

@@ -5,22 +5,17 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 from collections.abc import Callable
 from typing import Any
 
-import requests
-
 from features.kkagent import (
-    ModelCallStoppedError,
-    build_chat_request,
-    interpret_chat_response,
     output_budget,
     post_chat,
 )
 from features.redmine.analysis import AI_MODEL_MAX_TOKENS, AI_MODEL_TIMEOUT, _truncate
 from features.redmine.config import config_manager
 from foundation import runtime_env
+from foundation.ai_runtime import extract_json_object, invoke_chat_completion
 
 
 logger = logging.getLogger(__name__)
@@ -122,10 +117,9 @@ class IssueModelAnalysis:
                 **({'unconfirmed_exit': True} if self.last_stop_confirmed is False else {}),
             }
         try:
-            match = re.search(r'\{.*\}', raw, re.S)
-            result = json.loads(match.group(0) if match else raw)
-            if isinstance(result, str):
-                result = json.loads(result)
+            result = extract_json_object(raw)
+            if result is None:
+                raise ValueError('response does not contain a JSON object')
             # Handle nested summary in old format
             if isinstance(result.get('summary'), str) and result['summary'].lstrip().startswith('{'):
                 nested = json.loads(result['summary'])
@@ -139,61 +133,27 @@ class IssueModelAnalysis:
             return {'success': False, 'provider': provider_name, 'summary': raw[:1200], 'reply_draft': ''}
 
     def call_model_raw(self, provider_name: str, provider: dict[str, Any], prompt: str, stop=None) -> str:
-        """Return one prompt's raw model text through the shared model gateway.
-
-        Endpoint, credential header, payload, output budget and the
-        thinking-control fallback come from ``features.kkagent``. The caller
-        owns provider failover. ``stop`` is checked before the request, while
-        the POST is open, and again before the body is accepted. A stop closes
-        the provider connection instead of waiting out the read timeout.
-        """
+        """Return one prompt's raw model text through the shared AI runtime kernel."""
         self.last_stop_confirmed = None
         self.last_call_status = ''
-        if stop is not None and stop():
-            self.last_stop_confirmed = True
-            self.last_call_status = 'stopped'
-            logger.info('[RedmineAgent] model call stopped before the request')
-            return ''
-        base_url = provider.get('base_url') or ''
-        model = provider.get('model') or ''
-        if not base_url or not model:
-            return ''
-        try:
-            url, headers, data, api_format = build_chat_request(
-                provider_name,
-                provider,
-                messages=[{'role': 'user', 'content': prompt}],
-                max_tokens=output_budget(provider, AI_MODEL_MAX_TOKENS),
-            )
-        except ValueError as exc:
-            # auth_headers reports an unconfigured credential by name only.
-            logger.error('[RedmineAgent] model provider unavailable: %s', exc)
-            return ''
-
-        try:
-            response = post_chat(url, headers, data, api_format, timeout=AI_MODEL_TIMEOUT, stop=stop)
-        except ModelCallStoppedError as exc:
-            self.last_stop_confirmed = bool(exc.exited)
-            if exc.exited:
-                self.last_call_status = 'stopped'
-                logger.info('[RedmineAgent] model call stopped while the request was open')
-            else:
-                self.last_call_status = 'stop_unconfirmed'
+        completion = invoke_chat_completion(
+            provider_name,
+            provider,
+            messages=[{'role': 'user', 'content': prompt}],
+            max_tokens=output_budget(provider, AI_MODEL_MAX_TOKENS),
+            timeout=AI_MODEL_TIMEOUT,
+            max_retries=1,
+            stop=stop,
+            post_fn=lambda url, headers, data, fmt, **kw: post_chat(
+                url, headers, data, fmt, timeout=AI_MODEL_TIMEOUT, stop=kw.get('stop')
+            ),
+        )
+        if completion.stopped:
+            self.last_stop_confirmed = bool(completion.exit_confirmed)
+            self.last_call_status = completion.state
+            if not completion.exit_confirmed:
                 self.unconfirmed_stops += 1
-                logger.warning(
-                    '[RedmineAgent] model call stop unconfirmed for %s (transport still open)',
-                    provider_name,
-                )
             return ''
-        except requests.exceptions.RequestException as exc:
-            logger.error('[RedmineAgent] model request failed: %s', exc)
-            return ''
-        if stop is not None and stop():
-            self.last_stop_confirmed = True
-            self.last_call_status = 'stopped'
-            logger.info('[RedmineAgent] model call stopped before accepting the response')
-            return ''
-        completion = interpret_chat_response(response, api_format)
         if not completion.success:
             logger.error(
                 '[RedmineAgent] model completion %s HTTP %s: %s',

@@ -484,7 +484,7 @@ def run_local_shell_command(
         # 审计过的 shell-string 边界（见上方 docstring）：调用方负责转义
         # 动态 token，本地 shell 出口收敛在此与 features/build/executor.py
         # 两处；远程执行统一经 SSHExecutor。
-        process = subprocess.Popen(  # nosemgrep: gitlab.bandit.B602
+        process = subprocess.Popen(  # noqa: S602  # nosemgrep: gitlab.bandit.B602
             command,
             # Callers use this boundary for audited pipelines/redirection and
             # quote every dynamic token before it reaches the local shell.

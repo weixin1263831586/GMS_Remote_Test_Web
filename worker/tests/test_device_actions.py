@@ -1132,7 +1132,8 @@ def test_automation_aoa_sequence_waits_for_boot_before_probe():
     """
     gate = {}
 
-    def fake_gate(device_ids, port, delay, command_count, validate, probe, on_event=None, *, kick=None):
+    def fake_gate(device_ids, port, delay, command_count, validate, probe, on_event=None, *,
+                  kick=None, boot_completed=None):
         gate.update(port=port, delay=delay, serial=str(device_ids[0]).split(":", 1)[-1])
         raise RuntimeError("gate sentinel")
 
@@ -1143,6 +1144,31 @@ def test_automation_aoa_sequence_waits_for_boot_before_probe():
     ):
         execute_device_action("aoa_sequence", ["worker-246:ABC"],
                               {"automation_run_id": "ats_abc123", "usb_port_path": "1-13",
+                               "aoa_commands": ["sleep 100"]})
+    assert gate == {"port": "1-13", "delay": 60, "serial": "ABC"}
+
+
+def test_automation_aoa_sequence_boot_wait_flag_triggers_gate():
+    """Controller 剥离 automation_run_id 后通过 automation_boot_wait 触发启动等待门。
+
+    回归 ats_acac4e8d6a9d：主 AOA 恢复阶段 payload 不带 automation_run_id，
+    Worker 必须识别 automation_boot_wait=True 进入 wait_for_boot_identity，
+    避免刷机完成 4 秒后设备尚未重枚举即报 device is not attached。
+    """
+    gate = {}
+
+    def fake_gate(device_ids, port, delay, command_count, validate, probe, on_event=None, *,
+                  kick=None, boot_completed=None):
+        gate.update(port=port, delay=delay, serial=str(device_ids[0]).split(":", 1)[-1])
+        raise RuntimeError("gate sentinel")
+
+    with patch("worker.device_actions.probe_devices", return_value=[]), patch(
+        "worker.device_actions._post_flash_boot_kick", return_value=None,
+    ), patch("worker.firmware_recovery.wait_for_boot_identity", fake_gate), pytest.raises(
+        RuntimeError, match="gate sentinel"
+    ):
+        execute_device_action("aoa_sequence", ["worker-246:ABC"],
+                              {"automation_boot_wait": True, "usb_port_path": "1-13",
                                "aoa_commands": ["sleep 100"]})
     assert gate == {"port": "1-13", "delay": 60, "serial": "ABC"}
 

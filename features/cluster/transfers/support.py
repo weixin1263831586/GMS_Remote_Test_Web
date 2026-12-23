@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 
 from fastapi import Request
@@ -43,6 +44,7 @@ def worker_device(
     automation_run_id: str = "",
     *,
     require_local_usb: bool = False,
+    allowed_states: Iterable[str] | None = None,
 ) -> str:
     requested = [item.strip() for item in devices.split(",") if item.strip()]
     if len(requested) != 1:
@@ -62,7 +64,8 @@ def worker_device(
         and (not automation_run_id or reservation.get("source_id") == automation_run_id)
         and device_id in {item["id"] for item in reservation.get("devices") or []}
     )
-    if device.get("state") != "available" and not reserved_for_request:
+    allowed = set(allowed_states) if allowed_states else {"available"}
+    if device.get("state") not in allowed and not reserved_for_request:
         raise ApiError.conflict("device is not available on worker")
     if require_local_usb and device.get("transport") == "adb_proxy":
         raise ApiError.conflict(

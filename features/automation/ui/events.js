@@ -123,6 +123,80 @@ function shortSuiteLabel(path) {
     return parts.length > 2 ? parts[parts.length - 1] : raw;
 }
 
+function formatElapsedDuration(startIso, endIso = null) {
+    const startMs = typeof startIso === 'number' ? startIso : (startIso ? Date.parse(String(startIso)) : NaN);
+    if (!Number.isFinite(startMs)) return '';
+    const endMs = endIso == null ? Date.now() : (typeof endIso === 'number' ? endIso : Date.parse(String(endIso)));
+    if (!Number.isFinite(endMs)) return '';
+    const totalSec = Math.max(0, Math.floor((endMs - startMs) / 1000));
+    const hours = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const pad = n => String(n).padStart(2, '0');
+    if (hours > 0) return `${hours}h ${pad(mins)}m`;
+    return `${pad(mins)}:${pad(secs)}`;
+}
+
+function computeStepDurations(run, steps, stageToStep) {
+    const durations = {};
+    const starts = {};
+    if (!run || !Array.isArray(steps) || !steps.length) return {durations, starts};
+    const firstSeen = {};
+    const lastSeen = {};
+    const events = Array.isArray(atsTimelineEvents) ? atsTimelineEvents : [];
+    for (const ev of events) {
+        const ts = ev?.created_at ? Date.parse(String(ev.created_at)) : NaN;
+        if (!Number.isFinite(ts)) continue;
+        const st = String(ev.stage || ev.to_status || ev.to_state || '');
+        if (!st || ['queued', 'created'].includes(st)) continue;
+        const key = stageToStep(st);
+        if (!key) continue;
+        if (firstSeen[key] === undefined || ts < firstSeen[key]) firstSeen[key] = ts;
+        if (lastSeen[key] === undefined || ts > lastSeen[key]) lastSeen[key] = ts;
+    }
+    const terminal = TERMINAL_STATUSES.has(run.status);
+    const runEndMs = terminal
+        ? Date.parse(String(run.completed_at || run.finished_at || run.updated_at || ''))
+        : Date.now();
+    const effectiveEndMs = Number.isFinite(runEndMs) ? runEndMs : Date.now();
+
+    for (let i = 0; i < steps.length; i += 1) {
+        const key = steps[i].key;
+        const startMs = firstSeen[key];
+        if (startMs === undefined) continue;
+        starts[key] = startMs;
+        let nextStartMs = null;
+        for (let j = i + 1; j < steps.length; j += 1) {
+            if (firstSeen[steps[j].key] !== undefined && firstSeen[steps[j].key] >= startMs) {
+                nextStartMs = firstSeen[steps[j].key];
+                break;
+            }
+        }
+        const endMs = nextStartMs !== null
+            ? nextStartMs
+            : (terminal ? (lastSeen[key] && lastSeen[key] > startMs ? lastSeen[key] : effectiveEndMs) : effectiveEndMs);
+        durations[key] = formatElapsedDuration(startMs, endMs);
+    }
+    return {durations, starts};
+}
+
+function renderStageWaitingCard({title, detail, stage, terminal = false, run = selectedRunRecord, trace = selectedRunTrace}) {
+    const stageText = stage ? statusLabel(stage) : '';
+    const isBuildActive = !terminal && ['jenkins_queued', 'jenkins_building'].includes(String(stage || '')) && runHasBuild(run, trace);
+    const jumpBtn = !terminal
+        ? (isBuildActive
+            ? '<button type="button" class="btn-xs primary ats-stage-empty-action" data-click="selectRunView" data-a0="build">查看当前构建日志 →</button>'
+            : '<button type="button" class="btn-xs ats-stage-empty-action" data-click="selectRunView" data-a0="timeline">查看执行记录 →</button>')
+        : '';
+    return window.GmsEmptyState.renderStageCard({
+        title,
+        detail,
+        pillLabel: terminal ? '最终状态' : '当前前置阶段',
+        pillText: stageText,
+        actionHtml: jumpBtn,
+    });
+}
+
 function renderRunStepper(run, trace) {
     const host = qs('ats-run-stepper');
     if (!host) return;
@@ -137,16 +211,22 @@ function renderRunStepper(run, trace) {
     const hasFlash = exec.flash_mode ? exec.flash_mode !== 'skip' : Boolean(run.flash_command_id || run.artifact_path || hasBuild);
     const hasAoa = exec.aoa ? exec.aoa.mode === 'user_build_recovery' : Boolean(run.aoa_command_id);
     const hasGsi = Boolean(exec.gsi || (exec.bootloader && exec.bootloader !== 'keep') || (trace?.result_summary || {}).gsi_receipt);
+    const hasWifi = Boolean(
+        exec.wifi_ssid
+        || ['wifi_connecting', 'wifi_failed'].includes(String(run.status || ''))
+        || ['wifi_connecting', 'wifi_failed'].includes(String(run.current_stage || ''))
+    );
     const hasTest = test.test_mode !== 'skip';
 
     const steps = [
-        ...(hasBuild ? [{key: 'build', label: '固件编译', view: 'build'}] : []),
-        ...(hasFlash ? [{key: 'flash', label: '固件烧写', view: 'timeline'}] : []),
-        ...(hasAoa ? [{key: 'aoa', label: 'AOA 恢复', view: 'timeline'}] : []),
-        ...(hasGsi ? [{key: 'gsi', label: exec.gsi?.recovery_profile ? 'GSI 烧写与 AOA' : 'GSI / Bootloader', view: 'timeline'}] : []),
+        ...(hasBuild ? [{key: 'build', label: '固件编译', view: 'build', viewLabel: '构建日志'}] : []),
+        ...(hasFlash ? [{key: 'flash', label: '固件烧写', view: 'timeline', viewLabel: '执行记录'}] : []),
+        ...(hasAoa ? [{key: 'aoa', label: 'AOA 恢复', view: 'timeline', viewLabel: '执行记录'}] : []),
+        ...(hasGsi ? [{key: 'gsi', label: exec.gsi?.recovery_profile ? 'GSI 烧写与 AOA' : 'GSI / Bootloader', view: 'timeline', viewLabel: '执行记录'}] : []),
+        ...(hasWifi ? [{key: 'wifi', label: '连接 Wi-Fi', view: 'timeline', viewLabel: '执行记录'}] : []),
         ...(hasTest ? [
-            {key: 'test', label: '执行测试', view: 'testlog'},
-            {key: 'report', label: '归档报告', view: 'report'},
+            {key: 'test', label: '执行测试', view: 'testlog', viewLabel: '测试日志'},
+            {key: 'report', label: '归档报告', view: 'report', viewLabel: '进度与报告'},
         ] : []),
     ];
     if (!steps.length) {
@@ -159,26 +239,66 @@ function renderRunStepper(run, trace) {
     const cancelled = status === 'cancelled';
     const completed = status === 'completed';
 
+    const resumeOrigin = run.resume_origin?.source_run_id
+        ? run.resume_origin
+        : (trace?.result_summary?.resume_origin?.source_run_id ? trace.result_summary.resume_origin : null);
+    const resumeTarget = String(resumeOrigin?.target_stage || '');
     const stageToStep = value => {
+        if (['waiting_device', 'device_locked'].includes(value)) {
+            if (resumeTarget && !['waiting_device', 'device_locked'].includes(resumeTarget)) {
+                return stageToStep(resumeTarget);
+            }
+            return steps.some(s => s.key === 'flash') ? 'flash' : steps[0].key;
+        }
         if (['jenkins_queued', 'jenkins_building', 'jenkins_failed'].includes(value)) return 'build';
-        if (['artifact_fetching', 'artifact_ready', 'artifact_missing', 'device_reserving', 'flashing', 'flash_verifying', 'flash_failed', 'flash_completed', 'flash_verified'].includes(value)) return 'flash';
+        if (['artifact_fetching', 'artifact_ready', 'artifact_missing', 'device_reserving', 'flashing', 'flash_verifying', 'post_flash_verifying', 'flash_failed', 'flash_completed', 'flash_verified'].includes(value)) return 'flash';
         if (['aoa_recovering', 'aoa_failed'].includes(value)) return 'aoa';
-        if (['gsi_flashing', 'gsi_recovering', 'gsi_failed', 'bootloader_updating', 'bootloader_failed', 'wifi_connecting', 'wifi_failed'].includes(value)) {
+        if (['gsi_flashing', 'gsi_verifying', 'gsi_recovering', 'gsi_failed', 'bootloader_preparing', 'bootloader_verifying', 'bootloader_updating', 'bootloader_failed'].includes(value)) {
             return steps.some(s => s.key === 'gsi') ? 'gsi' : (steps.some(s => s.key === 'aoa') ? 'aoa' : 'flash');
         }
-        if (['test_queued', 'testing', 'test_failed'].includes(value)) return 'test';
-        if (['report_collecting', 'reporting', 'report_failed'].includes(value)) return 'report';
+        if (['wifi_connecting', 'wifi_failed'].includes(value)) {
+            return steps.some(s => s.key === 'wifi') ? 'wifi' : (steps.some(s => s.key === 'gsi') ? 'gsi' : (steps.some(s => s.key === 'aoa') ? 'aoa' : 'flash'));
+        }
+        if (['test_queued', 'testing', 'test_running', 'test_failed'].includes(value)) return 'test';
+        if (['report_collecting', 'reporting', 'analyzing', 'analysis_failed', 'reporting_failed', 'report_failed'].includes(value)) return 'report';
         return steps[0].key;
     };
     const activeKey = completed ? '' : stageToStep(stage);
     const activeIndex = completed ? steps.length : Math.max(0, steps.findIndex(s => s.key === activeKey));
+    const {durations: stepDurations, starts: stepStarts} = computeStepDurations(run, steps, stageToStep);
+    const isLiveRun = !TERMINAL_STATUSES.has(status);
 
+    const resumeTargetStepKey = resumeTarget ? stageToStep(resumeTarget) : '';
+    const resumeTargetStepIndex = resumeTargetStepKey ? steps.findIndex(s => s.key === resumeTargetStepKey) : -1;
     const markup = steps.map((step, index) => {
         let state = 'pending';
         if (completed || index < activeIndex) state = 'done';
         else if (index === activeIndex) state = failed ? 'failed' : (cancelled ? 'cancelled' : 'active');
+        const isReused = Boolean(resumeOrigin && resumeTargetStepIndex > 0 && index < resumeTargetStepIndex);
         const glyph = state === 'done' ? '✓' : (state === 'failed' ? '!' : String(index + 1));
-        return `<button type="button" class="ats-step ats-step--${state}" data-click="selectRunView" data-a0="${step.view}" title="点击查看${esc(step.label)}相关视图"><span class="ats-step-index">${glyph}</span><span class="ats-step-label">${esc(step.label)}</span></button>`;
+        let duration = isReused ? '' : (stepDurations[step.key] || '');
+        let liveStartMs = stepStarts[step.key];
+        if (!isReused && !duration && state === 'active') {
+            const fallbackStart = trace?.result_summary?.stage_started_at || run.started_at || run.created_at;
+            liveStartMs = fallbackStart ? Date.parse(String(fallbackStart)) : NaN;
+            duration = formatElapsedDuration(liveStartMs);
+        }
+        const liveAttr = isLiveRun && state === 'active' && Number.isFinite(liveStartMs)
+            ? ` data-live-elapsed-start="${liveStartMs}" data-live-elapsed-format="clock" data-live-elapsed-prefix="· "`
+            : '';
+        const durationHtml = isReused
+            ? `<span class="ats-step-duration">· 已复用</span>`
+            : (duration && state !== 'pending'
+                ? `<span class="ats-step-duration"${liveAttr}>· ${esc(duration)}</span>`
+                : '');
+        const isCurrentView = selectedRunView === step.view;
+        const clickAttr = isReused
+            ? `data-click="loadEvents" data-a0="${esc(step.key === 'build' ? (resumeOrigin.build_run_id || resumeOrigin.source_run_id) : resumeOrigin.source_run_id)}"`
+            : `data-click="selectRunView" data-a0="${step.view}"`;
+        const titleText = isReused
+            ? `已复用来源任务 ${resumeOrigin.source_run_id} 的完成结果，点击查看来源记录`
+            : `点击跳转至「${step.viewLabel}」`;
+        return `<button type="button" class="ats-step ats-step--${state}${isReused ? ' ats-step--reused' : ''}${isCurrentView && !isReused ? ' is-viewed' : ''}" ${clickAttr} title="${esc(titleText)}"><span class="ats-step-index">${glyph}</span><span class="ats-step-label">${esc(step.label)}</span>${durationHtml}</button>`;
     }).join('<span class="ats-step-sep" aria-hidden="true">›</span>');
 
     host.hidden = false;
@@ -191,20 +311,36 @@ function renderRunStepper(run, trace) {
 function renderRunSummary(run, trace) {
     const configuration = trace?.test_configuration || {};
     const fullSuite = run.test_suite || configuration.test_suite || '';
+    const startTs = run.started_at || run.created_at;
+    const isTerminal = TERMINAL_STATUSES.has(run.status);
+    const endTs = isTerminal
+        ? (run.completed_at || run.finished_at || run.updated_at || null)
+        : null;
+    const startMs = startTs ? Date.parse(String(startTs)) : NaN;
+    const elapsedText = formatElapsedDuration(startTs, endTs) || '—';
+    const resumeOrigin = run.resume_origin?.source_run_id
+        ? run.resume_origin
+        : (trace?.result_summary?.resume_origin?.source_run_id ? trace.result_summary.resume_origin : null);
     const fields = [
         ['运行 ID', run.id, run.id],
         ['创建者', run.created_by_username || run.created_by],
-        ['启动时间', compactTime(run.started_at || run.created_at)],
-        ['设备', formatDevices(run.devices_json, run.worker_id)],
+        ['启动时间', compactTime(startTs)],
+        ['已耗时', elapsedText, isTerminal ? '总执行耗时' : '自启动以来的实时耗时', !isTerminal && Number.isFinite(startMs) ? startMs : null],
         ['主机', run.worker_id],
+        ['设备', formatDevices(run.devices_json, run.worker_id)],
         ['测试类型', run.test_type || configuration.test_type],
         ['测试套件', shortSuiteLabel(fullSuite), fullSuite],
         ['测试模块', run.test_module || configuration.test_module],
-        ['重跑来源', run.retry_of_run_id],
+        resumeOrigin
+            ? ['续跑来源', `${resumeOrigin.source_run_id}（从 ${resumeOrigin.stage_label || resumeOrigin.target_stage} 继续）`, `跳过：${(resumeOrigin.skipped_stages || []).join('、') || '无'}`]
+            : ['重跑来源', run.retry_of_run_id],
     ];
     const host = qs('ats-run-summary-fields');
-    const markup = fields.filter(([, value], index) => index < 7 || value)
-        .map(([label, value, title]) => `<div class="ui-detail-pair ui-detail-pair--compact"><span class="ui-meta">${esc(label)}</span><span class="ui-name" title="${esc(title || value || '—')}">${esc(value || '—')}</span></div>`).join('');
+    const markup = fields.filter(([, value], index) => index < 8 || value)
+        .map(([label, value, title, liveStartMs]) => {
+            const liveAttr = Number.isFinite(liveStartMs) ? ` data-live-elapsed-start="${liveStartMs}" data-live-elapsed-format="clock"` : '';
+            return `<div class="ui-detail-pair ui-detail-pair--compact"><span class="ui-meta">${esc(label)}</span><span class="ui-name"${liveAttr} title="${esc(title || value || '—')}">${esc(value || '—')}</span></div>`;
+        }).join('');
     if (host.dataset.markup !== markup) {
         const scrollLeft = host.scrollLeft;
         host.innerHTML = markup;
@@ -212,6 +348,7 @@ function renderRunSummary(run, trace) {
         host.scrollLeft = scrollLeft;
     }
     renderRunStepper(run, trace);
+    window.GmsLiveClock?.sync();
     const error = qs('ats-run-error');
     const errorText = run.error ? '失败原因：' + run.error : '';
     error.hidden = !run.error;
@@ -224,6 +361,43 @@ function eventLevelClass(event) {
     if (level.includes('error') || level.includes('fail')) return 'error';
     if (level.includes('warn')) return 'warning';
     return 'info';
+}
+
+function syncReportEmptyState(run = selectedRunRecord, trace = selectedRunTrace) {
+    const emptyHost = qs('ats-run-report-empty');
+    const progressSection = qs('ats-run-progress-section');
+    const reportSection = qs('ats-run-report-section');
+    const progressEl = qs('automation-live-progress');
+    const reportEl = qs('trace-report');
+    if (!emptyHost || !progressSection || !reportSection || !progressEl || !reportEl) return;
+    const progressEmpty = progressEl.dataset.empty !== '0';
+    const reportEmpty = reportEl.dataset.empty !== '0';
+    const bothEmpty = progressEmpty && reportEmpty;
+    if (bothEmpty) {
+        progressSection.hidden = true;
+        reportSection.hidden = true;
+        emptyHost.hidden = false;
+        const terminal = TERMINAL_STATUSES.has(run?.status);
+        const stage = run?.current_stage || run?.status || '';
+        const markup = renderStageWaitingCard({
+            title: terminal ? '任务已结束，未产出进度与报告' : '等待测试进度与报告',
+            detail: terminal
+                ? '本次运行未产生模块执行记录或归档测试报告，可查看执行记录排查。'
+                : '前置阶段与测试执行完成后，此处将自动展示模块进度、用例统计与报告分析入口。',
+            stage,
+            terminal,
+            run,
+            trace,
+        });
+        if (emptyHost.dataset.markup !== markup) {
+            emptyHost.innerHTML = markup;
+            emptyHost.dataset.markup = markup;
+        }
+        return;
+    }
+    emptyHost.hidden = true;
+    progressSection.hidden = false;
+    reportSection.hidden = false;
 }
 
 function renderLiveProgress(progress) {
@@ -248,8 +422,9 @@ function renderLiveProgress(progress) {
         qs('ats-run-status').textContent = '固件暂存中';
     }
     const terminal = TERMINAL_STATUSES.has(selectedRunRecord?.status);
-    const empty = `<div class="ui-empty-state">${esc(terminal ? '任务已结束，未观测到测试模块进度。' : `当前处于 ${statusLabel(stage)} 阶段，进入测试执行后显示模块进度。`)}</div>`;
+    const empty = `<div class="ui-empty-state ui-empty-state--compact">${esc(terminal ? '任务已结束，未观测到测试模块进度。' : `等待进入测试执行阶段（当前处于 ${statusLabel(stage)} 阶段）。`)}</div>`;
     const progressEl = qs('automation-live-progress');
+    progressEl.dataset.empty = observed ? '0' : '1';
     const progressMarkup = observed ? transfers + preparations + (modules ? `<div class="list-table-wrap ats-progress-table-scroll ui-workspace-scroll ui-panel-frame"><table class="ui-table list-table ats-progress-table ui-table--scroll-rows" role="table"><thead><tr><th>模块</th><th>ABI</th><th>状态</th><th>通过</th><th>失败</th><th>观测耗时</th><th>最近上报</th></tr></thead><tbody>${modules}</tbody></table></div>` : '') : empty;
     if (progressEl.dataset.markup !== progressMarkup) {
         const scrollTop = progressEl.scrollTop;
@@ -257,6 +432,7 @@ function renderLiveProgress(progress) {
         progressEl.dataset.markup = progressMarkup;
         progressEl.scrollTop = scrollTop;
     }
+    syncReportEmptyState();
 }
 
 function pollObservationLabel(event) {
@@ -273,8 +449,8 @@ function eventPayloadDetail(event) {
 }
 
 function syncTimelineAlertBadge(events) {
-    const tab = qs('ats-run-tab-timeline');
-    if (!tab) return;
+    const badge = qs('ats-run-tab-timeline-badge');
+    if (!badge) return;
     let warnings = 0;
     let errors = 0;
     for (const item of events || []) {
@@ -284,11 +460,13 @@ function syncTimelineAlertBadge(events) {
     }
     const total = errors + warnings;
     if (total > 0) {
-        tab.dataset.alertCount = String(total > 99 ? '99+' : total);
-        tab.dataset.alertLevel = errors > 0 ? 'error' : 'warning';
+        badge.textContent = String(total > 99 ? '99+' : total);
+        badge.dataset.alertLevel = errors > 0 ? 'error' : 'warning';
+        badge.hidden = false;
     } else {
-        delete tab.dataset.alertCount;
-        delete tab.dataset.alertLevel;
+        badge.textContent = '';
+        delete badge.dataset.alertLevel;
+        badge.hidden = true;
     }
 }
 
@@ -305,11 +483,14 @@ function eventLogLine(event) {
 
 let runTestLogJobId = '';
 let runTestLogCursor = -1;
-let runTestLogEntries = [];
 let runTestLogArtifacts = [];
 let runTestLogFallbackLoaded = false;
-const RUN_TEST_LOG_MAX_RENDER = 1500;
 let runTestLogSearchTimer = null;
+const runTestLogViewer = window.GmsLogViewer.create({
+    maxLines: 8000,
+    lineClassPrefix: 'log-entry',
+    kindClassPrefix: 'log-',
+});
 const expandedCommandLogGroups = new Set();
 const collapsedCommandLogGroups = new Set();
 
@@ -584,54 +765,57 @@ function formatRunTestLogLine(entry) {
     return entry.time ? `[${entry.time}] ${entry.message}` : entry.message;
 }
 
+function runTestLogSearchQuery() {
+    return String(qs('test-log-search')?.value || '').trim().toLowerCase();
+}
+
 function renderRunTestLogNow() {
     const container = qs('ats-test-log-output');
     const bar = qs('ats-test-log-window-bar');
     if (!container) return;
+    runTestLogViewer.bindScroll(container, runTestLogSearchQuery);
     const jobId = selectedRunTrace?.cluster_job_id || '';
-    if (!jobId && !runTestLogEntries.length) {
+    if (!jobId && !runTestLogViewer.hasContent()) {
         const stage = selectedRunRecord?.current_stage || selectedRunRecord?.status || '';
         const terminal = TERMINAL_STATUSES.has(selectedRunRecord?.status);
-        container.textContent = terminal
-            ? '本次运行未执行集群测试，无测试终端日志。'
-            : `当前处于 ${statusLabel(stage)} 阶段，进入测试执行后将实时显示测试终端日志。`;
+        container.classList.add('is-empty-state');
+        runTestLogViewer.resetDom();
+        delete container.dataset.loaded;
+        container.innerHTML = renderStageWaitingCard({
+            title: terminal ? '本次运行未执行集群测试' : '测试尚未开始',
+            detail: terminal
+                ? '任务已结束且未产生测试终端日志。'
+                : '进入「执行测试」阶段后，此处将实时流式输出 Tradefed 测试终端日志。',
+            stage,
+            terminal,
+        });
         if (bar) bar.hidden = true;
         return;
     }
-    const query = String(qs('test-log-search')?.value || '').trim().toLowerCase();
-    const filtered = query
-        ? runTestLogEntries.filter(entry => formatRunTestLogLine(entry).toLowerCase().includes(query))
-        : runTestLogEntries;
-    const total = filtered.length;
-    const truncated = total > RUN_TEST_LOG_MAX_RENDER;
-    const visible = truncated ? filtered.slice(total - RUN_TEST_LOG_MAX_RENDER) : filtered;
+    container.classList.remove('is-empty-state');
+    const query = runTestLogSearchQuery();
     const autoFollow = qs('test-log-auto-follow')?.checked !== false;
-    const wasNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 48;
-
-    if (!visible.length) {
-        container.textContent = runTestLogEntries.length ? '没有匹配的测试日志。' : '测试已启动，等待终端日志输出…';
-    } else {
-        const frag = document.createDocumentFragment();
-        for (const entry of visible) {
-            const div = document.createElement('div');
-            div.className = `log-entry log-${entry.type}`;
-            div.textContent = formatRunTestLogLine(entry);
-            frag.appendChild(div);
-        }
-        container.replaceChildren(frag);
-    }
+    const wasLoaded = container.dataset.loaded === '1';
+    const wasNearBottom = !wasLoaded || (container.scrollHeight - container.scrollTop - container.clientHeight < 48);
+    const {count} = runTestLogViewer.render(container, {
+        query,
+        force: !wasLoaded,
+        emptyText: '测试已启动，等待终端日志输出…',
+        noMatchText: '没有匹配的测试日志。',
+    });
     if (bar) {
-        if (truncated) {
+        const evicted = runTestLogViewer.getEvictedLines();
+        if (evicted > 0) {
             bar.hidden = false;
-            bar.innerHTML = `<span class="ui-meta">性能优化：已显示最新 <strong>${RUN_TEST_LOG_MAX_RENDER.toLocaleString()}</strong> 行（共 ${total.toLocaleString()} 行${query ? '匹配' : ''}），下载可获取完整日志</span>`;
+            bar.innerHTML = `<span class="ui-meta">环形缓冲：保留最新 <strong>${runTestLogViewer.getCount().toLocaleString()}</strong> 行（已淘汰 ${evicted.toLocaleString()} 行旧日志），下载可获取完整日志</span>`;
         } else {
             bar.hidden = true;
         }
     }
-    if (autoFollow && (wasNearBottom || !container.dataset.loaded)) {
-        requestAnimationFrame(() => { container.scrollTop = container.scrollHeight; });
-    }
     container.dataset.loaded = '1';
+    if (count && autoFollow && wasNearBottom) {
+        requestAnimationFrame(() => runTestLogViewer.scrollToEdge(container, 'bottom', query));
+    }
 }
 
 function renderRunTestLog() {
@@ -655,7 +839,7 @@ async function loadRunTestLog({signal} = {}) {
     if (runTestLogJobId !== jobId) {
         runTestLogJobId = jobId;
         runTestLogCursor = -1;
-        runTestLogEntries = [];
+        runTestLogViewer.reset();
         runTestLogFallbackLoaded = false;
     }
     try {
@@ -668,38 +852,41 @@ async function loadRunTestLog({signal} = {}) {
             if (signal?.aborted || runTestLogJobId !== jobId) return;
             const events = (payload.events || []).filter(ev => Number(ev.sequence) > runTestLogCursor);
             if (!events.length) break;
+            const batch = [];
             for (const ev of events) {
                 runTestLogCursor = Math.max(runTestLogCursor, Number(ev.sequence));
                 const cleaned = String(ev.message || '').replace(/^\[\d{2}:\d{2}:\d{2}\]\s*/, '');
                 if (!cleaned) continue;
-                runTestLogEntries.push({
-                    time: formatRunTestTime(ev.created_at),
-                    type: classifyTestLogType(ev),
-                    message: cleaned,
+                const time = formatRunTestTime(ev.created_at);
+                batch.push({
+                    text: time ? `[${time}] ${cleaned}` : cleaned,
+                    kind: classifyTestLogType(ev),
                 });
             }
+            if (batch.length) runTestLogViewer.appendEntries(batch);
             if (events.length < 500) break;
             pages += 1;
         }
         // Fallback to archived stdout.log if cluster job events were already pruned
-        if (!runTestLogEntries.length && !runTestLogFallbackLoaded && runTestLogArtifacts.length) {
+        if (!runTestLogViewer.hasContent() && !runTestLogFallbackLoaded && runTestLogArtifacts.length) {
             const stdoutArt = runTestLogArtifacts.find(a => a.filename === 'stdout.log') || runTestLogArtifacts[0];
             if (stdoutArt) {
                 runTestLogFallbackLoaded = true;
                 const resp = await fetch(stdoutArt.url, {cache: 'no-store', credentials: 'same-origin', signal});
                 if (resp.ok && !signal?.aborted && runTestLogJobId === jobId) {
                     const text = await resp.text();
-                    const normalized = typeof normalizeBuildLogText === 'function' ? normalizeBuildLogText(text) : text;
+                    const normalized = window.GmsLogViewer.normalizeChunk(text);
+                    const batch = [];
                     for (const line of normalized.split('\n')) {
                         if (!line) continue;
-                        runTestLogEntries.push({
-                            time: '',
-                            type: /\b(?:FAILED|ERROR|Exception)\b/.test(line) ? 'error'
+                        batch.push({
+                            text: line,
+                            kind: /\b(?:FAILED|ERROR|Exception)\b/.test(line) ? 'error'
                                 : (/\bWARN(?:ING)?\b/.test(line) ? 'warning'
                                     : (/\bPASSED\b/.test(line) ? 'success' : 'info')),
-                            message: line,
                         });
                     }
+                    if (batch.length) runTestLogViewer.appendEntries(batch);
                 }
             }
         }
@@ -710,7 +897,7 @@ async function loadRunTestLog({signal} = {}) {
 }
 
 function copyRunTestLog() {
-    const text = runTestLogEntries.map(formatRunTestLogLine).join('\n');
+    const text = runTestLogViewer.getText(runTestLogSearchQuery());
     if (!text) { toast('当前没有可复制的测试日志'); return; }
     copyText(text, '测试日志已复制').catch(error => toast(error.message));
 }
@@ -721,7 +908,7 @@ function downloadRunTestLog() {
         triggerDownload(stdoutArt.url, `${selectedRunId || 'ats-run'}-stdout.log`);
         return;
     }
-    const text = runTestLogEntries.map(formatRunTestLogLine).join('\n');
+    const text = runTestLogViewer.getText();
     if (!text) { toast('当前没有可下载的测试日志'); return; }
     downloadText(`${selectedRunId || 'ats-run'}-test.log`, text);
 }
@@ -751,7 +938,7 @@ async function renderRunLogLinks(trace, signal) {
     if (signal?.aborted) return;
     runTestLogArtifacts = artifacts;
     if (target) {
-        target.innerHTML = artifacts.map(item => `<a class="log-artifact-link ui-task-artifact" href="${item.url}">${esc(item.filename)}</a>`).join('');
+        target.innerHTML = artifacts.map(item => `<a class="log-artifact-link ui-task-artifact" href="${esc(item.url)}">${esc(item.filename)}</a>`).join('');
     }
 }
 
@@ -844,13 +1031,14 @@ function defaultRunView(run, trace = selectedRunTrace) {
 }
 
 function resetRunWorkspace() {
+    window.GmsLiveClock?.sync();
     atsReads.cancel('build-log');
     selectedRunTrace = null;
     selectedRunRecord = null;
     atsTimelineEvents = [];
     runTestLogJobId = '';
     runTestLogCursor = -1;
-    runTestLogEntries = [];
+    runTestLogViewer.reset();
     runTestLogArtifacts = [];
     runTestLogFallbackLoaded = false;
     selectedBuildJobId = '';
@@ -985,8 +1173,12 @@ async function selectRunView(view) {
     if (!resolved) return;
     if (resolved === 'build' && !runHasBuild(selectedRunRecord, selectedRunTrace)) return;
     selectedRunView = resolved;
-    if (resolved !== 'build') atsReads.cancel('build-log');
+    if (resolved !== 'build') {
+        atsReads.cancel('build-log');
+        if (typeof closeBuildLogStream === 'function') closeBuildLogStream();
+    }
     syncRunView();
+    renderRunStepper(selectedRunRecord, selectedRunTrace);
     if (resolved === 'build' && selectedRunTrace?.build_job_id) {
         const jobId = selectedRunTrace.build_job_id;
         await loadBuildLog(jobId, {silent: displayedBuildLogJobId === jobId});

@@ -4,6 +4,7 @@ from pathlib import Path
 
 from foundation.config import settings
 from foundation.database import open_initialized_sqlite
+from foundation.sqlite_store import ensure_columns
 from foundation.task_mirror import ensure_task_outbox, register_task_outbox_path
 
 from .mainline_records import init_db as init_mainline
@@ -34,27 +35,34 @@ def init_db(conn):
         return
     init_updates(conn, manage_transaction=False)
     init_mainline(conn, manage_transaction=False)
-    columns = {r[1] for r in conn.execute('PRAGMA table_info(gms_update_scan_runs)')}
-    for name, definition in (
-        ('state', "TEXT NOT NULL DEFAULT 'completed'"),
-        ('parser_version', "TEXT NOT NULL DEFAULT ''"),
-        ('trigger', "TEXT NOT NULL DEFAULT 'manual'"),
-    ):
-        if name not in columns:
-            conn.execute(f'ALTER TABLE gms_update_scan_runs ADD COLUMN {name} {definition}')
-    columns = {r[1] for r in conn.execute('PRAGMA table_info(gms_update_change_events)')}
-    if 'origin' not in columns:
-        conn.execute("ALTER TABLE gms_update_change_events ADD COLUMN origin TEXT NOT NULL DEFAULT 'unclassified'")
+    ensure_columns(
+        conn,
+        'gms_update_scan_runs',
+        {
+            'state': "TEXT NOT NULL DEFAULT 'completed'",
+            'parser_version': "TEXT NOT NULL DEFAULT ''",
+            'trigger': "TEXT NOT NULL DEFAULT 'manual'",
+        },
+    )
+    ensure_columns(
+        conn,
+        'gms_update_change_events',
+        {'origin': "TEXT NOT NULL DEFAULT 'unclassified'"},
+    )
     conn.execute('''CREATE TABLE IF NOT EXISTS gms_update_source_results (
         run_id INTEGER NOT NULL, source_key TEXT NOT NULL, state TEXT NOT NULL,
         discovered INTEGER NOT NULL DEFAULT 0, fetched INTEGER NOT NULL DEFAULT 0,
         parsed INTEGER NOT NULL DEFAULT 0, fingerprint TEXT NOT NULL DEFAULT '',
         error TEXT NOT NULL DEFAULT '', origin TEXT NOT NULL DEFAULT '',
         PRIMARY KEY(run_id, source_key))''')
-    columns = {r[1] for r in conn.execute('PRAGMA table_info(gms_update_source_results)')}
-    for name in ('progress_done', 'progress_total'):
-        if name not in columns:
-            conn.execute(f'ALTER TABLE gms_update_source_results ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0')
+    ensure_columns(
+        conn,
+        'gms_update_source_results',
+        {
+            'progress_done': 'INTEGER NOT NULL DEFAULT 0',
+            'progress_total': 'INTEGER NOT NULL DEFAULT 0',
+        },
+    )
     conn.execute('''CREATE TABLE IF NOT EXISTS gms_update_documents (
         run_id INTEGER NOT NULL, source_key TEXT NOT NULL, url TEXT NOT NULL,
         status_code INTEGER NOT NULL, content_hash TEXT NOT NULL, state TEXT NOT NULL,

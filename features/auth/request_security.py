@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+import threading
 from urllib.parse import urlsplit
 
 from starlette.requests import HTTPConnection
@@ -11,7 +13,71 @@ from foundation.security import secrets_equal
 from .service import AUTH_COOKIE_NAME, CurrentUser, auth_service
 
 
+logger = logging.getLogger(__name__)
+
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS", "TRACE"}
+REVERSE_PROXY_REQUIRED_HEADERS = (
+    "Host",
+    "Origin",
+    "Referer",
+    "Sec-Fetch-Site",
+    "X-Forwarded-Proto",
+)
+
+_csrf_rejection_lock = threading.Lock()
+_csrf_rejection_counts: dict[str, int] = {}
+
+
+def csrf_rejection_stats() -> dict[str, int]:
+    """Return a snapshot of CSRF / origin rejection counts keyed by reason code."""
+    with _csrf_rejection_lock:
+        return dict(_csrf_rejection_counts)
+
+
+def reset_csrf_rejection_stats() -> None:
+    """Clear in-memory CSRF rejection counters (intended for tests)."""
+    with _csrf_rejection_lock:
+        _csrf_rejection_counts.clear()
+
+
+def _record_csrf_rejection(
+    connection: HTTPConnection,
+    *,
+    code: str,
+    reason: str,
+    fetch_site: str,
+    has_origin: bool,
+    has_referer: bool,
+) -> str:
+    """Increment structured CSRF rejection metrics and emit a sanitized warning."""
+    with _csrf_rejection_lock:
+        _csrf_rejection_counts[code] = _csrf_rejection_counts.get(code, 0) + 1
+        total_for_code = _csrf_rejection_counts[code]
+
+    method = str(connection.scope.get("method") or "WS").upper()
+    path = str(connection.scope.get("path") or "/")[:200]
+    host = str(connection.headers.get("host") or "").strip()[:120]
+    scheme = str(connection.url.scheme or "").lower()
+    proxy_hint = (
+        f" If behind a reverse proxy, ensure headers {', '.join(REVERSE_PROXY_REQUIRED_HEADERS)} are forwarded."
+        if code in {"missing_origin_and_referer", "origin_not_allowed", "referer_not_allowed", "websocket_origin_blocked"}
+        else ""
+    )
+    logger.warning(
+        "CSRF/origin check rejected request: code=%s count=%d method=%s path=%s scheme=%s host=%s "
+        "sec_fetch_site=%s origin_present=%s referer_present=%s.%s",
+        code,
+        total_for_code,
+        method,
+        path,
+        scheme or "-",
+        host or "-",
+        fetch_site or "-",
+        has_origin,
+        has_referer,
+        proxy_hint,
+    )
+    return reason
 
 
 def _configured_flag(name: str, default: bool) -> bool:
@@ -109,19 +175,54 @@ def csrf_rejection_reason(connection: HTTPConnection) -> str:
         return ""
 
     fetch_site = str(connection.headers.get("sec-fetch-site") or "").strip().lower()
-    if fetch_site == "cross-site":
-        return "Cross-site request blocked"
-
     origin = str(connection.headers.get("origin") or "").strip()
-    if origin:
-        return "" if same_origin(connection, origin) else "Request origin is not allowed"
-
     referer = str(connection.headers.get("referer") or "").strip()
+    has_origin = bool(origin)
+    has_referer = bool(referer)
+
+    if fetch_site == "cross-site":
+        return _record_csrf_rejection(
+            connection,
+            code="cross_site_fetch_metadata",
+            reason="Cross-site request blocked",
+            fetch_site=fetch_site,
+            has_origin=has_origin,
+            has_referer=has_referer,
+        )
+
+    if origin:
+        if same_origin(connection, origin):
+            return ""
+        return _record_csrf_rejection(
+            connection,
+            code="origin_not_allowed",
+            reason="Request origin is not allowed",
+            fetch_site=fetch_site,
+            has_origin=has_origin,
+            has_referer=has_referer,
+        )
+
     if referer:
-        return "" if same_origin(connection, referer) else "Request referer is not allowed"
+        if same_origin(connection, referer):
+            return ""
+        return _record_csrf_rejection(
+            connection,
+            code="referer_not_allowed",
+            reason="Request referer is not allowed",
+            fetch_site=fetch_site,
+            has_origin=has_origin,
+            has_referer=has_referer,
+        )
 
     if fetch_site:
-        return "Browser request is missing Origin and Referer"
+        return _record_csrf_rejection(
+            connection,
+            code="missing_origin_and_referer",
+            reason="Browser request is missing Origin and Referer",
+            fetch_site=fetch_site,
+            has_origin=has_origin,
+            has_referer=has_referer,
+        )
     return ""
 
 
@@ -129,9 +230,30 @@ def websocket_origin_allowed(connection: HTTPConnection) -> bool:
     """Validate browser WebSocket origins while preserving non-browser clients."""
 
     origin = str(connection.headers.get("origin") or "").strip()
+    fetch_site = str(connection.headers.get("sec-fetch-site") or "").strip().lower()
     if not origin:
-        return not str(connection.headers.get("sec-fetch-site") or "").strip()
-    return same_origin(connection, origin)
+        if not fetch_site:
+            return True
+        _record_csrf_rejection(
+            connection,
+            code="websocket_origin_blocked",
+            reason="WebSocket request is missing Origin",
+            fetch_site=fetch_site,
+            has_origin=False,
+            has_referer=bool(str(connection.headers.get("referer") or "").strip()),
+        )
+        return False
+    if same_origin(connection, origin):
+        return True
+    _record_csrf_rejection(
+        connection,
+        code="websocket_origin_blocked",
+        reason="WebSocket origin is not allowed",
+        fetch_site=fetch_site,
+        has_origin=True,
+        has_referer=bool(str(connection.headers.get("referer") or "").strip()),
+    )
+    return False
 
 
 def validate_websocket_request(

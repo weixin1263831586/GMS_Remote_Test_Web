@@ -26,6 +26,7 @@ from foundation.artifact_commit import (
     publish_directory,
     reconcile_published_directory,
 )
+from foundation.transfer import TransferStore
 
 
 class _FakeJadxProcess:
@@ -61,6 +62,8 @@ def _setup_runtime(tmp_path, monkeypatch, *, max_tasks: int = 20):
     from foundation.task_registry import TaskRegistry
 
     monkeypatch.setattr(task_mirror, '_registry', TaskRegistry(tmp_path / 'task-registry.sqlite3'))
+    transfer_store = TransferStore(tmp_path / 'transfers')
+    monkeypatch.setattr(apk_api, 'get_active_transfer_store', lambda: transfer_store)
     return uploads, store, state
 
 
@@ -112,19 +115,23 @@ def test_duplicate_task_id_returns_409_not_429(tmp_path, monkeypatch):
 
     app.include_router(apk_api.router)
     task_id = str(uuid.uuid4())
+    transfer = apk_api.get_active_transfer_store().ingest_bytes_stream(
+        iter([b'apk-bytes']),
+        owner_id='user:alice',
+        filename='app.apk',
+        size_bytes=len(b'apk-bytes'),
+    )
     with TestClient(app) as client:
         first = client.post(
             '/api/apk/upload',
-            data={'upload_id': task_id, 'file_name': 'app.apk'},
-            files={'file': ('app.apk', b'apk-bytes')},
+            data={'transfer_id': transfer.transfer_id, 'upload_id': task_id, 'file_name': 'app.apk'},
         )
         assert first.status_code == 200
         # Remove in-memory check bypass or simulate race where task_id already exists at create_apk_task.
         with patch.object(apk_api, '_task_id_in_use', return_value=False):
             dup = client.post(
                 '/api/apk/upload',
-                data={'upload_id': task_id, 'file_name': 'app.apk'},
-                files={'file': ('app.apk', b'apk-bytes')},
+                data={'transfer_id': transfer.transfer_id, 'upload_id': task_id, 'file_name': 'app.apk'},
             )
     assert dup.status_code == 409
     assert dup.json()['code'] == 'STATE_CONFLICT'

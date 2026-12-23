@@ -477,11 +477,13 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
     setAtsDialog(target === 'create' ? target : '', {restore: restoring});
     const planning = workflowTabGroupPrimary(target) === 'plans';
     const converging = target === 'convergence';
-    document.querySelector('.ats-actions [data-workflow="create"]').hidden = planning || converging;
+    const ops = target === 'ops';
+    document.querySelector('.ats-actions [data-workflow="create"]').hidden = planning || converging || ops;
     const globalRefresh = qs('ats-global-refresh');
     if (globalRefresh) globalRefresh.hidden = target === 'events';
     qs('ats-new-plan').hidden = !planning;
     if (qs('ats-new-convergence')) qs('ats-new-convergence').hidden = !converging;
+    if (qs('ops-kill-switch')) qs('ops-kill-switch').hidden = !ops;
     qs('ats-plan-menu').hidden = !planning;
     document.querySelector('.ats-more-menu').open = false;
     document.querySelectorAll('.workflow-tab').forEach(tab => {

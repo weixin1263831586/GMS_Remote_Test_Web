@@ -21,7 +21,7 @@ EXPECTED_SIDEBAR_PAGES = {
     "tools": "常用工具",
     "security-audit": "安全审计",
     "gms-assistant": "GMS助手",
-    "automation": "GMS ATS",
+    "automation": "自动工坊",
     "cluster": "主机集群",
     "redmine-agent": "Redmine看板",
     "gerrit-dashboard": "Gerrit看板",

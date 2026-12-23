@@ -333,7 +333,7 @@ def test_dynamic_result_table_has_shared_presentation():
     assert "style.cssText" not in source
     assert "status.style.color" not in source
     assert "test-results-row" in source
-    assert "modal-empty-state" in source
+    assert "ui-empty-state" in source
     # Dynamic column proportions are computed from the actual returned columns.
     assert re.findall(r'\bstyle="([^"]*)"', source) == [
         "width: ${weight / totalWeight * 100}%;"

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.common_utils import strip_ansi_codes
+from foundation.execution_spec import find_tradefed_binary_in_dir
 from foundation.processes import open_process_group
 from foundation.runtime_env import env_get
 
@@ -75,14 +76,7 @@ def find_tradefed_binary(ssh, suite_path: str) -> str | None:
 
 def find_tradefed_binary_local(suite_path: str) -> str | None:
     """Find an executable tradefed launcher on the Controller filesystem."""
-    directory = os.path.realpath(os.path.expanduser(suite_path))
-    if not os.path.isdir(directory):
-        return None
-    for name in sorted(os.listdir(directory), key=str.lower):
-        candidate = os.path.join(directory, name)
-        if name.endswith("-tradefed") and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
-    return None
+    return find_tradefed_binary_in_dir(suite_path, require_executable=True)
 
 
 def sanitize_tradefed_console_command(command: str) -> str:

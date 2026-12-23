@@ -65,13 +65,6 @@ function renderOpsStatus(data) {
     button.classList.toggle('primary', !paused);
 }
 
-async function refreshOpsPanel() {
-    if (this?.matches?.('button[data-busy-size]')) {
-        return withActionButtonBusy(this, '刷新中', () => refreshOpsPanel());
-    }
-    await Promise.all([loadOpsStatus(), loadOpsEvents()]);
-}
-
 async function toggleKillSwitch() {
     const current = Boolean(opsStatusCache?.advancement_paused);
     const target = !current;

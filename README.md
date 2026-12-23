@@ -146,7 +146,7 @@ gms-rt-system-selfcheck --json
 完整目录见 [docs/README.md](docs/README.md)，常用入口：
 
 - [生产部署](docs/deployment/production.md)与[配置迁移](docs/deployment/configuration.md)。
-- [GMS ATS 运行、团队权限与设备释放](docs/automation.md)。
+- [自动工坊运行、团队权限与设备释放](docs/automation.md)。
 - [AOA 工作台](docs/aoa/user-guide.md)与[Redmine 每日晨报](docs/redmine-daily-brief.md)。
 - [Agent 概览](docs/agent/overview.md)、[CLI 使用](docs/cli/examples.md)和[命令参考](docs/cli/command-reference.md)。
 - [平台安全模型](docs/security.md)与[ADR 索引](docs/architecture/adr/README.md)。

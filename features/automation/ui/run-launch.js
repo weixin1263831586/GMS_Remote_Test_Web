@@ -643,14 +643,29 @@ function renderPreflightTask(task) {
     metrics.hidden = !hasStages;
     if (hasStages) {
         const percent = Number.isFinite(task.progress) ? ' · ' + task.progress + '%' : '';
+        const isTerminalTask = ['failed', 'completed', 'cancelled'].includes(task.status);
         metrics.textContent = '耗时 ' + window.GmsTaskProgress.elapsed(task.elapsed_seconds) + percent;
+        const startMs = !isTerminalTask && window.GmsLiveClock
+            ? window.GmsLiveClock.startMsFromElapsed(task.elapsed_seconds)
+            : NaN;
+        if (Number.isFinite(startMs)) {
+            metrics.dataset.liveElapsedStart = String(startMs);
+            metrics.dataset.liveElapsedFormat = 'cn';
+            metrics.dataset.liveElapsedPrefix = '耗时 ';
+            metrics.dataset.liveElapsedSuffix = percent;
+        } else {
+            delete metrics.dataset.liveElapsedStart;
+        }
         const active = task.stages.find(stage => ['running', 'stopping', 'failed'].includes(stage.state));
-        if (active && !['failed', 'completed', 'cancelled'].includes(task.status)) {
+        if (active && !isTerminalTask) {
             panel.querySelector('[data-preflight-body] p')?.replaceChildren(
                 (task.status === 'stopping' ? '正在停止：' : '当前阶段：') + active.label
             );
         }
+    } else {
+        delete metrics.dataset.liveElapsedStart;
     }
+    window.GmsLiveClock?.sync();
     if (task?.status === 'stopping') {
         const status = panel.querySelector('[data-preflight-status]');
         status.textContent = '正在停止';
@@ -839,7 +854,7 @@ async function runPreflight() {
         if (signature !== runFormSignature()) throw new Error('任务配置已变更，请重新预检');
         const task = await api('/api/automation/runs/preflight/tasks', {
             signal,
-            elevation: '授权 GMS ATS 自动化任务预检',
+            elevation: '授权自动工坊任务预检',
             shouldRetry: () => !signal.aborted && signature === runFormSignature()
                 && activeWorkflowPane === 'create' && atsWizardStep === ATS_WIZARD_STEP.EXECUTE,
             method: 'POST',
@@ -995,7 +1010,7 @@ async function createRun() {
             ],
             risks,
         };
-        const confirmed = await GmsDialogs.confirm('启动 GMS ATS 流水线', message);
+        const confirmed = await GmsDialogs.confirm('启动自动工坊流水线', message);
         if (!confirmed) {
             toast('已取消启动，预检结果仍然有效');
             return;

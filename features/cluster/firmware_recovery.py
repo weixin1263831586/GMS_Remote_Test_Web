@@ -14,6 +14,9 @@ from features.devices import profile_store, usbip_source_host_for_device
 from foundation.aoa_hid_mode import profile_hid_options
 from foundation.aoa_profile import commands_digest, parse_profile_commands
 from foundation.aoa_recovery_policy import (
+    check_worker_aoa_base_capabilities,
+    check_worker_aoa_profile_capabilities,
+    extract_device_aoa_context,
     firmware_compatibility,
     require_recovery_scene,
     require_verified_recovery,
@@ -84,12 +87,11 @@ def freeze_firmware_recovery(
         raise ApiError.invalid_semantics("AOA 启动等待必须是 0..600 秒的整数") from exc
     worker = repository.get_worker(worker_id) or {}
     caps = worker.get("capabilities") or {}
-    if any(caps.get(key) is not True for key in (
-        "aoa_identity_fencing_v1", "aoa_usb_hid_v1", "aoa_record_input_v1",
-        "firmware_aoa_recovery_v1",
-        "aoa_hid_modes_v1",
-    )):
-        raise ApiError.conflict("请更新目标 Worker 并确认 AOA、ADB 依赖可用后再烧写")
+    base_cap_error = check_worker_aoa_base_capabilities(
+        caps, require_firmware_recovery=True, locale="zh",
+    )
+    if base_cap_error:
+        raise ApiError.conflict(base_cap_error)
     device = repository.resolve_worker_device(worker_id, devices[0])
     port = str(((device or {}).get("properties") or {}).get("usb") or "")
     if not device or not port or device.get("transport") == "adb_proxy":
@@ -107,16 +109,14 @@ def freeze_firmware_recovery(
         options = profile_hid_options(profile.get("metadata"))
     except ValueError as exc:
         raise ApiError.invalid_semantics(str(exc)) from exc
-    if options["aoa_hid_session_mode"] == "per_command" and caps.get("aoa_per_command_v1") is not True:
-        raise ApiError.conflict("Worker 不支持按单条方式回放，请更新 Worker 后再烧写")
+    per_cmd_error = check_worker_aoa_profile_capabilities(
+        caps, hid_options=(options,), locale="zh",
+    )
+    if per_cmd_error:
+        raise ApiError.conflict(per_cmd_error)
     from features.devices import replay_mapping_options
 
-    properties = (device or {}).get("properties") or {}
-    context = dict(properties.get("aoa_context") or {})
-    for key in ("model", "release", "display", "rotation", "fingerprint", "density", "kernel", "display_route"):
-        if key not in context:
-            context[key] = properties.get(key, (device or {}).get(key))
-    context["release"] = context.get("release") or properties.get("android_version")
+    context = extract_device_aoa_context(device)
     try:
         context = target_firmware_context(profile.get("metadata") or {}, commands, context)
         mappings = replay_mapping_options(profile.get("metadata") or {}, context,
@@ -126,10 +126,11 @@ def freeze_firmware_recovery(
         raise ApiError.invalid_semantics(str(exc)) from exc
     if mappings["aoa_mapping_policy"] == "unsupported":
         raise ApiError.conflict("目标设备显示/固件环境未匹配已验证标定，请重新采集目标环境后再烧写")
-    if mappings.get("aoa_touch_mapping") and caps.get("aoa_affine_mapping_v2") is not True:
-        raise ApiError.conflict("Worker 标定映射协议过旧，请更新 Worker 后再烧写")
-    if mappings.get("aoa_semantic_plan") and caps.get("aoa_semantic_v1") is not True:
-        raise ApiError.conflict("Worker 不支持认证语义回放，请更新 Worker 后再烧写")
+    mapping_cap_error = check_worker_aoa_profile_capabilities(
+        caps, mappings=(mappings,), locale="zh",
+    )
+    if mapping_cap_error:
+        raise ApiError.conflict(mapping_cap_error)
     if mappings.get("aoa_semantic_plan"):
         from foundation.aoa_semantics import require_capture_capability
 

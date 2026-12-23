@@ -39,9 +39,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from foundation.database import open_write_sqlite
 from foundation.files import sha256_file
 from foundation.runtime_env import env_get
+from foundation.sqlite_store import SqliteStore, ensure_columns
 from foundation.task_lifecycle import (
     TaskKindContract,
     TaskPhase,
@@ -140,78 +140,83 @@ def new_artifact_id() -> str:
     return "art_" + uuid.uuid4().hex
 
 
-class EvidenceStore:
+class EvidenceStore(SqliteStore):
     """SQLite persistence for one owner's evidence snapshots/artifacts."""
+
+    _REQUIRED_TABLES = frozenset({
+        "redmine_evidence_snapshots",
+        "redmine_evidence_artifacts",
+    })
+    _BEGIN_IMMEDIATE_SCHEMA = False
 
     def __init__(self, owner_root: Path):
         self.owner_root = Path(owner_root)
         self.evidence_dir = self.owner_root / "evidence"
-        self.db_path = self.owner_root / "evidence.sqlite3"
         self._lock = threading.RLock()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._init_db()
+        super().__init__(self.owner_root / "evidence.sqlite3")
 
     # ------------------------------------------------------------------ schema
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = open_write_sqlite(self.db_path)
+    def _open_connection(self) -> sqlite3.Connection:
+        conn = super()._open_connection()
         register_sqlite_time_functions(conn)
         return conn
 
-    def _init_db(self) -> None:
-        with self._lock, contextlib.closing(self._connect()) as conn, conn:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS redmine_evidence_snapshots (
-                    snapshot_id TEXT PRIMARY KEY,
-                    issue_id INTEGER NOT NULL,
-                    status TEXT NOT NULL,
-                    source_updated_on TEXT DEFAULT '',
-                    fetched_at TEXT DEFAULT '',
-                    raw_json_path TEXT DEFAULT '',
-                    manifest_json TEXT DEFAULT '{}',
-                    content_sha256 TEXT DEFAULT '',
-                    journal_count INTEGER DEFAULT 0,
-                    attachment_count INTEGER DEFAULT 0,
-                    downloaded_count INTEGER DEFAULT 0,
-                    download_policy TEXT DEFAULT 'none',
-                    error_json TEXT DEFAULT '[]',
-                    actor_id TEXT NOT NULL DEFAULT '',
-                    created_at TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_evidence_snapshots_issue
-                    ON redmine_evidence_snapshots(issue_id, created_at);
+    _init_db = SqliteStore._init_schema
 
-                CREATE TABLE IF NOT EXISTS redmine_evidence_artifacts (
-                    artifact_id TEXT PRIMARY KEY,
-                    snapshot_id TEXT NOT NULL,
-                    attachment_id TEXT DEFAULT '',
-                    filename TEXT DEFAULT '',
-                    original_filename TEXT DEFAULT '',
-                    content_type TEXT DEFAULT '',
-                    detected_content_type TEXT DEFAULT '',
-                    size_bytes INTEGER DEFAULT 0,
-                    declared_size INTEGER DEFAULT 0,
-                    sha256 TEXT DEFAULT '',
-                    stored_path TEXT DEFAULT '',
-                    derived_text_path TEXT DEFAULT '',
-                    derived_status TEXT DEFAULT '',
-                    derived_budget INTEGER NOT NULL DEFAULT 0,
-                    kind TEXT DEFAULT 'unknown',
-                    status TEXT DEFAULT 'metadata',
-                    error TEXT DEFAULT '',
-                    created_at TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_evidence_artifacts_snapshot
-                    ON redmine_evidence_artifacts(snapshot_id);
-                CREATE INDEX IF NOT EXISTS idx_evidence_artifacts_attachment
-                    ON redmine_evidence_artifacts(attachment_id);
-                """
-            )
-            self._migrate_derived_status(conn)
-            self._migrate_derived_budget(conn)
-            self._migrate_snapshot_actor(conn)
-            ensure_task_outbox(conn)
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS redmine_evidence_snapshots (
+                snapshot_id TEXT PRIMARY KEY,
+                issue_id INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                source_updated_on TEXT DEFAULT '',
+                fetched_at TEXT DEFAULT '',
+                raw_json_path TEXT DEFAULT '',
+                manifest_json TEXT DEFAULT '{}',
+                content_sha256 TEXT DEFAULT '',
+                journal_count INTEGER DEFAULT 0,
+                attachment_count INTEGER DEFAULT 0,
+                downloaded_count INTEGER DEFAULT 0,
+                download_policy TEXT DEFAULT 'none',
+                error_json TEXT DEFAULT '[]',
+                actor_id TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_evidence_snapshots_issue
+                ON redmine_evidence_snapshots(issue_id, created_at);
+
+            CREATE TABLE IF NOT EXISTS redmine_evidence_artifacts (
+                artifact_id TEXT PRIMARY KEY,
+                snapshot_id TEXT NOT NULL,
+                attachment_id TEXT DEFAULT '',
+                filename TEXT DEFAULT '',
+                original_filename TEXT DEFAULT '',
+                content_type TEXT DEFAULT '',
+                detected_content_type TEXT DEFAULT '',
+                size_bytes INTEGER DEFAULT 0,
+                declared_size INTEGER DEFAULT 0,
+                sha256 TEXT DEFAULT '',
+                stored_path TEXT DEFAULT '',
+                derived_text_path TEXT DEFAULT '',
+                derived_status TEXT DEFAULT '',
+                derived_budget INTEGER NOT NULL DEFAULT 0,
+                kind TEXT DEFAULT 'unknown',
+                status TEXT DEFAULT 'metadata',
+                error TEXT DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_evidence_artifacts_snapshot
+                ON redmine_evidence_artifacts(snapshot_id);
+            CREATE INDEX IF NOT EXISTS idx_evidence_artifacts_attachment
+                ON redmine_evidence_artifacts(attachment_id);
+            """
+        )
+        self._migrate_derived_status(conn)
+        self._migrate_derived_budget(conn)
+        self._migrate_snapshot_actor(conn)
+        ensure_task_outbox(conn)
 
     def _migrate_derived_budget(self, conn: sqlite3.Connection) -> None:
         """Idempotent cross-process migration: add the derivation-budget record.
@@ -226,17 +231,11 @@ class EvidenceStore:
         """
         conn.execute("BEGIN IMMEDIATE")
         try:
-            columns = {
-                str(row["name"])
-                for row in conn.execute(
-                    "PRAGMA table_info(redmine_evidence_artifacts)"
-                )
-            }
-            if "derived_budget" not in columns:
-                conn.execute(
-                    "ALTER TABLE redmine_evidence_artifacts "
-                    "ADD COLUMN derived_budget INTEGER NOT NULL DEFAULT 0"
-                )
+            ensure_columns(
+                conn,
+                "redmine_evidence_artifacts",
+                {"derived_budget": "INTEGER NOT NULL DEFAULT 0"},
+            )
         except Exception:
             conn.rollback()
             raise
@@ -253,17 +252,11 @@ class EvidenceStore:
         """
         conn.execute("BEGIN IMMEDIATE")
         try:
-            columns = {
-                str(row["name"])
-                for row in conn.execute(
-                    "PRAGMA table_info(redmine_evidence_snapshots)"
-                )
-            }
-            if "actor_id" not in columns:
-                conn.execute(
-                    "ALTER TABLE redmine_evidence_snapshots "
-                    "ADD COLUMN actor_id TEXT NOT NULL DEFAULT ''"
-                )
+            ensure_columns(
+                conn,
+                "redmine_evidence_snapshots",
+                {"actor_id": "TEXT NOT NULL DEFAULT ''"},
+            )
         except Exception:
             conn.rollback()
             raise
@@ -279,17 +272,13 @@ class EvidenceStore:
         """
         conn.execute("BEGIN IMMEDIATE")
         try:
-            columns = {
-                str(row["name"])
-                for row in conn.execute(
-                    "PRAGMA table_info(redmine_evidence_artifacts)"
-                )
-            }
-            if "derived_status" not in columns:
-                conn.execute(
-                    "ALTER TABLE redmine_evidence_artifacts "
-                    "ADD COLUMN derived_status TEXT DEFAULT ''"
-                )
+            added = ensure_columns(
+                conn,
+                "redmine_evidence_artifacts",
+                {"derived_status": "TEXT DEFAULT ''"},
+                return_added=True,
+            )
+            if "derived_status" in added:
                 # 旧语义里 status=partial 只由派生失败产生（下载失败是
                 # failed），回填为 partial 保留检索索引警告的准确性。
                 conn.execute(

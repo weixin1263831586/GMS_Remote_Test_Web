@@ -398,7 +398,11 @@
                     expected_group: preview.claims.map(({id, generation}) => ({id, generation})) });
             } else if (!await showConfirmDialog('释放设备',
                 {confirmLabel: '强制释放', sections: [{fields: [{label: '设备', value: serialNo, fullWidth: true}]}],
-                    risks: ['正在进行或暂停的本机 AOA 回放将终止，并释放相关 USB 端口锁。']})) {
+                    risks: [
+                        device.claim_source_type === 'cluster-firmware'
+                            ? '正在进行的独立固件烧写将被标记取消，设备及关联端口将转入「待审核释放」，确认烧写进程已退出后再审核释放。'
+                            : '正在进行或暂停的本机 AOA 回放将终止，并释放相关 USB 端口锁。',
+                    ]})) {
                 return;
             }
             if (!review && !await requestElevatedAccess(`${label}设备 ${serialNo}`)) return;

@@ -152,7 +152,7 @@ async def _monitor_agent_run(
                     _append_message(
                         session, "assistant",
                         f"历史集群测试失败。任务：{cluster_job_id}，报告：{latest_report_timestamp or '未生成'}。"
-                        "如需 Retry，请通过 GMS ATS 创建新运行。",
+                        "如需 Retry，请通过自动工坊创建新运行。",
                     )
                 else:
                     _append_message(
@@ -204,7 +204,7 @@ async def _monitor_agent_run(
                 _append_message(
                     session, "assistant",
                     f"历史测试存在失败，报告：{latest_report_timestamp or '未找到'}。"
-                    "历史监控不会自动 Retry 或启动独立诊断；请在 GMS ATS 中继续处理。",
+                    "历史监控不会自动 Retry 或启动独立诊断；请在自动工坊中继续处理。",
                 )
             else:
                 _append_message(session, "assistant", f"测试完成，未检测到失败报告。最近报告：{latest_report_timestamp or '未找到'}")

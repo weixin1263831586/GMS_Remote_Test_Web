@@ -9,9 +9,13 @@ from foundation.aoa_calibration import mapping_options
 from foundation.aoa_hid_mode import profile_hid_options
 from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS, commands_digest
 from foundation.aoa_recovery_policy import (
+    check_worker_aoa_base_capabilities,
+    check_worker_aoa_profile_capabilities,
+    extract_device_aoa_context,
     firmware_compatibility,
     partition_recovery_compatibility,
     recovery_correlation,
+    recovery_failure_reason,
     require_partition_recovery_identity,
     require_recovery_scene,
     require_verified_recovery,
@@ -145,8 +149,8 @@ class RecoveryExecutorMixin:
                 metadata = recovery.get("metadata") or {}
                 mode = profile_hid_options(metadata)["aoa_hid_touch_mode"]
                 for snapshot in snapshots:
-                    properties = inventory.get(snapshot["serial"], {}).get("properties") or {}
-                    context = target_firmware_context(metadata, commands, properties.get("aoa_context") or {})
+                    observed = extract_device_aoa_context(inventory.get(snapshot["serial"]))
+                    context = target_firmware_context(metadata, commands, observed)
                     mappings = replay_mapping_options(metadata, context, owner, mode, commands=commands)
                     require_verified_recovery(commands, mappings, metadata)
                     snapshot[prefix + "aoa_mapping_options"] = mappings
@@ -178,19 +182,21 @@ class RecoveryExecutorMixin:
             return "AOA recovery requires a frozen physical USB identity before flashing"
         worker = worker_record(cluster, worker_id) or {}
         capabilities = worker.get("capabilities") or {}
-        if capabilities.get("aoa_identity_fencing_v1") is not True:
-            return "Worker AOA safety contract is outdated; update the Worker before flashing"
-        if capabilities.get("aoa_hid_modes_v1") is not True:
-            return "Worker does not support explicit AOA HID modes; update it before flashing"
         from .executors import _run_test_plan
 
         plan = _run_test_plan(run)
-        if ((plan.get("gsi") or plan.get("bootloader", "keep") != "keep")
-                and worker_id != cluster.config.local_worker_id
-                and capabilities.get("aoa_stage_recovery_v1") is not True):
-            return "Worker does not support staged AOA recovery; update Worker before mutation"
-        if plan.get("gsi") and worker_id != cluster.config.local_worker_id and capabilities.get("gsi_execution_evidence_v1") is not True:
-            return "Worker does not support GSI execution evidence; update Worker before flashing"
+        local_worker_id = str(getattr(getattr(cluster, "config", None), "local_worker_id", "") or "")
+        is_remote = bool(local_worker_id) and worker_id != local_worker_id
+        base_cap_error = check_worker_aoa_base_capabilities(
+            capabilities,
+            require_staged_recovery=bool(
+                (plan.get("gsi") or plan.get("bootloader", "keep") != "keep") and is_remote
+            ),
+            require_gsi_evidence=bool(plan.get("gsi") and is_remote),
+            locale="en",
+        )
+        if base_cap_error:
+            return base_cap_error
         recovery = plan.get("aoa") or {}
         profiles = [("", recovery)]
         if (plan.get("gsi") or {}).get("recovery"):
@@ -211,16 +217,11 @@ class RecoveryExecutorMixin:
                     require_capture_capability(mapping, capabilities, identity["serial"], identity["usb_port_path"])
         except (ValueError, ApiError) as exc:
             return str(exc)
-        if any(item.get("aoa_semantic_plan") for item in mappings) and capabilities.get("aoa_semantic_v1") is not True:
-            return "Worker does not support certified semantic recovery; update it before flashing"
-        if (any(item.get("aoa_touch_mapping") or item.get("aoa_source_touch_mapping") for item in mappings)
-                and capabilities.get("aoa_affine_mapping_v2") is not True):
-            return "Worker AOA mapping protocol is outdated; update it before flashing"
-        if any(option["aoa_hid_session_mode"] == "per_command" for option in options) and capabilities.get("aoa_per_command_v1") is not True:
-            return "Worker does not support per-command AOA playback; update it before flashing"
-        if (capabilities.get("aoa_usb_hid_v1") is not True
-                or capabilities.get("aoa_record_input_v1") is not True):
-            return "Worker AOA recovery requires pyusb and ADB before flashing"
+        profile_cap_error = check_worker_aoa_profile_capabilities(
+            capabilities, hid_options=options, mappings=mappings, locale="en",
+        )
+        if profile_cap_error:
+            return profile_cap_error
         return ""
 
     def aoa_enabled(self, run: dict[str, Any]) -> bool:
@@ -356,9 +357,15 @@ class RecoveryExecutorMixin:
                 unconfirmed = bool(
                     status not in {"failed", "cancelled"} or device_result_unconfirmed(aoa_result)
                 )
+                raw_error = str(command.get("error") or aoa_result.get("error") or "").strip()
+                reason = (
+                    recovery_failure_reason(aoa_result, raw_error)
+                    if (raw_error or aoa_result)
+                    else f"AOA recovery {status or 'unknown'}"
+                )
                 return {"success": False, "reconcile_required": unconfirmed,
                         "command_id": command_id, "aoa_result": aoa_result,
-                        "error": command.get("error") or f"AOA recovery {status or 'unknown'}"}
+                        "error": reason}
             aoa_result = command.get("result")
             if not isinstance(aoa_result, dict):
                 aoa_result = {}
@@ -367,7 +374,7 @@ class RecoveryExecutorMixin:
                 return {
                     "success": False,
                     "command_id": command_id,
-                    "error": aoa_result.get("error") or "AOA recovery result failed",
+                    "error": recovery_failure_reason(aoa_result, str(aoa_result.get("error") or "")),
                     "aoa_result": aoa_result,
                     "reconcile_required": unconfirmed,
                 }
@@ -411,6 +418,9 @@ class RecoveryExecutorMixin:
         command_id = str(
             result.get("response", {}).get("command_id") or result.get("command_id") or "")
         if not result.get("success"):
+            response_status = int(getattr(response, "status_code", 0) or 0)
+            if 400 <= response_status < 500 and "reconcile_required" not in result:
+                return {**result, "reconcile_required": True}
             return result
         if not command_id:
             return {"success": False, "reconcile_required": True, "error": "AOA recovery did not return a durable command id"}

@@ -2,9 +2,66 @@
 // 依赖 state.js 的 state/debugLog；函数保持全局作用域，供 shell 内联与 pages 使用。
 
 // ==================== Logging ====================
-// 批量合并日志，减少 DOM 更新。
+// 批量合并日志 + 共享虚拟滚动环形缓冲（window.GmsLogViewer），减少 DOM 更新。
 const _logQueue = [];
 let _logFlushScheduled = false;
+
+function _createShellLogViewer() {
+    if (!window.GmsLogViewer) return null;
+    return window.GmsLogViewer.create({
+        getMaxLines: getLogMaxEntries,
+        lineClassPrefix: 'log-entry',
+        kindClassPrefix: 'log-',
+    });
+}
+
+const _shellLogViewers = {
+    system: _createShellLogViewer(),
+    module: _createShellLogViewer(),
+};
+
+const _workerScopePredicateCache = new Map();
+
+function _workerScopePredicate(workerId) {
+    const target = String(workerId ?? (window.workspaceWorkerId ? window.workspaceWorkerId() : ''));
+    let predicate = _workerScopePredicateCache.get(target);
+    if (!predicate) {
+        predicate = (item) => {
+            const meta = item && typeof item === 'object' ? item.meta : null;
+            if (!meta || (!meta.workerId && !meta.jobId)) return true;
+            return !meta.workerId || !target || meta.workerId === target;
+        };
+        if (_workerScopePredicateCache.size > 64) _workerScopePredicateCache.clear();
+        _workerScopePredicateCache.set(target, predicate);
+    }
+    return predicate;
+}
+
+function _renderShellLogSource(src, {force = false, followBottom = false} = {}) {
+    const viewer = _shellLogViewers[src];
+    const logOutput = getLogContainer(src);
+    if (!viewer || !logOutput) return;
+    const scopeFilter = _workerScopePredicate();
+    viewer.bindScroll(logOutput, null, () => _workerScopePredicate());
+    const shouldFollow = followBottom || isLogScrolledNearBottom(logOutput);
+    const {count} = viewer.render(logOutput, {
+        filter: scopeFilter,
+        force,
+        emptyText: null,
+    });
+    logOutput.dataset.loaded = '1';
+    if (count && shouldFollow) {
+        viewer.scrollToEdge(logOutput, 'bottom', '', scopeFilter);
+    }
+}
+
+function getLogText(source = 'system') {
+    const key = source === 'module' ? 'module' : 'system';
+    const viewer = _shellLogViewers[key];
+    if (viewer) return viewer.getText('', _workerScopePredicate());
+    const out = getLogContainer(key);
+    return out ? out.innerText : '';
+}
 
 // 返回系统或模块日志容器。
 function getLogContainer(source = 'system') {
@@ -104,19 +161,21 @@ function _entryMatchesScope(entry) {
 }
 
 function applyLogScopeFilter() {
-    const currentWorker = window.workspaceWorkerId ? window.workspaceWorkerId() : '';
     for (const src of ['system', 'module']) {
+        if (_shellLogViewers[src]) {
+            _renderShellLogSource(src, {force: true});
+            continue;
+        }
+        const currentWorker = window.workspaceWorkerId ? window.workspaceWorkerId() : '';
         const logOutput = getLogContainer(src);
         if (!logOutput) continue;
         let shouldFollow = isLogScrolledNearBottom(logOutput);
-        let visible = 0;
         for (const node of logOutput.children) {
             if (node.nodeType !== Node.ELEMENT_NODE) continue;
             const matches = !node.dataset.workerId
                 || !currentWorker
                 || node.dataset.workerId === currentWorker;
             node.style.display = matches ? '' : 'none';
-            if (matches) visible++;
         }
         if (shouldFollow) logOutput.scrollTop = logOutput.scrollHeight;
     }
@@ -137,6 +196,18 @@ function flushLogQueue() {
     for (const src of ['system', 'module']) {
         const bucket = buckets[src];
         if (!bucket.length) continue;
+        const viewer = _shellLogViewers[src];
+        if (viewer) {
+            const logOutput = getLogContainer(src);
+            const shouldFollow = isLogScrolledNearBottom(logOutput);
+            viewer.appendEntries(bucket.map(({message, type, timestamp, showTimestamp, workerId, jobId}) => ({
+                text: showTimestamp ? `[${timestamp}] ${message}` : String(message ?? ''),
+                kind: type || 'info',
+                meta: {workerId, jobId},
+            })));
+            _renderShellLogSource(src, {followBottom: shouldFollow});
+            continue;
+        }
         const logOutput = getLogContainer(src);
         if (!logOutput) continue;
         const shouldFollow = isLogScrolledNearBottom(logOutput);
@@ -189,6 +260,15 @@ function clearWorkerLogs(workerId = '') {
     }
 
     for (const src of ['system', 'module']) {
+        const viewer = _shellLogViewers[src];
+        if (viewer) {
+            viewer.clearWhere((item) => {
+                const nodeWorker = String(item?.meta?.workerId || '');
+                return !scope || !nodeWorker || nodeWorker === scope;
+            });
+            _renderShellLogSource(src, {force: true});
+            continue;
+        }
         const logOutput = getLogContainer(src);
         if (!logOutput) continue;
         for (const node of Array.from(logOutput.children)) {
@@ -216,7 +296,11 @@ function switchLogTab(tabName, {persist = true} = {}) {
     window.GmsPageRefresh.tabs.selectMarkup(document.getElementById('test-log-workspace'), target);
 
     const out = getLogContainer(target);
-    if (out) out.scrollTop = out.scrollHeight;
+    if (_shellLogViewers[target] && out) {
+        _renderShellLogSource(target, {force: true, followBottom: true});
+    } else if (out) {
+        out.scrollTop = out.scrollHeight;
+    }
 }
 
 // 用户主动发起设备、烧写、VNC、VPN 或上传操作时显示系统日志。

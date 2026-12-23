@@ -165,3 +165,25 @@ def test_shared_atomic_writer_preserves_json_formats_and_previous_file(tmp_path,
         private_config.atomic_write_json(target, {"name": "new"})
     assert target.read_text(encoding="utf-8") == original
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_concurrent_load_and_update_never_deadlocks(tmp_path):
+    """Fast-path cached reads and runtime writes must never invert lock ordering."""
+    manager = ConfigManager(project_root=tmp_path)
+    assert manager.update_runtime_config({"counter": 0})
+    assert manager.load_config()["counter"] == 0
+
+    def reader() -> None:
+        for _ in range(80):
+            cfg = manager.load_config()
+            assert "counter" in cfg
+
+    def writer() -> None:
+        for index in range(1, 25):
+            assert manager.update_runtime_config({"counter": index})
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futures = [pool.submit(reader) for _ in range(4)] + [pool.submit(writer) for _ in range(2)]
+        for future in futures:
+            future.result(timeout=15)
+    assert manager.load_config()["counter"] >= 1

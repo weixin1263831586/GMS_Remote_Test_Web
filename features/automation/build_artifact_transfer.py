@@ -144,10 +144,20 @@ class BuildArtifactTransferMixin:
             target = _artifact_stage_target(
                 str(run.get("id") or "ats"), Path(artifact_path).name
             )
+            try:
+                result_state = json.loads(run.get("result_json") or "{}")
+            except (TypeError, ValueError):
+                result_state = {}
+            resume_origin = result_state.get("resume_origin") if isinstance(result_state, dict) else None
+            artifact_run_id = str(
+                (resume_origin.get("build_run_id") if isinstance(resume_origin, dict) else "")
+                or run.get("id")
+                or ""
+            )
             with open_build_artifact(
                 job_id,
                 artifact_path,
-                automation_run_id=str(run.get("id") or ""),
+                automation_run_id=artifact_run_id,
             ) as (source, size):
                 if size <= 0:
                     raise _ArtifactStageRejectedError("SSH build artifact is empty")

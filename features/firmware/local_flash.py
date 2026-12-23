@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import re
 import shlex
 import time
 from collections.abc import Callable
 
 from features.devices import device_lock_manager, parse_adb_device_states
-from foundation.aoa_recovery_policy import format_aoa_recovery_log_line
+from foundation.aoa_recovery_policy import (
+    classify_post_burn_aoa_stage,
+    format_aoa_recovery_log_line,
+    format_post_burn_aoa_failure,
+)
 from foundation.cluster_port import (
     FirmwareRecoveryResult,
     PreparedFirmwareRecovery,
@@ -20,6 +23,11 @@ from foundation.cluster_port import (
 from foundation.command_result import remote_work_unconfirmed
 from foundation.common_utils import strip_ansi_codes
 from foundation.error_model import ApiError
+from foundation.firmware_flash_policy import (
+    confirm_upgrade_tool_stage_output,
+    is_rockusb_ld_empty,
+    parse_single_rockusb_location,
+)
 from foundation.networking import is_local_host
 from foundation.remote_execution import (
     begin_remote_execution,
@@ -37,17 +45,7 @@ from .usbip_transport import (
 )
 
 
-def _single_rockusb_location(output: str) -> tuple[str, str] | None:
-    """Fail closed on ambiguous, malformed or serial-less extra devices in tool ld."""
-    clean = strip_ansi_codes(output)
-    count = re.search(r"List of rockusb connected\s*\(\s*(\d+)\s*\)", clean, re.I)
-    rows = re.findall(
-        r"\bDevNo\s*=\s*\d+[^\r\n]*?\bLocationID\s*=\s*([0-9A-Fa-f]+)\s+Mode\s*=\s*(Loader|Maskrom)\b",
-        clean, re.I,
-    )
-    if not count or count.group(1) != "1" or len(rows) != 1:
-        return None
-    return rows[0][0], rows[0][1].lower()
+_single_rockusb_location = parse_single_rockusb_location
 
 
 async def _wait_erase_location(ssh, tool: str, *, location: str = "",
@@ -75,7 +73,7 @@ async def _wait_erase_rockusb_exit(ssh, tool: str, *, timeout: float = 180) -> t
             runtime.ssh_manager.execute_command, ssh, f"{tool} ld", timeout=8,
         )
         detail = strip_ansi_codes(probe.stdout or probe.stderr or "")
-        if probe.ok and re.search(r"List of rockusb connected\s*\(\s*0\s*\)", detail, re.I):
+        if probe.ok and is_rockusb_ld_empty(detail):
             return True, detail
         if time.monotonic() >= deadline:
             return False, detail
@@ -232,9 +230,8 @@ async def run_local_firmware_batch(
                 execution = observe_remote_execution(execution, result)
                 diagnostic = "\n".join([*_buffer, result.stdout or "", result.stderr or ""])
                 if (remote_work_unconfirmed(result) or result.code != 0
-                        or (stage == "ERASE_FLASH" and not re.search(
-                            r"erase\s*flash\s*(?:ok|success(?:ful(?:ly)?)?)\b",
-                            diagnostic, re.I))):
+                        or (stage == "ERASE_FLASH"
+                            and not confirm_upgrade_tool_stage_output("ERASE_FLASH", diagnostic))):
                     return {"device": _device, "success": False, "stage": stage,
                             "error": diagnostic[-20000:] or "未确认操作成功",
                             "retain_lock": remote_work_unconfirmed(result),
@@ -291,8 +288,9 @@ async def run_local_firmware_batch(
         burn_execution = observe_remote_execution(burn_execution, burn)
         output = "\n".join(output_buffer)
         if (remote_work_unconfirmed(burn) or burn.code != 0
-                or (erase_flash and not re.search(r"upgrade\s*firmware\s*(?:ok|success(?:ful(?:ly)?)?)\b",
-                    "\n".join([output, burn.stdout or "", burn.stderr or ""]), re.I))):
+                or (erase_flash and not confirm_upgrade_tool_stage_output(
+                    "UPGRADE_FIRMWARE",
+                    "\n".join([output, burn.stdout or "", burn.stderr or ""])))):
             results.append({
                 "device": device, "success": False, "stage": "FLASHING",
                 "exit_code": burn.code,
@@ -364,20 +362,11 @@ async def recover_after_burn(prepared: PreparedFirmwareRecovery, client_id: str,
     except Exception as exc:
         recovery = {"success": False, "error": str(exc), "reconcile_required": True,
                     "replay_completed": False}
-    replayed = bool(recovery.get("replay_completed") or
-                    (recovery.get("result") or {}).get("replay_completed"))
-    results[0].update({"flash_success": True, "aoa_recovery": recovery,
-                       "stage": "ADB_READY" if recovery["success"]
-                       else ("REPLAY_DONE_ADB_UNAVAILABLE" if replayed
-                             else "AOA_RECOVERY_FAILED")})
+    stage, replayed = classify_post_burn_aoa_stage(recovery)
+    results[0].update({"flash_success": True, "aoa_recovery": recovery, "stage": stage})
     if recovery["success"]:
         return recovery
-    if replayed:
-        detail = (f"固件烧写与 AOA 回放均已完成，但 ADB 恢复未确认：{recovery['error']}。"
-                  "输入已生效，无需重新烧写或回放；请重启设备或人工确认 USB 调试后重新验证 ADB")
-    else:
-        detail = (f"固件烧写已完成，AOA 恢复失败：{recovery['error']}。"
-                  "请检查设备并单独调试 AOA，无需重新烧写；若显示 unauthorized，请在设备上确认允许 USB 调试")
+    detail = format_post_burn_aoa_failure(recovery["error"], replay_completed=replayed)
     results[0]["success"] = False
     results[0]["error"] = detail
     await runtime.safe_websocket_send(client_id, {

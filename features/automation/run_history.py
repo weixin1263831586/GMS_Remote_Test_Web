@@ -10,7 +10,11 @@ import shlex
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from foundation.execution_spec import ExecutionSpecError, build_argv_from_spec
+from foundation.execution_spec import (
+    ExecutionSpecError,
+    build_argv_from_spec,
+    build_preview_argv,
+)
 from foundation.redaction import is_sensitive_field, redact_sensitive_data
 from foundation.test_execution_options import PREPARATION_TEMPLATES
 
@@ -365,40 +369,22 @@ def _test_command_entry(
         module = str(plan.get('test_module') or (plan.get('modules') or [''])[0] or '').strip()
         retry_dir = str(plan.get('retry_dir') or '').strip()
         test_case = str(plan.get('test_case') or '').strip()
-        bound_devices = serials or ['<device>']
         if not serials:
             note_parts.append('设备尚未锁定，<device> 为占位序列号')
-        if test_type and suite_path:
-            preview_spec = {
-                'test_type': test_type.lower(),
-                'suite_path': suite_path,
-                'module': '' if retry_dir else module,
-                'test_case': '' if (retry_dir or not module) else test_case,
-                'retry_dir': os.path.basename(retry_dir.rstrip('/')) if retry_dir else '',
-                'devices': bound_devices,
-                'local_server': str(plan.get('local_server') or ''),
-                'shard_count': int(plan.get('shard_count') or 0) if serials else 0,
-                'preparations': list(plan.get('preparations') or []),
-            }
-            try:
-                argv = build_argv_from_spec(preview_spec)
-            except ExecutionSpecError:
-                argv = None
-        if not argv:
-            fallback_parts = ['run_GMS_Test_Auto.sh', test_type.lower() or '<type>']
-            if retry_dir:
-                fallback_parts.extend(['retry', os.path.basename(retry_dir.rstrip('/'))])
-            else:
-                if module:
-                    fallback_parts.append(module)
-                if test_case:
-                    fallback_parts.append(test_case)
-            fallback_parts.extend(['--device-args', f"-s {','.join(bound_devices)}"])
-            if suite_path:
-                fallback_parts.extend(['--test-suite', suite_path])
-            else:
-                note_parts.append('测试套件将在匹配可用套件后绑定')
-            argv = fallback_parts
+        if not suite_path:
+            note_parts.append('测试套件将在匹配可用套件后绑定')
+        argv = build_preview_argv(
+            test_type=test_type,
+            suite_path=suite_path,
+            module=module,
+            test_case=test_case,
+            retry_dir=retry_dir,
+            include_filters=list(plan.get('include_filters') or []),
+            devices=serials,
+            local_server=str(plan.get('local_server') or ''),
+            shard_count=int(plan.get('shard_count') or 0) if serials else 0,
+            preparations=list(plan.get('preparations') or []),
+        )
     return {
         'stage': 'test',
         'label': '测试执行指令',

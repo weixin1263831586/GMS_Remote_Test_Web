@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, Form, Query, Request, UploadFile
+from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from features.apk.service import (
@@ -43,7 +43,6 @@ from foundation.files import (
 )
 from foundation.responses import ApiResponse, error_response
 from foundation.transfer import get_active_transfer_store
-from foundation.uploads import save_upload_to_path
 
 from . import runtime
 
@@ -83,44 +82,40 @@ def _task_id_in_use(task_id: str) -> bool:
 @handle_api_errors
 async def upload_apk(
     request: Request,
-    file: UploadFile | None = File(None),
-    transfer_id: str | None = Form(None),
+    transfer_id: str = Form(...),
     upload_id: str | None = Form(None),
     file_name: str | None = Form(None),
 ):
-    """Upload APK file for analysis (direct upload or completed `/api/transfers` blob)."""
+    """Register an APK/JAR analysis task from a completed `/api/transfers` blob."""
     _require_apk_scope(request)
     tid = str(transfer_id or '').strip()
-    if not tid and not file:
-        return ApiResponse.error('No file provided', status_code=400)
+    if not tid:
+        return ApiResponse.error('transfer_id is required', status_code=400)
     principal = require_authenticated_user(request)
     owner_id = principal.resource_owner_id
     actor_id = principal.actor_id
 
-    if tid:
-        store = get_active_transfer_store()
-        try:
-            session = store.get_session(tid)
-        except ValueError:
-            return ApiResponse.error('Invalid transfer_id', status_code=400)
-        transfer_owner = (
-            f'user:{principal.username}' if getattr(principal, 'username', None) else ''
+    store = get_active_transfer_store()
+    try:
+        session = store.get_session(tid)
+    except ValueError:
+        return ApiResponse.error('Invalid transfer_id', status_code=400)
+    transfer_owner = (
+        f'user:{principal.username}' if getattr(principal, 'username', None) else ''
+    )
+    if (
+        session is None
+        or not transfer_owner
+        or not session.can_read(transfer_owner)
+        or session.status != 'completed'
+    ):
+        return ApiResponse.error('Transfer session not found or incomplete', status_code=409)
+    if session.size_bytes > runtime.apk_max_file_size:
+        return ApiResponse.error(
+            f'File too large, max {runtime.apk_max_file_size // (1024 * 1024)}MB',
+            status_code=413,
         )
-        if (
-            session is None
-            or not transfer_owner
-            or not session.can_read(transfer_owner)
-            or session.status != 'completed'
-        ):
-            return ApiResponse.error('Transfer session not found or incomplete', status_code=409)
-        if session.size_bytes > runtime.apk_max_file_size:
-            return ApiResponse.error(
-                f'File too large, max {runtime.apk_max_file_size // (1024 * 1024)}MB',
-                status_code=413,
-            )
-        raw_name = file_name or session.filename
-    else:
-        raw_name = file_name or file.filename
+    raw_name = file_name or session.filename
 
     try:
         filename = normalize_apk_filename(raw_name)
@@ -142,18 +137,11 @@ async def upload_apk(
             session_has_files = any(entries)
         if session_has_files:
             return ApiResponse.error('Upload session directory is not empty', status_code=409)
-        if tid:
-            try:
-                await asyncio.to_thread(store.materialize_to, tid, Path(apk_path))
-                file_size = os.path.getsize(apk_path)
-            except FileNotFoundError:
-                return ApiResponse.error('Transfer blob is missing', status_code=409)
-        else:
-            try:
-                file_size = await save_upload_to_path(file, apk_path, runtime.apk_max_file_size)
-            except ValueError as e:
-                cleanup_files([apk_path])
-                return ApiResponse.error(str(e), status_code=413)
+        try:
+            await asyncio.to_thread(store.materialize_to, tid, Path(apk_path))
+            file_size = os.path.getsize(apk_path)
+        except FileNotFoundError:
+            return ApiResponse.error('Transfer blob is missing', status_code=409)
         try:
             create_apk_task(task_id, apk_path, filename, owner_id, actor_id=actor_id)
         except TaskCapacityError as exc:

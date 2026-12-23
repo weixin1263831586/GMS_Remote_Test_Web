@@ -15,11 +15,11 @@ from __future__ import annotations
 import sqlite3
 import threading
 import uuid
-from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
-from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.database import sqlite_transaction
+from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import utc_iso as utc_now_iso
 
 
@@ -28,66 +28,40 @@ _BODY_PREVIEW_CHARS = 500
 _MAX_ROWS = 5000
 
 
-class EmailOutboxStore:
+class EmailOutboxStore(SqliteStore):
     _REQUIRED_TABLES = frozenset({"email_outbox"})
 
-    def __init__(self, db_path: str | Path):
-        self.db_path = Path(db_path)
-        self._schema_lock = threading.RLock()
-        self._init_schema()
-
-    def _open_connection(self) -> sqlite3.Connection:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        return open_write_sqlite(self.db_path)
-
-    def _connect(self) -> sqlite3.Connection:
-        conn = self._open_connection()
-        existing_tables = {
-            str(row[0])
-            for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'"
-            ).fetchall()
-        }
-        if not self._REQUIRED_TABLES.issubset(existing_tables):
-            conn.close()
-            self._init_schema()
-            conn = self._open_connection()
-        return conn
-
-    def _init_schema(self) -> None:
-        # 进程安全（仓库硬规则）：BEGIN IMMEDIATE 串行化建表迁移，语句幂等。
-        with self._schema_lock, sqlite_transaction(self._open_connection()) as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS email_outbox (
-                    id TEXT PRIMARY KEY,
-                    created_at TEXT NOT NULL,
-                    channel TEXT NOT NULL DEFAULT 'unknown',
-                    owner_id TEXT NOT NULL DEFAULT '',
-                    username TEXT NOT NULL DEFAULT '',
-                    ref_type TEXT NOT NULL DEFAULT '',
-                    ref_id TEXT NOT NULL DEFAULT '',
-                    from_addr TEXT NOT NULL DEFAULT '',
-                    to_addrs TEXT NOT NULL DEFAULT '[]',
-                    cc_addrs TEXT NOT NULL DEFAULT '[]',
-                    subject TEXT NOT NULL DEFAULT '',
-                    body_preview TEXT NOT NULL DEFAULT '',
-                    is_html INTEGER NOT NULL DEFAULT 0,
-                    attachments TEXT NOT NULL DEFAULT '[]',
-                    sent INTEGER NOT NULL DEFAULT 0,
-                    mode TEXT NOT NULL DEFAULT '',
-                    error TEXT NOT NULL DEFAULT ''
-                )
-            """)
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_email_outbox_created "
-                "ON email_outbox(created_at DESC)"
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS email_outbox (
+                id TEXT PRIMARY KEY,
+                created_at TEXT NOT NULL,
+                channel TEXT NOT NULL DEFAULT 'unknown',
+                owner_id TEXT NOT NULL DEFAULT '',
+                username TEXT NOT NULL DEFAULT '',
+                ref_type TEXT NOT NULL DEFAULT '',
+                ref_id TEXT NOT NULL DEFAULT '',
+                from_addr TEXT NOT NULL DEFAULT '',
+                to_addrs TEXT NOT NULL DEFAULT '[]',
+                cc_addrs TEXT NOT NULL DEFAULT '[]',
+                subject TEXT NOT NULL DEFAULT '',
+                body_preview TEXT NOT NULL DEFAULT '',
+                is_html INTEGER NOT NULL DEFAULT 0,
+                attachments TEXT NOT NULL DEFAULT '[]',
+                sent INTEGER NOT NULL DEFAULT 0,
+                mode TEXT NOT NULL DEFAULT '',
+                error TEXT NOT NULL DEFAULT ''
             )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_email_outbox_owner "
-                "ON email_outbox(owner_id, created_at DESC)"
-            )
-            conn.execute("PRAGMA user_version = 1")
+        """)
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_email_outbox_created "
+            "ON email_outbox(created_at DESC)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_email_outbox_owner "
+            "ON email_outbox(owner_id, created_at DESC)"
+        )
+        conn.execute("PRAGMA user_version = 1")
 
     def record(self, entry: dict[str, Any]) -> str:
         """Insert one ledger row; never raises to the sender.

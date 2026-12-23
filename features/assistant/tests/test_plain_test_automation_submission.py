@@ -267,7 +267,7 @@ async def test_generic_agent_test_start_cannot_bypass_ats(monkeypatch):
         {"devices": ["ABC"], "test_suite": "/opt/cts"},
     )
     assert result.success is False
-    assert "GMS ATS" in result.error
+    assert "自动工坊" in result.error
     direct.assert_not_called()
 
 

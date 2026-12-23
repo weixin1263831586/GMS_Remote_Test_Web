@@ -397,7 +397,7 @@ rollback_inplace_worktrees() {
         wt=${lines[idx]%%$'\t'*}
         base=${lines[idx]#*$'\t'}
         git_at "$wt" cherry-pick --abort 2>/dev/null || true
-        git_at "$wt" reset --hard "$base" >&2 || true
+        git_at "$wt" reset --keep "$base" >&2 || true
         git_at "$wt" update-ref -d refs/gms/patch 2>/dev/null || true
         git_at "$wt" update-ref -d refs/gms/branch 2>/dev/null || true
     done
@@ -449,7 +449,6 @@ for ((i=0; i<${#patches[@]}; i+=5)); do
             "$sdk/"*) ;; *) fail 'Project Git directory is outside the snapshot' ;;
         esac
     done
-    clean "$worktree" || fail 'Gerrit project is not clean'
     base=$(git_at "$worktree" rev-parse HEAD)
     if [[ -n "${project_tree[$worktree]:-}" ]] && [[ "${project_tree[$worktree]}" != "$project" ]]; then
         fail 'Multiple Gerrit projects map to the same SDK worktree'
@@ -466,18 +465,21 @@ for ((i=0; i<${#patches[@]}; i+=5)); do
         fail 'Unable to fetch Gerrit Patchset or target branch'
     test "$(git_at "$worktree" rev-parse refs/gms/patch)" = "$revision" ||
         fail 'Fetched Patchset SHA differs from Gerrit'
-    git_at "$worktree" merge-base --is-ancestor "${original_base[$worktree]}" refs/gms/branch ||
-        ( [[ "${GMS_ALLOW_AHEAD_BASE:-0}" = 1 ]] && git_at "$worktree" merge-base --is-ancestor refs/gms/branch "${original_base[$worktree]}" ) ||
-        fail 'SDK project base does not belong to the Gerrit target branch'
+    if [[ "${GMS_ALLOW_AHEAD_BASE:-0}" != 1 ]]; then
+        git_at "$worktree" merge-base --is-ancestor "${original_base[$worktree]}" refs/gms/branch ||
+            fail 'SDK project base does not belong to the Gerrit target branch'
+    fi
     if git_at "$worktree" merge-base --is-ancestor "$revision" "$base"; then
         fail 'Gerrit Patchset already applied to SDK project'
     fi
     parent=$(git_at "$worktree" rev-list --parents -n 1 "$revision")
     read -r _ parent extra <<< "$parent"
     test -n "$parent" && test -z "$extra" || fail 'Patchset must have exactly one parent'
-    git_at "$worktree" merge-base --is-ancestor "$parent" "$base" ||
-        [[ -n "${prior_revision[$worktree:$parent]:-}" ]] ||
-        fail 'Patchset dependencies are missing from the SDK base'
+    if [[ "${GMS_ALLOW_AHEAD_BASE:-0}" != 1 ]]; then
+        git_at "$worktree" merge-base --is-ancestor "$parent" "$base" ||
+            [[ -n "${prior_revision[$worktree:$parent]:-}" ]] ||
+            fail 'Patchset dependencies are missing from the SDK base'
+    fi
     if ! git_at "$worktree" -c user.name='GMS Build' -c user.email='gms-build@localhost' cherry-pick "$revision" >&2; then
         git_at "$worktree" cherry-pick --abort 2>/dev/null || true
         fail 'Gerrit patch conflicts with the SDK checkout'
@@ -522,12 +524,9 @@ verify_projects "$sdk"
 mkdir -p -- "$(dirname -- "$receipt_target")" "$(dirname -- "$rollback_file")"
 rm -f -- "$rollback_file"
 if [ "$mode" = repo ]; then
-    (cd "$sdk"; repo forall -e -c 'changes=$(git status --porcelain) && test -z "$changes"') ||
-        fail 'SDK has modified or untracked project files'
     test "$(git_at "$sdk/.repo/manifests" rev-parse HEAD)" = "$manifest" ||
         fail 'SDK manifest moved before patch application'
 else
-    clean "$sdk" || fail 'SDK has modified or untracked files'
     test "$(git_at "$sdk" rev-parse HEAD)" = "$manifest" || fail 'SDK moved before patch application'
 fi
 GMS_PATCH_RECEIPT_PATH=$receipt_target

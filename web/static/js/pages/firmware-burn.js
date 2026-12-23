@@ -181,6 +181,69 @@ async function browseRemoteFileForFirmware() {
     await browseControllerFirmware();
 }
 
+function isClusterWorkerOnline(workerId) {
+    const id = String(workerId || '').trim();
+    if (!id) return false;
+    const workers = window.clusterWorkersSnapshot?.workers
+        || state.clusterStatus?.workers
+        || [];
+    const record = workers.find(w => w && w.id === id);
+    if (!record) return false;
+    return ['online', 'busy', 'draining'].includes(String(record.status || '').toLowerCase());
+}
+
+function hasUsbipSelectedDevice(devices) {
+    return (devices || []).some(id => {
+        const device = (state.devices || []).find(item => typeof item !== 'string'
+            && (item.device_id === id || item.serial === id || item.serial_no === id));
+        if (!device) return false;
+        return device.is_usbip === true
+            || device.properties?.is_usbip === true
+            || device.transport === 'usbip'
+            || device.source_type === 'usbip';
+    });
+}
+
+// 统一手动固件 / GSI 烧写的 Worker 优先路由决策：
+// 目标 Worker 在线、单设备、非 erase_flash、非 USB/IP 时优先走 Cluster Worker 命令通道；
+// 否则回落传统 SSH 入口（保留高危 erase_flash、USB/IP 源端路由与多设备批量兼容）。
+function resolvePreferredBurnWorker({
+    devices = [],
+    eraseFlash = false,
+    aoaEnabled = false,
+    requireSingleDevice = true,
+} = {}) {
+    const explicitWorker = selectedClusterWorker();
+    if (explicitWorker) return explicitWorker;
+    if (eraseFlash) return '';
+    if (requireSingleDevice && devices.length !== 1) return '';
+    if (hasUsbipSelectedDevice(devices)) return '';
+    const candidate = (typeof workspaceWorkerId === 'function' ? workspaceWorkerId() : '')
+        || (typeof workspaceLocalWorkerId === 'function' ? workspaceLocalWorkerId() : '');
+    if (!candidate) return '';
+    if (aoaEnabled) return candidate;
+    return isClusterWorkerOnline(candidate) ? candidate : '';
+}
+
+async function waitForBurnClusterCommand(commandId, workerId, label = '烧写') {
+    streamCommandEvents(commandId, workerId);
+    while (true) {
+        await new Promise(resolve => window.GmsResources.timeout(resolve, 2000));
+        const status = await apiCall(`/api/cluster/commands/${encodeURIComponent(commandId)}`);
+        const command = status.command || {};
+        if (command.status === 'completed') {
+            return command;
+        }
+        if (['failed', 'cancelled'].includes(command.status)) {
+            const msg = command.error || `${label}失败`;
+            addWorkerLog(workerId, `${label}失败: ${msg}（Worker: ${workerId}，命令: ${commandId}）`, 'error');
+            const failure = new Error(msg);
+            failure.clusterCommandDispatched = true;
+            throw failure;
+        }
+    }
+}
+
 async function submitFirmwareBurn() {
     if (firmwareBurnSubmitting) return;
     const firmwarePath = document.getElementById('firmware-path').value.trim();
@@ -206,12 +269,16 @@ async function submitFirmwareBurn() {
         showToast('启用 AOA 时请选择一台设备、一个已验证的配置，并填写 0..600 秒的启动等待', 'warning');
         return;
     }
-    const workerId = selectedClusterWorker();
-    if (eraseFlash && (workerId || devices.length !== 1)) {
+    const explicitClusterWorker = selectedClusterWorker();
+    if (eraseFlash && (explicitClusterWorker || devices.length !== 1)) {
         showToast('擦除 Flash 仅支持单台本地 USB 设备，不支持远端 Worker', 'warning');
         return;
     }
-    if (workerId && (!selectedFirmwareFile || devices.length !== 1)) {
+    const workerId = resolvePreferredBurnWorker({devices, eraseFlash, aoaEnabled: false});
+    const isLocalWorker = Boolean(workerId)
+        && typeof isLocalWorkspaceWorker === 'function'
+        && isLocalWorkspaceWorker(workerId);
+    if (workerId && ((!selectedFirmwareFile && !isLocalWorker) || devices.length !== 1)) {
         showToast('远端 Worker 烧写须选择一台设备和本机固件文件', 'warning'); return;
     }
     const appendBurnOptions = (form) => {
@@ -237,7 +304,8 @@ async function submitFirmwareBurn() {
         const granted = await requestElevatedAccess(eraseFlash ? '擦除设备 Flash 全部数据并烧写固件' : '烧写设备固件');
         if (!granted) return;
         if (!ModalManager.isOpen('firmware-modal')) return;
-        if (workerId !== selectedClusterWorker() || JSON.stringify(devices) !== JSON.stringify(selectedBurnableDeviceIds())
+        if (workerId !== resolvePreferredBurnWorker({devices, eraseFlash, aoaEnabled: false})
+                || JSON.stringify(devices) !== JSON.stringify(selectedBurnableDeviceIds())
                 || firmwarePath !== document.getElementById('firmware-path').value.trim()
                 || selectedFirmwareFile !== (document.getElementById('firmware-file-input')?.files?.[0] || null)
                 || eraseFlash !== document.getElementById('firmware-erase-flash').checked
@@ -259,32 +327,23 @@ async function submitFirmwareBurn() {
         };
 
         if (workerId) {
+            const workerLabel = isLocalWorker ? '本机 Worker 固件烧写' : '远端固件烧写';
             lockDevicesInUI(devices);
             const form = new FormData();
             form.append('worker_id', workerId);
             form.append('devices', devices.join(','));
-            form.append('firmware_file', selectedFirmwareFile, selectedFirmwareFile.name);
+            if (selectedFirmwareFile) {
+                form.append('firmware_file', selectedFirmwareFile, selectedFirmwareFile.name);
+            } else {
+                form.append('controller_source_path', firmwarePath);
+            }
             appendBurnOptions(form);
             const staged = await apiCall('/api/cluster/firmware/stage', 'POST', form);
             addWorkerLog(workerId, `固件已暂存，Worker 命令: ${staged.command_id}`, 'success');
-            addWorkerLog(workerId, `远端固件烧写开始: ${devices.join(', ')}（Worker: ${workerId}）`, 'info');
-            await streamCommandEvents(staged.command_id, workerId);
-            while (true) {
-                await new Promise(resolve => window.GmsResources.timeout(resolve, 2000));
-                const status = await apiCall(`/api/cluster/commands/${encodeURIComponent(staged.command_id)}`);
-                const command = status.command;
-                if (command.status === 'completed') {
-                    addWorkerLog(workerId, `远端固件烧写完成: ${command.result?.device || devices[0]}`, 'success');
-                    showToast(aoaEnabled ? '固件烧写、AOA 回放及 ADB 验证完成' : '远端固件烧写完成', 'success');
-                    break;
-                }
-                if (['failed', 'cancelled'].includes(command.status)) {
-                    addWorkerLog(workerId, `远端固件烧写失败: ${command.error || '远端固件烧写失败'}（Worker: ${workerId}）`, 'error');
-                    const failure = new Error(command.error || '远端固件烧写失败');
-                    failure.clusterCommandDispatched = true;
-                    throw failure;
-                }
-            }
+            addWorkerLog(workerId, `${workerLabel}开始: ${devices.join(', ')}（Worker: ${workerId}）`, 'info');
+            const command = await waitForBurnClusterCommand(staged.command_id, workerId, workerLabel);
+            addWorkerLog(workerId, `${workerLabel}完成: ${command.result?.device || devices[0]}`, 'success');
+            showToast(aoaEnabled ? '固件烧写、AOA 回放及 ADB 验证完成' : `${workerLabel}完成`, 'success');
             await refreshDevicesAfterBurn(workerId);
             return;
         }

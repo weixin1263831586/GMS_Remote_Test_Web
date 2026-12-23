@@ -194,3 +194,39 @@ def export_convergence_patches(
     except (LookupError, PermissionError, ValueError) as exc:
         raise _map_error(exc) from exc
     return {"success": True, "data": exported}
+
+
+@router.get("/sessions/{session_id}/source")
+def read_convergence_source_file(
+    session_id: str,
+    path: str = Query(..., min_length=1, max_length=512),
+    start_line: int = Query(default=1, ge=1, le=500000),
+    end_line: int = Query(default=200, ge=1, le=500000),
+    user: CurrentUser = Depends(require_permission("automation.read")),
+):
+    """Breakpoint 6: Read a bounded slice of an SDK source file for this convergence session."""
+    try:
+        data = _service().read_source_file(
+            session_id,
+            user,
+            path=path,
+            start_line=start_line,
+            end_line=end_line,
+        )
+    except (LookupError, PermissionError, ValueError) as exc:
+        raise _map_error(exc) from exc
+    return {"success": True, "data": data}
+
+
+@router.post("/sessions/{session_id}/wake")
+def wake_convergence_agent(
+    session_id: str,
+    force: bool = Query(default=True),
+    user: CurrentUser = Depends(require_permission("automation.convergence")),
+):
+    """Breakpoint 6: Trigger an Agent wake-up notification for an actionable convergence session."""
+    try:
+        receipt = _service().trigger_wake(session_id, user, force=force)
+    except (LookupError, PermissionError, ValueError) as exc:
+        raise _map_error(exc) from exc
+    return {"success": True, "data": receipt}

@@ -47,7 +47,7 @@ def test_apk_workbench_has_no_private_navigation_geometry():
     assert "GmsWorkspaceTabs.bind" in script
     assert "initApkSourceResizer" not in script
     assert "apk_source_tree_width" not in script
-    for filename in ("apk-workbench.css", "apk-analysis.css", "common-page.css", "other-workspaces.css"):
+    for filename in ("apk-workbench.css", "common-page.css", "other-workspaces.css"):
         source = (CSS / filename).read_text(encoding="utf-8")
         assert "--apk-source-tree-width" not in source
         assert ".apk-source-layout" not in source

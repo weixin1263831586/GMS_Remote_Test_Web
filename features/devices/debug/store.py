@@ -7,19 +7,19 @@ import time
 import uuid
 from pathlib import Path
 
-from foundation.database import open_initialized_sqlite
 from foundation.error_model import ApiError
+from foundation.sqlite_store import SqliteStore
 
 
-class DebugStore:
+class DebugStore(SqliteStore):
+    _REQUIRED_TABLES = frozenset({"debug_sessions", "debug_operations"})
+    _SCHEMA_VERSION = 1
+
     def __init__(self, root: Path):
-        root.mkdir(parents=True, exist_ok=True)
-        self.db = root / "debug.sqlite3"
-        self.connect().close()
+        super().__init__(root / "debug.sqlite3")
+        self.db = self.db_path
 
-    @staticmethod
-    def _initialize_schema(conn):
-        conn.execute("BEGIN IMMEDIATE")
+    def _apply_schema(self, conn) -> None:
         conn.execute("""CREATE TABLE IF NOT EXISTS debug_sessions (
                 id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, actor_id TEXT NOT NULL,
                 status TEXT NOT NULL, expires_at REAL NOT NULL, busy TEXT NOT NULL DEFAULT '',
@@ -30,10 +30,9 @@ class DebugStore:
                 started_at REAL NOT NULL, finished_at REAL, status TEXT NOT NULL,
                 details TEXT NOT NULL, result TEXT NOT NULL DEFAULT '{}'
             )""")
-        conn.execute('PRAGMA user_version = 1')
 
     def connect(self):
-        return open_initialized_sqlite(self.db, self._initialize_schema)
+        return self._connect()
 
     @staticmethod
     def decode(row):

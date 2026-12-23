@@ -18,7 +18,11 @@ from features.test_execution import get_default_suites_path
 from foundation.command_result import CommandResult, remote_work_unconfirmed
 from foundation.common_utils import strip_ansi_codes
 from foundation.error_model import ApiError, record_internal_error
-from foundation.fastboot_workflow import FastbootPreparer, vendor_partition
+from foundation.fastboot_workflow import (
+    FastbootPreparer,
+    build_gsi_burn_argv,
+    diagnose_gsi_burn_failure,
+)
 from foundation.remote_execution import (
     begin_remote_execution,
     observe_remote_execution,
@@ -103,7 +107,7 @@ async def _burn_gsi(req: GSIBurnRequest, request: Request):
     # 烧写作业记录（归属/状态/终态）与固件烧写共用同一个任务种类：
     # GSI 同样是重写设备分区、可能无法确认远端退出的破坏性操作。
     if req.aoa_profile_id:
-        return ApiError.conflict("传统 SSH GSI 烧写不支持可信 AOA 接续；请选择已升级的 Worker 或 ATS").to_response()
+        return ApiError.conflict("传统 SSH GSI 烧写不支持可信 AOA 接续；请选择已升级的 Worker 或自动化流水线").to_response()
     burn = None
     results: list[dict] = []
     try:
@@ -444,40 +448,6 @@ async def _burn_gsi(req: GSIBurnRequest, request: Request):
         return ApiError.internal(message).to_response()
 
 
-def diagnose_gsi_burn_failure(output: str) -> str:
-    """Convert common fastboot failures into an actionable user-facing message."""
-    clean_output = strip_ansi_codes(output).strip()
-    lowered = clean_output.lower()
-
-    if (
-        "command not available on locked devices" in lowered
-        or "download is not allowed on locked devices" in lowered
-        or "flashing is not allowed in lock state" in lowered
-    ):
-        return (
-            "设备 Bootloader 自动解锁未成功，仍禁止删除、调整或写入分区。"
-            "请确认设备允许 OEM 解锁并检查解锁命令输出。"
-        )
-
-    if "partition should be flashed in fastbootd" in lowered:
-        return "设备未处于 Fastbootd，无法写入动态分区；请重新进入 Fastbootd 后重试。"
-
-    if "no such file or directory" in lowered or "cannot load" in lowered:
-        return "GSI 镜像文件不存在或无法读取，请检查 System/Boot/Vendor Boot 镜像路径和权限。"
-
-    if "device " in lowered and " not found" in lowered:
-        return "Fastboot 未找到目标设备，请检查 USB 连接、设备序列号和当前 Fastboot/Fastbootd 状态。"
-
-    meaningful_lines = [
-        line.strip()
-        for line in clean_output.splitlines()
-        if line.strip() and not line.strip().startswith("< waiting for")
-    ]
-    if meaningful_lines:
-        return " ".join(meaningful_lines[-3:])[-600:]
-    return "GSI 烧写命令执行失败，未返回有效错误信息；请检查设备连接和 Fastboot 状态。"
-
-
 def upload_gsi_assets(
     *,
     ssh,
@@ -548,20 +518,18 @@ def prepare_gsi_command(
             timeout=timeout,
         )
 
-    partition = vendor_partition(vendor_img, gki=gki) if vendor_img else ""
     prepared = FastbootPreparer(
         remote_runner,
         on_transport_reset=on_transport_reset,
     ).prepare_gsi_fastbootd(device)
-    argv = [
-        "env",
-        "GMS_GSI_DEFER_REBOOT=1",
+    argv = build_gsi_burn_argv(
         remote_script,
         device,
         prepared.oem_argument("unlock"),
-        system_img,
-        misc_img,
-    ]
-    if vendor_img:
-        argv.extend([partition, vendor_img])
+        system_img=system_img,
+        misc_img=misc_img,
+        vendor_img=vendor_img,
+        gki=gki,
+        defer_reboot=True,
+    )
     return shlex.join(argv)

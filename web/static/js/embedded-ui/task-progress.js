@@ -48,16 +48,28 @@
                 row.dataset.stageState = stage.state;
                 row.append(node('span', 'ui-task-stage-name', stage.label));
                 const duration = node('span', 'ui-meta', elapsed(stage.elapsed_seconds));
+                if (stage.state === 'running' && window.GmsLiveClock) {
+                    const parsedStart = stage.started_at ? Date.parse(String(stage.started_at)) : NaN;
+                    const startMs = Number.isFinite(parsedStart)
+                        ? parsedStart
+                        : window.GmsLiveClock.startMsFromElapsed(stage.elapsed_seconds);
+                    if (Number.isFinite(startMs)) {
+                        duration.dataset.liveElapsedStart = String(startMs);
+                        duration.dataset.liveElapsedFormat = 'cn';
+                    }
+                }
                 row.append(duration, node('span', 'ui-status' + (tone ? ' ' + tone : ''), label));
                 list.append(row);
             }
             container.replaceChildren(track, list);
+            window.GmsLiveClock?.sync();
         },
         reset(container) {
             if (!container) return;
             delete container.dataset.snapshot;
             container.hidden = true;
             container.replaceChildren();
+            window.GmsLiveClock?.sync();
         },
     });
 })();

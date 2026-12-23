@@ -153,11 +153,6 @@ def inspect_project(root, multi, project, candidate, names, trusted, selected, l
     actual = sorted({tuple(remote_identity(url)) for url in urls})
     if not actual or any(url not in trusted for url in actual):
         fail("SDK Git Remote identity mismatch: " + project)
-    status_args = ["status", "--porcelain", "--untracked-files=normal"]
-    if relative == ".":
-        status_args.extend(["--", ":(exclude).gms_build_logs"])
-    if git(worktree, *status_args):
-        fail("SDK project has modified or untracked files: " + project)
     return {"project": project, "repo_path": relative,
                      "remote_sha256": digest(json.dumps(actual[0] if legacy else actual, separators=(",", ":"))),
                      **({} if legacy else {"manifest_project": manifest_project,

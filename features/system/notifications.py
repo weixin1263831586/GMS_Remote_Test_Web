@@ -9,7 +9,6 @@ import sqlite3
 import threading
 import uuid
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
@@ -23,7 +22,7 @@ from foundation.config import (
     VALID_NOTIFICATION_LEVELS,
     settings,
 )
-from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.database import sqlite_transaction
 from foundation.errors import handle_api_errors
 from foundation.events import (
     EVENT_DEVICE_LOCK_CHANGED,
@@ -32,6 +31,7 @@ from foundation.events import (
     event_bus,
 )
 from foundation.responses import ApiResponse
+from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import parse_utc, utc_iso, utc_now
 from foundation.websocket_registry import notification_owners, send_to_owner
 
@@ -47,53 +47,33 @@ _event_subscription: Callable[[], None] | None = None
 _event_subscription_lock = threading.Lock()
 
 
-class NotificationStore:
+class NotificationStore(SqliteStore):
     """Transactional, owner-scoped notification history."""
 
-    def __init__(self, db_path: str | Path):
-        self.db_path = Path(db_path)
-        self._schema_lock = threading.RLock()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._initialize()
+    _REQUIRED_TABLES = frozenset({"notifications"})
+    _FILE_MODE = 0o600
+    _BEGIN_IMMEDIATE_SCHEMA = False
 
-    def _initialize(self) -> None:
-        with self._schema_lock, sqlite_transaction(self._open_connection()) as conn:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS notifications (
-                    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-                    notification_id TEXT NOT NULL,
-                    owner_id TEXT NOT NULL,
-                    timestamp TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    message TEXT NOT NULL,
-                    level TEXT NOT NULL,
-                    category TEXT NOT NULL,
-                    is_read INTEGER NOT NULL DEFAULT 0,
-                    data_json TEXT NOT NULL DEFAULT '{}',
-                    UNIQUE(owner_id, notification_id)
-                );
-                CREATE INDEX IF NOT EXISTS idx_notifications_owner_sequence
-                    ON notifications(owner_id, sequence DESC);
-                """
-            )
-        self.db_path.chmod(0o600)
-
-    def _open_connection(self) -> sqlite3.Connection:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        return open_write_sqlite(self.db_path)
-
-    def _connect(self) -> sqlite3.Connection:
-        conn = self._open_connection()
-        schema_exists = conn.execute(
-            """SELECT 1 FROM sqlite_master
-               WHERE type='table' AND name='notifications'"""
-        ).fetchone() is not None
-        if not schema_exists:
-            conn.close()
-            self._initialize()
-            conn = self._open_connection()
-        return conn
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS notifications (
+                sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                notification_id TEXT NOT NULL,
+                owner_id TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                title TEXT NOT NULL,
+                message TEXT NOT NULL,
+                level TEXT NOT NULL,
+                category TEXT NOT NULL,
+                is_read INTEGER NOT NULL DEFAULT 0,
+                data_json TEXT NOT NULL DEFAULT '{}',
+                UNIQUE(owner_id, notification_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_notifications_owner_sequence
+                ON notifications(owner_id, sequence DESC);
+            """
+        )
 
     @staticmethod
     def _decode(row: sqlite3.Row) -> dict[str, Any]:

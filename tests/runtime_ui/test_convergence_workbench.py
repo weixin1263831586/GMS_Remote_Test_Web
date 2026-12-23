@@ -130,6 +130,9 @@ class ConvergenceWorkbenchUiTest(RuntimeUiHarness):
             page.locator("#convergence-name").fill("E2E CTS 收敛验证")
             page.locator("#convergence-base-run").select_option(base_run_id)
             page.locator("#convergence-allowed-prefixes").fill("frameworks/")
+            page.locator("#convergence-auto-wake").check()
+            page.locator("#convergence-wake-webhook-url").fill("http://127.0.0.1:8787/hooks/convergence")
+            page.locator("#convergence-wake-cooldown").fill("60")
             page.locator("#convergence-create-submit").click()
 
             # 3. Workbench opens with clustered failure evidence
@@ -139,11 +142,19 @@ class ConvergenceWorkbenchUiTest(RuntimeUiHarness):
                 "CtsWindowManagerDeviceTestCases"
             )
             expect(page.locator("#convergence-detail-summary")).to_contain_text("待诊断/提议补丁")
+            expect(page.locator("#convergence-detail-summary")).to_contain_text("自动唤醒：已开启")
 
-            # Capture session id via API for test synchronization
+            # Capture session id via API for test synchronization & verify wake policy persisted
             sessions_resp = page.request.get(f"{self.base_url}/api/automation/convergence/sessions")
             self.assertTrue(sessions_resp.ok)
-            session_id = sessions_resp.json()["data"]["items"][0]["id"]
+            created_session = sessions_resp.json()["data"]["items"][0]
+            session_id = created_session["id"]
+            self.assertTrue(created_session["policy"]["auto_wake_enabled"])
+            self.assertEqual(
+                created_session["policy"]["wake_webhook_url"],
+                "http://127.0.0.1:8787/hooks/convergence",
+            )
+            self.assertEqual(created_session["policy"]["wake_cooldown_seconds"], 60)
 
             # 4. Submit patch proposal -> queues for human approval
             page.locator("#convergence-patch-summary").fill("Fix DisplayPolicy insets")

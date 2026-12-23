@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from features.auth import (
+    AutomationCapabilityError,
     CurrentUser,
     auth_service,
     automation_granted_capabilities,
@@ -27,7 +28,35 @@ from features.automation.executors import (
     HttpAutomationExecutor,
     StubAutomationExecutor,
 )
-from features.automation.models import TERMINAL_STATUSES, AutomationRunCreateRequest
+from features.automation.models import (
+    RUN_STATUS_ANALYSIS_FAILED,
+    RUN_STATUS_ANALYZING,
+    RUN_STATUS_AOA_FAILED,
+    RUN_STATUS_AOA_RECOVERING,
+    RUN_STATUS_ARTIFACT_FETCHING,
+    RUN_STATUS_ARTIFACT_MISSING,
+    RUN_STATUS_BOOTLOADER_PREPARING,
+    RUN_STATUS_BOOTLOADER_VERIFYING,
+    RUN_STATUS_CANCELLED,
+    RUN_STATUS_COMPLETED,
+    RUN_STATUS_FLASH_FAILED,
+    RUN_STATUS_FLASHING,
+    RUN_STATUS_GSI_FLASHING,
+    RUN_STATUS_GSI_VERIFYING,
+    RUN_STATUS_JENKINS_FAILED,
+    RUN_STATUS_POST_FLASH_VERIFYING,
+    RUN_STATUS_REPORT_COLLECTING,
+    RUN_STATUS_REPORTING,
+    RUN_STATUS_REPORTING_FAILED,
+    RUN_STATUS_TEST_FAILED,
+    RUN_STATUS_TEST_RUNNING,
+    RUN_STATUS_TESTING,
+    RUN_STATUS_WAITING_DEVICE,
+    RUN_STATUS_WIFI_CONNECTING,
+    RUN_STATUS_WIFI_FAILED,
+    TERMINAL_STATUSES,
+    AutomationRunCreateRequest,
+)
 from features.automation.orchestrator import AutomationOrchestrator
 from features.automation.plan_models import validate_persisted_execution_plan, workflow_wifi_ssid
 from features.automation.profiles import (
@@ -54,6 +83,145 @@ GerritQuery = Callable[[str, str, int], Awaitable[list[dict[str, Any]]]]
 
 class AutomationNotFoundError(LookupError):
     pass
+
+
+_RESUME_STAGE_ORDER = (
+    RUN_STATUS_ARTIFACT_FETCHING,
+    RUN_STATUS_FLASHING,
+    RUN_STATUS_AOA_RECOVERING,
+    RUN_STATUS_POST_FLASH_VERIFYING,
+    RUN_STATUS_GSI_FLASHING,
+    RUN_STATUS_GSI_VERIFYING,
+    RUN_STATUS_BOOTLOADER_PREPARING,
+    RUN_STATUS_BOOTLOADER_VERIFYING,
+    RUN_STATUS_WIFI_CONNECTING,
+    RUN_STATUS_TESTING,
+    RUN_STATUS_REPORT_COLLECTING,
+    RUN_STATUS_ANALYZING,
+    RUN_STATUS_REPORTING,
+)
+
+_RESUME_STAGE_LABELS = {
+    RUN_STATUS_ARTIFACT_FETCHING: "获取固件产物",
+    RUN_STATUS_FLASHING: "固件烧写",
+    RUN_STATUS_AOA_RECOVERING: "AOA 恢复",
+    RUN_STATUS_POST_FLASH_VERIFYING: "刷机后校验",
+    RUN_STATUS_GSI_FLASHING: "GSI 烧写",
+    RUN_STATUS_GSI_VERIFYING: "GSI 校验",
+    RUN_STATUS_BOOTLOADER_PREPARING: "Bootloader 设置",
+    RUN_STATUS_BOOTLOADER_VERIFYING: "Bootloader 校验",
+    RUN_STATUS_WIFI_CONNECTING: "连接 Wi-Fi",
+    RUN_STATUS_TESTING: "执行测试",
+    RUN_STATUS_REPORT_COLLECTING: "拉取测试报告",
+    RUN_STATUS_ANALYZING: "分析测试报告",
+    RUN_STATUS_REPORTING: "归档报告",
+}
+
+_STATUS_FALLBACK_STAGE = {
+    RUN_STATUS_ARTIFACT_MISSING: RUN_STATUS_ARTIFACT_FETCHING,
+    RUN_STATUS_FLASH_FAILED: RUN_STATUS_FLASHING,
+    RUN_STATUS_AOA_FAILED: RUN_STATUS_AOA_RECOVERING,
+    RUN_STATUS_WIFI_FAILED: RUN_STATUS_WIFI_CONNECTING,
+    RUN_STATUS_TEST_FAILED: RUN_STATUS_TESTING,
+    RUN_STATUS_ANALYSIS_FAILED: RUN_STATUS_ANALYZING,
+    RUN_STATUS_REPORTING_FAILED: RUN_STATUS_REPORTING,
+}
+
+
+def resume_plan_for_run(run: dict[str, Any]) -> dict[str, Any] | None:
+    """Compute whether a failed run can resume from its failed stage instead of rerunning all stages."""
+    status = str(run.get("status") or "")
+    if status not in TERMINAL_STATUSES or status in {
+        RUN_STATUS_COMPLETED,
+        RUN_STATUS_CANCELLED,
+        RUN_STATUS_JENKINS_FAILED,
+    }:
+        return None
+    try:
+        old_result = json.loads(run.get("result_json") or "{}")
+    except (TypeError, ValueError):
+        old_result = {}
+    if not isinstance(old_result, dict):
+        old_result = {}
+    checkpoint = old_result.get("failure_checkpoint") if isinstance(old_result.get("failure_checkpoint"), dict) else {}
+    from features.automation.orchestrator import cleanup_state
+
+    cleanup = cleanup_state(run) if run.get("device_reservation_id") else ""
+    if checkpoint.get("reconcile_required") and cleanup != "released":
+        return None
+    if run.get("device_reservation_id") and cleanup in {"pending", "reconcile_required"}:
+        return None
+
+    failed_stage = str(checkpoint.get("stage") or "").strip() or _STATUS_FALLBACK_STAGE.get(status, "")
+    if failed_stage == RUN_STATUS_TEST_RUNNING:
+        failed_stage = RUN_STATUS_TESTING
+    if failed_stage not in _RESUME_STAGE_LABELS:
+        return None
+
+    try:
+        plan_obj = json.loads(run.get("test_plan_json") or "{}")
+    except (TypeError, ValueError):
+        plan_obj = {}
+    if not isinstance(plan_obj, dict):
+        plan_obj = {}
+    from features.automation.run_history import run_has_build_stage
+
+    has_build = run_has_build_stage(run)
+    has_build_ref = bool(
+        run.get("jenkins_build_number") or run.get("jenkins_build_url") or run.get("jenkins_queue_url")
+    )
+    has_artifact = bool(
+        run.get("artifact_url") or run.get("artifact_path") or run.get("build_artifact_id")
+    )
+    flash_mode = str((plan_obj.get("flash") or {}).get("mode") or "").strip().lower()
+    has_flash = flash_mode != "skip"
+
+    if failed_stage == RUN_STATUS_ARTIFACT_FETCHING and not has_build_ref:
+        return None
+    if failed_stage == RUN_STATUS_FLASHING and not (has_build and has_artifact):
+        return None
+    if failed_stage == RUN_STATUS_REPORT_COLLECTING and not run.get("cluster_job_id"):
+        return None
+    if failed_stage == RUN_STATUS_ANALYZING and not (run.get("report_timestamp") or run.get("report_id")):
+        return None
+
+    stage_index = _RESUME_STAGE_ORDER.index(failed_stage)
+    skipped_stages: list[str] = []
+    if has_build:
+        skipped_stages.append("固件编译")
+    if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_FLASHING) and has_flash:
+        skipped_stages.append("固件烧写")
+    if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_AOA_RECOVERING) and old_result.get("aoa_result"):
+        skipped_stages.append("AOA 恢复")
+    if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_GSI_VERIFYING) and old_result.get("gsi_verified"):
+        skipped_stages.append("GSI 烧写")
+    if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_BOOTLOADER_VERIFYING) and old_result.get("bootloader_verified"):
+        skipped_stages.append("Bootloader 设置")
+    if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_WIFI_CONNECTING) and old_result.get("wifi_connection"):
+        skipped_stages.append("连接 Wi-Fi")
+    if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_TESTING):
+        skipped_stages.append("执行测试")
+    if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_REPORT_COLLECTING):
+        skipped_stages.append("拉取测试报告")
+    if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_ANALYZING):
+        skipped_stages.append("分析测试报告")
+    if not skipped_stages:
+        return None
+
+    needs_device_lock = failed_stage not in {
+        RUN_STATUS_ARTIFACT_FETCHING,
+        RUN_STATUS_REPORT_COLLECTING,
+        RUN_STATUS_ANALYZING,
+        RUN_STATUS_REPORTING,
+    }
+    return {
+        "can_resume": True,
+        "target_stage": failed_stage,
+        "start_status": RUN_STATUS_WAITING_DEVICE if needs_device_lock else failed_stage,
+        "needs_device_lock": needs_device_lock,
+        "stage_label": _RESUME_STAGE_LABELS[failed_stage],
+        "skipped_stages": skipped_stages,
+    }
 
 
 class AutomationService:
@@ -859,6 +1027,172 @@ class AutomationService:
         )
         return run
 
+    def resume_run(
+        self,
+        run_id: str,
+        principal: CurrentUser | None = None,
+        *,
+        elevated: bool = False,
+    ):
+        old = self.get_run(run_id)
+        if old.get('status') not in TERMINAL_STATUSES:
+            raise ValueError('Only failed terminal automation runs can be resumed')
+        require_human_automation_creator(principal)
+        try:
+            old_result = json.loads(old.get('result_json') or '{}')
+        except (TypeError, ValueError):
+            old_result = {}
+        if not isinstance(old_result, dict):
+            old_result = {}
+        checkpoint = (old_result.get('failure_checkpoint') if isinstance(old_result, dict) else None) or {}
+        from features.automation.orchestrator import cleanup_state
+
+        cleanup = cleanup_state(old) if old.get('device_reservation_id') else ''
+        if checkpoint.get('reconcile_required') and cleanup != 'released':
+            raise ValueError('Previous run execution is not confirmed; reconcile before resuming')
+        if old.get('device_reservation_id') and cleanup in {'pending', 'reconcile_required'}:
+            raise ValueError('Previous run device cleanup is not confirmed; reconcile before resuming')
+        resume_plan = resume_plan_for_run(old)
+        if not resume_plan:
+            raise ValueError('Current run state cannot resume from a mid-pipeline stage; use retry instead')
+
+        target_stage = resume_plan['target_stage']
+        stage_index = _RESUME_STAGE_ORDER.index(target_stage)
+        retry_plan, retry_build = run_plan_inputs(json.loads(old['test_plan_json']))
+        retry_policy = validate_persisted_execution_plan(retry_plan)
+        effective_plan = copy.deepcopy(retry_plan)
+        effective_plan.pop('build', None)
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_FLASHING):
+            flash_cfg = effective_plan.get('flash')
+            if isinstance(flash_cfg, dict):
+                flash_cfg['mode'] = 'skip'
+            else:
+                effective_plan['flash'] = {'mode': 'skip'}
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_GSI_VERIFYING):
+            effective_plan.pop('gsi', None)
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_BOOTLOADER_VERIFYING):
+            effective_plan['bootloader'] = 'keep'
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_TESTING):
+            effective_plan['test_mode'] = 'skip'
+        # 仅校验剩余阶段所需权限：已完成阶段（如构建/GSI）不再要求高权限；
+        # 缺失权限时统一抛 AutomationCapabilityError (403 + elevation_required) 以触发前端自动提权。
+        granted_capabilities = automation_granted_capabilities(
+            principal, effective_plan, elevated=elevated
+        )
+        self._require_partition_authority(effective_plan, principal, elevated=elevated)
+        create_request = AutomationRunCreateRequest(
+            profile_id=old['profile_id'],
+            source_type=old['source_type'],
+            project=old['project'],
+            branch=old['branch'],
+            gerrit_change_id=old['gerrit_change_id'],
+            gerrit_patchset=old['gerrit_patchset'],
+            gerrit_subject=old['gerrit_subject'],
+            owner=old['owner'],
+            jenkins_job=old.get('jenkins_job', ''),
+            artifact_url=old['artifact_url'],
+            artifact_path=old['artifact_path'],
+            devices=[],
+            test_plan={},
+        )
+        run_data = create_request.to_run_dict(self.new_run_id())
+        run_data['devices_json'] = old['devices_json']
+        if 'server_password' in retry_build:
+            retry_build.pop('server_password')
+            run_data['test_plan_json'] = json.dumps(retry_plan, ensure_ascii=False, separators=(',', ':'))
+        else:
+            run_data['test_plan_json'] = old['test_plan_json']
+        run_data['created_by'] = self._require_owner_id(old.get('created_by', ''))
+        run_data['actor_id'] = str(
+            principal.actor_id if principal else old.get('actor_id') or ''
+        ).strip()
+        run_data['created_by_username'] = old.get('created_by_username', '')
+        run_data['requested_by'] = str(
+            getattr(principal, 'username', '') or getattr(principal, 'id', '') or ''
+        )
+        run_data['worker_id'] = old.get('worker_id', '')
+        run_data['retry_of_run_id'] = old['id']
+        run_data['retry_limit'] = str(retry_policy.max_retries)
+        run_data['granted_capabilities'] = ','.join(granted_capabilities)
+
+        run_data['status'] = resume_plan['start_status']
+        run_data['current_stage'] = resume_plan['start_status']
+        run_data['jenkins_queue_url'] = old.get('jenkins_queue_url', '')
+        run_data['jenkins_build_number'] = old.get('jenkins_build_number', '')
+        run_data['jenkins_build_url'] = old.get('jenkins_build_url', '')
+        run_data['build_artifact_id'] = old.get('build_artifact_id', '')
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_FLASHING):
+            run_data['flash_stage_id'] = old.get('flash_stage_id', '')
+            run_data['flash_command_id'] = old.get('flash_command_id', '')
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_AOA_RECOVERING):
+            run_data['aoa_command_id'] = old.get('aoa_command_id', '')
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_TESTING):
+            run_data['cluster_job_id'] = old.get('cluster_job_id', '')
+            run_data['attempt_id'] = old.get('attempt_id', '')
+            run_data['report_timestamp'] = old.get('report_timestamp', '')
+            run_data['report_id'] = old.get('report_id', '')
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_REPORT_COLLECTING):
+            run_data['test_summary_json'] = old.get('test_summary_json', '{}')
+
+        preserved_keys = ['build_receipt', 'retry_origin']
+        if stage_index == _RESUME_STAGE_ORDER.index(RUN_STATUS_FLASHING):
+            preserved_keys.append('controller_staged_artifact')
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_FLASHING):
+            preserved_keys.extend(['flash_receipt', 'flash_staging'])
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_AOA_RECOVERING):
+            preserved_keys.append('aoa_result')
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_POST_FLASH_VERIFYING):
+            preserved_keys.append('post_flash')
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_GSI_FLASHING):
+            preserved_keys.append('gsi_receipt')
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_GSI_VERIFYING):
+            preserved_keys.extend(['gsi_recovery', 'gsi_verified'])
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_BOOTLOADER_PREPARING):
+            preserved_keys.append('bootloader_receipt')
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_BOOTLOADER_VERIFYING):
+            preserved_keys.extend(['bootloader_recovery', 'bootloader_verified'])
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_WIFI_CONNECTING):
+            preserved_keys.append('wifi_connection')
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_TESTING):
+            preserved_keys.extend(['test_start', '_pending_report'])
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_REPORT_COLLECTING):
+            preserved_keys.append('report_receipt')
+        if stage_index > _RESUME_STAGE_ORDER.index(RUN_STATUS_ANALYZING):
+            preserved_keys.append('analysis')
+
+        resumed_result = {k: old_result[k] for k in preserved_keys if k in old_result}
+        prior_origin = old_result.get('resume_origin') if isinstance(old_result.get('resume_origin'), dict) else {}
+        build_run_id = str(prior_origin.get('build_run_id') or old['id'])
+        resumed_result['resume_origin'] = {
+            'source_run_id': old['id'],
+            'build_run_id': build_run_id,
+            'target_stage': target_stage,
+            'stage_label': resume_plan['stage_label'],
+            'skipped_stages': resume_plan['skipped_stages'],
+        }
+        if resume_plan['needs_device_lock'] and target_stage != RUN_STATUS_FLASHING:
+            resumed_result['resume_target_stage'] = target_stage
+        run_data['result_json'] = json.dumps(resumed_result, ensure_ascii=False, separators=(',', ':'))
+
+        retry_password = self.get_build_password(run_id)
+        encrypted_secrets = {}
+        if retry_password:
+            encrypted_secrets['build_server_password'] = encrypt_secret(retry_password)
+        run = self.store.create_run(run_data, encrypted_secrets=encrypted_secrets)
+        self.store.append_event(
+            run['id'],
+            run['status'],
+            'info',
+            f'Resumed from {run_id} at stage {target_stage}',
+            {
+                'source_run_id': run_id,
+                'target_stage': target_stage,
+                'skipped_stages': resume_plan['skipped_stages'],
+                'requested_by': run_data.get('requested_by', ''),
+            },
+        )
+        return run
+
     def worker_tick(
         self,
         executor_name: str = 'stub',
@@ -900,7 +1234,12 @@ class AutomationService:
     def _require_partition_authority(plan, principal, *, elevated: bool = False):
         if (plan.get("gsi") or plan.get("bootloader", "keep") != "keep") and not (
                 elevated or (principal is not None and principal.role == "admin")):
-            raise ValueError("GSI and Bootloader operations require administrator authorization")
+            missing: list[str] = []
+            if plan.get("gsi"):
+                missing.append("firmware.gsi")
+            if plan.get("bootloader") in ("lock", "unlock"):
+                missing.append("firmware.bootloader_" + plan["bootloader"])
+            raise AutomationCapabilityError(missing or ["firmware.gsi"])
 
     @staticmethod
     def _require_patch_authority(build: dict[str, Any], principal: CurrentUser | None, *, elevated: bool = False) -> None:
@@ -908,7 +1247,7 @@ class AutomationService:
             return
         patchset_requests(build['gerrit_patch'])
         if not (elevated or (principal is not None and principal.role == 'admin')):
-            raise ValueError('Gerrit 补丁编译需要平台管理员授权')
+            raise AutomationCapabilityError(['build.execute'])
         if not build.get('server_id') or not build.get('sdk_source_id'):
             raise ValueError('Gerrit 补丁编译需要 SSH 编译服务器和已登记 SDK')
 

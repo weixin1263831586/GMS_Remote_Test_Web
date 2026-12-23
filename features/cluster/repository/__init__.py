@@ -11,9 +11,10 @@ from typing import Any, TypedDict
 from typing_extensions import Unpack
 
 from foundation.cluster_port import ACTIVE_JOB_STATUSES
-from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.database import sqlite_transaction
 from foundation.device_claims import DeviceClaimRegistry
 from foundation.runtime_contracts import resolve_test_task_identity
+from foundation.sqlite_store import SqliteStore
 from foundation.task_lifecycle import idempotency_key, validate_transition
 from foundation.task_mirror import (
     bound_task_registry,
@@ -63,8 +64,10 @@ class ClusterRepository(
     ClusterCommandRepositoryMixin,
     ClusterInventoryRepositoryMixin,
     ClusterReservationRepositoryMixin,
+    SqliteStore,
 ):
     _REQUIRED_TABLES = schema.REQUIRED_TABLES
+    _BEGIN_IMMEDIATE_SCHEMA = False
 
     def __init__(
         self,
@@ -72,55 +75,35 @@ class ClusterRepository(
         claim_db_path: str | Path | None = None,
         claim_lease_ttl_seconds: int = 90,
     ) -> None:
-        self.db_path = Path(db_path)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        resolved_path = Path(db_path)
         if claim_db_path is None:
-            base = self.db_path.parent
+            base = resolved_path.parent
             claim_db_path = (base.parent if base.name == "cluster" else base) / "device_claims.sqlite3"
         self.claims = DeviceClaimRegistry(claim_db_path)
         self.claim_lease_ttl_seconds = max(30, int(claim_lease_ttl_seconds))
         self._lock = threading.RLock()
-        self._init_schema()
+        super().__init__(resolved_path)
         # Crash split-brain reconciliation (ADR 0011):
         # idempotent repair of ghost claims / unfenced jobs at startup.
         self.reconcile_claims()
 
-    def _open_connection(self) -> sqlite3.Connection:
-        # Self-heal parent dir so a runtime data/ clear-out doesn't turn
-        # every cluster request into a 500 ("unable to open database file").
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        return open_write_sqlite(self.db_path)
-
     def connect(self) -> sqlite3.Connection:
-        conn = self._open_connection()
-        existing_tables = {
-            str(row[0])
-            for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'"
-            ).fetchall()
-        }
-        if not self._REQUIRED_TABLES.issubset(existing_tables):
-            conn.close()
-            self._init_schema()
-            conn = self._open_connection()
-        return conn
+        return self._connect()
 
-    def _init_schema(self) -> None:
-        with self._lock, self._open_connection() as conn:
-            schema.apply_schema(conn)
-            # Process-safe schema migration: hold the SQLite write lock
-            # across the schema read + ALTER TABLE steps so Web/Worker/CLI
-            # startup passes cannot interleave migrations (see the SQLite
-            # migration rule in AGENTS.md). BEGIN IMMEDIATE must follow
-            # apply_schema(), whose executescript() commits any pending
-            # transaction.
-            conn.execute("BEGIN IMMEDIATE")
-            self._migrate_worker_metrics(conn)
-            schema.migrate_transfers(conn)
-            schema.migrate_device_lease_unique_constraint(conn)
-            schema.migrate_recovery_observability(conn)
-            schema.create_indexes(conn)
-            ensure_task_outbox(conn)
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
+        schema.apply_schema(conn)
+        # Process-safe schema migration: hold the SQLite write lock
+        # across the schema read + ALTER TABLE steps so Web/Worker/CLI
+        # startup passes cannot interleave migrations (see the SQLite
+        # migration rule in AGENTS.md). BEGIN IMMEDIATE must follow
+        # apply_schema(), whose executescript() commits any pending
+        # transaction.
+        conn.execute("BEGIN IMMEDIATE")
+        self._migrate_worker_metrics(conn)
+        schema.migrate_transfers(conn)
+        schema.migrate_recovery_observability(conn)
+        schema.create_indexes(conn)
+        ensure_task_outbox(conn)
 
     def flush_task_status_events(self) -> int:
         """Deliver committed job events via the shared durable projection journal."""
@@ -210,7 +193,7 @@ class ClusterRepository(
             upload_ids = [row["id"] for row in conn.execute(
                 "SELECT id FROM cluster_artifact_uploads WHERE job_id=?", (job_id,),
             ).fetchall()]
-            for table in ("cluster_job_events", "cluster_job_artifacts", "cluster_artifact_uploads", "device_leases",
+            for table in ("cluster_job_events", "cluster_job_artifacts", "cluster_artifact_uploads",
                           "cluster_commands", "cluster_job_attempts", "cluster_timeline_events"):
                 conn.execute(f"DELETE FROM {table} WHERE job_id=?", (job_id,))
             for command_id in command_ids:
@@ -451,13 +434,9 @@ class ClusterRepository(
                 ):
                     candidates.append(row["id"])
         for alias_id in candidates:
-            row = conn.execute(
-                """SELECT id, job_id, owner_id FROM device_leases
-                   WHERE device_id=? AND status='active'""",
-                (alias_id,),
-            ).fetchone()
-            if row:
-                return f"{alias_id} (job {row['job_id']}, owner {row['owner_id']})"
+            claim = self.claims.held_claim(alias_id)
+            if claim:
+                return f"{alias_id} ({claim.get('source_id') or 'claim'}, owner {claim.get('owner_id') or ''})"
         return ""
 
     def _create_job_with_leases_metadata(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -555,6 +534,7 @@ class ClusterRepository(
                  status,result_json,started_at,heartbeat_at,finished_at,error)
                 VALUES(?,?,1,?,'',?,'assigned','{}','','','','')""",
                 (attempt_id, job_id, worker_id, dispatch_token))
+            claim_anchors: list[dict[str, Any]] = []
             for raw_id in requested_devices:
                 device_id = raw_id if raw_id.startswith(f"{worker_id}:") else f"{worker_id}:{raw_id}"
                 device = conn.execute(
@@ -565,8 +545,6 @@ class ClusterRepository(
                     raise ValueError(f"device not found on worker: {raw_id}")
                 if device["state"] != "available" and device_id not in reserved_ids:
                     raise ValueError(f"device is not available: {raw_id}")
-                if conn.execute("SELECT 1 FROM device_leases WHERE device_id=? AND status='active'", (device_id,)).fetchone():
-                    raise ValueError(f"device is already leased: {raw_id}")
                 alias_conflict = self._physical_alias_lease_conflict(
                     conn, worker_id, device_id, device
                 )
@@ -578,22 +556,19 @@ class ClusterRepository(
                 claim = claim_records.get(device_id) or {}
                 lease_id = str(claim.get("id") or f"lease-{uuid.uuid4().hex}")
                 lease_ids.append(lease_id)
-                generation = int(claim.get("generation") or 0)
-                if generation <= 0:
-                    generation = int(conn.execute(
-                        """SELECT COALESCE(MAX(generation),0)+1
-                           FROM device_leases WHERE device_id=?""",
-                        (device_id,),
-                    ).fetchone()[0] or 1)
-                # SQLite computes expiry to keep lease timestamps consistent.
-                conn.execute("""INSERT INTO device_leases
-                    (id,device_id,worker_id,serial,job_id,attempt_id,owner_id,status,
-                     generation,acquired_at,heartbeat_at,expires_at,released_at)
-                    VALUES(?,?,?,?,?,?,?,'active',?,?,?,datetime('now',?),'')""",
-                    (lease_id, device_id, worker_id, device["serial"], job_id, attempt_id,
-                     data.get("owner_id", ""), generation, now, now,
-                     f"+{self.claim_lease_ttl_seconds} seconds"))
+                generation = int(claim.get("generation") or 1)
+                claim_anchors.append({
+                    "id": lease_id,
+                    "device_id": device_id,
+                    "worker_id": worker_id,
+                    "serial": str(device["serial"] or ""),
+                    "generation": generation,
+                })
                 conn.execute("UPDATE cluster_worker_devices SET state='allocated',updated_at=? WHERE id=?", (now, device_id))
+            conn.execute(
+                "UPDATE cluster_job_attempts SET claim_anchors_json=? WHERE id=?",
+                (json.dumps(claim_anchors, separators=(",", ":")), attempt_id),
+            )
             if reservation_id:
                 conn.execute(
                     """UPDATE cluster_device_reservations SET status='converted',released_at=?
@@ -640,9 +615,62 @@ class ClusterRepository(
                 request_data.update(automation_run_id=run_id, idempotency_key=key)
             attempt = conn.execute("SELECT * FROM cluster_job_attempts WHERE id=?", (result["current_attempt_id"],)).fetchone()
             result["attempt"] = dict(attempt) if attempt else None
+            anchors = []
             if result["attempt"]:
                 result["attempt"]["result"] = json.loads(result["attempt"].pop("result_json") or "{}")
-            result["leases"] = [dict(item) for item in conn.execute("SELECT * FROM device_leases WHERE job_id=?", (job_id,)).fetchall()]
+                anchors = self._parse_claim_anchors(result["attempt"].pop("claim_anchors_json", "[]"))
+            source_claims = self.claims.list_source_claims(f"job:{job_id}")
+            claims_by_id = {str(item.get("id") or ""): item for item in source_claims}
+            job_status = str(result.get("status") or "")
+
+            def _lease_status(claim_row: dict[str, Any] | None) -> str:
+                claim_status = str((claim_row or {}).get("status") or "")
+                if job_status == "worker_lost" and claim_status == "active":
+                    return "orphaned"
+                if claim_status == "active":
+                    return "active"
+                if job_status == "failed" and claim_status in {"expired", "review_required"}:
+                    return "revoked"
+                return "released"
+
+            if anchors:
+                result["leases"] = [
+                    {
+                        "id": anchor["id"],
+                        "device_id": anchor["device_id"],
+                        "worker_id": anchor["worker_id"] or str((claims_by_id.get(anchor["id"]) or {}).get("worker_id") or ""),
+                        "serial": anchor["serial"] or str((claims_by_id.get(anchor["id"]) or {}).get("serial") or ""),
+                        "job_id": job_id,
+                        "attempt_id": str(result.get("current_attempt_id") or ""),
+                        "owner_id": str((claims_by_id.get(anchor["id"]) or {}).get("owner_id") or result.get("owner_id") or ""),
+                        "status": _lease_status(claims_by_id.get(anchor["id"])),
+                        "generation": int((claims_by_id.get(anchor["id"]) or {}).get("generation") or anchor["generation"]),
+                        "acquired_at": str((claims_by_id.get(anchor["id"]) or {}).get("acquired_at") or result.get("created_at") or ""),
+                        "heartbeat_at": str((claims_by_id.get(anchor["id"]) or {}).get("heartbeat_at") or ""),
+                        "expires_at": str((claims_by_id.get(anchor["id"]) or {}).get("expires_at") or ""),
+                        "released_at": str((claims_by_id.get(anchor["id"]) or {}).get("released_at") or ""),
+                    }
+                    for anchor in anchors
+                ]
+            else:
+                result["leases"] = [
+                    {
+                        "id": str(item.get("id") or ""),
+                        "device_id": str(item.get("device_key") or ""),
+                        "worker_id": str(item.get("worker_id") or ""),
+                        "serial": str(item.get("serial") or ""),
+                        "job_id": job_id,
+                        "attempt_id": str(result.get("current_attempt_id") or ""),
+                        "owner_id": str(item.get("owner_id") or result.get("owner_id") or ""),
+                        "status": _lease_status(item),
+                        "generation": int(item.get("generation") or 0),
+                        "acquired_at": str(item.get("acquired_at") or ""),
+                        "heartbeat_at": str(item.get("heartbeat_at") or ""),
+                        "expires_at": str(item.get("expires_at") or ""),
+                        "released_at": str(item.get("released_at") or ""),
+                    }
+                    for item in source_claims
+                ]
             return result
 
     def get_job_by_automation_run(self, automation_run_id: str) -> dict[str, Any] | None:

@@ -114,7 +114,11 @@ function findConvergenceSessionForRun(runId) {
     const id = String(runId || '').trim();
     if (!id || !Array.isArray(convergenceSessions) || !convergenceSessions.length) return null;
     const matches = convergenceSessions.filter(item =>
-        item && (item.base_run_id === id || item.active_run_id === id)
+        item && (
+            item.base_run_id === id
+            || item.latest_run_id === id
+            || (Array.isArray(item.iterations) && item.iterations.some(it => it && it.run_id === id))
+        )
     );
     if (!matches.length) return null;
     return matches.find(item => item.status !== 'cancelled') || matches[0];
@@ -189,6 +193,9 @@ async function openConvergenceCreateModal(preferredRunId = '') {
             nameInput.value = '';
         }
     }
+    if (qs('convergence-auto-wake')) qs('convergence-auto-wake').checked = false;
+    if (qs('convergence-wake-webhook-url')) qs('convergence-wake-webhook-url').value = '';
+    if (qs('convergence-wake-cooldown')) qs('convergence-wake-cooldown').value = '120';
     setAtsDialog('convergence-create');
 }
 
@@ -202,17 +209,30 @@ async function submitConvergenceCreate() {
     const allowedPathPrefixes = rawPrefixes
         ? rawPrefixes.split(/[\n,]+/).map(s => s.trim()).filter(Boolean)
         : [];
+    const autoWakeEnabled = Boolean(qs('convergence-auto-wake')?.checked);
+    const wakeWebhookUrl = String(qs('convergence-wake-webhook-url')?.value || '').trim();
+    if (wakeWebhookUrl && !/^https?:\/\/\S+$/i.test(wakeWebhookUrl)) {
+        toast('唤醒 Webhook URL 须以 http:// 或 https:// 开头');
+        return;
+    }
+    const parsedCooldown = Number.parseInt(qs('convergence-wake-cooldown')?.value, 10);
+    const wakeCooldownSeconds = Number.isFinite(parsedCooldown)
+        ? Math.min(86400, Math.max(5, parsedCooldown))
+        : 120;
 
     const body = {
         name,
         base_run_id: baseRunId,
         policy: {
-            max_iterations: Math.max(1, Number(qs('convergence-max-iterations')?.value || 8)),
-            max_stagnant_rounds: Math.max(1, Number(qs('convergence-max-stagnant')?.value || 3)),
+            max_iterations: Math.max(1, Number.parseInt(qs('convergence-max-iterations')?.value, 10) || 8),
+            max_stagnant_rounds: Math.max(1, Number.parseInt(qs('convergence-max-stagnant')?.value, 10) || 3),
             auto_approve_within_allowlist: Boolean(qs('convergence-auto-approve')?.checked),
             allowed_path_prefixes: allowedPathPrefixes,
             anti_cheat_enabled: Boolean(qs('convergence-anti-cheat')?.checked ?? true),
             enable_incremental_mapping: Boolean(qs('convergence-incremental-map')?.checked ?? true),
+            auto_wake_enabled: autoWakeEnabled,
+            wake_webhook_url: wakeWebhookUrl,
+            wake_cooldown_seconds: wakeCooldownSeconds,
         },
     };
     try {
@@ -240,10 +260,15 @@ function renderConvergenceDetail() {
     const summaryHost = qs('convergence-detail-summary');
     if (summaryHost) {
         const tone = convergenceStatusTone(session.status);
+        const policy = session.policy || {};
+        const wakeInfo = policy.auto_wake_enabled
+            ? `<div class="ui-meta">自动唤醒：<strong>已开启</strong>（冷却 ${esc(String(policy.wake_cooldown_seconds ?? 120))}s${policy.wake_webhook_url ? ` · ${esc(policy.wake_webhook_url)}` : ''}）</div>`
+            : '';
         summaryHost.innerHTML = `
             <div class="ui-meta">状态：<span class="ui-status ${tone}">${esc(convergenceStatusLabel(session.status))}</span></div>
             <div class="ui-meta">基线失败：<strong>${esc(String(session.baseline_failure_count ?? 0))}</strong> → 当前剩余：<strong>${esc(String(session.current_failure_count ?? 0))}</strong></div>
             <div class="ui-meta">活跃补丁：<strong>${esc(String(session.active_patch_count ?? 0))}</strong> · 轮次：<strong>${esc(String(session.iteration_count ?? 0))}</strong> · Flaky 隔离：<strong>${esc(String(session.flaky_quarantined_count ?? 0))}</strong></div>
+            ${wakeInfo}
             ${session.halt_reason ? `<div class="ui-status is-danger">熔断/停止原因：${esc(session.halt_reason)}</div>` : ''}
         `;
     }
@@ -307,10 +332,12 @@ async function openConvergenceDetail(sessionId) {
     selectedConvergenceSessionId = String(sessionId || '');
     if (!selectedConvergenceSessionId) return;
     try {
-        const [detail, evidence] = await Promise.all([
-            convergenceApiRequest(`/api/automation/convergence/sessions/${encodeURIComponent(selectedConvergenceSessionId)}?sync=true`),
-            convergenceApiRequest(`/api/automation/convergence/sessions/${encodeURIComponent(selectedConvergenceSessionId)}/evidence`),
-        ]);
+        const detail = await convergenceApiRequest(
+            `/api/automation/convergence/sessions/${encodeURIComponent(selectedConvergenceSessionId)}?sync=true`,
+        );
+        const evidence = await convergenceApiRequest(
+            `/api/automation/convergence/sessions/${encodeURIComponent(selectedConvergenceSessionId)}/evidence`,
+        );
         selectedConvergenceDetail = detail;
         selectedConvergenceEvidence = evidence;
         if (qs('convergence-export-output')) {

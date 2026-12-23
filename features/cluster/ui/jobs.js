@@ -235,13 +235,17 @@ function renderJobSummary(job, report){
   &&isCount(report.pass)&&isCount(report.fail)&&isCount(report.total)
   &&report.total>0&&report.pass+report.fail<=report.total;
  const exit=Number.isInteger(result.exit_code)&&result.remote_exit_confirmed!==false?result.exit_code:'—';
+ const liveDurationStart=!terminal&&Number.isFinite(started)?started:NaN;
  const metrics=[
-  ['PASS',verified?report.pass:'—',verified?'ui-task-kpi-success':''],
-  ['FAIL',verified?report.fail:'—',verified&&report.fail>0?'ui-task-kpi-danger':''],
-  [terminal?'执行耗时':'执行耗时（快照）',duration,''],['退出代码',exit,exit!=='—'&&exit!==0?'ui-task-kpi-danger':'']
+  ['PASS',verified?report.pass:'—',verified?'ui-task-kpi-success':'',NaN],
+  ['FAIL',verified?report.fail:'—',verified&&report.fail>0?'ui-task-kpi-danger':'',NaN],
+  ['执行耗时',duration,'',liveDurationStart],['退出代码',exit,exit!=='—'&&exit!==0?'ui-task-kpi-danger':'',NaN]
  ];
- document.querySelector('#job-result-stats').innerHTML=metrics.map(([label,value,tone])=>
-  `<div class="ui-detail-pair ui-detail-pair--compact"><span class="ui-meta">${esc(label)}</span><strong class="ui-name ${tone}">${esc(value)}</strong></div>`).join('');
+ document.querySelector('#job-result-stats').innerHTML=metrics.map(([label,value,tone,liveStart])=>{
+  const liveAttr=Number.isFinite(liveStart)?` data-live-elapsed-start="${liveStart}" data-live-elapsed-format="hms"`:'';
+  return `<div class="ui-detail-pair ui-detail-pair--compact"><span class="ui-meta">${esc(label)}</span><strong class="ui-name ${tone}"${liveAttr}>${esc(value)}</strong></div>`;
+ }).join('');
+ window.GmsLiveClock?.sync();
  const error=document.querySelector('#job-error');
  error.textContent=job.error||currentAttempt?.error||'';
  error.hidden=!error.textContent;

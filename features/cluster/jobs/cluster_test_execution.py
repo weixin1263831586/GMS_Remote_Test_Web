@@ -10,7 +10,11 @@ from starlette.responses import Response
 from features.cluster import build_argv_from_spec, get_cluster_service, request_fingerprint
 from foundation.cache import TTLCache
 from foundation.error_model import ApiError
-from foundation.execution_spec import SUITE_MODULE_EXTENSIONS, normalize_test_type
+from foundation.execution_spec import (
+    SUITE_MODULE_EXTENSIONS,
+    normalize_retry_dir,
+    normalize_test_type,
+)
 from foundation.responses import error_response, success_response
 from foundation.runtime_contracts import TestStartRequest, resolve_test_task_identity
 from foundation.runtime_env import env_get
@@ -280,7 +284,7 @@ def _start_cluster_test_guarded(
         "module": request.test_module,
         "test_case": request.test_case,
         **({"include_filters": list(request.include_filters)} if request.include_filters else {}),
-        "retry_dir": os.path.basename(request.retry_dir.rstrip("/")) if request.retry_dir else "",
+        "retry_dir": normalize_retry_dir(request.retry_dir) if request.retry_dir else "",
         "devices": serials,
         "local_server": request.local_server,
         "no_retry": False,

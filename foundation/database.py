@@ -30,7 +30,21 @@ def connect_sqlite(path: Path | str, *, timeout: float = 30) -> Iterator[sqlite3
 
 _lock = threading.Lock()
 _initialized: OrderedDict[Path, tuple[int, ...]] = OrderedDict()
+_wal_verified: OrderedDict[Path, tuple[int, int, int]] = OrderedDict()
 _MAX_DATABASES = 256
+
+
+def _file_identity(path: Path | str) -> tuple[Path, tuple[int, int, int]] | None:
+    if str(path) == ":memory:":
+        return None
+    resolved = Path(path).resolve()
+    try:
+        info = resolved.stat()
+    except OSError:
+        return None
+    if info.st_size == 0:
+        return None
+    return resolved, (os.getpid(), info.st_dev, info.st_ino)
 
 
 def _identity(conn: sqlite3.Connection, path: Path) -> tuple[int, ...]:
@@ -45,9 +59,11 @@ def _identity(conn: sqlite3.Connection, path: Path) -> tuple[int, ...]:
 
 
 def invalidate_schema(path: Path) -> None:
-    """Invalidate cached schema identity after replacing a database file."""
+    """Invalidate cached schema and WAL identities after replacing a database file."""
+    resolved = Path(path).resolve()
     with _lock:
-        _initialized.pop(Path(path).resolve(), None)
+        _initialized.pop(resolved, None)
+        _wal_verified.pop(resolved, None)
 
 
 def ensure_schema(
@@ -112,7 +128,8 @@ def _ensure_wal(connection: sqlite3.Connection, timeout: float) -> None:
                     raise
                 last_error = error
                 time.sleep(min(0.05, remaining))
-        assert last_error is not None
+        if last_error is None:
+            raise sqlite3.OperationalError("database is locked while enabling WAL mode")
         raise last_error
     finally:
         with suppress(sqlite3.Error):
@@ -120,16 +137,39 @@ def _ensure_wal(connection: sqlite3.Connection, timeout: float) -> None:
 
 
 def _apply_connection_policy(
-    connection: sqlite3.Connection, *, wal: bool, foreign_keys: bool, timeout: float,
+    connection: sqlite3.Connection,
+    *,
+    wal: bool,
+    foreign_keys: bool,
+    timeout: float,
+    path: Path | str | None = None,
 ) -> None:
     """Switch the file to WAL once, then enable per-connection FK enforcement.
 
     ``journal_mode`` is a property of the database file that survives the
-    connection, so it is only written when the file is not in WAL yet; a PRAGMA
-    read is far cheaper than a needless journal-mode write lock.
+    connection, so it is verified once per process/inode and cached; skipping
+    redundant PRAGMA round-trips avoids lock traffic on every open.
     """
     if wal:
-        _ensure_wal(connection, timeout)
+        ident = _file_identity(path) if path is not None else None
+        needs_wal = True
+        if ident is not None:
+            resolved, key = ident
+            with _lock:
+                if _wal_verified.get(resolved) == key:
+                    _wal_verified.move_to_end(resolved)
+                    needs_wal = False
+        if needs_wal:
+            _ensure_wal(connection, timeout)
+            post_ident = _file_identity(path) if path is not None else None
+            if post_ident is not None:
+                resolved, key = post_ident
+                with _lock:
+                    _wal_verified[resolved] = key
+                    _wal_verified.move_to_end(resolved)
+                    while len(_wal_verified) > _MAX_DATABASES:
+                        _wal_verified.popitem(last=False)
+        connection.execute("PRAGMA synchronous=NORMAL")
     if foreign_keys:
         connection.execute("PRAGMA foreign_keys=ON")
 
@@ -160,7 +200,11 @@ def open_sqlite(
     try:
         connection.row_factory = sqlite3.Row
         connection.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
-        _apply_connection_policy(connection, wal=wal, foreign_keys=foreign_keys, timeout=timeout)
+        connection.execute("PRAGMA temp_store=MEMORY")
+        connection.execute("PRAGMA cache_size=-8000")
+        _apply_connection_policy(
+            connection, wal=wal, foreign_keys=foreign_keys, timeout=timeout, path=path,
+        )
     except BaseException:
         connection.close()
         raise

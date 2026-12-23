@@ -8,6 +8,8 @@ import sqlite3
 from dataclasses import asdict, replace
 from typing import Any
 
+from foundation.sqlite_store import ensure_columns
+
 from .models import BulletinPatchRecord, FetchedDocument, ParsedSource
 from .parsers import PARSERS, bulletin_content_hash, bulletin_month_identity
 from .parsing import matched_excerpt, reference_term_matches
@@ -108,21 +110,20 @@ def init_db(conn: sqlite3.Connection, *, manage_transaction: bool = True) -> Non
         )
         """
     )
-    # 旧库升级：bulletin 表补 v2 新列（幂等，按 PRAGMA table_info 判定）。
-    bulletin_columns = {
-        row[1] for row in conn.execute('PRAGMA table_info(gms_update_bulletin_patches)').fetchall()
-    }
-    for column, ddl in (
-        ('patch_kind', "ALTER TABLE gms_update_bulletin_patches ADD COLUMN patch_kind TEXT NOT NULL DEFAULT ''"),
-        ('android_versions', "ALTER TABLE gms_update_bulletin_patches ADD COLUMN android_versions TEXT NOT NULL DEFAULT ''"),
-        ('bulletin_url', "ALTER TABLE gms_update_bulletin_patches ADD COLUMN bulletin_url TEXT NOT NULL DEFAULT ''"),
-        ('detail_text', "ALTER TABLE gms_update_bulletin_patches ADD COLUMN detail_text TEXT NOT NULL DEFAULT ''"),
-        ('detail_status', "ALTER TABLE gms_update_bulletin_patches ADD COLUMN detail_status TEXT NOT NULL DEFAULT 'not_scanned'"),
-        ('detail_fetched_at', "ALTER TABLE gms_update_bulletin_patches ADD COLUMN detail_fetched_at TEXT NOT NULL DEFAULT ''"),
-        ('patch_rows_json', "ALTER TABLE gms_update_bulletin_patches ADD COLUMN patch_rows_json TEXT NOT NULL DEFAULT ''"),
-    ):
-        if column not in bulletin_columns:
-            conn.execute(ddl)
+    # 旧库升级：bulletin 表补 v2 新列（幂等迁移）。
+    ensure_columns(
+        conn,
+        'gms_update_bulletin_patches',
+        {
+            'patch_kind': "TEXT NOT NULL DEFAULT ''",
+            'android_versions': "TEXT NOT NULL DEFAULT ''",
+            'bulletin_url': "TEXT NOT NULL DEFAULT ''",
+            'detail_text': "TEXT NOT NULL DEFAULT ''",
+            'detail_status': "TEXT NOT NULL DEFAULT 'not_scanned'",
+            'detail_fetched_at': "TEXT NOT NULL DEFAULT ''",
+            'patch_rows_json': "TEXT NOT NULL DEFAULT ''",
+        },
+    )
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS gms_update_packages (
@@ -268,9 +269,11 @@ def _ensure_bulletin_month_index(conn: sqlite3.Connection) -> None:
         'CREATE TABLE IF NOT EXISTS gms_update_bulletin_months ('
         "url TEXT PRIMARY KEY, status TEXT NOT NULL, scanned_at TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '')"
     )
-    columns = {row[1] for row in conn.execute('PRAGMA table_info(gms_update_bulletin_months)')}
-    if 'reason' not in columns:
-        conn.execute("ALTER TABLE gms_update_bulletin_months ADD COLUMN reason TEXT NOT NULL DEFAULT ''")
+    ensure_columns(
+        conn,
+        'gms_update_bulletin_months',
+        {'reason': "TEXT NOT NULL DEFAULT ''"},
+    )
 
 
 def bulletin_detail_coverage(conn: sqlite3.Connection) -> dict:

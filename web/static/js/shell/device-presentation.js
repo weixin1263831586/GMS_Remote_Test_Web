@@ -67,17 +67,46 @@ window.GmsDevicePresentation = (() => {
         return device.locked_by || device.claimed || device.cluster_state === 'allocated' ? 'occupied' : 'free';
     }
 
+    function occupancySourceHint(device) {
+        const sourceType = String(device.claim_source_type || '');
+        const sourceId = String(device.claim_source_id || '');
+        if (sourceId.startsWith('reservation:') || sourceType === 'cluster-reservation') {
+            const id = sourceId.replace(/^reservation:/, '');
+            return `自动工坊预约${id ? ` (${id})` : ''} · 前往「自动工坊 → 自动化任务」取消`;
+        }
+        if (sourceId.startsWith('job:') || sourceType === 'cluster-job') {
+            const id = sourceId.replace(/^job:/, '');
+            return `集群任务${id ? ` (${id})` : ''} · 前往「主机集群」取消`;
+        }
+        if (sourceType === 'cluster-firmware') {
+            const id = sourceId.replace(/^operation:/, '');
+            return `固件烧写${id ? ` (${id})` : ''}`;
+        }
+        if (sourceType === 'cluster-device-action') {
+            const id = sourceId.replace(/^operation:/, '');
+            return `设备操作${id ? ` (${id})` : ''}`;
+        }
+        return sourceId || '';
+    }
+
     function occupancy(device) {
         const states = {
             external: ['danger', 'lock', '外部占用'], reserved: ['accent', 'clock', '已预留'],
             occupied: ['warning', 'lock', '已占用'], free: ['neutral', 'unlock', '未占用'],
         };
+        const sourceHint = occupancySourceHint(device);
+        const tooltip = [device.locked_by ? `占用人：${device.locked_by}` : '', sourceHint ? `来源：${sourceHint}` : '']
+            .filter(Boolean)
+            .join('\n');
         // 徽章在上、锁定人在下（与"主机 / Worker"列同款 ui-name 字号，
         // 未占用时不渲染空行）。
         const holder = device.locked_by
-            ? `<span class="ui-name inventory-host" title="${text(device.locked_by)}">${text(device.locked_by)}</span>`
+            ? `<span class="ui-name inventory-host" title="${text(tooltip || device.locked_by)}">${text(device.locked_by)}</span>`
             : '';
-        return stack(badge(...states[occupancyState(device)]), holder);
+        const sourceLine = sourceHint
+            ? `<span class="ui-meta inventory-host" title="${text(tooltip || sourceHint)}">${text(sourceHint.split(' · ')[0])}</span>`
+            : '';
+        return stack(badge(...states[occupancyState(device)]), holder + sourceLine);
     }
 
     function battery(device) {

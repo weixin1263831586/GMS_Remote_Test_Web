@@ -88,6 +88,25 @@ class HostLogFailureExtractionTests(unittest.TestCase):
         # First failure did not bleed into the second.
         self.assertNotIn("second error", report.failures[0].reason)
 
+    def test_extract_test_type_respects_word_boundaries_and_recognizes_sts(self):
+        parser = HostLogParser()
+        ambiguous_log = "07-02 09:20:17 I/Runner: checked objects and effects across projects\n"
+        report = parser.parse_content(ambiguous_log, "run_20261222")
+        self.assertEqual(report.test_type, "UNKNOWN")
+
+        sts_log = "07-02 09:20:17 I/Runner: starting android-sts invocation on checked objects\n"
+        sts_report = parser.parse_content(sts_log, "run_20261222")
+        self.assertEqual(sts_report.test_type, "STS")
+
+    def test_merge_report_test_type_preserves_gts_variants_without_blocking_cross_suite(self):
+        from foundation.tradefed_report_type import merge_report_test_type
+
+        self.assertEqual(merge_report_test_type("GTS-ROOT", "GTS"), "GTS-ROOT")
+        self.assertEqual(merge_report_test_type("GTS-INTERACTIVE", "GTS"), "GTS-INTERACTIVE")
+        self.assertEqual(merge_report_test_type("APTS", "GTS"), "APTS")
+        self.assertEqual(merge_report_test_type("CTS", "GTS"), "GTS")
+        self.assertEqual(merge_report_test_type("CTS-ON-GSI", "CTS"), "CTS-ON-GSI")
+
 
 if __name__ == "__main__":
     unittest.main()

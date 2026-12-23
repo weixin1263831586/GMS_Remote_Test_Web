@@ -230,14 +230,17 @@ async function handleApkFile(file) {
     if (uploadProgressFill) uploadProgressFill.style.width = '0%';
 
     try {
-        const data = await window.uploadFileWithProgress(file, '/api/apk/upload', {
-            useChunkUpload: true,
+        const transferSession = await window.uploadViaUnifiedTransfer(file, {
             onProgress: (percent) => {
                 if (uploadProgressFill) {
                     uploadProgressFill.style.width = `${Math.min(100, Math.max(1, percent))}%`;
                 }
             }
         });
+        const formData = new FormData();
+        formData.append('transfer_id', transferSession.transfer_id);
+        formData.append('file_name', file.name);
+        const data = await apiCall('/api/apk/upload', 'POST', formData, { silentToast: true });
         if (uploadProgressFill) uploadProgressFill.style.width = '100%';
 
         if (data.success && data.data) {

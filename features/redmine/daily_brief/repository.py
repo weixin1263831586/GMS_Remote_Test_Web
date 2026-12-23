@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config_paths import sanitize_owner_id
-from foundation.database import open_write_sqlite
+from foundation.sqlite_store import SqliteStore, ensure_columns
 from foundation.task_lifecycle import (
     TaskKindContract,
     TaskPhase,
@@ -148,22 +148,13 @@ class DailyBriefIssueHistoryActiveError(RuntimeError):
     """该单号仍有排队/执行中的分析任务，禁止删除其历史记录。"""
 
 
-class DailyBriefRepository:
+class DailyBriefRepository(SqliteStore):
     """一个 owner 一个实例；线程安全由 RLock + SQLite 自身保证。"""
 
-    # 当前 schema 版本（PRAGMA user_version）：每次改 _init_db 表结构必须 +1，
+    # 当前 schema 版本（PRAGMA user_version）：每次改 _apply_schema 表结构必须 +1，
     # 旧库下次启动重放迁移；版本历史见 docs/redmine-daily-brief.md。
     # runs 表从 schema 6 起包含 actor_id（account task 必须带显式 actor）。
     _SCHEMA_VERSION = 6
-
-    def __init__(self, owner_root: Path):
-        self.owner_root = Path(owner_root)
-        self.db_path = self.owner_root / "daily_brief.sqlite3"
-        self._lock = threading.RLock()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._init_db()
-
-    # ------------------------------------------------------------------ schema
 
     # 连接时自检（契约同 knowledge_schema/repository.schema）：data/ 清空或
     # 旧备份恢复后，缓存的仓库实例仍指向同名路径，重开连接必须能重建表，
@@ -176,277 +167,227 @@ class DailyBriefRepository:
         'redmine_daily_brief_ai_executions',
     })
 
+    def __init__(self, owner_root: Path):
+        self.owner_root = Path(owner_root)
+        self._lock = threading.RLock()
+        super().__init__(self.owner_root / "daily_brief.sqlite3")
+
+    # ------------------------------------------------------------------ schema
+
     def _open_connection(self) -> sqlite3.Connection:
-        conn = open_write_sqlite(self.db_path)
+        conn = super()._open_connection()
         register_sqlite_time_functions(conn)
         return conn
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = self._open_connection()
-        existing_tables = {
-            str(row[0])
-            for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'"
-            ).fetchall()
-        }
-        if not self._REQUIRED_TABLES.issubset(existing_tables):
-            conn.close()
-            self._init_db()
-            conn = self._open_connection()
-        return conn
+    _init_db = SqliteStore._init_schema
 
-    def _init_db(self) -> None:
-        with self._lock, closing(self._open_connection()) as conn, conn:
-            # 跨进程 schema 迁移必须持有 SQLite 写锁：Web/worker/systemd/CLI
-            # 可能并发初始化同一库，进程内 _lock 覆盖不了 TOCTOU（并发
-            # ALTER TABLE 会以 duplicate column name 失败）。先 BEGIN IMMEDIATE
-            # 拿写锁，再读 schema、再迁移，每步幂等（列存在检查在写锁内进行）。
-            # 版本用 PRAGMA user_version：当前版本直接走快路径跳过全部 DDL；
-            # 意外回退/丢失也能安全重放。
-            conn.execute("BEGIN IMMEDIATE")
-            current_version = conn.execute("PRAGMA user_version").fetchone()[0]
-            if current_version == self._SCHEMA_VERSION:
-                ensure_task_outbox(conn)
-                conn.commit()
-                return
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS redmine_daily_brief_runs (
-                    run_id TEXT PRIMARY KEY,
-                    owner_id TEXT NOT NULL,
-                    actor_id TEXT NOT NULL DEFAULT '',
-                    brief_date TEXT NOT NULL,
-                    mode TEXT NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'pending',
-                    started_at TEXT NOT NULL DEFAULT '',
-                    finished_at TEXT NOT NULL DEFAULT '',
-                    snapshot_at TEXT NOT NULL DEFAULT '',
-                    snapshot_hash TEXT NOT NULL DEFAULT '',
-                    source_sync_status TEXT NOT NULL DEFAULT '',
-                    issue_count INTEGER NOT NULL DEFAULT 0,
-                    waiting_my_reply_count INTEGER NOT NULL DEFAULT 0,
-                    no_reply_3_days_count INTEGER NOT NULL DEFAULT 0,
-                    urgent_count INTEGER NOT NULL DEFAULT 0,
-                    analysis_backend TEXT NOT NULL DEFAULT '',
-                    model_name TEXT NOT NULL DEFAULT '',
-                    device_serial TEXT NOT NULL DEFAULT '',
-                    analysis_hint TEXT NOT NULL DEFAULT '',
-                    prompt_version TEXT NOT NULL DEFAULT '',
-                    report_json TEXT NOT NULL DEFAULT '{}',
-                    report_markdown TEXT NOT NULL DEFAULT '',
-                    error TEXT NOT NULL DEFAULT '',
-                    created_at TEXT NOT NULL DEFAULT '',
-                    updated_at TEXT NOT NULL DEFAULT ''
-                )
-                """
-            )
-            conn.execute(
-                """
-                CREATE UNIQUE INDEX IF NOT EXISTS idx_brief_runs_identity
-                ON redmine_daily_brief_runs(owner_id, brief_date, mode)
-                """
-            )
-            # 协作式取消：API 写标志位，执行循环轮询后收敛为 cancelled。
-            # 幂等迁移——旧库补列，新库建表语句本身也不含此列（控制面
-            # 状态不属于 RUN_COLUMNS 数据面，避免经 update_run 被覆写）。
-            try:
-                conn.execute(
-                    "ALTER TABLE redmine_daily_brief_runs "
-                    "ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0"
-                )
-            except sqlite3.OperationalError:
-                pass  # column already exists
-            if "actor_id" not in {
-                row["name"] for row in conn.execute("PRAGMA table_info(redmine_daily_brief_runs)")
-            }:
-                conn.execute(
-                    "ALTER TABLE redmine_daily_brief_runs "
-                    "ADD COLUMN actor_id TEXT NOT NULL DEFAULT ''"
-                )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS redmine_daily_brief_issues (
-                    run_id TEXT NOT NULL,
-                    issue_id INTEGER NOT NULL,
-                    buckets TEXT NOT NULL DEFAULT '[]',
-                    priority TEXT NOT NULL DEFAULT 'P3',
-                    priority_score INTEGER NOT NULL DEFAULT 0,
-                    fingerprint TEXT NOT NULL DEFAULT '',
-                    subject TEXT NOT NULL DEFAULT '',
-                    status TEXT NOT NULL DEFAULT 'pending',
-                    started_at TEXT NOT NULL DEFAULT '',
-                    finished_at TEXT NOT NULL DEFAULT '',
-                    duration_ms INTEGER NOT NULL DEFAULT 0,
-                    attempt_count INTEGER NOT NULL DEFAULT 0,
-                    error TEXT NOT NULL DEFAULT '',
-                    error_type TEXT NOT NULL DEFAULT '',
-                    raw_response TEXT NOT NULL DEFAULT '',
-                    result TEXT NOT NULL DEFAULT '{}',
-                    PRIMARY KEY (run_id, issue_id)
-                )
-                """
-            )
-            # 旧库迁移：subject 列（2026-09 新增，供 UI 单行标题展示）。
-            issue_cols = {row[1] for row in conn.execute(
-                "PRAGMA table_info(redmine_daily_brief_issues)"
-            )}
-            if "subject" not in issue_cols:
-                conn.execute(
-                    "ALTER TABLE redmine_daily_brief_issues "
-                    "ADD COLUMN subject TEXT NOT NULL DEFAULT ''"
-                )
-            # 冻结快照持久化：快照 JSON 与 run 分表存储，进程崩溃后重试
-            # 复用同一份输入事实（冻结快照持久化修复）。
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS redmine_daily_brief_snapshots (
-                    run_id TEXT PRIMARY KEY,
-                    snapshot_json TEXT NOT NULL DEFAULT '{}',
-                    created_at TEXT NOT NULL DEFAULT '',
-                    updated_at TEXT NOT NULL DEFAULT ''
-                )
-                """
-            )
-            # 旧库迁移：source_sync_status 列（pre-sync 失败可见性）。
-            run_cols = {row[1] for row in conn.execute(
-                "PRAGMA table_info(redmine_daily_brief_runs)"
-            )}
-            if "source_sync_status" not in run_cols:
-                conn.execute(
-                    "ALTER TABLE redmine_daily_brief_runs "
-                    "ADD COLUMN source_sync_status TEXT NOT NULL DEFAULT ''"
-                )
-            # 旧库迁移：数据新鲜度拆分（execution status ≠ data quality）。
-            for column in ("data_quality", "last_sync_at"):
-                if column not in run_cols:
-                    conn.execute(
-                        f"ALTER TABLE redmine_daily_brief_runs "
-                        f"ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
-                    )
-            if "device_serial" not in run_cols:
-                conn.execute(
-                    "ALTER TABLE redmine_daily_brief_runs "
-                    "ADD COLUMN device_serial TEXT NOT NULL DEFAULT ''"
-                )
-            if "analysis_hint" not in run_cols:
-                conn.execute(
-                    "ALTER TABLE redmine_daily_brief_runs "
-                    "ADD COLUMN analysis_hint TEXT NOT NULL DEFAULT ''"
-                )
-            # 历史取消只收敛了 run，遗留 issue 仍为 pending/running，UI 会
-            # 优先展示成“排队中”。一次性收敛这些不可能再执行的条目。
-            now = utc_iso()
-            conn.execute(
-                "UPDATE redmine_daily_brief_issues SET status='cancelled', "
-                "finished_at=CASE WHEN finished_at='' THEN ? ELSE finished_at END, "
-                "error='', error_type='' "
-                "WHERE status IN ('pending','running') AND EXISTS ("
-                "SELECT 1 FROM redmine_daily_brief_runs AS run "
-                "WHERE run.run_id=redmine_daily_brief_issues.run_id "
-                "AND run.status='cancelled')",
-                (now,),
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS redmine_daily_brief_jobs (
-                    job_id TEXT PRIMARY KEY,
-                    run_id TEXT NOT NULL,
-                    kind TEXT NOT NULL,
-                    issue_id INTEGER NOT NULL DEFAULT 0,
-                    status TEXT NOT NULL DEFAULT 'queued',
-                    attempt_count INTEGER NOT NULL DEFAULT 0,
-                    worker_id TEXT NOT NULL DEFAULT '',
-                    lease_token TEXT NOT NULL DEFAULT '',
-                    lease_expires_at TEXT NOT NULL DEFAULT '',
-                    requested_at TEXT NOT NULL DEFAULT '',
-                    started_at TEXT NOT NULL DEFAULT '',
-                    finished_at TEXT NOT NULL DEFAULT '',
-                    error TEXT NOT NULL DEFAULT ''
-                )
-                """
-            )
-            # 旧库迁移：lease_token 列（2026-09 加入，防旧 Worker 在租约
-            # 被新 Worker 重新获取后覆盖新状态）。
-            job_cols = {row[1] for row in conn.execute(
-                "PRAGMA table_info(redmine_daily_brief_jobs)"
-            )}
-            if "lease_token" not in job_cols:
-                conn.execute(
-                    "ALTER TABLE redmine_daily_brief_jobs "
-                    "ADD COLUMN lease_token TEXT NOT NULL DEFAULT ''"
-                )
-            conn.execute(
-                """
-                CREATE UNIQUE INDEX IF NOT EXISTS idx_brief_jobs_active
-                ON redmine_daily_brief_jobs(run_id, kind, issue_id)
-                WHERE status IN ('queued', 'running')
-                """
-            )
-            # AI 执行轨迹（每次 attempt 一行）：session_id / tool trace 摘要 /
-            # token usage。完整输出留在 kkagent session，本表只存证据索引。
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS redmine_daily_brief_ai_executions (
-                    execution_id TEXT PRIMARY KEY,
-                    run_id TEXT NOT NULL,
-                    issue_id INTEGER NOT NULL,
-                    attempt_no INTEGER NOT NULL DEFAULT 1,
-                    payload_json TEXT NOT NULL DEFAULT '{}',
-                    created_at TEXT NOT NULL DEFAULT '',
-                    finished_at TEXT NOT NULL DEFAULT ''
-                )
-                """
-            )
-            conn.execute(
-                """
-                CREATE INDEX IF NOT EXISTS idx_brief_ai_exec_run_issue
-                ON redmine_daily_brief_ai_executions(run_id, issue_id)
-                """
-            )
-            # owner 身份规范化回填。per-owner 库可能同时存在原始 display
-            # id（user@ip，Web 写入）与 sanitize 目录名（systemd/CLI 写入）两种
-            # owner_id，按 owner 过滤会丢对方写入的 run。统一改写为 canonical；
-            # 与既有 canonical 行冲突的 legacy run 连同子表记录一起删除。
-            for (raw_owner,) in conn.execute(
-                "SELECT DISTINCT owner_id FROM redmine_daily_brief_runs"
-            ).fetchall():
-                canon = sanitize_owner_id(raw_owner)
-                if canon == raw_owner:
-                    continue
-                stale_run_ids = [
-                    row[0] for row in conn.execute(
-                        "SELECT run_id FROM redmine_daily_brief_runs AS legacy "
-                        "WHERE legacy.owner_id=? AND EXISTS ("
-                        "SELECT 1 FROM redmine_daily_brief_runs AS twin "
-                        "WHERE twin.owner_id=? "
-                        "AND twin.brief_date=legacy.brief_date "
-                        "AND twin.mode=legacy.mode)",
-                        (raw_owner, canon),
-                    )
-                ]
-                for stale_run_id in stale_run_ids:
-                    for table in (
-                        "redmine_daily_brief_issues",
-                        "redmine_daily_brief_snapshots",
-                        "redmine_daily_brief_jobs",
-                        "redmine_daily_brief_ai_executions",
-                    ):
-                        conn.execute(
-                            f"DELETE FROM {table} WHERE run_id=?", (stale_run_id,)
-                        )
-                    conn.execute(
-                        "DELETE FROM redmine_daily_brief_runs WHERE run_id=?",
-                        (stale_run_id,),
-                    )
-                conn.execute(
-                    "UPDATE redmine_daily_brief_runs SET owner_id=? WHERE owner_id=?",
-                    (canon, raw_owner),
-                )
-            # 全部迁移完成后盖章：后续启动走快路径，不再重复 DDL。
-            # user_version 在同一写事务内设置，崩溃回滚后自然重放迁移。
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
+        # 跨进程 schema 迁移由 SqliteStore._init_schema 持有 BEGIN IMMEDIATE
+        # 写锁并统一盖章 PRAGMA user_version；当前版本直接走快路径跳过 DDL。
+        current_version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if current_version == self._SCHEMA_VERSION:
             ensure_task_outbox(conn)
-            conn.execute(f"PRAGMA user_version = {self._SCHEMA_VERSION}")
-            conn.commit()
+            return
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS redmine_daily_brief_runs (
+                run_id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL,
+                actor_id TEXT NOT NULL DEFAULT '',
+                brief_date TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                started_at TEXT NOT NULL DEFAULT '',
+                finished_at TEXT NOT NULL DEFAULT '',
+                snapshot_at TEXT NOT NULL DEFAULT '',
+                snapshot_hash TEXT NOT NULL DEFAULT '',
+                source_sync_status TEXT NOT NULL DEFAULT '',
+                issue_count INTEGER NOT NULL DEFAULT 0,
+                waiting_my_reply_count INTEGER NOT NULL DEFAULT 0,
+                no_reply_3_days_count INTEGER NOT NULL DEFAULT 0,
+                urgent_count INTEGER NOT NULL DEFAULT 0,
+                analysis_backend TEXT NOT NULL DEFAULT '',
+                model_name TEXT NOT NULL DEFAULT '',
+                device_serial TEXT NOT NULL DEFAULT '',
+                analysis_hint TEXT NOT NULL DEFAULT '',
+                prompt_version TEXT NOT NULL DEFAULT '',
+                report_json TEXT NOT NULL DEFAULT '{}',
+                report_markdown TEXT NOT NULL DEFAULT '',
+                error TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_brief_runs_identity
+            ON redmine_daily_brief_runs(owner_id, brief_date, mode)
+            """
+        )
+        # 协作式取消与历史列补齐（幂等迁移）：cancel_requested 属于控制面，
+        # 不进入建表语句，避免经 RUN_COLUMNS 覆写。
+        ensure_columns(
+            conn,
+            "redmine_daily_brief_runs",
+            {
+                "cancel_requested": "INTEGER NOT NULL DEFAULT 0",
+                "actor_id": "TEXT NOT NULL DEFAULT ''",
+                "source_sync_status": "TEXT NOT NULL DEFAULT ''",
+                "data_quality": "TEXT NOT NULL DEFAULT ''",
+                "last_sync_at": "TEXT NOT NULL DEFAULT ''",
+                "device_serial": "TEXT NOT NULL DEFAULT ''",
+                "analysis_hint": "TEXT NOT NULL DEFAULT ''",
+            },
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS redmine_daily_brief_issues (
+                run_id TEXT NOT NULL,
+                issue_id INTEGER NOT NULL,
+                buckets TEXT NOT NULL DEFAULT '[]',
+                priority TEXT NOT NULL DEFAULT 'P3',
+                priority_score INTEGER NOT NULL DEFAULT 0,
+                fingerprint TEXT NOT NULL DEFAULT '',
+                subject TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'pending',
+                started_at TEXT NOT NULL DEFAULT '',
+                finished_at TEXT NOT NULL DEFAULT '',
+                duration_ms INTEGER NOT NULL DEFAULT 0,
+                attempt_count INTEGER NOT NULL DEFAULT 0,
+                error TEXT NOT NULL DEFAULT '',
+                error_type TEXT NOT NULL DEFAULT '',
+                raw_response TEXT NOT NULL DEFAULT '',
+                result TEXT NOT NULL DEFAULT '{}',
+                PRIMARY KEY (run_id, issue_id)
+            )
+            """
+        )
+        # 旧库迁移：subject 列（2026-09 新增，供 UI 单行标题展示）。
+        ensure_columns(
+            conn,
+            "redmine_daily_brief_issues",
+            {"subject": "TEXT NOT NULL DEFAULT ''"},
+        )
+        # 冻结快照持久化：快照 JSON 与 run 分表存储，进程崩溃后重试
+        # 复用同一份输入事实（冻结快照持久化修复）。
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS redmine_daily_brief_snapshots (
+                run_id TEXT PRIMARY KEY,
+                snapshot_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
+        # 历史取消只收敛了 run，遗留 issue 仍为 pending/running，UI 会
+        # 优先展示成“排队中”。一次性收敛这些不可能再执行的条目。
+        now = utc_iso()
+        conn.execute(
+            "UPDATE redmine_daily_brief_issues SET status='cancelled', "
+            "finished_at=CASE WHEN finished_at='' THEN ? ELSE finished_at END, "
+            "error='', error_type='' "
+            "WHERE status IN ('pending','running') AND EXISTS ("
+            "SELECT 1 FROM redmine_daily_brief_runs AS run "
+            "WHERE run.run_id=redmine_daily_brief_issues.run_id "
+            "AND run.status='cancelled')",
+            (now,),
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS redmine_daily_brief_jobs (
+                job_id TEXT PRIMARY KEY,
+                run_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                issue_id INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'queued',
+                attempt_count INTEGER NOT NULL DEFAULT 0,
+                worker_id TEXT NOT NULL DEFAULT '',
+                lease_token TEXT NOT NULL DEFAULT '',
+                lease_expires_at TEXT NOT NULL DEFAULT '',
+                requested_at TEXT NOT NULL DEFAULT '',
+                started_at TEXT NOT NULL DEFAULT '',
+                finished_at TEXT NOT NULL DEFAULT '',
+                error TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
+        # 旧库迁移：lease_token 列（2026-09 加入，防旧 Worker 在租约
+        # 被新 Worker 重新获取后覆盖新状态）。
+        ensure_columns(
+            conn,
+            "redmine_daily_brief_jobs",
+            {"lease_token": "TEXT NOT NULL DEFAULT ''"},
+        )
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_brief_jobs_active
+            ON redmine_daily_brief_jobs(run_id, kind, issue_id)
+            WHERE status IN ('queued', 'running')
+            """
+        )
+        # AI 执行轨迹（每次 attempt 一行）：session_id / tool trace 摘要 /
+        # token usage。完整输出留在 kkagent session，本表只存证据索引。
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS redmine_daily_brief_ai_executions (
+                execution_id TEXT PRIMARY KEY,
+                run_id TEXT NOT NULL,
+                issue_id INTEGER NOT NULL,
+                attempt_no INTEGER NOT NULL DEFAULT 1,
+                payload_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT '',
+                finished_at TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_brief_ai_exec_run_issue
+            ON redmine_daily_brief_ai_executions(run_id, issue_id)
+            """
+        )
+        # owner 身份规范化回填。per-owner 库可能同时存在原始 display
+        # id（user@ip，Web 写入）与 sanitize 目录名（systemd/CLI 写入）两种
+        # owner_id，按 owner 过滤会丢对方写入的 run。统一改写为 canonical；
+        # 与既有 canonical 行冲突的 legacy run 连同子表记录一起删除。
+        for (raw_owner,) in conn.execute(
+            "SELECT DISTINCT owner_id FROM redmine_daily_brief_runs"
+        ).fetchall():
+            canon = sanitize_owner_id(raw_owner)
+            if canon == raw_owner:
+                continue
+            stale_run_ids = [
+                row[0] for row in conn.execute(
+                    "SELECT run_id FROM redmine_daily_brief_runs AS legacy "
+                    "WHERE legacy.owner_id=? AND EXISTS ("
+                    "SELECT 1 FROM redmine_daily_brief_runs AS twin "
+                    "WHERE twin.owner_id=? "
+                    "AND twin.brief_date=legacy.brief_date "
+                    "AND twin.mode=legacy.mode)",
+                    (raw_owner, canon),
+                )
+            ]
+            for stale_run_id in stale_run_ids:
+                for table in (
+                    "redmine_daily_brief_issues",
+                    "redmine_daily_brief_snapshots",
+                    "redmine_daily_brief_jobs",
+                    "redmine_daily_brief_ai_executions",
+                ):
+                    conn.execute(
+                        f"DELETE FROM {table} WHERE run_id=?", (stale_run_id,)
+                    )
+                conn.execute(
+                    "DELETE FROM redmine_daily_brief_runs WHERE run_id=?",
+                    (stale_run_id,),
+                )
+            conn.execute(
+                "UPDATE redmine_daily_brief_runs SET owner_id=? WHERE owner_id=?",
+                (canon, raw_owner),
+            )
+        ensure_task_outbox(conn)
 
     # ------------------------------------------------------------------ runs
 

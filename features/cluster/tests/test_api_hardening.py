@@ -100,89 +100,88 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["error"], "invalid filename")
 
-    def test_transfer_upload_enforces_total_capacity_before_completion(self):
+    def test_transfer_completion_enforces_max_bytes_before_staging(self):
         transfer = self.repo.create_transfer("worker-246", owner_id="admin-id")
-        endpoint = f"/api/cluster/transfers/{transfer['id']}/chunks"
-        with patch.dict(
-            "os.environ",
-            {
-                "GMS_CLUSTER_TRANSFER_CHUNK_BYTES": "4",
-                "GMS_CLUSTER_TRANSFER_MAX_BYTES": "4",
-            },
-        ):
-            first = self.client.put(
-                f"{endpoint}/0",
-                headers=self.worker_headers(),
-                content=b"1234",
-            )
-            oversized = self.client.put(
-                f"{endpoint}/1",
-                headers=self.worker_headers(),
-                content=b"5",
-            )
-
-        self.assertEqual(first.status_code, 200)
-        self.assertEqual(oversized.status_code, 413)
-        chunk_dir = self.repo.db_path.parent / "transfers" / transfer["id"] / "chunks"
-        self.assertEqual(
-            [path.name for path in chunk_dir.glob("*.part")],
-            ["00000000.part"],
-        )
-
-    def test_transfer_upload_rejects_oversized_chunk_before_staging(self):
-        transfer = self.repo.create_transfer("worker-246", owner_id="admin-id")
-        endpoint = f"/api/cluster/transfers/{transfer['id']}/chunks/0"
-        with patch.dict(
-            "os.environ", {"GMS_CLUSTER_TRANSFER_CHUNK_BYTES": "4"}
-        ):
-            response = self.client.put(
+        endpoint = f"/api/cluster/transfers/{transfer['id']}/complete"
+        session = self.ingest_unified_transfer(b"12345")
+        with patch.dict("os.environ", {"GMS_CLUSTER_TRANSFER_MAX_BYTES": "4"}):
+            declared_oversized = self.client.post(
                 endpoint,
                 headers=self.worker_headers(),
-                content=b"12345",
+                json={
+                    "filename": "report.zip",
+                    "size_bytes": 5,
+                    "sha256": session.sha256,
+                    "unified_transfer_id": session.transfer_id,
+                },
             )
-
-        self.assertEqual(response.status_code, 413)
-        chunk_dir = self.repo.db_path.parent / "transfers" / transfer["id"] / "chunks"
-        self.assertFalse(chunk_dir.exists())
-
-    def test_transfer_completion_rejects_unexpected_orphan_chunk(self):
-        transfer = self.repo.create_transfer("worker-246", owner_id="admin-id")
-        endpoint = f"/api/cluster/transfers/{transfer['id']}"
-        for index, content in enumerate((b"one", b"orphan")):
-            response = self.client.put(
-                f"{endpoint}/chunks/{index}",
+            self.assertEqual(declared_oversized.status_code, 413)
+            self.assertFalse(
+                (self.repo.db_path.parent / "transfers" / transfer["id"]).exists()
+            )
+            spoofed_size = self.client.post(
+                endpoint,
                 headers=self.worker_headers(),
-                content=content,
+                json={
+                    "filename": "report.zip",
+                    "size_bytes": 4,
+                    "sha256": session.sha256,
+                    "unified_transfer_id": session.transfer_id,
+                },
             )
-            self.assertEqual(response.status_code, 200)
 
+        self.assertEqual(spoofed_size.status_code, 413)
+        self.assertEqual(self.repo.get_transfer(transfer["id"])["status"], "created")
+        self.assertFalse(
+            (self.repo.db_path.parent / "transfers" / transfer["id"] / "report.zip").exists()
+        )
+
+    def test_transfer_completion_rejects_foreign_worker_unified_transfer(self):
+        transfer = self.repo.create_transfer("worker-246", owner_id="admin-id")
+        session = self.ingest_unified_transfer(b"secret", worker_id="worker-other")
+        response = self.client.post(
+            f"/api/cluster/transfers/{transfer['id']}/complete",
+            headers=self.worker_headers(),
+            json={
+                "filename": "report.zip",
+                "size_bytes": session.size_bytes,
+                "sha256": session.sha256,
+                "unified_transfer_id": session.transfer_id,
+            },
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.repo.get_transfer(transfer["id"])["status"], "created")
+        self.assertFalse(
+            (self.repo.db_path.parent / "transfers" / transfer["id"] / "report.zip").exists()
+        )
+
+    def test_transfer_completion_rejects_checksum_or_size_mismatch(self):
+        transfer = self.repo.create_transfer("worker-246", owner_id="admin-id")
+        session = self.ingest_unified_transfer(b"one")
         completed = self.client.post(
-            f"{endpoint}/complete",
+            f"/api/cluster/transfers/{transfer['id']}/complete",
             headers=self.worker_headers(),
             json={
                 "filename": "report.zip",
                 "size_bytes": 3,
-                "sha256": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
-                "chunk_count": 1,
+                "sha256": "0" * 64,
+                "unified_transfer_id": session.transfer_id,
             },
         )
 
         self.assertEqual(completed.status_code, 409)
-        self.assertEqual(self.repo.get_transfer(transfer["id"])["status"], "uploading")
+        self.assertEqual(self.repo.get_transfer(transfer["id"])["status"], "created")
 
     def test_transfer_completion_retry_is_idempotent(self):
         transfer = self.repo.create_transfer("worker-246", owner_id="admin-id")
         endpoint = f"/api/cluster/transfers/{transfer['id']}"
-        uploaded = self.client.put(
-            f"{endpoint}/chunks/0",
-            headers=self.worker_headers(),
-            content=b"one",
-        )
+        session = self.ingest_unified_transfer(b"one")
         payload = {
             "filename": "report.zip",
-            "size_bytes": 3,
-            "sha256": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
-            "chunk_count": 1,
+            "size_bytes": session.size_bytes,
+            "sha256": session.sha256,
+            "unified_transfer_id": session.transfer_id,
         }
         completed = self.client.post(
             f"{endpoint}/complete", headers=self.worker_headers(), json=payload
@@ -191,17 +190,21 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
             f"{endpoint}/complete", headers=self.worker_headers(), json=payload
         )
 
-        self.assertEqual(uploaded.status_code, 200)
         self.assertEqual(completed.status_code, 200)
         self.assertEqual(retried.status_code, 200)
         self.assertEqual(retried.json()["transfer"]["status"], "completed")
 
-    def test_transfer_rejects_out_of_protocol_chunk_index(self):
+    def test_transfer_completion_rejects_invalid_unified_transfer_id(self):
         transfer = self.repo.create_transfer("worker-246", owner_id="admin-id")
-        response = self.client.put(
-            f"/api/cluster/transfers/{transfer['id']}/chunks/100000",
+        response = self.client.post(
+            f"/api/cluster/transfers/{transfer['id']}/complete",
             headers=self.worker_headers(),
-            content=b"chunk",
+            json={
+                "filename": "report.zip",
+                "size_bytes": 3,
+                "sha256": "0" * 64,
+                "unified_transfer_id": "invalid-transfer-id",
+            },
         )
 
         self.assertEqual(response.status_code, 400)
@@ -214,7 +217,7 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
                 "filename": "report.zip",
                 "size_bytes": 3,
                 "sha256": "0" * 64,
-                "chunk_count": 1,
+                "unified_transfer_id": "tr-" + "0" * 32,
             },
         )
 
@@ -232,7 +235,7 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
                 "filename": "report.zip",
                 "size_bytes": 3,
                 "sha256": "0" * 64,
-                "chunk_count": 1,
+                "unified_transfer_id": "tr-" + "0" * 32,
             },
         )
 
@@ -534,8 +537,26 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         self.assertTrue(second.json()["deduplicated"])
         command = self.repo.get_command(first.json()["command_id"])
         self.assertEqual(command["operation_id"], "automation:run-aoa-1:aoa_sequence")
-        # 幂等键只用于 Controller 侧去重，不进入 Worker 执行 payload。
+        # 幂等键只用于 Controller 侧去重，不进入 Worker 执行 payload（避免干扰
+        # bootloader device_action 的 automation_run_id 关联查询）；改为透传
+        # automation_boot_wait 让 Worker 进入烧写后重启等待门。
         self.assertNotIn("automation_run_id", command["payload"])
+        self.assertTrue(command["payload"].get("automation_boot_wait"))
+
+    def test_manual_aoa_sequence_does_not_enable_automation_boot_wait(self):
+        """手动 AOA 排查不带 automation_run_id，不得开启自动化启动等待门。"""
+        self.repo.heartbeat("worker-246", {
+            "agent_version": "1", "running_jobs": [], "suites": [],
+            "devices": [{"serial": "ABC", "state": "available", "transport": "local_usb"}],
+        })
+        with patch("features.cluster.device_operations.api.device_action_wait_steps", return_value=0):
+            resp = self.client.post("/api/cluster/devices/actions", json={
+                "worker_id": "worker-246", "devices": ["ABC"],
+                "action": "aoa_sequence", "aoa_commands": ["home"],
+            })
+        self.assertEqual(resp.status_code, 200, resp.text)
+        command = self.repo.get_command(resp.json()["command_id"])
+        self.assertNotIn("automation_boot_wait", command["payload"])
 
     def test_adb_proxy_device_rejects_fastboot_and_flashing_actions(self):
         self.repo.heartbeat("worker-246", {
@@ -766,12 +787,9 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         )
         transfer_id = pulls[0]["transfer_id"]
 
-        upload = self.client.put(
-            f"/api/cluster/transfers/{transfer_id}/chunks/0",
-            headers={"Authorization": "Bearer token", "X-GMS-Worker-ID": "worker-src"},
-            content=payload,
+        session = self.ingest_unified_transfer(
+            payload, worker_id="worker-src", filename="system.img"
         )
-        self.assertEqual(upload.status_code, 200, upload.text)
         completed = self.client.post(
             f"/api/cluster/transfers/{transfer_id}/complete",
             headers={"Authorization": "Bearer token", "X-GMS-Worker-ID": "worker-src"},
@@ -779,7 +797,7 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
                 "filename": "system.img",
                 "size_bytes": len(payload),
                 "sha256": hashlib.sha256(payload).hexdigest(),
-                "chunk_count": 1,
+                "unified_transfer_id": session.transfer_id,
             },
         )
         self.assertEqual(completed.status_code, 200, completed.text)

@@ -145,6 +145,7 @@ async def stage_worker_firmware(
         reservation_id,
         automation_run_id,
         require_local_usb=True,
+        allowed_states=("available", "rockusb-loader", "loader", "maskrom"),
     )
     recovery = freeze_firmware_recovery(
         request, service().repository, worker_id, [device_id],
@@ -275,19 +276,23 @@ def download_staged_firmware(
 def _gsi_recovery_intent(snapshot):
     if not snapshot:
         return {}
-    return {key: snapshot[key] for key in ("profile_id", "profile_revision", "boot_wait_seconds", "base_command_id")}
+    return {key: snapshot.get(key) for key in ("profile_id", "profile_revision", "boot_wait_seconds", "base_command_id")}
 
 
 def _manual_gsi_recovery_payload(request, worker_id, device_id, profile_id, wait, gki, files, local_sources=()):
     if not profile_id:
         return {}
     snapshot = freeze_manual_gsi_recovery(request, service().repository, worker_id, device_id, profile_id, wait, gki)
-    expected = snapshot["gsi_compatibility"]["sha256"]
+    declaration = snapshot.get("gsi_compatibility")
     actual = {item["kind"]: item["sha256"] for item in files}
     kinds = list(actual) + [item["kind"] for item in local_sources]
-    if (len(kinds) != len(set(kinds)) or set(kinds) != set(expected)
-            or any(expected[kind] != digest for kind, digest in actual.items())):
-        raise ApiError.conflict("GSI image set differs from the selected AOA compatibility declaration")
+    if len(kinds) != len(set(kinds)):
+        raise ApiError.conflict("duplicate GSI image source")
+    if declaration:
+        expected = declaration["sha256"]
+        if (set(kinds) != set(expected)
+                or any(expected[kind] != digest for kind, digest in actual.items())):
+            raise ApiError.conflict("GSI image set differs from the selected AOA compatibility declaration")
     # Worker-local source bytes are checked before any destructive operation.
     return {"aoa_recovery": snapshot, "usb_port_path": snapshot["usb_port_path"]}
 

@@ -14,7 +14,7 @@ from features.auth import (
     require_human_principal_when_auth_required,
     require_permission_when_auth_required,
 )
-from foundation import cluster_port
+from foundation import automation_port, cluster_port
 from foundation.cluster_port import get_cluster_service
 from foundation.command_result import CommandResult, remote_work_unconfirmed
 from foundation.device_action_spec import (
@@ -22,6 +22,12 @@ from foundation.device_action_spec import (
     WIFI_ENABLE_SHELL_COMMAND,
     wake_screen_result,
     wifi_connect_shell_command,
+)
+from foundation.device_claim_policy import (
+    FORCE_RELEASE_AOA,
+    FORCE_RELEASE_FIRMWARE,
+    FORCE_RELEASE_RESERVATION,
+    get_claim_policy,
 )
 from foundation.error_model import ApiError, record_internal_error
 from foundation.errors import handle_api_errors
@@ -99,7 +105,12 @@ def force_release_device_lock(device_id: str) -> tuple[bool, str | None]:
     serial = device_id.removeprefix(f"{worker_id}:")
     key = f"{worker_id}:{serial}"
     claim = device_lock_manager.registry.active_claim(key)
-    if claim and claim.get("source_type") == "cluster-device-action":
+    if claim is None and ":" in device_id:
+        claim = device_lock_manager.registry.active_claim(device_id)
+        if claim is not None:
+            key = device_id
+    mode = get_claim_policy(claim.get("source_type")).force_release_mode if claim else ""
+    if claim and mode == FORCE_RELEASE_AOA:
         try:
             cluster = get_cluster_service()
         except RuntimeError:
@@ -107,6 +118,30 @@ def force_release_device_lock(device_id: str) -> tuple[bool, str | None]:
         if cluster.config.local_worker_id != worker_id:
             return False, "本机 Worker 配置已变化，请刷新后重试"
         return cluster_port.force_release_local_aoa_operation(cluster, key, worker_id)
+    if claim and mode == FORCE_RELEASE_FIRMWARE:
+        try:
+            cluster = get_cluster_service()
+        except RuntimeError:
+            return False, "集群服务暂不可用，请恢复服务后再释放"
+        return cluster_port.force_release_firmware_operation(cluster, key)
+    if claim and (mode == FORCE_RELEASE_RESERVATION or str(claim.get("source_id") or "").startswith("reservation:")):
+        res_id = str(claim.get("source_id") or "").removeprefix("reservation:")
+        cluster = None
+        reservation = None
+        try:
+            cluster = get_cluster_service()
+            reservation = cluster_port.reservation_record(cluster, res_id) if res_id else None
+        except RuntimeError:
+            cluster = None
+        run_id = str((reservation or {}).get("source_id") or "").strip()
+        active_runs = automation_port.active_run_ids()
+        if cluster is not None and active_runs is not None and (not run_id or run_id not in active_runs):
+            return cluster_port.force_release_stale_reservation(cluster, key)
+        if run_id:
+            return (
+                False,
+                f"设备 {serial} 正由自动工坊任务 {run_id}（预约 {res_id}）占用，请前往「自动工坊 → 自动化任务」取消该任务",
+            )
     return device_lock_manager.force_unlock_device(serial)
 
 
@@ -117,6 +152,8 @@ def _resolve_review_claim(device_id: str, *, worker_id: str = ""):
     claim = device_lock_manager.registry.held_claim(local_key)
     if claim is None and ":" in device_id:
         claim = device_lock_manager.registry.held_claim(device_id)
+        if claim is not None:
+            return claim, device_id
     return claim, local_key
 
 

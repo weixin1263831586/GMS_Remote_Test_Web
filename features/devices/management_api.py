@@ -347,6 +347,8 @@ def _build_devices_management_payload(
                 "locked_client_id": lock_info.get("client_id", ""),
                 "locked_by_self": lock_info.get("client_id") == client_id,
                 "claim_status": lock_info.get("status", ""),
+                "claim_source_type": lock_info.get("source_type", ""),
+                "claim_source_id": lock_info.get("source_id", ""),
                 "lease_id": lock_info.get("lease_id", ""),
                 "lease_generation": lock_info.get("generation", 0),
                 "groups": group_map.get(device_id, []),
@@ -434,6 +436,8 @@ def _cached_management_payload(client_id: str) -> dict[str, Any] | None:
                 "locked_client_id": lock.get("client_id") or "",
                 "locked_by_self": lock.get("client_id") == client_id,
                 "claim_status": lock.get("status", ""),
+                "claim_source_type": lock.get("source_type", ""),
+                "claim_source_id": lock.get("source_id", ""),
                 "lease_id": lock.get("lease_id", ""),
                 "lease_generation": lock.get("generation", 0),
             }

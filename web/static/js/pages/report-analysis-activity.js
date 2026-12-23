@@ -3,7 +3,6 @@
 // Persistent state for upload and server-side parsing.
 let reportAnalysisActivityToken = 0;
 let reportAnalysisActivityStarted = 0;
-let reportAnalysisActivityTimer = null;
 let currentReportAnalysisFetch = null;
 
 function isReportAnalysisActivityCurrent(token) {
@@ -13,11 +12,11 @@ function isReportAnalysisActivityCurrent(token) {
 function updateReportAnalysisElapsed() {
     const clock = $('report-analysis-activity-time');
     if (!clock) return;
-    const elapsed = Math.floor(Math.max(0, Date.now() - reportAnalysisActivityStarted) / 1000);
-    const hours = Math.floor(elapsed / 3600);
-    const minutes = String(Math.floor((elapsed % 3600) / 60)).padStart(2, '0');
-    const seconds = String(elapsed % 60).padStart(2, '0');
-    clock.textContent = '已等待 ' + (hours ? hours + ':' : '') + minutes + ':' + seconds;
+    const elapsedSec = Math.max(0, ((window.GmsLiveClock ? window.GmsLiveClock.now() : Date.now()) - reportAnalysisActivityStarted) / 1000);
+    const formatted = window.GmsLiveClock
+        ? window.GmsLiveClock.format(elapsedSec, 'clock_full')
+        : `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(Math.floor(elapsedSec) % 60).padStart(2, '0')}`;
+    clock.textContent = '已等待 ' + formatted;
 }
 
 function setReportAnalysisActivityPhase(token, title, detail, uploadedPercent = null) {
@@ -83,7 +82,7 @@ function beginReportAnalysisActivity(title, detail, name = '测试报告') {
         progress.style.opacity = '0';
         progress.setAttribute('aria-hidden', 'true');
     }
-    reportAnalysisActivityStarted = Date.now();
+    reportAnalysisActivityStarted = window.GmsLiveClock ? window.GmsLiveClock.now() : Date.now();
     setReportAnalysisActivityPhase(token, title, detail);
     updateReportAnalysisElapsed();
     resumeReportAnalysisClock();
@@ -91,17 +90,21 @@ function beginReportAnalysisActivity(title, detail, name = '测试报告') {
 }
 
 function pauseReportAnalysisClock() {
-    reportAnalysisActivityTimer?.();
-    reportAnalysisActivityTimer = null;
+    const clock = $('report-analysis-activity-time');
+    if (clock) delete clock.dataset.liveElapsedStart;
+    window.GmsLiveClock?.sync();
 }
 
 function resumeReportAnalysisClock() {
     if (currentPage !== 'report-analysis' || !$('report-upload-zone')?.classList.contains('report-analysis-busy')) return;
-    if (reportAnalysisActivityTimer !== null) return;
+    const clock = $('report-analysis-activity-time');
+    if (clock && reportAnalysisActivityStarted > 0) {
+        clock.dataset.liveElapsedStart = String(reportAnalysisActivityStarted);
+        clock.dataset.liveElapsedFormat = 'clock_full';
+        clock.dataset.liveElapsedPrefix = '已等待 ';
+    }
     updateReportAnalysisElapsed();
-    const scope = window.GmsPageLifecycle?.scopeFor('report-analysis');
-    const owner = scope && !scope.disposed ? scope : window.GmsResources.document;
-    reportAnalysisActivityTimer = owner.interval(updateReportAnalysisElapsed, 1000);
+    window.GmsLiveClock?.sync();
 }
 
 function finishReportAnalysisActivity(token, error = '') {

@@ -794,4 +794,57 @@ class AutomationOrchestratorTests(unittest.TestCase):
             analyze_second = orch.advance_run(run["id"])
             self.assertEqual(analyze_second["status"], "reporting")
 
+    def test_resume_from_aoa_failed_skips_build_and_flash(self):
+        from features.automation.executors import StubAutomationExecutor
+        from features.automation.models import (
+            RUN_STATUS_AOA_FAILED,
+            RUN_STATUS_AOA_RECOVERING,
+            RUN_STATUS_DEVICE_LOCKED,
+            RUN_STATUS_WAITING_DEVICE,
+            AutomationRunCreateRequest,
+        )
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+        from features.automation.service import resume_plan_for_run
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            failed_run = AutomationRunCreateRequest(
+                artifact_path="/sdk/out/update.img",
+                test_plan={"build": {"server_id": "srv-1"}, "flash": {"mode": "verify"}, "aoa": {"mode": "user_build_recovery"}},
+            ).to_run_dict("ats_aoa_fail")
+            failed_run.update(
+                status=RUN_STATUS_AOA_FAILED,
+                current_stage=RUN_STATUS_AOA_FAILED,
+                jenkins_build_number="job-42",
+                flash_command_id="cmd-flash-1",
+                result_json=json.dumps({
+                    "build_receipt": {"job_id": "job-42", "artifact_sha256": "a" * 64},
+                    "flash_receipt": {"command_id": "cmd-flash-1", "firmware_sha256": "a" * 64},
+                    "failure_checkpoint": {"stage": RUN_STATUS_AOA_RECOVERING, "reconcile_required": False},
+                    "resource_cleanup": {"state": "released"},
+                }),
+            )
+            plan = resume_plan_for_run(failed_run)
+            self.assertIsNotNone(plan)
+            self.assertEqual(plan["target_stage"], RUN_STATUS_AOA_RECOVERING)
+            self.assertEqual(plan["start_status"], RUN_STATUS_WAITING_DEVICE)
+            self.assertEqual(plan["skipped_stages"], ["固件编译", "固件烧写"])
+
+            resumed = AutomationRunCreateRequest().to_run_dict("ats_aoa_resumed")
+            resumed.update(
+                status=RUN_STATUS_DEVICE_LOCKED,
+                current_stage=RUN_STATUS_DEVICE_LOCKED,
+                device_reservation_id="res-new",
+                result_json=json.dumps({
+                    "flash_receipt": {"command_id": "cmd-flash-1", "firmware_sha256": "a" * 64},
+                    "resume_target_stage": RUN_STATUS_AOA_RECOVERING,
+                }),
+            )
+            store.create_run(resumed)
+            orch = AutomationOrchestrator(store, StubAutomationExecutor())
+            advanced = orch.advance_run(resumed["id"])
+            self.assertEqual(advanced["status"], RUN_STATUS_AOA_RECOVERING)
+            self.assertNotIn("resume_target_stage", json.loads(advanced["result_json"]))
+
 

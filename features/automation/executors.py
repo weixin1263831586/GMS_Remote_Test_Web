@@ -1453,9 +1453,15 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                 verified = (status == "completed" and not unconfirmed and len(results) == 1
                             and results[0].get("device") == devices[0].removeprefix(worker_id + ":")
                             and results[0].get("ssid") == ssid and results[0].get("verified") is True)
+                reason = str((results[0].get("reason") if results else "") or "").strip()
+                error_msg = (
+                    f"Wi-Fi association or network validation failed ({reason})"
+                    if reason
+                    else "Wi-Fi association or network validation failed"
+                )
                 return {"success": verified, "verified": verified, "command_id": command_id,
                         "reconcile_required": bool(unconfirmed),
-                        **({} if verified else {"error": "Wi-Fi association or network validation failed"})}
+                        **({} if verified else {"error": error_msg})}
         started = try_parse_utc(str(checkpoint.get("stage_started_at") or run.get("updated_at") or ""))
         if started is None or (utc_now() - started).total_seconds() > 180:
             return {"success": False, "reconcile_required": True, "command_id": command_id,
@@ -1536,7 +1542,8 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                     include_filters.append(mod_name)
 
         test_module = "" if include_filters else (plan.get("test_module") or (raw_modules or [""])[0])
-        test_case = "" if include_filters else plan.get("test_case", "")
+        raw_test_case = "" if include_filters else str(plan.get("test_case") or "").strip()
+        test_case = raw_test_case.split("::", 1)[1].strip() if "::" in raw_test_case else raw_test_case
         payload = {
             "worker_id": worker_id,
             "test_type": plan.get("test_type", ""),
@@ -1571,7 +1578,7 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
             if not result.get("cluster_job_id"):
                 return {
                     "success": False,
-                    "error": "ATS requires a durable Cluster Job but the test API started a local transient test",
+                    "error": "Automation requires a durable Cluster Job but the test API started a local transient test",
                 }
             result["running"] = True
         return result

@@ -14,20 +14,19 @@ import hashlib
 import json
 import logging
 import sqlite3
-import threading
 from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 from features.retrieval import VectorIndex
-from foundation.database import open_write_sqlite
 from foundation.process_sync import hold_sync_lock
+from foundation.sqlite_store import SqliteStore
 
 
 logger = logging.getLogger(__name__)
 
 
-class KnowledgeSchemaMixin:
+class KnowledgeSchemaMixin(SqliteStore):
     """Creates the knowledge base tables (idempotent)."""
 
     _REQUIRED_TABLES = frozenset({
@@ -38,30 +37,13 @@ class KnowledgeSchemaMixin:
         "redmine_case_evaluations",
         "redmine_internal_issue_links",
     })
+    _BEGIN_IMMEDIATE_SCHEMA = False
 
     def __init__(self, db_path: Path):
-        self.db_path = Path(db_path)
-        self._schema_lock = threading.RLock()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.init_db()
-
-    def _open_connection(self) -> sqlite3.Connection:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        return open_write_sqlite(self.db_path)
+        super().__init__(db_path)
 
     def connect(self) -> sqlite3.Connection:
-        conn = self._open_connection()
-        existing_tables = {
-            str(row[0])
-            for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'"
-            ).fetchall()
-        }
-        if not self._REQUIRED_TABLES.issubset(existing_tables):
-            conn.close()
-            self.init_db()
-            conn = self._open_connection()
-        return conn
+        return self._connect()
 
     # Schema
 
@@ -241,6 +223,8 @@ class KnowledgeSchemaMixin:
                 logger.warning("redmine_case_facts_fts 清空失败，可能残留旧索引: %s", exc)
 
     # Shared helpers
+
+    _init_schema = init_db
 
     @staticmethod
     def _json_value(value: Any) -> str:

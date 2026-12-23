@@ -23,23 +23,23 @@ from pathlib import Path
 from typing import Any
 
 from foundation.aoa_calibration import TouchMapping, context_matches
-from foundation.database import open_initialized_sqlite
 from foundation.error_model import ApiError
+from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import utc_iso
 
 
-class AoaCalibrationStore:
+class AoaCalibrationStore(SqliteStore):
     """SQLite 存储的 AOA 触摸标定记录（owner 隔离、进程安全）。"""
 
-    def __init__(self, root: Path):
-        root.mkdir(parents=True, exist_ok=True)
-        self.db = root / "aoa_calibrations.sqlite3"
-        self._lock = threading.Lock()
-        self.connect().close()
+    _REQUIRED_TABLES = frozenset({"aoa_calibrations"})
+    _SCHEMA_VERSION = 1
 
-    @staticmethod
-    def _initialize_schema(conn):
-        conn.execute("BEGIN IMMEDIATE")
+    def __init__(self, root: Path):
+        self._lock = threading.Lock()
+        super().__init__(root / "aoa_calibrations.sqlite3")
+        self.db = self.db_path
+
+    def _apply_schema(self, conn) -> None:
         conn.execute("""CREATE TABLE IF NOT EXISTS aoa_calibrations (
                 id TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
                 match_key TEXT NOT NULL, hid_touch_mode TEXT NOT NULL,
@@ -51,10 +51,9 @@ class AoaCalibrationStore:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_aoa_calibrations_owner "
             "ON aoa_calibrations(owner_id, match_key)")
-        conn.execute("PRAGMA user_version = 1")
 
     def connect(self):
-        return open_initialized_sqlite(self.db, self._initialize_schema)
+        return self._connect()
 
     @staticmethod
     def match_key(mapping: TouchMapping) -> str:

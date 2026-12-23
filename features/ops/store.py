@@ -17,14 +17,13 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import threading
 import uuid
 from datetime import timedelta
-from pathlib import Path
 from typing import Any, cast
 
-from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.database import sqlite_transaction
 from foundation.ops_port import IncidentResult, OpsEvent
+from foundation.sqlite_store import SqliteStore, ensure_columns
 from foundation.timestamps import try_parse_utc, utc_now
 from foundation.timestamps import utc_iso as utc_now_iso
 
@@ -36,115 +35,76 @@ def _retry_delay_seconds(attempts: int) -> int:
     return min(1800, 60 * (2 ** min(max(0, attempts - 1), 5)))
 
 
-class OpsStore:
+class OpsStore(SqliteStore):
     _REQUIRED_TABLES = frozenset({"ops_events", "ops_flags"})
 
-    def __init__(self, db_path: str | Path):
-        self.db_path = Path(db_path)
-        self._schema_lock = threading.RLock()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._init_schema()
-
-    def _open_connection(self) -> sqlite3.Connection:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        return open_write_sqlite(self.db_path)
-
-    def _connect(self) -> sqlite3.Connection:
-        conn = self._open_connection()
-        existing_tables = {
-            str(row[0])
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS ops_events (
+                id TEXT PRIMARY KEY,
+                created_at TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                subject TEXT NOT NULL DEFAULT '',
+                dedup_key TEXT NOT NULL DEFAULT '',
+                message TEXT NOT NULL,
+                next_actions_json TEXT NOT NULL DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'open',
+                acknowledged_at TEXT NOT NULL DEFAULT '',
+                acknowledged_by TEXT NOT NULL DEFAULT '',
+                notified_at TEXT NOT NULL DEFAULT '',
+                notify_state TEXT NOT NULL DEFAULT 'pending',
+                notify_attempts INTEGER NOT NULL DEFAULT 0,
+                notify_attempted_at TEXT NOT NULL DEFAULT '',
+                notify_retry_at TEXT NOT NULL DEFAULT ''
+            )
+        """)
+        # Phase migrations: the delivery-state columns were added after
+        # the first release of the ledger; keep idempotent ALTERs here.
+        added_cols = ensure_columns(
+            conn,
+            "ops_events",
+            {
+                "notify_state": "TEXT NOT NULL DEFAULT 'pending'",
+                "notify_attempts": "INTEGER NOT NULL DEFAULT 0",
+                "notify_attempted_at": "TEXT NOT NULL DEFAULT ''",
+                "notify_retry_at": "TEXT NOT NULL DEFAULT ''",
+            },
+            return_added=True,
+        )
+        if "notify_retry_at" in added_cols:
+            # Older ledgers have no attempt timestamp. Preserve their
+            # previous due time once; subsequent failures use the real attempt.
             for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'"
-            ).fetchall()
-        }
-        if not self._REQUIRED_TABLES.issubset(existing_tables):
-            conn.close()
-            self._init_schema()
-            conn = self._open_connection()
-        return conn
-
-    def _init_schema(self) -> None:
-        # 进程安全（仓库硬规则）：BEGIN IMMEDIATE 串行化建表迁移，语句幂等。
-        with self._schema_lock, sqlite_transaction(self._open_connection()) as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS ops_events (
-                    id TEXT PRIMARY KEY,
-                    created_at TEXT NOT NULL,
-                    severity TEXT NOT NULL,
-                    kind TEXT NOT NULL,
-                    subject TEXT NOT NULL DEFAULT '',
-                    dedup_key TEXT NOT NULL DEFAULT '',
-                    message TEXT NOT NULL,
-                    next_actions_json TEXT NOT NULL DEFAULT '[]',
-                    status TEXT NOT NULL DEFAULT 'open',
-                    acknowledged_at TEXT NOT NULL DEFAULT '',
-                    acknowledged_by TEXT NOT NULL DEFAULT '',
-                    notified_at TEXT NOT NULL DEFAULT '',
-                    notify_state TEXT NOT NULL DEFAULT 'pending',
-                    notify_attempts INTEGER NOT NULL DEFAULT 0,
-                    notify_attempted_at TEXT NOT NULL DEFAULT '',
-                    notify_retry_at TEXT NOT NULL DEFAULT ''
-                )
-            """)
-            # Phase migrations: the delivery-state columns were added after
-            # the first release of the ledger; keep idempotent ALTERs here.
-            existing_cols = {
-                str(row[1])
-                for row in conn.execute("PRAGMA table_info(ops_events)").fetchall()
-            }
-            if "notify_state" not in existing_cols:
+                "SELECT id, created_at, notify_attempts FROM ops_events "
+                "WHERE notify_state='failed' AND notify_attempts > 0"
+            ).fetchall():
+                attempted = try_parse_utc(row["created_at"]) or utc_now()
+                retry = attempted + timedelta(seconds=_retry_delay_seconds(row["notify_attempts"]))
                 conn.execute(
-                    "ALTER TABLE ops_events ADD COLUMN notify_state "
-                    "TEXT NOT NULL DEFAULT 'pending'"
+                    "UPDATE ops_events SET notify_attempted_at=?, notify_retry_at=? WHERE id=?",
+                    (attempted.strftime("%Y-%m-%dT%H:%M:%SZ"), retry.strftime("%Y-%m-%dT%H:%M:%SZ"), row["id"]),
                 )
-            if "notify_attempts" not in existing_cols:
-                conn.execute(
-                    "ALTER TABLE ops_events ADD COLUMN notify_attempts "
-                    "INTEGER NOT NULL DEFAULT 0"
-                )
-            if "notify_attempted_at" not in existing_cols:
-                conn.execute(
-                    "ALTER TABLE ops_events ADD COLUMN notify_attempted_at "
-                    "TEXT NOT NULL DEFAULT ''"
-                )
-            if "notify_retry_at" not in existing_cols:
-                conn.execute(
-                    "ALTER TABLE ops_events ADD COLUMN notify_retry_at "
-                    "TEXT NOT NULL DEFAULT ''"
-                )
-                # Older ledgers have no attempt timestamp. Preserve their
-                # previous due time once; subsequent failures use the real attempt.
-                for row in conn.execute(
-                    "SELECT id, created_at, notify_attempts FROM ops_events "
-                    "WHERE notify_state='failed' AND notify_attempts > 0"
-                ).fetchall():
-                    attempted = try_parse_utc(row["created_at"]) or utc_now()
-                    retry = attempted + timedelta(seconds=_retry_delay_seconds(row["notify_attempts"]))
-                    conn.execute(
-                        "UPDATE ops_events SET notify_attempted_at=?, notify_retry_at=? WHERE id=?",
-                        (attempted.strftime("%Y-%m-%dT%H:%M:%SZ"), retry.strftime("%Y-%m-%dT%H:%M:%SZ"), row["id"]),
-                    )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_ops_events_delivery "
-                "ON ops_events(notify_state, notify_retry_at, created_at)"
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ops_events_delivery "
+            "ON ops_events(notify_state, notify_retry_at, created_at)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ops_events_status "
+            "ON ops_events(status, created_at)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ops_events_dedup "
+            "ON ops_events(dedup_key, created_at)"
+        )
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS ops_flags (
+                key TEXT PRIMARY KEY,
+                value_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                updated_by TEXT NOT NULL DEFAULT ''
             )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_ops_events_status "
-                "ON ops_events(status, created_at)"
-            )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_ops_events_dedup "
-                "ON ops_events(dedup_key, created_at)"
-            )
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS ops_flags (
-                    key TEXT PRIMARY KEY,
-                    value_json TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    updated_by TEXT NOT NULL DEFAULT ''
-                )
-            """)
+        """)
 
     # ---- flags -----------------------------------------------------------
 

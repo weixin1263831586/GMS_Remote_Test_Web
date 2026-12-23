@@ -1,11 +1,24 @@
 // Automation page trace chunk; loaded by page.html in dependency order.
 
+function isMonospaceTraceValue(text) {
+    if (!text) return false;
+    return (
+        text.includes('/')
+        || text.includes('=')
+        || text.includes('--')
+        || text.includes('::')
+        || /^(?:ats_|build_|res_|cmd_|stage_|rep_|[0-9a-f]{12,})/i.test(text)
+        || /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/.test(text)
+    );
+}
+
 function traceField(label, value, title = '') {
     if (value === undefined || value === null || value === '') return '';
     const text = String(value);
     const full = text.length > 34 || text.includes('/');
+    const mono = isMonospaceTraceValue(text);
     const titleAttr = title && title !== value ? ` title="${esc(title)}"` : '';
-    return `<div class="ui-detail-pair${full ? ' ui-detail-pair--full' : ''}"><span class="ui-meta">${esc(label)}</span><span class="ui-name"${titleAttr}>${esc(value)}</span></div>`;
+    return `<div class="ui-detail-pair${full ? ' ui-detail-pair--full' : ''}"><span class="ui-meta">${esc(label)}</span><span class="ui-name${mono ? ' ats-val-mono' : ' ats-val-label'}"${titleAttr}>${esc(value)}</span></div>`;
 }
 
 function renderDispatchOverview(run, data) {
@@ -134,24 +147,53 @@ function renderDispatchOverview(run, data) {
         if (status === 'skipped') return '<span class="ui-status muted">已跳过</span>';
         return '<span class="ui-status primary">待下发（预估）</span>';
     };
+    const copyIconSvg = '<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#copy"></use></svg>';
     cmdsEl.innerHTML = commands.length ? commands.map(item => {
         const cmd = String(item.command || '');
-        const singleLine = Boolean(cmd) && !cmd.includes('\n');
+        const lineCount = cmd ? cmd.split('\n').length : 0;
+        const singleLine = Boolean(cmd) && lineCount === 1;
+        const isLongCmd = cmd.length > 220 || lineCount > 2;
+        const hasDetailBar = Boolean(item.detail) || isLongCmd;
+        const expandBtn = isLongCmd
+            ? '<button type="button" class="ats-command-expand" data-click="toggleDispatchCommandExpand" data-r0="el">展开 ▾</button>'
+            : '';
+        const copyIconBtn = `<button type="button" class="ats-command-copy-icon" data-click="copyDispatchCommand" data-r0="el" title="复制指令" aria-label="复制指令">${copyIconSvg}</button>`;
+        const detailBarHtml = hasDetailBar
+            ? `<div class="ats-command-detail-bar">` +
+                `${item.detail ? `<div class="ui-meta ats-command-detail" title="${esc(item.detail)}">${esc(item.detail)}</div>` : '<span></span>'}` +
+                `${expandBtn}` +
+              `</div>`
+            : '';
+        const codeHtml = cmd
+            ? `<div class="ats-command-code-wrap">` +
+                `<pre class="ui-log-content ats-command-code${isLongCmd ? ' is-clamped' : ''}"><code>${esc(cmd)}</code></pre>` +
+                `<div class="ats-command-code-tools">${copyIconBtn}</div>` +
+              `</div>`
+            : '';
         return `
-        <div class="ats-command-item${singleLine ? ' ats-command-item--single' : ''}">
+        <div class="ats-command-item${singleLine ? ' ats-command-item--single' : ''}${hasDetailBar ? ' has-detail' : ''}">
             <div class="ats-command-head">
                 <div class="ats-command-meta">
                     <strong>${esc(item.label || item.stage)}</strong>
                     ${statusBadge(item.status)}
-                    ${item.detail ? `<span class="ui-meta" title="${esc(item.detail)}">${esc(item.detail)}</span>` : ''}
                 </div>
-                ${cmd && !singleLine ? '<button type="button" class="btn-xs" data-click="copyDispatchCommand" data-r0="el">复制指令</button>' : ''}
             </div>
-            ${cmd ? `<pre class="ui-log-content ats-command-code"><code>${esc(cmd)}</code></pre>` : ''}
-            ${cmd && singleLine ? '<button type="button" class="btn-xs ats-command-copy" data-click="copyDispatchCommand" data-r0="el">复制</button>' : ''}
+            <div class="ats-command-body">
+                ${detailBarHtml}
+                ${codeHtml}
+            </div>
         </div>
     `;
     }).join('') : '<div class="ui-empty-state ui-empty-state--compact">暂无可展示的下发指令。</div>';
+}
+
+function toggleDispatchCommandExpand(button) {
+    const item = button?.closest('.ats-command-item');
+    const code = item?.querySelector('.ats-command-code');
+    if (!code) return;
+    const expanded = !code.classList.toggle('is-clamped');
+    item.querySelector('.ats-command-code-wrap')?.classList.toggle('is-expanded', expanded);
+    button.textContent = expanded ? '收起 ▴' : '展开 ▾';
 }
 
 function copyDispatchCommand(button) {
@@ -357,11 +399,12 @@ function renderRunTrace(run, data) {
     ].join('');
     const terminal = TERMINAL_STATUSES.has(run.status);
     const stage = run.current_stage || run.status || '';
-    const emptyReportMsg = terminal
-        ? '尚未生成测试报告。'
-        : `尚未生成测试报告（当前处于 ${statusLabel(stage)} 阶段）。`;
-    qs('trace-report').innerHTML = reportTimestamp || reportId ? reportRows + reportActions
-        : `<div class="ui-empty-state">${esc(emptyReportMsg)}</div>`;
+    const hasReport = Boolean(reportTimestamp || reportId);
+    const emptyReportHtml = `<div class="ui-empty-state ui-empty-state--compact">${esc(terminal ? '本次任务已结束，未归档测试报告。' : `尚未生成测试报告（当前处于 ${statusLabel(stage)} 阶段）。`)}</div>`;
+    const reportEl = qs('trace-report');
+    reportEl.dataset.empty = hasReport ? '0' : '1';
+    reportEl.innerHTML = hasReport ? reportRows + reportActions : emptyReportHtml;
+    if (typeof syncReportEmptyState === 'function') syncReportEmptyState(run, data);
 
 
 

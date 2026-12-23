@@ -240,6 +240,57 @@ class RuntimeFirmwareAoaTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_local_host_gsi_aoa_falls_back_to_local_worker_stage_from_source(self):
+        page = self.new_page()
+        preflights = []
+        stages = []
+        try:
+            self.prepare(page)
+            page.route("**/api/devices/aoa/profiles?stage=gsi_launcher", lambda route: route.fulfill(
+                json={"success": True, "profiles": [{"id": "gsi-local", "name": "Local GSI",
+                      "commands": ["home"], "wait_adb_seconds": 60}]}))
+            page.route("**/api/cluster/firmware/preflight", lambda route: (
+                preflights.append(route.request.post_data_json),
+                route.fulfill(json={"success": True, "ready": True}),
+            ))
+            page.route("**/api/cluster/gsi/stage-from-source", lambda route: (
+                stages.append(route.request.post_data or ""),
+                route.fulfill(json={"success": True, "command_id": "gsi-local-cmd"}),
+            ))
+            page.route("**/api/cluster/commands/gsi-local-cmd", lambda route: route.fulfill(
+                json={"success": True, "command": {"status": "completed", "result": {"device": "D1"}}}))
+            page.evaluate("ModalManager.close('firmware-modal')")
+            page.evaluate("""() => {
+                window.selectedWorkspaceDeviceIds = () => ['D1'];
+                window.selectedTestDeviceIds = () => ['D1'];
+                window.selectedClusterWorker = () => '';
+                window.workspaceWorkerId = () => 'ats-worker-controller';
+                window.workspaceLocalWorkerId = () => 'ats-worker-controller';
+                window.isLocalWorkspaceWorker = id => id === 'ats-worker-controller';
+                window.validateLocalUsbDeviceSelection = () => true;
+                window.streamCommandEvents = async () => {};
+            }""")
+            page.evaluate("burnGsiImage()")
+            page.locator("#gsi-system").fill("/opt/gsi/system.img")
+            page.locator("#gsi-vendor").fill("/opt/gsi/vendor_boot-debug.img")
+            page.locator("#gsi-aoa-enabled").check()
+            page.locator("#gsi-aoa-profile").select_option("gsi-local")
+            page.locator("#gsi-aoa-boot-wait").fill("45")
+            with page.expect_response(lambda response: response.url.endswith("/api/cluster/gsi/stage-from-source")):
+                page.locator('#gsi-modal [data-click="submitGsiBurn"]').click()
+            assert len(preflights) == 1, preflights
+            assert preflights[0]["worker_id"] == "ats-worker-controller"
+            assert preflights[0]["recovery_scene"] == "gsi_launcher"
+            assert len(stages) == 1, stages
+            assert 'name="worker_id"\r\n\r\nats-worker-controller' in stages[0]
+            assert 'name="source_worker_id"\r\n\r\nats-worker-controller' in stages[0]
+            assert 'name="system_path"\r\n\r\n/opt/gsi/system.img' in stages[0]
+            assert 'name="vendor_path"\r\n\r\n/opt/gsi/vendor_boot-debug.img' in stages[0]
+            assert 'name="aoa_profile_id"\r\n\r\ngsi-local' in stages[0]
+            assert 'name="aoa_boot_wait_seconds"\r\n\r\n45' in stages[0]
+        finally:
+            page.close()
+
 
     def test_shared_burn_dialog_geometry_at_desktop_and_narrow_viewports(self):
         page = self.new_page()

@@ -17,8 +17,13 @@ class _DispatchProxy:
         self._successor = successor
         self._terminal = False
 
+    def executemany(self, sql, seq_of_parameters):
+        if "UPDATE cluster_worker_devices" in str(sql):
+            self._terminal = True
+        return self._connection.executemany(sql, seq_of_parameters)
+
     def execute(self, sql, parameters=()):
-        if "UPDATE device_leases SET status='released'" in str(sql):
+        if "UPDATE cluster_worker_devices" in str(sql):
             self._terminal = True
         return self._connection.execute(sql, parameters)
 

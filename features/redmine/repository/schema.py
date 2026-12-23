@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-import threading
 from pathlib import Path
 from typing import Any
 
-from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.database import sqlite_transaction
+from foundation.sqlite_store import SqliteStore, ensure_columns
 from foundation.task_lifecycle import (
     TaskKindContract,
     TaskPhase,
@@ -53,7 +53,7 @@ REDMINE_SCAN = register_task_kind(TaskKindContract(
 ))
 
 
-class RepositorySchemaMixin:
+class RepositorySchemaMixin(SqliteStore):
     _REQUIRED_TABLES = frozenset({
         "redmine_agent_runs",
         "redmine_agent_issues",
@@ -70,37 +70,27 @@ class RepositorySchemaMixin:
     _SCHEMA_VERSION = 3
 
     def __init__(self, db_path: Path = DB_PATH, docs_dir: Path = DOCS_DIR):
-        self.db_path = Path(db_path)
         self.docs_dir = Path(docs_dir)
-        self._schema_lock = threading.RLock()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.docs_dir.mkdir(parents=True, exist_ok=True)
-        self.init_db()
+        super().__init__(db_path)
+
+    def _open_connection(self) -> sqlite3.Connection:
+        self.docs_dir.mkdir(parents=True, exist_ok=True)
+        conn = super()._open_connection()
+        register_sqlite_time_functions(conn)
+        return conn
 
     def connect(self, initialize_if_missing: bool = True) -> sqlite3.Connection:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.docs_dir.mkdir(parents=True, exist_ok=True)
-        conn = open_write_sqlite(self.db_path)
-        register_sqlite_time_functions(conn)
         if initialize_if_missing:
-            existing_tables = {
-                str(row[0])
-                for row in conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type = 'table'"
-                ).fetchall()
-            }
-            if not self._REQUIRED_TABLES.issubset(existing_tables):
-                conn.close()
-                self.init_db()
-                conn = self.connect(initialize_if_missing=False)
-        return conn
+            return self._connect()
+        return self._open_connection()
 
     # Schema
 
     def init_db(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.docs_dir.mkdir(parents=True, exist_ok=True)
-        with self._schema_lock, sqlite_transaction(self.connect(initialize_if_missing=False)) as conn:
+        with self._schema_lock, sqlite_transaction(self._open_connection()) as conn:
             # 跨进程 schema 初始化/迁移必须持有 SQLite 写锁：Web 进程、Redmine
             # agent CLI、定时任务会并发打开同一库，进程内的 _schema_lock 覆盖
             # 不了 TOCTOU——两个进程同时读到「列缺失」再同时 ALTER TABLE 会以
@@ -286,16 +276,13 @@ class RepositorySchemaMixin:
             ("redmine_agent_references", "match_details_json", "TEXT DEFAULT '{}'"),
             ("redmine_agent_references", "source", "TEXT DEFAULT ''"),
         ]
-        table_columns: dict[str, set[str]] = {}
+        grouped: dict[str, dict[str, str]] = {}
         for table, column, col_type in new_columns:
-            if table not in table_columns:
-                table_columns[table] = {
-                    str(row[1])
-                    for row in conn.execute(f"PRAGMA table_info({table})")
-                }
-            if column in table_columns[table]:
-                continue  # already exists
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_type}")
+            grouped.setdefault(table, {})[column] = col_type
+        for table, column_defs in grouped.items():
+            ensure_columns(conn, table, column_defs)
+
+    _init_schema = init_db
 
     @staticmethod
     def _migrate_indexes(conn: sqlite3.Connection) -> None:

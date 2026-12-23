@@ -61,6 +61,7 @@ from .run_history import (
     run_has_build_stage,
 )
 from .runtime import get_automation_service
+from .service import resume_plan_for_run
 
 
 router = APIRouter(prefix='/api/automation')
@@ -93,11 +94,28 @@ def _public_run(run: dict[str, Any], request: Request) -> dict[str, Any]:
     user = get_authenticated_user(request)
     can_manage = bool(_is_human_run_user(request, user)
                       and (user.role == 'admin' or str(run.get('created_by') or '') == user.resource_owner_id))
+    resume_origin = None
+    try:
+        parsed_result = json.loads(run.get('result_json') or '{}')
+        if isinstance(parsed_result, dict) and isinstance(parsed_result.get('resume_origin'), dict):
+            origin = parsed_result['resume_origin']
+            if origin.get('source_run_id'):
+                resume_origin = {
+                    'source_run_id': str(origin.get('source_run_id') or ''),
+                    'build_run_id': str(origin.get('build_run_id') or ''),
+                    'target_stage': str(origin.get('target_stage') or ''),
+                    'stage_label': str(origin.get('stage_label') or ''),
+                    'skipped_stages': list(origin.get('skipped_stages') or []),
+                }
+    except (TypeError, ValueError):
+        resume_origin = None
     return redact_sensitive_data({
         **run,
         'has_build_stage': run_has_build_stage(run),
         'permissions': {'can_manage': can_manage},
         'resource_cleanup_state': cleanup_state(run),
+        'resume_info': resume_plan_for_run(run),
+        'resume_origin': resume_origin,
     })
 
 
@@ -158,9 +176,9 @@ def automation_ui_asset(ui_asset: str):
     if ui_asset not in {
         # tab-boot.js: 头部 boot 脚本，embedded-workspace.js 揭示 frame 前选中首帧面板。
         'tab-boot.js', 'page.js', 'state.js', 'devices.js',
-        'grf-config.js', 'build-config.js', 'build-env.js', 'build-jobs.js', 'events.js', 'runs.js',
+        'grf-config.js', 'build-config.js', 'build-gerrit.js', 'build-firmware.js', 'build-env.js', 'build-jobs.js', 'events.js', 'runs.js',
         'run-launch.js', 'trace.js',
-        'patch-utils.js', 'view-restore.js', 'plans.js',
+        'patch-utils.js', 'plans.js',
         'ops-panel.js', 'convergence.js',
     }:
         # 与 redmine/gerrit 资产路由同语义（foundation.error_model 统一
@@ -1057,6 +1075,28 @@ async def retry_automation_run(
         # ADR 0012: Retry 重新走当前主体的授权计算（含提权状态），旧 Run
         # 的能力快照不再自动生效。
         run = automation_service.retry_run(
+            run_id,
+            principal=require_human_principal(request),
+            elevated=is_elevated(request),
+        )
+    except AutomationNotFoundError as exc:
+        return error_response(str(exc), 404)
+    except AutomationCapabilityError as exc:
+        raise exc.to_api_error() from exc
+    except MachineAuthorityError as exc:
+        return error_response(str(exc), 403)
+    except ValueError as exc:
+        return error_response(str(exc), 409)
+    return {'success': True, 'data': run}
+
+
+@router.post('/runs/{run_id}/resume')
+async def resume_automation_run(
+    run_id: str, request: Request
+):
+    try:
+        _require_human_run_access(run_id, request)
+        run = automation_service.resume_run(
             run_id,
             principal=require_human_principal(request),
             elevated=is_elevated(request),

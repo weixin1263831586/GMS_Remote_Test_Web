@@ -125,6 +125,61 @@ _PUBLIC_FIRMWARE_SHARE_DOWNLOAD = re.compile(
 _PUBLIC_AGENT_PACKAGE_VERSION = re.compile(
     r'^/api/agent/packages/gms-remote-test/\d+\.\d+\.\d+$'
 )
+_CORRELATION_ID_RE = re.compile(r'[A-Za-z0-9_.:-]+')
+_PUBLIC_REVIEW_ROUTES = (
+    (
+        '/api/devices/deployments/{request_id}/review',
+        re.compile(r'/api/devices/deployments/[a-f0-9]{32}/review'),
+    ),
+    (
+        '/api/devices/debug-sessions/{session_id}/review',
+        re.compile(r'/api/devices/debug-sessions/[a-f0-9]{32}/review'),
+    ),
+)
+_PUBLIC_EXACT_PATHS = frozenset({
+    '/api/auth/status',
+    '/api/auth/setup',
+    '/api/auth/login',
+    '/api/auth/logout',
+    # 登录层主动探测客户端 SSH 端口（未装 SSHD 时提前提示安装）。
+    '/api/auth/client-ssh-status',
+    # 登录前展示请求主机对应的身份。
+    '/api/users/current',
+    '/api/system/health',
+    '/api/system/health/live',
+    '/api/system/health/ready',
+})
+_PUBLIC_GET_HEAD_PATHS = frozenset({
+    '/api/system/skills',
+    # jq 安装链依赖匿名安装流程——安装脚本
+    # 本身（/api/agent/install.sh）已公开，其下载的 pinned jq 却要求
+    # 登录会让无会话的编译服务器装机必然失败。只读二进制、无凭据
+    # 泄露面（内容为公开 jq 发布物），精确公开该 GET 路径。
+    '/api/system/tools/jq',
+    '/api/agent/install',
+    # 一行安装器（curl | bash），与 bootstrap 同级公开：内容同样是
+    # 公开发布物（绑定了本请求 base URL 的薄包装），无凭据泄露面。
+    '/api/agent/install.sh',
+    '/api/agent/packages/gms-remote-test/manifest',
+    # Controller CA 证书：一行安装器系统校验失败时的 TOFU 信任源，
+    # 编译服务器预装 CA 之前没有可用凭据，必须匿名可用。只分发
+    # 证书（公开物），绝不涉及私钥。
+    '/api/agent/ca.crt',
+})
+_ACTOR_CHECK_PUBLIC_PATHS = frozenset({
+    '/api/auth/status',
+    '/api/auth/setup',
+    '/api/auth/login',
+    '/api/auth/logout',
+    '/api/users/current',
+})
+
+_SERVICE_ROUTES_BY_METHOD: dict[str, tuple[re.Pattern[str], ...]] = {}
+for _method, _pattern in _SERVICE_AUTHENTICATED_ROUTES:
+    _SERVICE_ROUTES_BY_METHOD[_method] = (
+        *_SERVICE_ROUTES_BY_METHOD.get(_method, ()),
+        _pattern,
+    )
 
 # 严格 CSP 作用于全部自研页面（inline 事件处理器已全部迁移到 act-bridge
 # 事件委托，inline <script> 已外置或转为 application/json 数据标签）。
@@ -178,11 +233,12 @@ def _is_suite_html_preview(request, response) -> bool:
 
 
 def _is_service_authenticated_path(path: str, method: str) -> bool:
-    normalized_method = method.upper()
-    return any(
-        normalized_method == allowed_method and pattern.fullmatch(path)
-        for allowed_method, pattern in _SERVICE_AUTHENTICATED_ROUTES
-    )
+    if not path.startswith('/api/') and path != '/metrics':
+        return False
+    patterns = _SERVICE_ROUTES_BY_METHOD.get(method.upper())
+    if not patterns:
+        return False
+    return any(pattern.fullmatch(path) for pattern in patterns)
 
 
 def create_app(services: AppServices | None = None) -> FastAPI:
@@ -238,7 +294,8 @@ def create_app(services: AppServices | None = None) -> FastAPI:
             raise RuntimeError('TRUSTED_HOSTS cannot contain * in production')
     if trusted_hosts:
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted_hosts)
-    app.add_middleware(GZipMiddleware, minimum_size=500)
+    app.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=5)
+    from features.auth.access import get_authenticated_user
     from features.auth.websocket_lifecycle import BrowserWebSocketSessionMiddleware
 
     app.add_middleware(BrowserWebSocketSessionMiddleware)
@@ -246,60 +303,24 @@ def create_app(services: AppServices | None = None) -> FastAPI:
     def _is_public_path(path: str, method: str) -> bool:
         if method == 'OPTIONS':
             return True
-        if path in {'/', '/favicon.ico'}:
+        if path in {'/', '/favicon.ico'} or path.startswith('/static/'):
             return True
-        if path.startswith('/static/'):
+        if path in _PUBLIC_EXACT_PATHS:
             return True
-        if method in {'GET', 'HEAD'} and any(
-            path == template or re.fullmatch(pattern, path)
-            for template, pattern in (
-                ('/api/devices/deployments/{request_id}/review',
-                 r'/api/devices/deployments/[a-f0-9]{32}/review'),
-                ('/api/devices/debug-sessions/{session_id}/review',
-                 r'/api/devices/debug-sessions/[a-f0-9]{32}/review'),
-            )
-        ):
-            # Public login shells contain no request metadata. Status reads
-            # and all approval/mutation endpoints remain authenticated.
-            return True
-        if path in {
-            '/api/auth/status',
-            '/api/auth/setup',
-            '/api/auth/login',
-            '/api/auth/logout',
-            # 登录层主动探测客户端 SSH 端口（未装 SSHD 时提前提示安装）。
-            '/api/auth/client-ssh-status',
-            # 登录前展示请求主机对应的身份。
-            '/api/users/current',
-            '/api/system/health',
-            '/api/system/health/live',
-            '/api/system/health/ready',
-        }:
-            return True
-        if method in {'GET', 'HEAD'} and path in {
-            '/api/system/skills',
-            # jq 安装链依赖匿名安装流程——安装脚本
-            # 本身（/api/agent/install.sh）已公开，其下载的 pinned jq 却要求
-            # 登录会让无会话的编译服务器装机必然失败。只读二进制、无凭据
-            # 泄露面（内容为公开 jq 发布物），精确公开该 GET 路径。
-            '/api/system/tools/jq',
-        }:
-            return True
-        if method in {'GET', 'HEAD'} and (
-            path == '/api/agent/install'
-            # 一行安装器（curl | bash），与 bootstrap 同级公开：内容同样是
-            # 公开发布物（绑定了本请求 base URL 的薄包装），无凭据泄露面。
-            or path == '/api/agent/install.sh'
-            or path == '/api/agent/packages/gms-remote-test/manifest'
-            # Controller CA 证书：一行安装器系统校验失败时的 TOFU 信任源，
-            # 编译服务器预装 CA 之前没有可用凭据，必须匿名可用。只分发
-            # 证书（公开物），绝不涉及私钥。
-            or path == '/api/agent/ca.crt'
-            or _PUBLIC_AGENT_PACKAGE_VERSION.fullmatch(path)
-        ):
-            return True
-        if method == 'GET' and _PUBLIC_FIRMWARE_SHARE_DOWNLOAD.fullmatch(path):
-            return True
+        if method in {'GET', 'HEAD'}:
+            if path in _PUBLIC_GET_HEAD_PATHS:
+                return True
+            if _PUBLIC_AGENT_PACKAGE_VERSION.fullmatch(path):
+                return True
+            if method == 'GET' and _PUBLIC_FIRMWARE_SHARE_DOWNLOAD.fullmatch(path):
+                return True
+            if any(
+                path == template or pattern.fullmatch(path)
+                for template, pattern in _PUBLIC_REVIEW_ROUTES
+            ):
+                # Public login shells contain no request metadata. Status reads
+                # and all approval/mutation endpoints remain authenticated.
+                return True
         # Agent 配对码兑换只持有一次性的 code，
         # 编译服务器上没有浏览器会话，必须匿名可用；一次性消费与 TTL
         # 由 auth_service.redeem_agent_enrollment 保证，失败限速由
@@ -315,11 +336,11 @@ def create_app(services: AppServices | None = None) -> FastAPI:
         path = request.url.path
         def correlation_id(header: str, prefix: str) -> str:
             supplied = str(request.headers.get(header, '') or '').strip()[:128]
-            return supplied if re.fullmatch(r'[A-Za-z0-9_.:-]+', supplied) else f'{prefix}-{uuid.uuid4().hex}'
+            return supplied if _CORRELATION_ID_RE.fullmatch(supplied) else f'{prefix}-{uuid.uuid4().hex}'
 
         request_id = correlation_id('X-Request-ID', 'req')
         trace_id = str(request.headers.get('X-Trace-ID', '') or '').strip()[:128]
-        if not re.fullmatch(r'[A-Za-z0-9_.:-]+', trace_id):
+        if not _CORRELATION_ID_RE.fullmatch(trace_id):
             trace_id = request_id
         request.state.request_id = request_id
         request.state.trace_id = trace_id
@@ -327,8 +348,6 @@ def create_app(services: AppServices | None = None) -> FastAPI:
         # Agent Service Token in the Authorization header wins over any
         # cookie, and an invalid Bearer token does NOT silently fall back to
         # cookie or anonymous identity (fail closed).
-        from features.auth.access import get_authenticated_user
-
         current_user = None
         if not path.startswith('/static/') and path != '/api/system/health/live':
             if request.headers.get('Authorization') or request.cookies.get(AUTH_COOKIE_NAME):
@@ -363,7 +382,7 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                 request_summary = {'captured': False}
             session_required = (
                 not _is_public_path(path, request.method)
-                and not _is_service_authenticated_path(path, request.method)
+                and not is_service_path
             )
             # An Authorization header with an invalid
             # Bearer token must fail closed even when auth is not globally
@@ -373,10 +392,7 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                 getattr(request.state, 'credentials_rejected', False)
             )
             expected_actor = request.headers.get("X-GMS-Expected-Actor")
-            check_actor = session_required or path in {
-                "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout",
-                "/api/users/current",
-            }
+            check_actor = session_required or path in _ACTOR_CHECK_PUBLIC_PATHS
             expected_generation = (
                 request.headers.get("X-GMS-Expected-Generation") if path.startswith("/api/")
                 else request.query_params.get("gms_generation")
@@ -450,8 +466,8 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                 except Exception:
                     response_summary = {'captured': False}
             if final_audit:
-                def write_audit_event():
-                    security_audit_logger.log_event(
+                with suppress(Exception):
+                    security_audit_logger.enqueue_event(
                         {
                             **audit_request_identity(request),
                             'action_type': (
@@ -491,8 +507,6 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                             ),
                         }
                     )
-                with suppress(Exception):
-                    await run_in_threadpool(write_audit_event)
             with suppress(Exception):
                 observe_request(
                     request,

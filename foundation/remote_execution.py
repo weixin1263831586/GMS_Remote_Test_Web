@@ -21,6 +21,7 @@ from uuid import uuid4
 from foundation.command_result import CommandResult, remote_work_unconfirmed
 from foundation.database import connect_readonly, connect_sqlite
 from foundation.error_model import ApiError
+from foundation.sqlite_store import ensure_columns
 from foundation.timestamps import utc_iso
 
 
@@ -302,19 +303,17 @@ def _ensure_journal(path: Path) -> None:
         )
         user_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
         if user_version < 2:
-            cols = {
-                row[1]
-                for row in conn.execute("PRAGMA table_info(remote_executions)").fetchall()
-            }
-            for col, ddl in (
-                ("claim_id", "TEXT NOT NULL DEFAULT ''"),
-                ("claim_generation", "INTEGER"),
-                ("task_id", "TEXT NOT NULL DEFAULT ''"),
-                ("task_generation", "INTEGER"),
-                ("source_id", "TEXT NOT NULL DEFAULT ''"),
-            ):
-                if col not in cols:
-                    conn.execute(f"ALTER TABLE remote_executions ADD COLUMN {col} {ddl}")
+            ensure_columns(
+                conn,
+                "remote_executions",
+                {
+                    "claim_id": "TEXT NOT NULL DEFAULT ''",
+                    "claim_generation": "INTEGER",
+                    "task_id": "TEXT NOT NULL DEFAULT ''",
+                    "task_generation": "INTEGER",
+                    "source_id": "TEXT NOT NULL DEFAULT ''",
+                },
+            )
             conn.execute(
                 """CREATE INDEX IF NOT EXISTS idx_remote_exec_source
                    ON remote_executions(source_id, exit_confirmed)"""

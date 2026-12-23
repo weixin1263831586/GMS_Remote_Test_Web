@@ -33,7 +33,7 @@ export const DEFAULT_CHUNK_SIZE_BYTES = 32 * 1024 * 1024;
 export const DEFAULT_CHUNK_CONCURRENCY = 4;
 
 /**
- * 单请求带进度上传（用于小文件，如 APK 分析上传 `/api/apk/upload`）。
+ * 单请求带进度上传（用于兼容少量小文件表单接口）。
  */
 export async function uploadFileWithProgress(file, url, options = {}) {
     const { onProgress = null, onStart = null, onComplete = null, onError = null, signal } = options;

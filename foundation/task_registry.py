@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -40,6 +41,7 @@ from typing import Any
 
 from foundation.database import connect_readonly, connect_sqlite
 from foundation.processes import process_is_alive, process_start_token
+from foundation.sqlite_store import ensure_columns
 from foundation.task_lifecycle import (
     TaskIdentity,
     TaskPhase,
@@ -155,8 +157,25 @@ def default_registry_path(data_root: Path | str) -> Path:
     return Path(data_root) / 'tasks' / 'task_registry.db'
 
 
+_SELF_PID: int | None = None
+_SELF_PROCESS_START: str = ''
+_INITIALIZED_SCHEMAS_LOCK = threading.Lock()
+_INITIALIZED_SCHEMAS: dict[tuple[int, str, int, int], None] = {}
+_MAX_INITIALIZED_SCHEMAS = 64
+
+
 def _process_start(pid: int) -> str:
     """Linux starttime token. A reused pid has a different value."""
+    global _SELF_PID, _SELF_PROCESS_START
+    current_pid = os.getpid()
+    if pid == current_pid:
+        if current_pid == _SELF_PID and _SELF_PROCESS_START:
+            return _SELF_PROCESS_START
+        token = process_start_token(pid)
+        if token:
+            _SELF_PID = current_pid
+            _SELF_PROCESS_START = token
+        return token
     return process_start_token(pid)
 
 
@@ -215,7 +234,21 @@ class TaskRegistry:
             self.initialize()
 
     # ---------------------------------------------------------------- schema
+    def _schema_cache_key(self) -> tuple[int, str, int, int] | None:
+        try:
+            st = self.path.stat()
+        except OSError:
+            return None
+        if st.st_size == 0:
+            return None
+        return (os.getpid(), str(self.path.resolve()), st.st_dev, st.st_ino)
+
     def initialize(self) -> None:
+        cache_key = self._schema_cache_key()
+        if cache_key is not None:
+            with _INITIALIZED_SCHEMAS_LOCK:
+                if cache_key in _INITIALIZED_SCHEMAS:
+                    return
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with connect_sqlite(self.path) as conn:
             # Hold the write lock across read-schema-then-ALTER so concurrent
@@ -253,6 +286,15 @@ class TaskRegistry:
             )
             conn.execute('CREATE INDEX IF NOT EXISTS tasks_owner ON tasks(owner_id, kind, status)')
             conn.execute(
+                'CREATE INDEX IF NOT EXISTS tasks_kind_status_created '
+                'ON tasks(kind, status, created_at DESC)'
+            )
+            conn.execute('CREATE INDEX IF NOT EXISTS tasks_created ON tasks(created_at DESC)')
+            conn.execute(
+                'CREATE INDEX IF NOT EXISTS tasks_open '
+                'ON tasks(kind, status) WHERE finished_at IS NULL'
+            )
+            conn.execute(
                 """CREATE TABLE IF NOT EXISTS task_events (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT,
                     task_id TEXT NOT NULL REFERENCES tasks(task_id) ON DELETE CASCADE,
@@ -263,12 +305,19 @@ class TaskRegistry:
                     detail_json TEXT NOT NULL DEFAULT '{}'
                 )"""
             )
-            present = {row[1] for row in conn.execute('PRAGMA table_info(tasks)')}
-            for name, declaration in _OWNERSHIP_COLUMNS:
-                if name not in present:
-                    conn.execute(f'ALTER TABLE tasks ADD COLUMN {name} {declaration}')
+            conn.execute(
+                'CREATE INDEX IF NOT EXISTS task_events_task_seq '
+                'ON task_events(task_id, seq)'
+            )
+            ensure_columns(conn, 'tasks', dict(_OWNERSHIP_COLUMNS))
             if current < SCHEMA_VERSION:
                 conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
+        new_key = self._schema_cache_key()
+        if new_key is not None:
+            with _INITIALIZED_SCHEMAS_LOCK:
+                if len(_INITIALIZED_SCHEMAS) >= _MAX_INITIALIZED_SCHEMAS:
+                    _INITIALIZED_SCHEMAS.pop(next(iter(_INITIALIZED_SCHEMAS)))
+                _INITIALIZED_SCHEMAS[new_key] = None
 
     # ------------------------------------------------------------- lifecycle
     def register(

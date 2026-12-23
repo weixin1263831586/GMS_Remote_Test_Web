@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlencode
 
 import aiohttp
-from fastapi import APIRouter, Body, Depends, HTTPException, Request, WebSocket
+from fastapi import APIRouter, Body, Depends, Request, WebSocket
 from fastapi.responses import JSONResponse, Response
 
 from features.auth import (
@@ -647,7 +647,7 @@ async def create_novnc_access(
     except _NovncWorkerUnavailableError as exc:
         raise ApiError('DEPENDENCY_UNAVAILABLE', str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise ApiError.conflict(str(exc)) from exc
     session_token = str(request.cookies.get(AUTH_COOKIE_NAME) or "")
     try:
         access_token, expires_at = novnc_access_service.issue(
@@ -656,7 +656,7 @@ async def create_novnc_access(
             worker_id,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
+        raise ApiError.unauthenticated(str(exc)) from exc
 
     local_worker_id = cluster_port.get_cluster_service().config.local_worker_id
     is_local = worker_id == local_worker_id
@@ -851,7 +851,7 @@ async def novnc_http_proxy(
     """Proxy noVNC static files through the 5001 origin."""
     worker_id = _novnc_worker_scope()
     if _novnc_entry_path(path) and not _valid_novnc_access(request, user, worker_id):
-        raise HTTPException(status_code=403, detail="noVNC access grant required")
+        raise ApiError.forbidden("noVNC access grant required")
     locale = novnc_locale_override(path)
     if locale is not None:
         return Response(content=locale, media_type="application/json", headers={"Cache-Control": "no-cache"})
@@ -916,7 +916,7 @@ async def cluster_novnc_http_proxy(
     except ValueError as exc:
         return error_response(str(exc), status_code=409)
     if _novnc_entry_path(path) and not _valid_novnc_access(request, user, worker_id):
-        raise HTTPException(status_code=403, detail="noVNC access grant required")
+        raise ApiError.forbidden("noVNC access grant required")
     locale = novnc_locale_override(path)
     if locale is not None:
         return Response(content=locale, media_type="application/json", headers={"Cache-Control": "no-cache"})

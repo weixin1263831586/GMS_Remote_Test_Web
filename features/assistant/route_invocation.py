@@ -141,9 +141,8 @@ def build_call_kwargs(
     }
     supplied_dependencies = dependency_names.intersection(params or {})
     if supplied_dependencies:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Reserved authorization parameters are not accepted: {sorted(supplied_dependencies)}",
+        raise ApiError.malformed_request(
+            f"Reserved authorization parameters are not accepted: {sorted(supplied_dependencies)}"
         )
 
     shim = AgentRequestShim(
@@ -176,10 +175,7 @@ def build_call_kwargs(
         ):
             dependency = parameter.default.dependency
             if not callable(dependency) or request is None:
-                raise HTTPException(
-                    status_code=401,
-                    detail="Route authorization context is required",
-                )
+                raise ApiError.unauthenticated("Route authorization context is required")
             resolved = dependency(request)
             if inspect.isawaitable(resolved):
                 raise RuntimeError("Async route dependencies are not supported")
@@ -269,10 +265,10 @@ _UNSUPPORTED_DIRECT_TOOLS = {
 async def _run_route_dependencies(route: Any, request: Any) -> None:
     for dependency_parameter in getattr(route, "dependencies", ()):
         if request is None:
-            raise HTTPException(status_code=401, detail="Route authorization context is required")
+            raise ApiError.unauthenticated("Route authorization context is required")
         dependency = getattr(dependency_parameter, "dependency", None)
         if not callable(dependency):
-            raise HTTPException(status_code=403, detail="Unsupported route authorization dependency")
+            raise ApiError.forbidden("Unsupported route authorization dependency")
         resolved = dependency(request)
         if inspect.isawaitable(resolved):
             await resolved
@@ -326,7 +322,7 @@ async def enforce_route_dependencies(
                 return
             # An active app is authoritative: an unmounted module router must
             # never supply a weaker fallback authorization context.
-            raise HTTPException(status_code=404, detail="No registered route guards matched; refusing dynamic invocation")
+            raise ApiError.not_found("No registered route guards matched; refusing dynamic invocation")
     # 薄包装 executor_ref本身可能未挂路由；api_path 给出时，
     # 无 app 上下文也可用全局装配 app 做"该路径注册的端点守卫"匹配——
     # 路径+方法唯一确定路由，包装函数与实现函数共享同一 HTTP 守卫。
@@ -350,7 +346,7 @@ async def enforce_route_dependencies(
                     continue
                 await _run_route_dependencies(route, request)
                 return
-            raise HTTPException(status_code=404, detail="No registered route guards matched; refusing dynamic invocation")
+            raise ApiError.not_found("No registered route guards matched; refusing dynamic invocation")
     modules_to_check = [module]
     origin_name = getattr(func, "__module__", "")
     origin_mod = sys.modules.get(origin_name) if origin_name else None
@@ -374,7 +370,7 @@ async def enforce_route_dependencies(
                 continue
             await _run_route_dependencies(route, request)
             return
-    raise HTTPException(status_code=404, detail="No registered route guards matched; refusing dynamic invocation")
+    raise ApiError.not_found("No registered route guards matched; refusing dynamic invocation")
 
 
 async def call_router_function(
@@ -427,10 +423,13 @@ async def call_router_function(
         # 解析 JSONResponse
         payload = _json_body(response)
         if payload.get("success") is False:
-            rejected = http_error_result(tool.name, HTTPException(
-                status_code=getattr(response, "status_code", 400),
-                detail=payload.get("error") or payload.get("message") or payload.get("detail"),
-            ))
+            rejected = api_error_result(
+                tool.name,
+                ApiError.from_status(
+                    str(payload.get("error") or payload.get("message") or payload.get("detail") or "Request failed"),
+                    getattr(response, "status_code", 400),
+                ),
+            )
             rejected.data = {**payload, **(rejected.data or {})}
             rejected.page = _TOOL_PAGES.get(tool.category, "")
             return rejected

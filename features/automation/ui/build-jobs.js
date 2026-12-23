@@ -10,61 +10,136 @@ let buildLogJobTerminal = false;
 let buildLogBufferRunId = "";
 let renderedBuildLogJobId = "";
 let renderedBuildLogGeneration = null;
-let renderedBuildLogLength = -1;
+let renderedBuildLogVersion = -1;
 let renderedBuildLogQuery = null;
-let renderedBuildLogHasPlaceholder = false;
 let buildLogFilterTimer = null;
+let buildLogStream = null;
+let buildLogStreamJobId = "";
+let buildLogStreamActive = false;
 const BUILD_LOG_PAGE_BYTES = 256 * 1024;
+const BUILD_LOG_HEAD_MAX_BYTES = 512 * 1024;
+const BUILD_LOG_HEAD_LINE_CAP = 7500;
 const BUILD_LOG_FILTER_DEBOUNCE_MS = 180;
-const BUILD_LOG_DEFAULT_RENDER_LINES = 1500;
-const BUILD_LOG_EXPAND_STEP = 2000;
-let buildLogDisplayLines = BUILD_LOG_DEFAULT_RENDER_LINES;
-let buildLogShowAll = false;
-let buildLogWindowTruncated = false;
-let buildLogAutoExpanding = false;
-let renderedBuildLogWindowKey = "";
+let buildLogViewMode = "tail";
+let renderedBuildLogViewMode = "tail";
+let buildLogHeadJobId = "";
+let buildLogHeadGeneration = null;
+let buildLogHeadText = "";
+let buildLogHeadLoading = false;
+let buildLogTailCache = "";
+let buildLogHasEvictedHead = false;
+const buildLogViewer = window.GmsLogViewer.create({
+    maxLines: 8000,
+    lineClassPrefix: 'build-log-line',
+});
 
-function normalizeBuildLogText(text) {
-    if (!text || (!text.includes('\r'))) return text;
-    return text.replace(/\r\n/g, '\n').split('\n').map(line => {
-        if (!line.includes('\r')) return line;
-        const parts = line.split('\r');
-        for (let i = parts.length - 1; i >= 0; i -= 1) {
-            if (parts[i]) return parts[i];
-        }
-        return '';
-    }).join('\n');
-}
-
-function sliceTailLines(text, maxLines) {
-    if (!text) return {text: '', totalLines: 0, shownLines: 0, truncated: false};
-    const lines = text.split('\n');
-    const totalLines = lines.length;
-    if (!maxLines || totalLines <= maxLines) {
-        return {text, totalLines, shownLines: totalLines, truncated: false};
+function closeBuildLogStream() {
+    if (buildLogStream) {
+        try { buildLogStream.close(); } catch (_) {}
+        buildLogStream = null;
     }
-    return {
-        text: lines.slice(totalLines - maxLines).join('\n'),
-        totalLines,
-        shownLines: maxLines,
-        truncated: true,
-    };
+    buildLogStreamJobId = "";
+    buildLogStreamActive = false;
 }
 
-function bindBuildLogAutoExpand(logEl) {
-    if (!logEl || logEl.dataset.autoExpandBound === '1') return;
-    logEl.dataset.autoExpandBound = '1';
-    logEl.addEventListener('scroll', () => {
-        if (buildLogAutoExpanding || !buildLogWindowTruncated || buildLogShowAll) return;
-        if (logEl.scrollTop > 48) return;
-        buildLogAutoExpanding = true;
-        const prevHeight = logEl.scrollHeight;
-        const prevTop = logEl.scrollTop;
-        buildLogDisplayLines += BUILD_LOG_EXPAND_STEP;
-        renderedBuildLogWindowKey = '';
-        renderBuildLogNow({preserveAnchor: {prevHeight, prevTop}});
-        requestAnimationFrame(() => { buildLogAutoExpanding = false; });
-    }, {passive: true});
+function showBuildLogHeadFromCache(jobId) {
+    if (buildLogViewMode !== 'head') {
+        buildLogTailCache = buildLogViewer.getText();
+        buildLogHasEvictedHead = buildLogHasEvictedHead || buildLogViewer.getEvictedLines() > 0;
+    }
+    closeBuildLogStream();
+    buildLogViewMode = 'head';
+    buildLogViewer.reset();
+    if (buildLogHeadText) {
+        buildLogViewer.appendChunk(buildLogHeadText, {flush: true});
+    }
+    displayedBuildLogJobId = jobId;
+    renderBuildLogNow({scrollEdge: 'top'});
+}
+
+async function loadBuildLogHead(jobId) {
+    if (!jobId || buildLogHeadLoading) return;
+    if (buildLogHeadJobId === jobId
+        && buildLogHeadGeneration === buildLogAttemptGeneration
+        && buildLogHeadText) {
+        showBuildLogHeadFromCache(jobId);
+        return;
+    }
+    buildLogHeadLoading = true;
+    try {
+        const decoder = new TextDecoder("utf-8");
+        const chunks = [];
+        let lineCount = 0;
+        let offset = 0;
+        let done = false;
+        while (offset < BUILD_LOG_HEAD_MAX_BYTES && lineCount < BUILD_LOG_HEAD_LINE_CAP) {
+            if (selectedBuildJobId !== jobId) return;
+            const remaining = BUILD_LOG_HEAD_MAX_BYTES - offset;
+            const params = new URLSearchParams({
+                byte_offset: String(offset),
+                byte_limit: String(Math.min(BUILD_LOG_PAGE_BYTES, remaining)),
+            });
+            if (buildLogAttemptGeneration !== null) {
+                params.set("expected_generation", String(buildLogAttemptGeneration));
+            }
+            const pageUrl = "/api/build/jobs/" + encodeURIComponent(jobId) + "/log?" + params.toString();
+            const page = await api(pageUrl);
+            if (selectedBuildJobId !== jobId) return;
+            const coverage = page?.coverage;
+            if (!coverage) break;
+            const start = Number(coverage.start);
+            const end = Number(coverage.end);
+            const total = Number(coverage.total);
+            if (![start, end, total].every(Number.isSafeInteger) || start !== offset || end < start) break;
+            const bytes = decodeBuildLogPage(page.content);
+            if (bytes.byteLength) {
+                const text = decoder.decode(bytes, {stream: true});
+                chunks.push(text);
+                lineCount += (text.match(/\n/g) || []).length;
+            }
+            offset = end;
+            if (end >= total) {
+                done = coverage.source_complete === true;
+                break;
+            }
+            const next = Number(coverage.next_offset);
+            if (!Number.isSafeInteger(next) || next <= start) break;
+            offset = next;
+        }
+        const tailText = decoder.decode();
+        if (tailText) chunks.push(tailText);
+        if (selectedBuildJobId !== jobId) return;
+        let combined = chunks.join('');
+        if (!done) {
+            const lines = combined.split('\n');
+            if (lines.length > BUILD_LOG_HEAD_LINE_CAP) {
+                combined = lines.slice(0, BUILD_LOG_HEAD_LINE_CAP).join('\n');
+            }
+        }
+        buildLogHeadJobId = jobId;
+        buildLogHeadGeneration = buildLogAttemptGeneration;
+        buildLogHeadText = combined;
+        showBuildLogHeadFromCache(jobId);
+    } catch (err) {
+        if (selectedBuildJobId === jobId) {
+            toast('加载构建日志顶部失败：' + (err?.message || '未知错误'));
+        }
+    } finally {
+        buildLogHeadLoading = false;
+    }
+}
+
+function returnToBuildLogTail() {
+    if (buildLogViewMode !== 'head') return;
+    buildLogViewMode = 'tail';
+    buildLogViewer.reset();
+    if (buildLogTailCache) {
+        buildLogViewer.appendChunk(buildLogTailCache, {flush: true});
+    }
+    renderBuildLogNow({scrollEdge: 'bottom'});
+    if (selectedBuildJobId && !buildLogSourceComplete) {
+        loadBuildLog(selectedBuildJobId, {silent: true}).catch(() => {});
+    }
 }
 
 function jumpBuildLogEdge(edge) {
@@ -73,18 +148,29 @@ function jumpBuildLogEdge(edge) {
     if (edge === 'top') {
         const follow = qs('build-log-auto-follow');
         if (follow) follow.checked = false;
-        if (buildLogWindowTruncated && !buildLogShowAll) {
-            buildLogShowAll = true;
-            renderedBuildLogWindowKey = '';
-            renderBuildLogNow({scrollEdge: 'top'});
+        if (selectedBuildJobId && (buildLogHasEvictedHead || buildLogViewer.getEvictedLines() > 0)) {
+            loadBuildLogHead(selectedBuildJobId);
             return;
         }
-        logEl.scrollTop = 0;
+        buildLogViewer.scrollToEdge(logEl, 'top', buildLogSearchQuery());
         return;
     }
-    if (edge === 'bottom') {
-        logEl.scrollTop = logEl.scrollHeight;
+    if (edge === 'bottom' && buildLogViewMode === 'head') {
+        returnToBuildLogTail();
+        return;
     }
+    buildLogViewer.scrollToEdge(logEl, edge, buildLogSearchQuery());
+}
+
+function onBuildLogAutoFollowChange() {
+    const follow = qs('build-log-auto-follow');
+    if (!follow?.checked) return;
+    if (buildLogViewMode === 'head') {
+        returnToBuildLogTail();
+        return;
+    }
+    const logEl = qs('build-log');
+    if (logEl) buildLogViewer.scrollToEdge(logEl, 'bottom', buildLogSearchQuery());
 }
 
 function cancelScheduledBuildLogRender() {
@@ -96,7 +182,17 @@ function cancelScheduledBuildLogRender() {
 
 function resetBuildLogBuffer(jobId = "", generation = null, sourceMode = "") {
     cancelScheduledBuildLogRender();
+    closeBuildLogStream();
     buildLogRaw = "";
+    buildLogViewer.reset();
+    buildLogViewMode = "tail";
+    renderedBuildLogViewMode = "tail";
+    buildLogHeadJobId = "";
+    buildLogHeadGeneration = null;
+    buildLogHeadText = "";
+    buildLogHeadLoading = false;
+    buildLogTailCache = "";
+    buildLogHasEvictedHead = false;
     displayedBuildLogJobId = "";
     buildLogBufferJobId = jobId;
     buildLogAttemptGeneration = generation;
@@ -108,14 +204,8 @@ function resetBuildLogBuffer(jobId = "", generation = null, sourceMode = "") {
     buildLogBufferRunId = "";
     renderedBuildLogJobId = "";
     renderedBuildLogGeneration = null;
-    renderedBuildLogLength = -1;
+    renderedBuildLogVersion = -1;
     renderedBuildLogQuery = null;
-    renderedBuildLogHasPlaceholder = false;
-    renderedBuildLogWindowKey = "";
-    buildLogDisplayLines = BUILD_LOG_DEFAULT_RENDER_LINES;
-    buildLogShowAll = false;
-    buildLogWindowTruncated = false;
-    buildLogAutoExpanding = false;
     const log = qs("build-log");
     if (log) delete log.dataset.loaded;
 }
@@ -228,6 +318,106 @@ function decodeBuildLogPage(content) {
     return bytes;
 }
 
+function applyBuildLogPage(page) {
+    const coverage = page?.coverage;
+    if (!coverage) throw new Error("构建日志分页缺少覆盖范围，无法安全拼接");
+    const start = Number(coverage.start);
+    const end = Number(coverage.end);
+    const total = Number(coverage.total);
+    if (![start, end, total].every(Number.isSafeInteger)
+        || start !== buildLogByteOffset || end < start || end > total) {
+        throw new Error("构建日志分页游标无效，请刷新重试");
+    }
+    const bytes = decodeBuildLogPage(page.content);
+    if (bytes.byteLength !== end - start) {
+        throw new Error("构建日志分页长度不一致，请刷新重试");
+    }
+    if (buildLogAttemptGeneration === null && buildLogGeneration(page) !== null) {
+        buildLogAttemptGeneration = buildLogGeneration(page);
+    }
+    if (bytes.byteLength) {
+        buildLogViewer.appendChunk(buildLogDecoder.decode(bytes, {stream: true}));
+    }
+    buildLogByteOffset = end;
+    if (end === total) {
+        if (coverage.source_complete === true) {
+            buildLogViewer.appendChunk(buildLogDecoder.decode(), {flush: true});
+            buildLogSourceComplete = true;
+        }
+        return {done: true};
+    }
+    const next = Number(coverage.next_offset);
+    if (!Number.isSafeInteger(next) || next !== end || next <= start) {
+        throw new Error("构建日志分页没有连续前进，请刷新重试");
+    }
+    buildLogByteOffset = next;
+    return {done: false};
+}
+
+function startBuildLogStream(jobId) {
+    if (typeof EventSource === 'undefined' || buildLogSourceComplete || selectedBuildJobId !== jobId) return;
+    if (buildLogStream && buildLogStreamJobId === jobId) return;
+    closeBuildLogStream();
+    const params = new URLSearchParams({
+        byte_offset: String(buildLogByteOffset),
+        byte_limit: String(BUILD_LOG_PAGE_BYTES),
+    });
+    if (buildLogAttemptGeneration !== null) {
+        params.set("expected_generation", String(buildLogAttemptGeneration));
+    }
+    const url = "/api/build/jobs/" + encodeURIComponent(jobId) + "/log/stream?" + params.toString();
+    const source = new EventSource(url, {withCredentials: true});
+    buildLogStream = source;
+    buildLogStreamJobId = jobId;
+    buildLogStreamActive = true;
+
+    source.addEventListener('chunk', event => {
+        if (buildLogStream !== source || selectedBuildJobId !== jobId) {
+            closeBuildLogStream();
+            return;
+        }
+        try {
+            const page = JSON.parse(event.data || '{}');
+            applyBuildLogPage(page);
+            displayedBuildLogJobId = jobId;
+            renderBuildLogNow();
+        } catch (_) {
+            // Cursor mismatch or decode failure: close SSE and let polling recover cleanly.
+            closeBuildLogStream();
+        }
+    });
+
+    source.addEventListener('done', () => {
+        if (buildLogStream !== source) return;
+        if (!buildLogSourceComplete) {
+            buildLogViewer.appendChunk(buildLogDecoder.decode(), {flush: true});
+            buildLogSourceComplete = true;
+        }
+        closeBuildLogStream();
+        if (selectedBuildJobId === jobId) {
+            displayedBuildLogJobId = jobId;
+            renderBuildLogNow();
+        }
+    });
+
+    source.addEventListener('conflict', () => {
+        if (buildLogStream !== source) return;
+        closeBuildLogStream();
+        if (selectedBuildJobId === jobId) {
+            loadBuildLog(jobId, {silent: true}).catch(() => {});
+        }
+    });
+
+    source.addEventListener('stream_error', () => {
+        if (buildLogStream === source) closeBuildLogStream();
+    });
+
+    source.onerror = () => {
+        // Disconnect / proxy drop: close SSE so periodic paginated polling takes over automatically.
+        if (buildLogStream === source) closeBuildLogStream();
+    };
+}
+
 async function appendBuildLogPages(jobId, signal) {
     while (!buildLogSourceComplete) {
         if (signal.aborted || selectedBuildJobId !== jobId) return;
@@ -241,42 +431,8 @@ async function appendBuildLogPages(jobId, signal) {
         const pageUrl = "/api/build/jobs/" + encodeURIComponent(jobId) + "/log?" + params.toString();
         const page = await api(pageUrl, {signal});
         if (signal.aborted || selectedBuildJobId !== jobId) return;
-        const coverage = page?.coverage;
-        if (!coverage) throw new Error("构建日志分页缺少覆盖范围，无法安全拼接");
-        const start = Number(coverage.start);
-        const end = Number(coverage.end);
-        const total = Number(coverage.total);
-        if (![start, end, total].every(Number.isSafeInteger)
-            || start !== buildLogByteOffset || end < start || end > total) {
-            throw new Error("构建日志分页游标无效，请刷新重试");
-        }
-        const bytes = decodeBuildLogPage(page.content);
-        if (bytes.byteLength !== end - start) {
-            throw new Error("构建日志分页长度不一致，请刷新重试");
-        }
-        if (buildLogAttemptGeneration === null && buildLogGeneration(page) !== null) {
-            buildLogAttemptGeneration = buildLogGeneration(page);
-        }
-        if (bytes.byteLength) {
-            buildLogRaw += normalizeBuildLogText(buildLogDecoder.decode(bytes, {stream: true}));
-        }
-        buildLogByteOffset = end;
-        // source_complete means the writer has closed the source, not that
-        // this byte window contains the whole file. Keep paging until EOF.
-        if (end === total) {
-            if (coverage.source_complete === true) {
-                buildLogRaw += normalizeBuildLogText(buildLogDecoder.decode());
-                buildLogSourceComplete = true;
-            }
-            // A running log is complete only up to its current EOF. Resume at
-            // this exact byte offset on the next refresh.
-            break;
-        }
-        const next = Number(coverage.next_offset);
-        if (!Number.isSafeInteger(next) || next !== end || next <= start) {
-            throw new Error("构建日志分页没有连续前进，请刷新重试");
-        }
-        buildLogByteOffset = next;
+        const {done} = applyBuildLogPage(page);
+        if (done) break;
     }
 }
 
@@ -284,6 +440,22 @@ async function readBuildLog(jobId, silent, signal) {
     try {
         if (activeWorkflowPane === 'events' && selectedRunTrace?.build_job_id !== jobId) return;
         const runId = activeWorkflowPane === 'events' ? selectedRunId : '';
+        if (silent
+            && buildLogViewMode === 'head'
+            && selectedBuildJobId === jobId
+            && displayedBuildLogJobId === jobId
+            && buildLogBufferJobId === jobId) {
+            return;
+        }
+        if (silent
+            && buildLogStreamActive
+            && buildLogStreamJobId === jobId
+            && selectedBuildJobId === jobId
+            && displayedBuildLogJobId === jobId
+            && buildLogBufferJobId === jobId
+            && qs('build-log')?.dataset.loaded === '1') {
+            return;
+        }
         if (silent
             && selectedBuildJobId === jobId
             && displayedBuildLogJobId === jobId
@@ -362,6 +534,11 @@ async function readBuildLog(jobId, silent, signal) {
         if (selectedBuildJobId !== jobId || signal.aborted) return;
         displayedBuildLogJobId = jobId;
         renderBuildLogNow();
+        if (!buildLogSourceComplete) {
+            startBuildLogStream(jobId);
+        } else {
+            closeBuildLogStream();
+        }
         if (!silent && !runId) toast('构建任务 ' + job.id + '：' + statusLabel(job.status));
         if (!silent && !runId) await loadBuildJobs();
     } catch (err) {
@@ -386,66 +563,51 @@ function buildLogSearchQuery() {
 
 function filteredBuildLog(precomputedQuery = null) {
     if (!currentBuildLogIsBound()) return '';
-    const query = precomputedQuery ?? buildLogSearchQuery();
-    if (!query) return buildLogRaw;
-    const raw = buildLogRaw;
-    const len = raw.length;
-    const matched = [];
-    let pos = 0;
-    while (pos < len) {
-        const nl = raw.indexOf('\n', pos);
-        const end = nl === -1 ? len : nl;
-        const line = raw.slice(pos, end);
-        if (line.toLowerCase().includes(query)) matched.push(line);
-        if (nl === -1) break;
-        pos = nl + 1;
-    }
-    return matched.join('\n');
+    return buildLogViewer.getText(precomputedQuery ?? buildLogSearchQuery());
 }
 
-function renderBuildLogNow({preserveAnchor = null, scrollEdge = ''} = {}) {
+function renderBuildLogNow({scrollEdge = ''} = {}) {
     const logEl = qs('build-log');
     if (!logEl || !selectedBuildJobId || displayedBuildLogJobId !== selectedBuildJobId) return;
-    bindBuildLogAutoExpand(logEl);
+    buildLogViewer.bindScroll(logEl, buildLogSearchQuery);
     const query = buildLogSearchQuery();
-    const rawLength = buildLogRaw.length;
-    const windowKey = `${buildLogShowAll ? 'all' : buildLogDisplayLines}`;
+    const version = buildLogViewer.getVersion();
+    const modeChanged = renderedBuildLogViewMode !== buildLogViewMode;
     if (logEl.dataset.loaded === '1'
+        && !modeChanged
         && renderedBuildLogJobId === selectedBuildJobId
         && renderedBuildLogGeneration === buildLogAttemptGeneration
         && renderedBuildLogQuery === query
-        && renderedBuildLogLength === rawLength
-        && renderedBuildLogWindowKey === windowKey) {
-        if (scrollEdge === 'top') logEl.scrollTop = 0;
-        else if (scrollEdge === 'bottom') logEl.scrollTop = logEl.scrollHeight;
+        && renderedBuildLogVersion === version) {
+        if (scrollEdge) buildLogViewer.scrollToEdge(logEl, scrollEdge, query);
         return;
     }
-    const autoFollow = qs('build-log-auto-follow')?.checked !== false;
-    const wasNearBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 48;
+    const autoFollow = buildLogViewMode === 'tail' && qs('build-log-auto-follow')?.checked !== false;
+    const wasLoaded = logEl.dataset.loaded === '1';
+    const wasNearBottom = !wasLoaded || (logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 48);
     const previousTop = logEl.scrollTop;
-    const fullText = filteredBuildLog(query);
-    const limit = buildLogShowAll ? 0 : buildLogDisplayLines;
-    const windowed = sliceTailLines(fullText, limit);
-    buildLogWindowTruncated = windowed.truncated;
-    const displayText = windowed.text;
-    renderedBuildLogHasPlaceholder = !displayText;
-    logEl.textContent = displayText || (buildLogRaw ? '没有匹配的日志。' : '暂无日志。');
+    const queryChanged = renderedBuildLogQuery !== query;
+    const {count} = buildLogViewer.render(logEl, {
+        query,
+        force: queryChanged || modeChanged || !wasLoaded,
+        emptyText: '暂无日志。',
+        noMatchText: '没有匹配的日志。',
+    });
 
     renderedBuildLogJobId = selectedBuildJobId;
     renderedBuildLogGeneration = buildLogAttemptGeneration;
-    renderedBuildLogLength = rawLength;
+    renderedBuildLogVersion = version;
     renderedBuildLogQuery = query;
-    renderedBuildLogWindowKey = windowKey;
-    if (preserveAnchor) {
-        logEl.scrollTop = Math.max(0, logEl.scrollHeight - preserveAnchor.prevHeight + preserveAnchor.prevTop);
-    } else if (scrollEdge === 'top') {
-        logEl.scrollTop = 0;
-    } else if (scrollEdge === 'bottom' || (autoFollow && (wasNearBottom || !logEl.dataset.loaded))) {
-        requestAnimationFrame(() => { logEl.scrollTop = logEl.scrollHeight; });
+    renderedBuildLogViewMode = buildLogViewMode;
+    logEl.dataset.loaded = '1';
+    if (!count) return;
+    if (scrollEdge) {
+        buildLogViewer.scrollToEdge(logEl, scrollEdge, query);
+    } else if (autoFollow && wasNearBottom) {
+        requestAnimationFrame(() => buildLogViewer.scrollToEdge(logEl, 'bottom', query));
     } else {
         logEl.scrollTop = previousTop;
     }
-    logEl.dataset.loaded = '1';
 }
 
 function renderBuildLog() {
@@ -480,6 +642,12 @@ function downloadBuildLog() {
 function refreshSelectedBuildLog() {
     if (!selectedBuildJobId) {
         toast('请先选择一个构建任务');
+        return;
+    }
+    if (buildLogViewMode === 'head') {
+        buildLogHeadJobId = '';
+        buildLogHeadText = '';
+        returnToBuildLogTail();
         return;
     }
     loadBuildLog(selectedBuildJobId).catch(err => toast(err.message));

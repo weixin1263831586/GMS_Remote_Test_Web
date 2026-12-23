@@ -87,7 +87,6 @@
       "refreshBuildSources",
       "refreshGrfConfig",
       "refreshLunchOptionsForced",
-      "refreshOpsPanel",
       "refreshSelectedBuildLog",
       "refreshSelectedEvents",
       "releaseReconciledReservation",

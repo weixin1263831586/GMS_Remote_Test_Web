@@ -6,6 +6,7 @@ import uuid
 from typing import Any
 
 from foundation.database import sqlite_transaction
+from foundation.sqlite_store import ensure_columns
 from foundation.timestamps import utc_iso
 
 
@@ -16,41 +17,50 @@ def _id() -> str:
 class KnowledgeVersionMixin:
     """Version snapshots for KnowledgeStore, kept separate from its core CRUD."""
 
+    @staticmethod
+    def _apply_version_schema(conn: sqlite3.Connection) -> None:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS knowledge_doc_versions (
+                version_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                doc_id TEXT NOT NULL,
+                version_no INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                content_md TEXT DEFAULT '',
+                raw_content TEXT DEFAULT '',
+                summary TEXT DEFAULT '',
+                source_file TEXT NOT NULL DEFAULT '',
+                original_attachment_id TEXT NOT NULL DEFAULT '',
+                original_sha256 TEXT NOT NULL DEFAULT '',
+                attachment_revision TEXT NOT NULL DEFAULT '',
+                tags_json TEXT DEFAULT '[]',
+                links_json TEXT DEFAULT '[]',
+                attachments_json TEXT,
+                created_at TEXT DEFAULT '',
+                UNIQUE(user_id, doc_id, version_no)
+            );
+            CREATE INDEX IF NOT EXISTS idx_knowledge_versions_doc
+                ON knowledge_doc_versions(user_id, doc_id, version_no DESC);
+            """
+        )
+        conn.execute("BEGIN IMMEDIATE")
+        ensure_columns(
+            conn,
+            "knowledge_doc_versions",
+            {
+                "source_file": "TEXT NOT NULL DEFAULT ''",
+                "original_attachment_id": "TEXT NOT NULL DEFAULT ''",
+                "original_sha256": "TEXT NOT NULL DEFAULT ''",
+                "attachment_revision": "TEXT NOT NULL DEFAULT ''",
+                "attachments_json": "TEXT",
+            },
+        )
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_knowledge_versions_import_hash ON knowledge_doc_versions(user_id, doc_id, original_sha256)')
+
     def init_version_db(self) -> None:
         with sqlite_transaction(self._open_connection()) as conn:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS knowledge_doc_versions (
-                    version_id TEXT PRIMARY KEY,
-                    user_id TEXT NOT NULL,
-                    doc_id TEXT NOT NULL,
-                    version_no INTEGER NOT NULL,
-                    title TEXT NOT NULL,
-                    content_md TEXT DEFAULT '',
-                    raw_content TEXT DEFAULT '',
-                    summary TEXT DEFAULT '',
-                    source_file TEXT NOT NULL DEFAULT '',
-                    original_attachment_id TEXT NOT NULL DEFAULT '',
-                    original_sha256 TEXT NOT NULL DEFAULT '',
-                    attachment_revision TEXT NOT NULL DEFAULT '',
-                    tags_json TEXT DEFAULT '[]',
-                    links_json TEXT DEFAULT '[]',
-                    attachments_json TEXT,
-                    created_at TEXT DEFAULT '',
-                    UNIQUE(user_id, doc_id, version_no)
-                );
-                CREATE INDEX IF NOT EXISTS idx_knowledge_versions_doc
-                    ON knowledge_doc_versions(user_id, doc_id, version_no DESC);
-                """
-            )
-            conn.execute("BEGIN IMMEDIATE")
-            columns = {row[1] for row in conn.execute('PRAGMA table_info(knowledge_doc_versions)')}
-            for name in ('source_file', 'original_attachment_id', 'original_sha256', 'attachment_revision'):
-                if name not in columns:
-                    conn.execute(f"ALTER TABLE knowledge_doc_versions ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
-            if 'attachments_json' not in columns:
-                conn.execute('ALTER TABLE knowledge_doc_versions ADD COLUMN attachments_json TEXT')
-            conn.execute('CREATE INDEX IF NOT EXISTS idx_knowledge_versions_import_hash ON knowledge_doc_versions(user_id, doc_id, original_sha256)')
+            self._apply_version_schema(conn)
 
     def list_versions(self, user_id: str, doc_id: str, limit: int = 100) -> list[dict[str, Any]]:
         with sqlite_transaction(self._connect()) as conn:

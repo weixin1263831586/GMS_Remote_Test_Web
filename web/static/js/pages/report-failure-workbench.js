@@ -107,7 +107,7 @@ function renderReportSourceCards(sourceResults) {
             <div class="dx-list-item${itemUrl ? ' dx-clickable' : ''}" ${itemUrl ? `data-click="_actOpenUrlBlank" data-a0="${escapeJsAttr(itemUrl)}"` : ''}>
                 <div class="dx-list-head">
                     <div class="dx-list-title">${escapeHtml(item.type || 'source')}</div>
-                    ${itemUrl ? `<a class="dx-link" href="${escapeHtml(itemUrl)}" target="_blank" rel="noopener" data-click="_actStopPropagation">打开源码</a>` : ''}
+                    ${itemUrl ? `<a class="dx-link" href="${escapeHtml(itemUrl)}" target="_blank" rel="noopener noreferrer" data-click="_actStopPropagation">打开源码</a>` : ''}
                 </div>
                 <div class="dx-list-path dx-list-path-inline">${escapeHtml(item.path || item.display_path || '')}${item.line ? `<span>:${escapeHtml(String(item.line))}</span>` : ''}</div>
             </div>
