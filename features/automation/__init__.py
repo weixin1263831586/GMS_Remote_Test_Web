@@ -109,6 +109,9 @@ def register_run_system_event_port() -> None:
 _LAZY_API_EXPORTS = {
     'automation_api_router': '.api',
     'automation_plan_router': '.plan_api',
+    'ConvergenceReasonRequest': '.convergence_api',
+    'ConvergenceSessionCreateRequest': '.convergence',
+    'PatchProposalRequest': '.convergence',
     'PlanEnabledRequest': '.plan_api',
     'TestPlanRequest': '.plan_models',
 }
@@ -131,6 +134,9 @@ __all__ = [
     'AutomationReservationReleaseRequest',
     'AutomationRunCreateRequest',
     'AutomationService',
+    'ConvergenceReasonRequest',
+    'ConvergenceSessionCreateRequest',
+    'PatchProposalRequest',
     'PlanEnabledRequest',
     'TestPlanRequest',
     'artifact_download_progress',

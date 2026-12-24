@@ -69,12 +69,60 @@ async function loadClusterWorkers(forceRefresh = false) {
                 state.clusterStatus?.enabled && context.scope_mode === 'cluster'
             );
             select.disabled = !clusterModeEnabled;
+            if (selectedWorkerId) {
+                window.gmsWritePrivateStorage?.(
+                    'gms_cluster_worker_paint',
+                    JSON.stringify({ workerId: selectedWorkerId, clusterModeEnabled }),
+                    true
+                );
+            }
         } finally {
             _loadClusterWorkersInFlight = null;
         }
     })();
     return _loadClusterWorkersInFlight;
 }
+
+// F5 刷新首帧即恢复上次已确认的测试主机名称，避免下拉框闪现“加载中...”，
+// 并在已有设备会话签名时避免设备区先闪出“点击刷新按钮获取设备列表...”。
+(function restoreWorkspacePaintState() {
+    const select = document.getElementById('cluster-worker');
+    const rawWorker = window.gmsReadPrivateStorage?.('gms_cluster_worker_paint', true);
+    let cachedWorkerId = '';
+    if (select && rawWorker) {
+        try {
+            const saved = JSON.parse(rawWorker);
+            cachedWorkerId = String(saved?.workerId || '');
+            if (cachedWorkerId && select.dataset.workersLoaded !== 'true') {
+                const option = document.createElement('option');
+                option.value = cachedWorkerId;
+                option.textContent = cachedWorkerId;
+                option.selected = true;
+                select.replaceChildren(option);
+                select.setAttribute('aria-busy', 'false');
+            }
+        } catch (_) {
+            window.gmsRemovePrivateStorage?.('gms_cluster_worker_paint', true);
+        }
+    }
+
+    const leftCol = document.getElementById('device-list-left');
+    const rawSig = window.gmsReadPrivateStorage?.('gms_last_device_refresh_sig', true);
+    if (leftCol && rawSig) {
+        try {
+            const sigMap = JSON.parse(rawSig);
+            const sig = sigMap && typeof sigMap === 'object'
+                ? (sigMap[cachedWorkerId] || sigMap.__local__ || '')
+                : '';
+            const count = parseInt(String(sig).split(':')[0], 10) || 0;
+            if (count > 0 && leftCol.querySelector('.empty-message')) {
+                leftCol.replaceChildren();
+            }
+        } catch (_) {
+            // ignore malformed cache
+        }
+    }
+})();
 
 async function resolveClusterHost(workerId) {
     let hosts;
@@ -716,20 +764,35 @@ async function loadDevices(forceRefresh = false, options = {}) {
 
         // 烧写会话期间静默周期刷新行（[自动刷新]），避免插进等待门槛的
         // 迁移日志中间；手动刷新行保留。
+        // 同标签页 F5 刷新前后同一 Worker 设备列表未变化时，不再重复打印 [自动刷新]。
         const burnQuiet = source !== 'manual'
             && typeof isFirmwareBurnSessionActive === 'function'
             && isFirmwareBurnSessionActive();
         if (!silent && !burnQuiet) {
-            const sourceLabel = source === 'manual' ? '[手动刷新] ' : '[自动刷新] ';
-            let deviceInfo = `${sourceLabel}已刷新设备列表，找到 ${devices.length} 台设备`;
-            if (devices.length > 0) {
-                // 支持 device_id 和 serial 两种字段名
-                const serials = devices.map(d => d.device_id || d.serial || '未知').filter(s => s).join(' ');
-                if (serials) {
-                    deviceInfo += ` (${serials})`;
+            const serials = devices.map(d => d.device_id || d.serial || '未知').filter(s => s).join(' ');
+            const workerKey = String(workerId || '__local__');
+            const signature = `${devices.length}:${serials}`;
+            let signatureMap = {};
+            const rawSignatures = window.gmsReadPrivateStorage?.('gms_last_device_refresh_sig', true);
+            if (rawSignatures) {
+                try {
+                    const parsed = JSON.parse(rawSignatures);
+                    if (parsed && typeof parsed === 'object') signatureMap = parsed;
+                } catch (_) {
+                    signatureMap = {};
                 }
             }
-            addWorkerLog(workerId, deviceInfo, 'info');
+            const isManual = source === 'manual';
+            if (isManual || signatureMap[workerKey] !== signature) {
+                const sourceLabel = isManual ? '[手动刷新] ' : '[自动刷新] ';
+                let deviceInfo = `${sourceLabel}已刷新设备列表，找到 ${devices.length} 台设备`;
+                if (devices.length > 0 && serials) {
+                    deviceInfo += ` (${serials})`;
+                }
+                addWorkerLog(workerId, deviceInfo, 'info');
+                signatureMap[workerKey] = signature;
+                window.gmsWritePrivateStorage?.('gms_last_device_refresh_sig', JSON.stringify(signatureMap), true);
+            }
         }
 
         // 不在此处检查 USB/IP 状态，避免覆盖连接状态

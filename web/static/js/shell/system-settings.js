@@ -311,7 +311,7 @@ async function loadSystemRuntimeConfig() {
                     <tr><td colspan="4" style="text-align:center;">加载中...</td></tr>
                 </tbody>
             </table>
-            <div class="modal-form-row" style="margin-top:8px;gap:6px;">
+            <div class="modal-form-row" style="margin-top:8px;">
                 <input type="text" id="client-cred-host" placeholder="user@ip，例如 gms@192.168.1.100" autocomplete="off" style="flex:2;" />
                 <input type="password" id="client-cred-password" placeholder="SSH 密码" autocomplete="new-password" style="flex:1.5;" />
                 <button class="btn-xxs btn-primary" id="client-cred-add-btn" type="button">添加/更新</button>
@@ -322,7 +322,7 @@ async function loadSystemRuntimeConfig() {
         <!-- 静态路由管理（增删独立于上方静态配置，保存后立即应用到本机路由表） -->
         <div class="config-section config-section-accent-routes">
             <div class="config-section-title">静态路由（启动时与保存后自动应用）</div>
-            <div class="modal-form-row" style="gap:8px;margin-bottom:6px;">
+            <div class="modal-form-row" style="margin-bottom:6px;">
                 <label style="margin:0;">
                     <input type="checkbox" id="config-static-routes-enabled" style="vertical-align:middle;" />
                     启用静态路由
@@ -340,7 +340,7 @@ async function loadSystemRuntimeConfig() {
                     <tr><td colspan="3" style="text-align:center;">加载中...</td></tr>
                 </tbody>
             </table>
-            <div class="modal-form-row" style="margin-top:8px;gap:6px;">
+            <div class="modal-form-row" style="margin-top:8px;">
                 <input type="text" id="static-route-destination" placeholder="目标网段，例如 10.10.10.0/24 或 10.10.10.29/32" autocomplete="off" style="flex:2;" />
                 <input type="text" id="static-route-gateway" placeholder="网关，例如 192.0.2.1" autocomplete="off" style="flex:1.5;" />
                 <button class="btn-xxs btn-primary" id="static-route-add-btn" type="button">添加</button>

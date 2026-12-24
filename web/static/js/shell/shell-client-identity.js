@@ -12,6 +12,7 @@
             if (clientInfo.username && clientInfo.username !== 'unknown') {
                 const display = `${clientInfo.username}@${clientInfo.ip}`;
                 identityEl.textContent = display;
+                window.gmsWritePrivateStorage?.('gms_client_identity_paint', display, true);
 
                 // 更新设备主机输入框
                 if (deviceHostInput) {
@@ -36,7 +37,6 @@
                 const ipResp = await window.GmsApi.requestRaw('/api/users/current');
                 const ipData = await ipResp.json();
                 clientInfo.ip = ipData.ip;
-                updateClientDisplay();
 
                 const storageKey = `gms_username_${clientInfo.ip}`;
                 const savedUser = localStorage.getItem(storageKey);
@@ -47,6 +47,7 @@
                     updateClientDisplay();
                     return;
                 }
+                updateClientDisplay();
                 if (typeof state !== 'undefined' && !state.usernameDetectShown) {
                     state.usernameDetectShown = true;
                     showUsernameDetectModal(clientInfo.ip);
@@ -56,4 +57,17 @@
                 console.error('[ClientInfo]', e);
             }
         }
+
+        // F5 刷新首帧即恢复已确认的客户端标识与设备主机，避免“自动检测中...”/“等待客户端识别...”闪跳。
+        (function restoreClientIdentityPaint() {
+            const cachedDisplay = window.gmsReadPrivateStorage?.('gms_client_identity_paint', true);
+            if (!cachedDisplay) return;
+            const identityEl = document.getElementById('client-identity');
+            const deviceHostInput = document.getElementById('device-host');
+            if (identityEl) identityEl.textContent = cachedDisplay;
+            if (deviceHostInput) {
+                deviceHostInput.value = cachedDisplay;
+                deviceHostInput.placeholder = '设备主机';
+            }
+        })();
 

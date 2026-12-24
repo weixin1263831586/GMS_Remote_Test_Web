@@ -29,7 +29,7 @@ from foundation.responses import error_response, success_response
 from foundation.runtime_env import env_get
 from foundation.secrets import decrypt_secret, encrypt_secret
 from foundation.ssh_connection import open_bulk_sftp_channel, open_ssh_connection, stream_sftp_range
-from foundation.ssh_pool import close_ssh
+from foundation.ssh_pool import SSHConnectionPool, SSHLease, close_ssh, connection_pool_key
 from foundation.transfer import RangeCallableSource, stage_resumable_binary
 
 from . import runtime
@@ -37,6 +37,9 @@ from . import runtime
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+# Bounded SSH connection pool for short SFTP metadata/browse queries
+# (_stat_remote / _list_remote_dir); bulk file downloads bypass the pool.
+_SHARES_SSH_POOL = SSHConnectionPool(capacity=16, per_target=3, idle_seconds=90)
 
 
 class _AuthError(ValueError):
@@ -247,12 +250,18 @@ def _host_credentials(host: str, user: str | None, config: dict[str, Any]) -> di
 
 
 @contextmanager
-def _sftp_client(host: str, user: str | None, config: dict[str, Any], password: str | None = None):
+def _sftp_client(
+    host: str,
+    user: str | None,
+    config: dict[str, Any],
+    password: str | None = None,
+    *,
+    pooled: bool = True,
+):
     creds = _host_credentials(host, user, config)
     # 前端临时输入的密码优先于 config 解析出的凭据。
     if password:
         creds["password"] = password
-    client = None
     connect_kwargs = {
         "hostname": creds["hostname"],
         "port": creds["port"],
@@ -266,24 +275,70 @@ def _sftp_client(host: str, user: str | None, config: dict[str, Any], password: 
     }
     if creds["key_filename"]:
         connect_kwargs["key_filename"] = creds["key_filename"]
-    try:
+
+    def _open_raw():
         try:
-            client = open_ssh_connection(**connect_kwargs)
+            return open_ssh_connection(**connect_kwargs)
         except paramiko.PasswordRequiredException:
             if not creds["password"]:
                 raise
-            connect_kwargs.pop("key_filename", None)
-            connect_kwargs["allow_agent"] = False
-            connect_kwargs["look_for_keys"] = False
-            client = open_ssh_connection(**connect_kwargs)
+            fallback_kwargs = dict(connect_kwargs)
+            fallback_kwargs.pop("key_filename", None)
+            fallback_kwargs["allow_agent"] = False
+            fallback_kwargs["look_for_keys"] = False
+            return open_ssh_connection(**fallback_kwargs)
+
+    def _healthy(conn) -> bool:
+        transport = conn.get_transport() if hasattr(conn, "get_transport") else None
+        return bool(transport is not None and transport.is_active())
+
+    pool_key = None
+    if pooled:
+        use_key = bool(creds["key_filename"]) and not bool(creds["password"])
+        pool_key = connection_pool_key(
+            str(creds["hostname"] or ""),
+            int(creds["port"] or 22),
+            str(creds["username"] or ""),
+            {
+                "use_key_auth": use_key,
+                "private_key_path": str(creds["key_filename"] or "~/.ssh/id_rsa"),
+                "password": str(creds["password"] or ""),
+                "authorization_scope": f"firmware_share:{creds['hostname']}",
+            },
+        )
+
+    client = None
+    lease: SSHLease | None = None
+    if pool_key is not None:
+        def _create_pooled():
+            raw = _open_raw()
+            raw._gms_pool_key = pool_key
+            return raw
+
+        lease = _SHARES_SSH_POOL.checkout(pool_key, _create_pooled, _healthy)
+        client = lease
+
+    failed = False
+    try:
+        if client is None:
+            client = _open_raw()
         sftp = open_bulk_sftp_channel(client)
         try:
             yield sftp, creds
         finally:
             with suppress(Exception):
                 sftp.close()
+    except Exception:
+        failed = True
+        raise
     finally:
-        close_ssh(client)
+        if lease is not None:
+            if failed:
+                _SHARES_SSH_POOL.discard(lease)
+            else:
+                _SHARES_SSH_POOL.release(lease)
+        else:
+            close_ssh(client)
 
 
 def _stat_remote(host: str, user: str | None, path: str, config: dict[str, Any], password: str | None = None) -> dict[str, Any]:
@@ -398,7 +453,7 @@ def _remote_file_iterator(
     start: int, length: int, password: str | None = None,
 ) -> Iterator[bytes]:
     with (
-        _sftp_client(host, user, config, password=password) as (sftp, _creds),
+        _sftp_client(host, user, config, password=password, pooled=False) as (sftp, _creds),
     ):
         # 下载会话内的最终防线：record 里存的是 canonical 路径，但到真正
         # open 之前仍存在被替换的窗口（TOCTOU）。这里在同一个 SFTP 会话
@@ -825,6 +880,7 @@ def resolve_firmware_share_record(
             size=declared_size,
             max_bytes=limit,
             on_progress=on_progress,
+            progress_interval_seconds=0.0,
             compute_sha256=True,
             auto_publish=True,
             keep_partial_on_error=False,
@@ -837,7 +893,7 @@ def resolve_firmware_share_record(
         return {"ok": False, "reason": "固件下载连接中断或超时", "retry": True}
     except _RemoteAccessError as exc:
         return {"ok": False, "reason": str(exc)}
-    except (OSError, paramiko.SSHException) as exc:
+    except paramiko.SSHException as exc:
         logger.warning("firmware share staging transport failed: %s", type(exc).__name__)
         return {"ok": False, "reason": "固件下载连接中断或传输失败", "retry": True}
     return {

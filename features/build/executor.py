@@ -20,6 +20,7 @@ from foundation.ssh_connection import (
     open_sftp_channel,
     open_ssh_connection,
 )
+from foundation.ssh_pool import SSHConnectionPool, connection_pool_key
 
 
 _PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -373,6 +374,12 @@ def build_command_from_template(template: dict[str, Any], server: dict[str, Any]
 
 
 class SshTmuxBuildBackend:
+    def __init__(self) -> None:
+        # Bounded SSH connection pool for short, read-only queries (such as
+        # convergence SDK source reads) so repeated calls reuse warm transports
+        # instead of opening/closing a fresh SSH handshake per file.
+        self._readonly_pool = SSHConnectionPool(capacity=16, per_target=3, idle_seconds=90)
+
     def _connect_kwargs(self, server: dict[str, Any]) -> dict[str, Any]:
         auth = server.get("auth") if isinstance(server.get("auth"), dict) else {}
         kwargs: dict[str, Any] = {
@@ -918,6 +925,109 @@ class SshTmuxBuildBackend:
         artifacts.sort(key=lambda item: item.get("mtime", ""), reverse=True)
         return artifacts[:50]
 
+    def _run_pooled_readonly(
+        self,
+        server: dict[str, Any],
+        command: str,
+        timeout: int = 20,
+    ) -> tuple[int, str, str]:
+        """Run a short read-only command via the bounded SSH connection pool."""
+        from foundation.ssh_executor import ssh_executor
+
+        kwargs = self._connect_kwargs(server)
+        hostname = str(kwargs.get("hostname") or "")
+        port = int(kwargs.get("port") or 22)
+        username = str(kwargs.get("username") or "")
+        auth = server.get("auth") if isinstance(server.get("auth"), dict) else {}
+        auth_type = str(auth.get("type") or "")
+        use_key_auth = auth_type == "key" or bool(kwargs.get("key_filename"))
+        pool_cfg = {
+            "use_key_auth": use_key_auth,
+            "private_key_path": str(kwargs.get("key_filename") or auth.get("path") or "~/.ssh/id_rsa"),
+            "password": str(kwargs.get("password") or ""),
+            "authorization_scope": f"build:{server.get('id') or hostname}",
+        }
+        key = connection_pool_key(hostname, port, username, pool_cfg)
+        if key is None:
+            return self._run(server, command, timeout=timeout)
+
+        def _create():
+            client = open_ssh_connection(**kwargs)
+            client._gms_pool_key = key
+            return client
+
+        def _healthy(client) -> bool:
+            transport = client.get_transport() if hasattr(client, "get_transport") else None
+            return bool(transport is not None and transport.is_active())
+
+        lease = self._readonly_pool.checkout(key, _create, _healthy)
+        if lease is None:
+            # Pool saturated: fall back cleanly to one-shot connection.
+            return self._run(server, command, timeout=timeout)
+
+        try:
+            result = ssh_executor.run(lease, command, timeout=timeout)
+            if result.code == -1:
+                self._readonly_pool.discard(lease)
+                if result.timed_out:
+                    raise BuildExecutionError("构建服务器命令执行超时") from TimeoutError(
+                        "build command timed out"
+                    )
+                raise BuildExecutionError("构建服务器命令执行失败") from OSError(
+                    "build command failed"
+                )
+            self._readonly_pool.release(lease)
+            return result.code, result.stdout, result.stderr
+        except Exception:
+            self._readonly_pool.discard(lease)
+            raise
+
+    def read_file_lines(
+        self,
+        server: dict[str, Any],
+        workspace_root: str,
+        rel_path: str,
+        *,
+        start_line: int = 1,
+        end_line: int = 200,
+        timeout: int = 20,
+    ) -> dict[str, Any]:
+        """Read a bounded line slice from a file under ``workspace_root`` via pooled SSH."""
+        remote_root = posixpath.normpath(str(workspace_root or "").strip())
+        if not remote_root or not remote_root.startswith("/"):
+            raise ValueError("workspace_root must be an absolute POSIX path")
+        remote_target = posixpath.normpath(posixpath.join(remote_root, rel_path))
+        if remote_target != remote_root and not remote_target.startswith(remote_root + "/"):
+            raise ValueError("Resolved remote path escapes SDK root")
+
+        quoted = shlex.quote(remote_target)
+        cmd = (
+            f"test -f {quoted} && wc -l < {quoted} && printf '__GMS_SRC_SPLIT__\\n' "
+            f"&& sed -n '{start_line},{end_line}p' {quoted}"
+        )
+        code, out_text, err_text = self._run_pooled_readonly(server, cmd, timeout=timeout)
+        if code != 0 or "__GMS_SRC_SPLIT__\n" not in (out_text or ""):
+            raise LookupError(
+                f"Remote SDK file not found or unreadable: {rel_path} ({(err_text or '').strip() or 'missing'})"
+            )
+        count_part, body_part = out_text.split("__GMS_SRC_SPLIT__\n", 1)
+        try:
+            total = int(count_part.strip())
+        except ValueError:
+            total = 0
+        body_lines = body_part.splitlines()
+        numbered = [f"{start_line + idx}: {line}" for idx, line in enumerate(body_lines)]
+        actual_end = start_line + len(body_lines) - 1 if body_lines else start_line - 1
+        return {
+            "path": rel_path,
+            "start_line": start_line,
+            "end_line": max(0, actual_end),
+            "total_lines": total,
+            "truncated": actual_end < total if total else False,
+            "source_mode": "ssh",
+            "content": "\n".join(numbered),
+        }
+
 
 class LocalBuildBackend(SshTmuxBuildBackend):
     def _run(self, server: dict[str, Any], command: str, timeout: int = 30) -> tuple[int, str, str]:
@@ -970,3 +1080,39 @@ class LocalBuildBackend(SshTmuxBuildBackend):
                 is_closed=lambda: bool(done_path) and os.path.exists(done_path),
                 local_identity=True,
             )
+
+    def read_file_lines(
+        self,
+        server: dict[str, Any],
+        workspace_root: str,
+        rel_path: str,
+        *,
+        start_line: int = 1,
+        end_line: int = 200,
+        timeout: int = 20,
+    ) -> dict[str, Any]:
+        """Read a bounded line slice from a Controller-local build workspace."""
+        from pathlib import Path
+
+        root = Path(workspace_root).resolve()
+        if not root.is_dir():
+            raise LookupError(f"Local SDK root not found: {workspace_root}")
+        target = (root / rel_path).resolve()
+        if target != root and not str(target).startswith(str(root) + os.sep):
+            raise ValueError("Resolved path escapes SDK root")
+        if not target.is_file():
+            raise LookupError(f"SDK source file not found: {rel_path}")
+        raw_lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+        total = len(raw_lines)
+        sliced = raw_lines[start_line - 1 : end_line]
+        actual_end = start_line + len(sliced) - 1 if sliced else start_line - 1
+        numbered = [f"{start_line + idx}: {line}" for idx, line in enumerate(sliced)]
+        return {
+            "path": rel_path,
+            "start_line": start_line,
+            "end_line": max(0, actual_end),
+            "total_lines": total,
+            "truncated": actual_end < total if total else False,
+            "source_mode": "local",
+            "content": "\n".join(numbered),
+        }

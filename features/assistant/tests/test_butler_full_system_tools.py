@@ -30,6 +30,7 @@ _READONLY_POST_TOOLS = frozenset(
         "build_discover_workspaces",
         "build_discover_lunch_options",
         "automation_profile_dry_run",
+        "convergence_triage",
     }
 )
 
@@ -105,6 +106,7 @@ def test_butler_tools_enforce_confirmation_and_zero_secret_params():
         "build_job_cancel",
         "build_job_delete",
         "cluster_job_delete",
+        "convergence_session_cancel",
     ):
         tool = registry.get(dangerous_name)
         assert tool is not None
@@ -146,6 +148,10 @@ def test_butler_pydantic_models_and_kwargs_binding():
         "automation_plan_update",
         "automation_plan_set_enabled",
         "automation_run_release_reservation",
+        "convergence_session_create",
+        "convergence_propose_patch",
+        "convergence_iteration_reject",
+        "convergence_session_cancel",
         "ops_kill_switch_set",
         "ops_disk_cleanup",
     ):
@@ -210,6 +216,8 @@ def test_butler_discovery_finds_new_system_domains():
         "发邮件": "email_send",
         "回复工单": "redmine_issue_reply",
         "自动化计划": "automation_plans_list",
+        "收敛会话": "convergence_sessions_list",
+        "收敛证据": "convergence_evidence",
     }
     for query, expected_tool in cases.items():
         results = [item.tool.name for item in registry.find(query, top_k=10)]

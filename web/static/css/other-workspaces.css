@@ -29,7 +29,7 @@
 /* Preserve the existing 6px rhythm: horizontal card seams come from the
    column gap, vertical seams from the cards' own 6px bottom margin so the
    config card keeps its documented margin role. */
-#page-test.page-ui-rework { gap: 6px; row-gap: 0; }
+#page-test.page-ui-rework { gap: var(--ui-control-icon-gap); row-gap: 0; }
 #page-test.page-ui-rework > :is(.input-container, .middle-row) { margin-block-end: 6px; }
 #page-test.page-ui-rework :is(.input-container, .adb-frame, .control-frame, .log-frame) {
     background: var(--card-bg); border: 1px solid var(--border-color);
@@ -75,8 +75,11 @@
     padding-bottom: 0;
     margin-bottom: 2px;
 }
-#page-test.page-ui-rework :is(.device-canvas, .log-text) {
+#page-test.page-ui-rework .device-canvas {
     background: var(--darker-bg); border-color: var(--border-color);
+}
+#page-test.page-ui-rework .log-text {
+    background: color-mix(in srgb, var(--darker-bg) 82%, var(--dark-bg)); border-color: var(--border-color);
 }
 /* Keep the fixed three-row viewport at every breakpoint; the scrollport
    excludes the canvas padding, so row four cannot peek through. */
@@ -90,10 +93,10 @@
     margin-top: 4px;
 }
 #page-test.page-ui-rework .control-frame {
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
 }
 #page-test.page-ui-rework .control-frame .upload-frame {
-    gap: 4px;
+    gap: var(--ui-spacing-xs);
 }
 /* ADB/VNC 动作按钮的宽度、内距与间距统一在 ui-foundations.css 定义，
    这里不再覆盖它们的 .btn-xxs，避免后加载的规则把两行宽度拆散。 */
@@ -261,7 +264,7 @@
     --audit-web-end: 0deg; --audit-cli-end: 0deg;
     background: conic-gradient(var(--audit-web) 0deg var(--audit-web-end), var(--audit-cli) var(--audit-web-end) var(--audit-cli-end), var(--audit-other) var(--audit-cli-end) 360deg);
 }
-#page-security-audit .audit-legend-row { display: grid; grid-template-columns: 9px 36px minmax(0,1fr); gap: 7px; align-items: center; color: var(--text-secondary); }
+#page-security-audit .audit-legend-row { display: grid; grid-template-columns: 9px 36px minmax(0,1fr); gap: var(--ui-spacing-sm); align-items: center; color: var(--text-secondary); }
 #page-security-audit .audit-legend-row[hidden] { display: none; }
 #page-security-audit .audit-legend-row strong { text-align: right;  color: var(--text-primary);  white-space: nowrap; }
 #page-security-audit .audit-legend-dot { width: 8px; height: 8px; border-radius: 50%; }
@@ -272,7 +275,7 @@
     padding: 10px 14px; border-top: 1px solid var(--border-color); color: var(--text-muted);  line-height: 1.5;
 }
 #page-security-audit .audit-integrity-content {
-    display: flex; align-items: center; gap: 12px; padding: 15px 14px; min-width: 0;
+    display: flex; align-items: center; gap: var(--ui-spacing-md); padding: 15px 14px; min-width: 0;
 }
 #page-security-audit .audit-integrity-copy { min-width: 0; flex: 1 1 auto; }
 #page-security-audit .audit-integrity-state { display: flex; align-items: center; gap: var(--ui-spacing-sm); color: var(--warning-color); }
@@ -283,7 +286,7 @@
 #page-security-audit .audit-integrity-state[data-state="error"] { color: var(--warning-color); }
 #page-security-audit .audit-integrity-summary { margin: 7px 0 0;  line-height: 1.5; color: var(--text-secondary); }
 #page-security-audit .audit-integrity-check {
-    display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto;
+    display: inline-flex; align-items: center; gap: var(--ui-control-icon-gap); flex: 0 0 auto;
     height: var(--ui-control-height-dense); min-height: var(--ui-control-height-dense);
     padding: 0 var(--ui-button-inset);
     color: var(--text-primary); background: color-mix(in srgb, var(--primary-color) 22%, var(--card-bg));
@@ -300,7 +303,7 @@
 /* Historical mail uses the same dashboard/panel/toolbar components as audit logs. */
 #page-security-audit #audit-outbox-panel { min-height:0; }
 #page-security-audit .audit-mail-filters > label {
-    display:inline-flex; align-items:center; gap:6px; flex:0 0 auto;
+    display:inline-flex; align-items:center; gap:var(--ui-control-icon-gap); flex:0 0 auto;
      color:var(--text-secondary); white-space:nowrap;
 }
 #page-security-audit .audit-mail-filters > label[style*="display: none"] { display:none; }
@@ -341,8 +344,8 @@
 #page-security-audit .audit-mail-state.failed { color:var(--danger-color); background:color-mix(in srgb, var(--danger-color) var(--ui-status-bg-percent), transparent); border-color:color-mix(in srgb, var(--danger-color) var(--ui-status-border-percent), transparent); }
 #page-security-audit .audit-mail-recent-value.page-stat-value {  white-space:nowrap; }
 #page-security-audit .audit-mail-donut { --audit-web:var(--primary-color); --audit-cli:var(--danger-color); }
-#page-security-audit .audit-mail-facts { display:flex; flex-direction:column; gap:10px; padding:13px 14px; }
-#page-security-audit .audit-mail-facts > div { display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0; }
+#page-security-audit .audit-mail-facts { display:flex; flex-direction:column; gap:var(--ui-spacing-sm); padding:13px 14px; }
+#page-security-audit .audit-mail-facts > div { display:flex; align-items:center; justify-content:space-between; gap:var(--ui-spacing-sm); min-width:0; }
 #page-security-audit .audit-mail-facts span { color:var(--text-secondary); flex:0 0 auto; }
 #page-security-audit .audit-mail-facts strong { color:var(--text-primary);  text-align:right; overflow-wrap:anywhere; }
 #page-security-audit .audit-mail-table-wrap .table-load-more { padding:9px 12px; }
@@ -364,7 +367,7 @@
     --suite-table-min-width: calc(505px + var(--suite-action-width) + 4 * var(--suite-row-gap) + 2 * var(--ui-table-cell-padding-inline));
 }
 #page-test-suites .suite-download-label {
-    flex: 0 0 116px; display: flex; align-items: center; gap: 8px;
+    flex: 0 0 116px; display: flex; align-items: center; gap: var(--ui-spacing-sm);
     min-width: 0; padding-right: 9px; border-right: 1px solid var(--border-color);
 }
 #page-test-suites .suite-download-symbol {
@@ -475,7 +478,7 @@
     box-shadow: inset 3px 0 0 var(--primary-color);
 }
 #page-test-suites .suite-file-main {
-    display: flex; align-items: center; gap: 9px; min-width: 0; overflow: hidden;
+    display: flex; align-items: center; gap: var(--ui-spacing-sm); min-width: 0; overflow: hidden;
 }
 #page-test-suites .suite-file-icon {
     display: inline-flex; align-items: center; justify-content: center;
@@ -611,7 +614,7 @@
   /* The eleven-column pitch is horizontal; ordinary button geometry is shared. */
   padding-inline: var(--ui-control-icon-gap-compact);
   /* The compact console retains its deliberate two-pixel icon gap. */
-  gap: 2px;
+  gap: var(--ui-compact-list-line-gap);
   white-space: nowrap;
 }
 #page-test.page-ui-rework :is(.adb-button-frame, .vnc-button-frame) .test-action-icon {

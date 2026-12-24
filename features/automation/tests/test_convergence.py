@@ -898,3 +898,95 @@ def test_mcp_convergence_read_source_adapter_and_schema():
         "path": "/automation/convergence/sessions/conv_123/source",
         "params": {"path": "frameworks/base/Foo.java", "start_line": 10, "end_line": 50},
     }
+
+
+def test_remote_sdk_source_read_via_build_facade_and_ssh_pool(monkeypatch, tmp_path: Path):
+    """Verify remote SDK source reads go through features.build public facade and reuse ssh_pool."""
+    from features.automation.convergence_evidence import read_sdk_source_file
+    from features.build import executor as build_exec
+    from features.build.executor import SshTmuxBuildBackend
+    from foundation.ssh_executor import CommandResult, ssh_executor
+
+    backend = SshTmuxBuildBackend()
+    open_calls = []
+
+    class _FakeTransport:
+        def is_active(self) -> bool:
+            return True
+
+    class _FakeSSH:
+        def get_transport(self):
+            return _FakeTransport()
+
+        def close(self):
+            pass
+
+    def _fake_open_ssh(**kwargs):
+        open_calls.append(kwargs)
+        return _FakeSSH()
+
+    def _fake_ssh_run(_client, _cmd, *, timeout=20):
+        return CommandResult(code=0, stdout="4\n__GMS_SRC_SPLIT__\nline2\nline3\n", stderr="")
+
+    monkeypatch.setattr(build_exec, "open_ssh_connection", _fake_open_ssh)
+    monkeypatch.setattr(ssh_executor, "run", _fake_ssh_run)
+
+    fake_key = tmp_path / "fake_key"
+    fake_key.write_text("dummy-key", encoding="utf-8")
+    fake_server = {
+        "id": "srv_remote_1",
+        "backend": "ssh",
+        "host": "10.0.0.88",
+        "port": 22,
+        "username": "builder",
+        "auth": {"type": "key", "path": str(fake_key)},
+    }
+
+    class _FakeBuildService:
+        def read_build_server_file(
+            self,
+            server_id,
+            workspace_root,
+            rel_path,
+            *,
+            start_line=1,
+            end_line=200,
+            server_password="",
+            timeout=20,
+        ):
+            assert server_id == "srv_remote_1"
+            res = backend.read_file_lines(
+                fake_server,
+                workspace_root,
+                rel_path,
+                start_line=start_line,
+                end_line=end_line,
+                timeout=timeout,
+            )
+            res["build_server_id"] = server_id
+            return res
+
+    import features.build as build_pkg
+
+    monkeypatch.setattr(build_pkg, "get_build_service", lambda: _FakeBuildService())
+
+    base_run = {
+        "id": "run_remote_1",
+        "test_plan": {
+            "build": {
+                "server_id": "srv_remote_1",
+                "parameters": {"sdk_path": "/workspace/android16"},
+            },
+        },
+    }
+    first = read_sdk_source_file(base_run, "frameworks/base/A.java", start_line=2, end_line=3)
+    second = read_sdk_source_file(base_run, "frameworks/base/B.java", start_line=2, end_line=3)
+
+    assert first["source_mode"] == "ssh"
+    assert first["build_server_id"] == "srv_remote_1"
+    assert first["total_lines"] == 4
+    assert "2: line2" in first["content"]
+    assert second["source_mode"] == "ssh"
+    # Second file read MUST reuse the pooled SSH connection instead of opening a new one.
+    assert len(open_calls) == 1
+    backend._readonly_pool.close()

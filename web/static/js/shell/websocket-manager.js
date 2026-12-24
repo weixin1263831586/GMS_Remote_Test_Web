@@ -101,8 +101,13 @@ function initWebSocket() {
             debugLog('[WebSocket] Connected');
             updateConnectionStatus(true);
             // 显示可读的 username@ip，而非平台用户安全边界（裸 ID）。
+            // 同标签页 F5 刷新前后仍连接到同一 displayId 时，不重复刷屏“WebSocket已连接”。
             const displayId = data.display_client_id || clientId;
-            addLogEntry(`WebSocket已连接 (${displayId})`, 'success');
+            const prevDisplayId = window.gmsReadPrivateStorage?.('gms_ws_connected_display_id', true) || '';
+            if (prevDisplayId !== displayId) {
+                addLogEntry(`WebSocket已连接 (${displayId})`, 'success');
+                window.gmsWritePrivateStorage?.('gms_ws_connected_display_id', displayId, true);
+            }
             if (!recoveredByService) wakeTestStatusPolling();
         };
 
@@ -113,7 +118,10 @@ function initWebSocket() {
             debugLog('[WebSocket] Disconnected');
             state.websocket = null;
             updateConnectionStatus(false);
-            addLogEntry('WebSocket连接已断开', 'warning');
+            if (!window.gmsSocketSessionActive || window.gmsSocketSessionActive()) {
+                window.gmsRemovePrivateStorage?.('gms_ws_connected_display_id', true);
+                addLogEntry('WebSocket连接已断开', 'warning');
+            }
             if (window.gmsSocketCanReconnect(event.code)) {
                 // Only an established Controller event socket is a reachability
                 // hint; failed handshake attempts keep their normal backoff.

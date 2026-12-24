@@ -93,9 +93,11 @@ import tempfile
 sdk_root = os.path.realpath(sys.argv[1])
 receipt_path = sys.argv[2]
 rollback_dir = sys.argv[3]
-payload_b64 = os.environ.get("GMS_CONVERGENCE_PATCHES_B64", "")
+payload_b64 = os.environ.get("GMS_CONVERGENCE_PATCHES_B64", "").strip()
 if not payload_b64:
-    print("Missing GMS_CONVERGENCE_PATCHES_B64", file=sys.stderr)
+    payload_b64 = sys.stdin.read().strip()
+if not payload_b64:
+    print("Missing convergence patch payload (stdin or GMS_CONVERGENCE_PATCHES_B64)", file=sys.stderr)
     sys.exit(1)
 
 patches = json.loads(base64.b64decode(payload_b64.encode("ascii")).decode("utf-8"))
@@ -291,9 +293,11 @@ def prepare_convergence_patch_build(
         json.dumps(normalized, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     ).decode("ascii")
 
-    apply_cmd = shlex.join([
-        "env",
-        f"GMS_CONVERGENCE_PATCHES_B64={payload_b64}",
+    # Pass payload via stdin heredoc instead of an env CLI argument to avoid
+    # Linux MAX_ARG_STRLEN (E2BIG) failures when patches exceed ~96 KiB.
+    # Base64 output uses [A-Za-z0-9+/=] only, so the underscore delimiter cannot collide.
+    heredoc_delim = "__GMS_CONV_PATCH_EOF__"
+    py_cmd = shlex.join([
         "python3",
         "-c",
         _APPLY_CONVERGENCE_PATCHES_PY,
@@ -301,6 +305,7 @@ def prepare_convergence_patch_build(
         receipt_path,
         rollback_dir,
     ])
+    apply_cmd = f"{py_cmd} <<'{heredoc_delim}'\n{payload_b64}\n{heredoc_delim}"
     exit_traps = list(prepared.exit_trap_commands)
     if not keep_patch:
         exit_traps.append(convergence_patch_cleanup_script(rollback_dir))

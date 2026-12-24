@@ -9,6 +9,7 @@ from typing import Any
 
 from foundation.networking import parse_host_address, split_host_port
 from foundation.ssh_connection import open_ssh_connection
+from foundation.ssh_pool import SSHConnectionPool, SSHLease, close_ssh, connection_pool_key
 
 from ..physical_identity import resolve_physical_device_identity
 from ..usb import (
@@ -24,6 +25,9 @@ from .protocol import parse_adb_device_states
 
 
 logger = logging.getLogger(__name__)
+
+# Bounded SSH connection pool for short USB/IP source-host queries and export operations.
+_SOURCE_SSH_POOL = SSHConnectionPool(capacity=16, per_target=3, idle_seconds=90)
 
 # usbipd-win 的 BUSID 形如 "2-1.4"；来源命令按此白名单校验，
 # 拒绝任何带 shell 元字符的输入。
@@ -43,17 +47,55 @@ def is_windows_host(ssh_manager, ssh) -> bool:
         return False
 
 
+def release_source_ssh(ssh, *, healthy: bool = True) -> None:
+    """Return a pooled USB/IP source SSH lease or close a non-pooled client."""
+    if ssh is None:
+        return
+    if isinstance(ssh, SSHLease):
+        if healthy:
+            _SOURCE_SSH_POOL.release(ssh)
+        else:
+            _SOURCE_SSH_POOL.discard(ssh)
+        return
+    close_ssh(ssh)
+
+
 def create_source_ssh(hostname: str, username: str, password: str, port: int = 22):
-    """Open an SSH connection to a source host with strict host-key policy."""
-    try:
-        ssh = open_ssh_connection(
+    """Open or reuse a pooled SSH connection to a source host with strict host-key policy."""
+    def _open_raw():
+        return open_ssh_connection(
             hostname=hostname,
             port=port,
             username=username,
             password=password,
-            timeout=10
+            timeout=10,
         )
-        return ssh
+
+    def _healthy(conn) -> bool:
+        transport = conn.get_transport() if hasattr(conn, "get_transport") else None
+        return bool(transport is not None and transport.is_active())
+
+    try:
+        pool_key = connection_pool_key(
+            hostname,
+            int(port or 22),
+            username,
+            {
+                "use_key_auth": False,
+                "password": password or "",
+                "authorization_scope": f"usbip_source:{hostname}:{int(port or 22)}",
+            },
+        )
+        if pool_key is not None:
+            def _create_pooled():
+                raw = _open_raw()
+                raw._gms_pool_key = pool_key
+                return raw
+
+            lease = _SOURCE_SSH_POOL.checkout(pool_key, _create_pooled, _healthy)
+            if lease is not None:
+                return lease
+        return _open_raw()
     except Exception as e:
         logger.error(f"Error creating source SSH: {e}")
         return None
@@ -109,7 +151,7 @@ def probe_source_os(
     try:
         return {"source_os": manager._detect_source_os(ssh)}
     finally:
-        ssh.close()
+        release_source_ssh(ssh)
 
 
 def ensure_source_export_ready(
@@ -162,7 +204,7 @@ def ensure_source_export_ready(
             "install_guide": server.get("install_guide") or "",
         }
     finally:
-        ssh.close()
+        release_source_ssh(ssh)
 
 
 def _validate_busids(busids) -> list[str] | None:
@@ -283,7 +325,7 @@ def bind_source_devices(
             "busids": bound,
         }
     finally:
-        ssh.close()
+        release_source_ssh(ssh)
 
 
 def detach_source_sessions(
@@ -354,7 +396,7 @@ def detach_source_sessions(
             ),
         }
     finally:
-        ssh.close()
+        release_source_ssh(ssh)
 
 
 def bind_usbipd_devices(
@@ -725,7 +767,7 @@ def list_source_devices(
             "devices": devices,
         }
     finally:
-        ssh.close()
+        release_source_ssh(ssh)
 
 
 def _list_ubuntu_source_devices(

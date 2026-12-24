@@ -82,7 +82,7 @@ def build_wake_payload(session: dict[str, Any], *, event: str) -> dict[str, Any]
             ],
             "accepted_artifacts": accepted_artifacts,
             "merge_channel": "convergence_patch_proposal_api",
-            "state_file_hint": ".orchestration/STATE.md",
+            "state_file_hint": env_get("GMS_CONVERGENCE_STATE_FILE_HINT") or ".orchestration/STATE.md",
         },
         "clusters_preview": [
             {

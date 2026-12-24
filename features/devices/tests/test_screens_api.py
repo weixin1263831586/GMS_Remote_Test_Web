@@ -107,7 +107,7 @@ class DeviceScreensApiTests(unittest.IsolatedAsyncioTestCase):
         ):
             response = await screens_api.show_device_screens(
                 DeviceActionRequest(devices=["ABC-123"]),
-                SimpleNamespace(state=SimpleNamespace()),
+                SimpleNamespace(state=SimpleNamespace(), headers={}, cookies={}),
             )
 
         body = json.loads(response.body)
@@ -172,7 +172,7 @@ class DeviceScreensApiTests(unittest.IsolatedAsyncioTestCase):
         ):
             response = await screens_api.show_device_screens(
                 DeviceActionRequest(devices=["ABC-123"]),
-                SimpleNamespace(state=SimpleNamespace()),
+                SimpleNamespace(state=SimpleNamespace(), headers={}, cookies={}),
             )
 
         body = json.loads(response.body)
@@ -196,7 +196,7 @@ class DeviceScreensApiTests(unittest.IsolatedAsyncioTestCase):
         ):
             response = await screens_api.show_device_screens(
                 DeviceActionRequest(devices=[]),
-                SimpleNamespace(state=SimpleNamespace()),
+                SimpleNamespace(state=SimpleNamespace(), headers={}, cookies={}),
             )
 
         body = json.loads(response.body)
@@ -253,7 +253,7 @@ class DeviceScreensApiTests(unittest.IsolatedAsyncioTestCase):
         ):
             response = await screens_api.show_device_screens(
                 DeviceActionRequest(devices=["ABC-123", "OPEN-456"]),
-                SimpleNamespace(state=SimpleNamespace()),
+                SimpleNamespace(state=SimpleNamespace(), headers={}, cookies={}),
             )
 
         body = json.loads(response.body)
@@ -395,7 +395,7 @@ class DeviceScreensApiTests(unittest.IsolatedAsyncioTestCase):
         ):
             response = await screens_api.show_device_screens(
                 DeviceActionRequest(devices=["ABC-123"]),
-                SimpleNamespace(state=SimpleNamespace()),
+                SimpleNamespace(state=SimpleNamespace(), headers={}, cookies={}),
             )
 
         body = json.loads(response.body)

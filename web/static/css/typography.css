@@ -13,8 +13,8 @@
   --ui-type-font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
     "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", sans-serif;
   --ui-type-font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-  --ui-type-font-log: Consolas, "SFMono-Regular", "JetBrains Mono", "Cascadia Mono",
-    "Liberation Mono", Menlo, "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", monospace;
+  --ui-type-font-log: "JetBrains Mono", "Cascadia Mono", Consolas, "SFMono-Regular",
+    "Liberation Mono", Menlo, "Noto Sans CJK SC", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", monospace;
   /* xterm measures and renders cells with this same explicit monospace stack. */
   --ui-type-font-terminal: "DejaVu Sans Mono", "Liberation Mono", Consolas, "Courier New", monospace;
   --ui-type-size-compact: 11px; /* compact status / diagram annotations */

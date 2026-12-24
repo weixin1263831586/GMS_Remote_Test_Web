@@ -356,7 +356,7 @@ class ClusterJobApiHardeningTests(unittest.TestCase):
         self.assertEqual(replay.json()["code"], "STATE_CONFLICT")
         self.assertEqual(self.repo.get_command(command["id"])["status"], "cancelled")
         self.assertEqual(self.repo.poll_commands("worker-246"), [])
-        self.assertEqual(self.repo.get_job(job["id"])["leases"][0]["status"], "released")
+        self.assertEqual(self.repo.get_job(job["id"])["leases"][0]["status"], "revoked")
 
     def _add_worker_inventory(self, worker_id, devices, tools_path="/srv/GMS-Suite/android-cts/tools"):
         self.repo.register_worker({

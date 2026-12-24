@@ -1,4 +1,4 @@
-"""Single, chunked and resumed uploads keep the selected host and directory."""
+"""Single and unified-transfer uploads keep the selected host and directory."""
 
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from features.auth import CurrentUser, require_elevated_admin
 from features.system.host.terminal import api
+from foundation.transfer import TransferStore
 
 
 @pytest.fixture
@@ -17,8 +18,8 @@ def uploads(tmp_path, monkeypatch):
     calls = []
     connections = []
     target = {"host": "selected-host"}
+    store = TransferStore(tmp_path / "transfers")
     sftp = MagicMock()
-    sftp.put.side_effect = lambda local, remote, **kw: calls.append((Path(local).read_bytes(), remote))
     ssh = MagicMock()
     ssh.open_sftp.return_value.__enter__.return_value = sftp
 
@@ -32,81 +33,92 @@ def uploads(tmp_path, monkeypatch):
         connections.append(config)
         yield ssh
 
+    def fake_upload_via_ssh(_ssh, local, remote):
+        calls.append((Path(local).read_bytes(), remote))
+
     monkeypatch.setattr(api, "upload_temp_root", lambda: str(tmp_path))
+    monkeypatch.setattr(api, "get_active_transfer_store", lambda: store)
     monkeypatch.setattr(api, "resolve_authorized_terminal_target", resolve)
     monkeypatch.setattr(api.config_manager, "load_config", lambda: {"ubuntu_host": "wrong-host"})
     monkeypatch.setattr(api.ssh_manager, "async_optional_connection", connect)
+    monkeypatch.setattr(api, "open_bulk_sftp_channel", lambda _ssh, timeout=300: ssh.open_sftp())
+    monkeypatch.setattr(api, "upload_via_ssh", fake_upload_via_ssh)
     app = FastAPI()
 
     def admin(request: Request):
-        return CurrentUser(id=request.headers.get("X-Owner", "owner"), username="admin", role="admin")
+        owner = request.headers.get("X-Owner", "owner")
+        return CurrentUser(id=owner, username=owner, role="admin")
 
     app.dependency_overrides[require_elevated_admin] = admin
     app.include_router(api.router)
     with TestClient(app) as client:
-        yield client, calls, connections, target, sftp
+        yield client, calls, connections, target, sftp, store
 
 
-def _data(**extra):
-    return {"worker_id": "selected", "path": "/chosen", "upload_id": "upload-one",
-            "file_name": "test.bin", "file_size": "2", "total_chunks": "2", **extra}
+def _create_completed_transfer(store: TransferStore, *, owner: str = "owner", filename: str = "test.bin", payload: bytes = b"ab") -> str:
+    principal = f"user:{owner}"
+    session = store.create_or_resume(owner_id=principal, filename=filename, size_bytes=len(payload))
+    store.write_part(session.transfer_id, 0, payload, owner_id=principal)
+    store.complete(session.transfer_id, owner_id=principal)
+    return session.transfer_id
 
 
-def test_chunked_upload_and_resume_use_selected_target(uploads, tmp_path):
-    client, calls, connections, _, _ = uploads
-    first = client.post("/api/terminal/push", data=_data(chunk_index="0"), files={"file": ("test.bin", b"a")})
-    assert first.status_code == 200, first.text
-    status = client.post("/api/terminal/push", data=_data(check_chunks="1"))
-    assert status.json()["uploaded_chunks"] == [0]
-    metadata = next(tmp_path.rglob("target.json")).read_text()
-    assert "synthetic-password" not in metadata
-    final = client.post("/api/terminal/push", data=_data(chunk_index="1"), files={"file": ("test.bin", b"b")})
-    assert final.status_code == 200, final.text
-    assert final.json()["remote_path"] == "/chosen/test.bin"
+def test_unified_transfer_push_uses_selected_target(uploads):
+    client, calls, connections, _, _, store = uploads
+    tid = _create_completed_transfer(store)
+    response = client.post(
+        "/api/terminal/push",
+        data={"worker_id": "selected", "path": "/chosen", "transfer_id": tid},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["upload_complete"] is True
+    assert response.json()["remote_path"] == "/chosen/test.bin"
     assert calls == [(b"ab", "/chosen/test.bin")]
     assert connections[0]["ubuntu_host"] == "selected-host"
     assert connections[0]["username"] == "selected-user"
 
 
-@pytest.mark.parametrize("change", [{"path": "/other"}, {"worker_id": "missing"}, {"file_name": "other.bin"}])
-def test_resume_cannot_change_target_or_file(uploads, change):
-    client, calls, _, _, _ = uploads
-    assert client.post("/api/terminal/push", data=_data(chunk_index="0"), files={"file": ("test.bin", b"a")}).status_code == 200
-    response = client.post("/api/terminal/push", data=_data(check_chunks="1", **change))
-    assert response.status_code in {400, 409}
+@pytest.mark.parametrize("extra", [{"worker_id": "missing"}, {"file_name": ".."}])
+def test_unified_transfer_push_rejects_invalid_target_or_filename(uploads, extra):
+    client, calls, _, _, _, store = uploads
+    tid = _create_completed_transfer(store)
+    payload = {"worker_id": "selected", "path": "/chosen", "transfer_id": tid, **extra}
+    response = client.post("/api/terminal/push", data=payload)
+    assert response.status_code == 400
     assert calls == []
 
 
-def test_worker_address_change_requires_new_upload_session(uploads):
-    client, calls, _, target, _ = uploads
-    assert client.post("/api/terminal/push", data=_data(chunk_index="0"), files={"file": ("test.bin", b"a")}).status_code == 200
-    target["host"] = "reassigned-host"
-    response = client.post("/api/terminal/push", data=_data(chunk_index="1"), files={"file": ("test.bin", b"b")})
+def test_other_owner_cannot_push_existing_transfer(uploads):
+    client, calls, _, _, _, store = uploads
+    tid = _create_completed_transfer(store, owner="owner")
+    response = client.post(
+        "/api/terminal/push",
+        data={"worker_id": "selected", "path": "/chosen", "transfer_id": tid},
+        headers={"X-Owner": "other"},
+    )
     assert response.status_code == 409
     assert calls == []
 
 
-def test_other_owner_cannot_resume_existing_upload(uploads):
-    client, _, _, _, _ = uploads
-    client.post("/api/terminal/push", data=_data(chunk_index="0"), files={"file": ("test.bin", b"a")})
-    response = client.post("/api/terminal/push", data=_data(check_chunks="1"), headers={"X-Owner": "other"})
-    assert response.status_code == 200
-    assert response.json()["uploaded_chunks"] == []
-
-
 def test_single_upload_preserves_selected_target(uploads):
-    client, calls, connections, _, _ = uploads
-    response = client.post("/api/terminal/push", data={"worker_id": "selected", "path": "/chosen"},
-                           files={"file": ("test.bin", b"ab")})
+    client, calls, connections, _, _, _ = uploads
+    response = client.post(
+        "/api/terminal/push",
+        data={"worker_id": "selected", "path": "/chosen"},
+        files={"file": ("test.bin", b"ab")},
+    )
     assert response.status_code == 200, response.text
     assert calls == [(b"ab", "/chosen/test.bin")]
     assert connections[0]["host"] == "selected-host"
 
 
 def test_explicit_directory_failure_does_not_fall_back_to_home(uploads):
-    client, calls, _, _, sftp = uploads
+    client, calls, _, _, sftp, _ = uploads
     sftp.stat.side_effect = PermissionError("synthetic directory denial")
-    response = client.post("/api/terminal/push", data=_data(chunk_index="0", total_chunks="1"),
-                           files={"file": ("test.bin", b"ab")})
+    response = client.post(
+        "/api/terminal/push",
+        data={"worker_id": "selected", "path": "/chosen"},
+        files={"file": ("test.bin", b"ab")},
+    )
     assert response.status_code == 502
     assert calls == []

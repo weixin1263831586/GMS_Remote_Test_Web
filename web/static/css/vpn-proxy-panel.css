@@ -15,9 +15,9 @@
   display: flex; justify-content: space-between; align-items: center;
   flex-wrap: wrap; gap: var(--ui-spacing-sm); margin-bottom: var(--ui-spacing-sm);
 }
-.tech-dialog--vpn-proxy .vpn-proxy-actions { display: flex; flex-wrap: wrap; gap: var(--ui-spacing-sm); }
+.tech-dialog--vpn-proxy .vpn-proxy-actions { display: flex; flex-wrap: wrap; gap: var(--ui-button-group-gap); }
 .tech-dialog--vpn-proxy .vpn-proxy-status-grid {
-  display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px;
+  display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: var(--ui-spacing-sm);
 }
 .tech-dialog--vpn-proxy .vpn-proxy-stat {
   display: flex; align-items: center; justify-content: space-between;

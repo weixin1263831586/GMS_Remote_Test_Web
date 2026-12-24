@@ -6,7 +6,7 @@
              linear-gradient(160deg,var(--card-bg),var(--dark-bg));
 }
 .architecture-v2 .arch-scene-layout{
-  display:grid;grid-template-columns:minmax(0,1fr) 206px;gap:12px;
+  display:grid;grid-template-columns:minmax(0,1fr) 206px;gap:var(--ui-spacing-md);
   align-items:stretch;padding:12px;min-width:0;
 }
 .architecture-v2 .arch-scene-scroll{
@@ -92,7 +92,7 @@
              inset 0 1px 0 color-mix(in srgb,var(--text-on-accent) 13%,transparent);
 }
 .architecture-v2 .arch-scene-node header{
-  display:flex;align-items:center;justify-content:center;gap:9px;
+  display:flex;align-items:center;justify-content:center;gap:var(--ui-spacing-sm);
   flex:0 0 auto;margin:0 0 10px;padding:2px 0 4px;border:0;
   line-height:1.15;text-align:center;
 }
@@ -103,7 +103,7 @@
 }
 .architecture-v2 .arch-scene-icon{display:inline-block;width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8}
 .architecture-v2 .arch-scene-node-icon .arch-scene-icon{width:26px;height:26px;stroke-width:2}
-.architecture-v2 .arch-scene-title{display:flex;flex-direction:column;align-items:center;min-width:0;gap:4px}
+.architecture-v2 .arch-scene-title{display:flex;flex-direction:column;align-items:center;min-width:0;gap:var(--ui-spacing-xs)}
 .architecture-v2 .arch-scene-title strong{color:var(--text-primary)}
 .architecture-v2 .arch-scene-title small{color:var(--text-secondary)}
 .architecture-v2 .arch-scene-node--control[data-scene-node="controller"] .arch-scene-title strong,
@@ -112,7 +112,7 @@
 }
 .architecture-v2 .arch-scene-chips{
   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
-  align-content:start;gap:6px;flex:1;min-height:0;
+  align-content:start;gap:var(--ui-control-icon-gap);flex:1;min-height:0;
 }
 .architecture-v2 .arch-scene-chip{
   display:flex;align-items:center;justify-content:center;min-width:0;
@@ -127,7 +127,7 @@
   background:linear-gradient(180deg,color-mix(in srgb,var(--info-color) 18%,var(--card-bg)),var(--darker-bg));
 }
 .architecture-v2 .arch-scene-sidebar{
-  display:flex;flex-direction:column;min-width:0;align-self:stretch;gap:10px;
+  display:flex;flex-direction:column;min-width:0;align-self:stretch;gap:var(--ui-spacing-sm);
 }
 .architecture-v2 .arch-scene-sidecard{
   margin:0;flex:1;min-width:0;padding:11px 11px 12px;border-radius:9px;
@@ -135,16 +135,16 @@
   background:linear-gradient(155deg,var(--light-bg),var(--card-bg));
 }
 .architecture-v2 .arch-scene-sidecard h3{
-  display:flex;align-items:center;gap:7px;margin:0 0 12px;
+  display:flex;align-items:center;gap:var(--ui-spacing-sm);margin:0 0 12px;
   color:var(--text-primary);
 }
 .architecture-v2 .arch-scene-sidecard h3 .arch-scene-icon{color:var(--primary-light)}
 .architecture-v2 .arch-scene-legend{
   list-style:none;padding:0;margin:0 0 10px;
-  display:flex;flex-direction:column;gap:12px;
+  display:flex;flex-direction:column;gap:var(--ui-spacing-md);
 }
 .architecture-v2 .arch-scene-legend li{
-  display:flex;align-items:center;gap:8px;
+  display:flex;align-items:center;gap:var(--ui-spacing-sm);
   color:var(--text-secondary);line-height:1.25;
 }
 .architecture-v2 .arch-scene-swatch{
@@ -161,13 +161,13 @@
 .architecture-v2 .arch-scene-swatch--channel{--swatch:var(--ui-chart-comms)}
 .architecture-v2 .arch-scene-swatch--external{--swatch:var(--ui-chart-ai)}
 .architecture-v2 .arch-scene-edge-key{
-  display:flex;align-items:center;gap:8px;margin:11px 0 0;
+  display:flex;align-items:center;gap:var(--ui-spacing-sm);margin:11px 0 0;
   color:var(--text-secondary);
 }
 .architecture-v2 .arch-scene-line{width:27px;flex:none;border-top:2px solid var(--ui-chart-comms)}
 .architecture-v2 .arch-scene-line--command{border-color:var(--ui-chart-ai);border-top-style:dashed}
 .architecture-v2 .arch-scene-boundaries{
-  padding-left:16px;margin:0;display:grid;gap:12px;
+  padding-left:16px;margin:0;display:grid;gap:var(--ui-spacing-md);
   color:var(--text-secondary);line-height:1.65;
 }
 .architecture-v2 .arch-scene-boundaries li::marker{color:var(--primary-light)}
@@ -179,7 +179,7 @@
 .architecture-v2 .arch-scene-bottom-card--worker{--card-accent:var(--ui-chart-capability)}
 .architecture-v2 .arch-scene-bottom-card--risk{--card-accent:var(--ui-chart-quality)}
 .architecture-v2 .arch-scene-bottom-card h2{
-  display:flex;align-items:center;gap:8px;
+  display:flex;align-items:center;gap:var(--ui-spacing-sm);
   min-height:42px;letter-spacing:.1px;
 }
 .architecture-v2 .arch-scene-bottom-card h2 .arch-scene-icon{
@@ -211,8 +211,8 @@
 }
 @media(max-width:760px){
   .architecture-v2 .arch-scene-layout{padding:8px}
-  .architecture-v2 .arch-scene-legend{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
-  .architecture-v2 .arch-scene-boundaries{gap:6px}
+  .architecture-v2 .arch-scene-legend{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--ui-spacing-sm)}
+  .architecture-v2 .arch-scene-boundaries{gap:var(--ui-control-icon-gap)}
 }
 @media(prefers-reduced-motion:reduce){
   .architecture-v2 .arch-scene-node{transition:none;animation:none}
@@ -274,9 +274,9 @@
 .architecture-v2 .arch-scene-tablewrap{max-height:none;overflow-x:hidden;overflow-y:visible}
 .architecture-v2 .arch-scene-sidecard{padding:8px 9px;min-height:0}
 .architecture-v2 .arch-scene-sidecard h3{margin-bottom:8px}
-.architecture-v2 .arch-scene-legend{gap:8px;margin-bottom:7px}
+.architecture-v2 .arch-scene-legend{gap:var(--ui-spacing-sm);margin-bottom:7px}
 .architecture-v2 .arch-scene-edge-key{margin-top:7px}
-.architecture-v2 .arch-scene-boundaries{gap:6px;line-height:1.45}
+.architecture-v2 .arch-scene-boundaries{gap:var(--ui-control-icon-gap);line-height:1.45}
 @media(max-width:1190px){
   .architecture-v2 .arch-scene-scroll{--scene-content-inset:24px}
   .architecture-v2 .arch-scene-layout{grid-template-columns:minmax(0,1fr)}
@@ -304,10 +304,10 @@
     inset 0 1px 0 color-mix(in srgb,var(--text-on-accent) 11%,transparent),
     inset 0 0 12px color-mix(in srgb,var(--node-color) 6%,transparent);
 }
-.architecture-v2 .arch-scene-node header{margin-bottom:5px;gap:7px;padding-block:1px 2px}
+.architecture-v2 .arch-scene-node header{margin-bottom:5px;gap:var(--ui-spacing-sm);padding-block:1px 2px}
 .architecture-v2 .arch-scene-title strong{line-height:1.3}
 .architecture-v2 .arch-scene-title small{line-height:1.3}
-.architecture-v2 .arch-scene-chips{align-content:center;gap:4px}
+.architecture-v2 .arch-scene-chips{align-content:center;gap:var(--ui-spacing-xs)}
 .architecture-v2 .arch-scene-chip{
   line-height:1.3;min-height:24px;padding:3px 4px;
   background:linear-gradient(180deg,color-mix(in srgb,var(--lighter-bg) 80%,var(--card-bg)),var(--darker-bg));
@@ -344,7 +344,7 @@
 /* Topology labels are short semantic names. Keep them on one line, and
    preserve the full text in each chip's accessible title attribute. */
 .architecture-v2 .arch-scene-chip{
-  gap:3px;
+  gap:var(--ui-control-icon-gap-compact);
   white-space:nowrap;
   overflow:hidden;
   padding-inline:3px;

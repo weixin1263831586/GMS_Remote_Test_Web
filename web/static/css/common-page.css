@@ -6,7 +6,7 @@
 .redmine-file-item {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--ui-spacing-sm);
     padding: 4px 0;
 
     color: var(--text-secondary);
@@ -140,7 +140,7 @@
 .agent-plan-grid {
     display: grid;
     grid-template-columns: 96px minmax(0, 1fr);
-    gap: 7px 10px;
+    gap: var(--ui-spacing-sm);
     margin-top: 2px;
 }
 
@@ -164,14 +164,14 @@
 
 .agent-question {
     display: grid;
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
     margin-top: 10px;
     white-space: normal;
 }
 
 .agent-question-field {
     display: grid;
-    gap: 4px;
+    gap: var(--ui-spacing-xs);
 
 }
 
@@ -192,7 +192,7 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
     margin-bottom: 4px;
 }
 
@@ -210,7 +210,7 @@
 
 .agent-run-stage-bar {
     display: flex;
-    gap: 2px;
+    gap: var(--ui-compact-list-line-gap);
 }
 
 .agent-run-stage-bar .stage-cell {
@@ -294,7 +294,7 @@
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
     color: var(--text-muted);
 
 }
@@ -354,7 +354,7 @@
     flex: 1;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
     padding: 14px;
     overflow-y: auto;
     background: color-mix(in srgb, var(--page-background) 8%, transparent);
@@ -500,7 +500,7 @@
 #kb-side-info .kb-editor-tags input { min-width: 0; }
 #kb-side-info [data-kb-doc-history] { margin-top: var(--ui-spacing-sm); }
 #suite-download-url { width: 100%; }
-.suite-progress-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.suite-progress-row { display: flex; align-items: center; gap: var(--ui-spacing-sm); margin-top: 10px; }
 .suite-progress-status { min-width: 80px; color: var(--ui-progress-label);  }
 .suite-progress-track { flex: 1; height: 6px; overflow: hidden; border-radius: 4px; background: var(--ui-progress-track-bg); }
 .suite-progress-percent { min-width: 40px; color: var(--success-color);  text-align: right; }
@@ -609,7 +609,7 @@
     .users-stats.page-stat-row,
     .audit-stats.page-stat-row {
         display: grid;
-        gap: 8px;
+        gap: var(--ui-spacing-sm);
     }
 
     .audit-stats.page-stat-row {
@@ -686,4 +686,4 @@
 
 /* Knowledge version history. */
 .kb-history-heading { margin-bottom: var(--ui-spacing-sm); }
-.kb-history-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--border-color); }
+.kb-history-row { display: flex; align-items: center; gap: var(--ui-control-icon-gap); margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--border-color); }

@@ -42,7 +42,7 @@
 .architecture-v2 .arch-v2-mini--usb,.architecture-v2 .arch-v2-mini--worker{--mini-accent:var(--ui-chart-capability)}
 .architecture-v2 .arch-v2-mini--access{--mini-accent:var(--ui-chart-app)}
 .architecture-v2 .arch-v2-mini--risk{--mini-accent:var(--ui-chart-quality)}
-.architecture-v2 .arch-v2-mini h2{display:flex;gap:9px;align-items:center}
+.architecture-v2 .arch-v2-mini h2{display:flex;gap:var(--ui-spacing-sm);align-items:center}
 .architecture-v2 .arch-v2-mini p{line-height:1.65;color:var(--text-secondary);padding:12px 14px;margin:0;min-height:76px}
 .architecture-v2 .arch-v2-step{
   padding:3px 6px;border-radius:18px;

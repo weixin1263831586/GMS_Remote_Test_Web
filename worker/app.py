@@ -934,12 +934,7 @@ class WorkerAgent:
                         log_backoff = min(log_backoff * 4, 8.0)
                         continue
                     time.sleep(0.5)
-                for _ in range(10):
-                    try:
-                        sequence = self._flush_log_events(row, offsets, sequence)
-                        break
-                    except Exception:
-                        time.sleep(1)
+                sequence = self._drain_log_events(row, offsets, sequence)
             result = self.runtime.wait_process(worker_job_id)
             status = result["status"]
             error = "" if status in {"completed", "cancelled"} else f"process exited with {result['exit_code']}"
@@ -1522,41 +1517,81 @@ class WorkerAgent:
             if directory is not None and owns_directory:
                 shutil.rmtree(directory, ignore_errors=True)
 
+    _JOB_EVENT_MAX_MESSAGE_CHARS = 4096
+
     def _flush_log_events(self, row, offsets: dict[str, int], sequence: int) -> int:
         events = []
         new_offsets = dict(offsets)
         row_keys = set(row.keys())
+        batch_bytes = max(4096, int(env_get("GMS_WORKER_LOG_BATCH_CHARS", str(256 * 1024))))
         for log_name in ("stdout.log", "stderr.log"):
             path = Path(row["work_dir"]) / log_name
             if not path.exists():
                 continue
-            with path.open("r", encoding="utf-8", errors="replace") as handle:
+            with path.open("rb") as handle:
                 handle.seek(offsets[log_name])
-                # 限制长时间测试的日志转发内存占用。
-                text = handle.read(int(env_get("GMS_WORKER_LOG_BATCH_CHARS", str(256 * 1024))))
-                new_offsets[log_name] = handle.tell()
+                # 限制长时间测试的日志转发内存占用，按行边界切分避免截断半行或多字节 UTF-8。
+                raw = handle.read(batch_bytes)
+                if len(raw) == batch_bytes and b"\n" in raw:
+                    raw = raw[:raw.rfind(b"\n") + 1]
+                new_offsets[log_name] = offsets[log_name] + len(raw)
+            if not raw:
+                continue
+            text = raw.decode("utf-8", errors="replace")
             for line in text.splitlines():
                 progress = parse_progress_line(line)
-                events.append({"sequence": sequence, "event_type": "log",
-                               "source": log_name.removesuffix(".log"),
-                               "level": "error" if log_name == "stderr.log" else "info",
-                               "message": line, "payload": {
-                                   "job_id": row["job_id"],
-                                   "attempt_id": row["attempt_id"],
-                                   "trace_id": row["trace_id"] if "trace_id" in row_keys else "",
-                                   "operation_id": (
-                                       row["operation_id"]
-                                       if "operation_id" in row_keys else ""
-                                   ),
-                                   "worker_id": self.config.worker_id,
-                               }})
-                if progress:
-                    events[-1]['event_type'] = 'module_progress'
-                    events[-1]['payload']['progress'] = progress
-                sequence += 1
+                chunks = [
+                    line[i:i + self._JOB_EVENT_MAX_MESSAGE_CHARS]
+                    for i in range(0, len(line), self._JOB_EVENT_MAX_MESSAGE_CHARS)
+                ] or [""]
+                for idx, chunk in enumerate(chunks):
+                    events.append({"sequence": sequence, "event_type": "log",
+                                   "source": log_name.removesuffix(".log"),
+                                   "level": "error" if log_name == "stderr.log" else "info",
+                                   "message": chunk, "payload": {
+                                       "job_id": row["job_id"],
+                                       "attempt_id": row["attempt_id"],
+                                       "trace_id": row["trace_id"] if "trace_id" in row_keys else "",
+                                       "operation_id": (
+                                           row["operation_id"]
+                                           if "operation_id" in row_keys else ""
+                                       ),
+                                       "worker_id": self.config.worker_id,
+                                   }})
+                    if progress and idx == 0:
+                        events[-1]['event_type'] = 'module_progress'
+                        events[-1]['payload']['progress'] = progress
+                    sequence += 1
         if events:
             self.client.events(row["job_id"], row["attempt_id"], events)
             offsets.update(new_offsets)
+        elif new_offsets != offsets:
+            offsets.update(new_offsets)
+        return sequence
+
+    def _drain_log_events(
+        self, row, offsets: dict[str, int], sequence: int,
+        *, max_retries: int = 10, max_batches: int = 256,
+    ) -> int:
+        """进程退出后循环排干 stdout/stderr 直到 EOF，避免结尾 Summary 丢尾。"""
+        failures = 0
+        for _ in range(max_batches):
+            before = dict(offsets)
+            try:
+                sequence = self._flush_log_events(row, offsets, sequence)
+                failures = 0
+            except Exception:
+                failures += 1
+                if failures >= max_retries:
+                    logger.warning(
+                        "post-exit log drain stopped after %d failures for %s",
+                        failures, row["job_id"],
+                    )
+                    break
+                time.sleep(1)
+                continue
+            if offsets == before:
+                break
         return sequence
 
     @staticmethod
@@ -1815,6 +1850,7 @@ class WorkerAgent:
             if (Path(job["work_dir"]) / "exit_code").exists():
                 break
             time.sleep(0.2)
+        sequence = self._drain_log_events(row, offsets, sequence)
         result = self.runtime.finish_recovered_job(job["worker_job_id"])
         status = result["status"]
         error = result["error"]

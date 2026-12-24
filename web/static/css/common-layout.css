@@ -99,7 +99,7 @@
     transition: all 0.2s ease;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
     margin-bottom: 4px;
 }
 
@@ -158,7 +158,7 @@
 .emoji-picker-grid {
     display: grid;
     grid-template-columns: repeat(10, 1fr);
-    gap: 1px;
+    gap: 0;
     padding: 2px;
     background: var(--darker-bg);
     border-radius: 4px;
@@ -170,7 +170,7 @@
 @media (min-width: 1200px) {
     .emoji-picker-grid {
         grid-template-columns: repeat(12, 1fr);
-        gap: 1px;
+        gap: 0;
         padding: 2px;
     }
 }
@@ -401,7 +401,7 @@
 }
 .suite-file-row {
     display: flex;
-    gap: 8px;
+    gap: var(--ui-spacing-sm);
     border-bottom: 1px solid var(--border-color);
 }
 .suite-file-row:hover {
@@ -418,7 +418,7 @@
 .suite-file-main {
     display: flex;
     align-items: center;
-    gap: 20px;
+    gap: var(--ui-spacing-lg);
     overflow: hidden;
 }
 .suite-suite-name,
@@ -446,7 +446,7 @@
 .suite-search-result {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--ui-spacing-sm);
     padding: 7px 10px;
     cursor: pointer;
     border-bottom: 1px solid var(--border-color);
@@ -490,7 +490,7 @@
 .report-diagnosis-summary,
 .report-diagnosis-result {
     display: grid;
-    gap: 12px;
+    gap: var(--ui-spacing-md);
     min-width: 0;
 }
 
@@ -504,7 +504,7 @@
     border-radius: var(--ui-radius-card);
     background: color-mix(in srgb, var(--primary-color) 10%, var(--card-bg));
     display: grid;
-    gap: 12px;
+    gap: var(--ui-spacing-md);
     min-width: 0;
 }
 
@@ -524,12 +524,12 @@
 .dx-pill-row {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
 }
 
 .dx-locator-list {
     display: grid;
-    gap: 8px;
+    gap: var(--ui-spacing-sm);
     min-width: 0;
 }
 
@@ -537,7 +537,7 @@
     display: grid;
     grid-template-columns: 96px minmax(0, 1fr);
     align-items: start;
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
     min-width: 0;
     padding: 9px 10px;
     border: 1px solid var(--border-color);
@@ -563,20 +563,20 @@
 
 .dx-workflow {
     display: grid;
-    gap: 14px;
+    gap: var(--ui-spacing-md);
     min-width: 0;
 }
 
 .dx-workbench-vertical {
     display: grid;
-    gap: 14px;
+    gap: var(--ui-spacing-md);
     min-width: 0;
 }
 
 .dx-action-section {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-    gap: 8px;
+    gap: var(--ui-spacing-sm);
 }
 
 /* Mainline known-issue exemption banner */
@@ -589,7 +589,7 @@
 .dx-exempt-head {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
     margin-bottom: 8px;
     flex-wrap: wrap;
 }
@@ -600,7 +600,7 @@
 .dx-exempt-list {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--ui-spacing-sm);
 }
 .dx-exempt-item {
     background: var(--darker-bg);
@@ -611,7 +611,7 @@
 .dx-exempt-item-head {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--ui-spacing-sm);
     flex-wrap: wrap;
     margin-bottom: 4px;
 }
@@ -702,7 +702,7 @@
     position: relative;
     display: grid;
     grid-template-columns: 1fr;
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
     min-width: 0;
 }
 
@@ -716,7 +716,7 @@
     display: flex;
     align-items: center;
     grid-template-columns: 32px minmax(0, 1fr);
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
     min-width: 0;
 }
 
@@ -753,14 +753,14 @@
 .dx-source-layout {
     display: grid;
     grid-template-columns: 1fr;
-    gap: 12px;
+    gap: var(--ui-spacing-md);
     min-width: 0;
 }
 
 .dx-solution-layout {
     display: grid;
     grid-template-columns: 1fr;
-    gap: 12px;
+    gap: var(--ui-spacing-md);
     min-width: 0;
 }
 
@@ -791,7 +791,7 @@
 .dx-root-cause,
 .dx-observed-failure {
     display: grid;
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
     margin-bottom: 12px;
     padding: 10px;
     border: 1px solid color-mix(in srgb, var(--warning-color) 32%, transparent);
@@ -853,7 +853,7 @@
 
 .dx-list {
     display: grid;
-    gap: 8px;
+    gap: var(--ui-spacing-sm);
     min-width: 0;
 }
 
@@ -935,7 +935,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
     color: var(--text-primary);
     text-align: left;
     cursor: pointer;
@@ -959,7 +959,7 @@
 .dx-suggestion {
     display: grid;
     grid-template-columns: 24px minmax(0, 1fr);
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
     color: var(--text-secondary);
 
     line-height: 1.65;
@@ -996,13 +996,13 @@
 .dx-loading-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
 }
 
 .dx-loading-card {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--ui-spacing-sm);
     min-height: 54px;
     padding: 12px;
     border: 1px solid var(--border-color);

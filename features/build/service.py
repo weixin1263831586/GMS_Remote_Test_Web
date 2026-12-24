@@ -1711,6 +1711,30 @@ class BuildService:
     def _parse_lunch_options(output: str) -> list[str]:
         return _parse_lunch_options_impl(output)
 
+    def read_build_server_file(
+        self,
+        server_id: str,
+        workspace_root: str,
+        rel_path: str,
+        *,
+        start_line: int = 1,
+        end_line: int = 200,
+        server_password: str = "",
+        timeout: int = 20,
+    ) -> dict[str, Any]:
+        """Public facade: read a bounded line slice from a build server workspace."""
+        server = self._with_runtime_password(self._get_server(server_id), server_password)
+        result = self._backend(server).read_file_lines(
+            server,
+            workspace_root,
+            rel_path,
+            start_line=start_line,
+            end_line=end_line,
+            timeout=timeout,
+        )
+        result["build_server_id"] = server_id
+        return result
+
     def _get_server(self, server_id: str) -> dict[str, Any]:
         server = self.config.get_server(server_id)
         if not server:

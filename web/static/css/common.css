@@ -199,7 +199,7 @@ body {
 
 .client-info-panel {
     display: grid;
-    gap: 2px;
+    gap: var(--ui-compact-list-line-gap);
     flex-shrink: 0;
     padding: var(--ui-spacing-sm) 3px;
     margin-top: auto;
@@ -254,13 +254,13 @@ body {
 
 .client-account-switch-options {
     display: grid;
-    gap: 8px;
+    gap: var(--ui-spacing-sm);
 }
 
 .client-account-switch-option {
     display: grid;
     grid-template-columns: minmax(0,1fr) auto;
-    gap: 3px 8px;
+    gap: var(--ui-control-icon-gap-compact) var(--ui-spacing-sm);
     align-items: center;
     width: 100%;
     padding: 10px;
@@ -381,7 +381,7 @@ body {
 .sidebar-item {
     display: flex;
     align-items: center;
-    gap: 3px;
+    gap: var(--ui-control-icon-gap-compact);
     padding: 5px 3px 5px 2px;
     color: var(--text-secondary);
     text-decoration: none;
@@ -745,7 +745,7 @@ body {
     letter-spacing: 1px;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--ui-spacing-sm);
 }
 
 .section-title::before {
@@ -772,7 +772,7 @@ body {
     position: relative;
 }
 .page-header-row > .section-title {
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
     align-items: center;
     flex: none;
     color: var(--text-primary);
@@ -782,7 +782,7 @@ body {
 }
 /* APK's narrower image icon has a separate 8px icon-to-label gap. */
 #page-apk-analysis .page-header-row > .section-title {
-    gap: 8px;
+    gap: var(--ui-spacing-sm);
 }
 .page-header-actions {
     align-self: flex-end;
@@ -826,7 +826,7 @@ body {
     box-sizing: border-box;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
     height: var(--ui-control-height-dense);
 
     white-space: nowrap;
@@ -965,7 +965,7 @@ body {
     --device-canvas-height: calc(3 * var(--ui-control-height-dense) +
         2 * var(--ui-spacing-xs) + 2 * var(--device-canvas-inset) + 2px);
     display: flex;
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
     flex: 0 0 var(--device-canvas-height);
     height: var(--device-canvas-height);
     min-height: var(--device-canvas-height);
@@ -977,7 +977,7 @@ body {
     border: 1px solid var(--border-color);
     border-radius: 6px;
     display: flex;
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
     height: 100%;
     min-height: 0;
     padding: var(--device-canvas-inset);
@@ -1010,7 +1010,7 @@ body {
 .device-column.device-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
-    gap: var(--ui-spacing-xs) 6px;
+    gap: var(--ui-spacing-xs) var(--ui-control-icon-gap);
     grid-auto-rows: var(--ui-control-height-dense);
     align-content: start;
 }
@@ -1041,7 +1041,7 @@ body {
 .device-group-header {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
     padding: 5px 8px;
     background: var(--lighter-bg);
     border-bottom: 1px solid var(--border-color);
@@ -1088,7 +1088,7 @@ body {
 .group-picklist {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--ui-compact-list-line-gap);
     background: var(--darker-bg);
     border: 1px solid var(--border-color);
     border-radius: 4px;
@@ -1098,7 +1098,7 @@ body {
 .group-pick-item {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
     padding: 3px 4px;
     cursor: pointer;
 
@@ -1206,7 +1206,7 @@ body {
 .vnc-button-frame {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--ui-spacing-sm);
+    gap: var(--ui-button-group-gap);
     margin-top: 10px;
 }
 
@@ -1238,7 +1238,7 @@ body {
     padding: 6px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
     box-shadow: var(--shadow-sm);
     backdrop-filter: blur(10px);
 }
@@ -1246,7 +1246,7 @@ body {
 .vpn-btn-frame {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--ui-spacing-sm);
+    gap: var(--ui-button-group-gap);
     align-items: center;
 }
 
@@ -1256,12 +1256,12 @@ body {
 .upload-frame {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
 }
 
 .test-btn-frame {
     display: flex;
-    gap: var(--ui-spacing-sm);
+    gap: var(--ui-button-group-gap);
     margin-top: 5px;
 }
 
@@ -1277,7 +1277,6 @@ body {
     min-height: 0;
     overflow: hidden;
     box-shadow: var(--shadow-sm);
-    backdrop-filter: blur(10px);
 }
 
 .log-frame-header {
@@ -1292,15 +1291,14 @@ body {
 .log-text {
     flex: 1;
     height: 100%;
-    background: var(--darker-bg);
+    background: color-mix(in srgb, var(--darker-bg) 82%, var(--dark-bg));
     border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-control);
     overflow-y: scroll;
     overflow-x: auto;
 
-
-    line-height: 1.55;
-    color: var(--text-primary);
+    line-height: 20px;
+    color: color-mix(in srgb, var(--text-primary) 92%, var(--text-secondary));
 }
 
 .log-entry {
@@ -1309,11 +1307,27 @@ body {
     word-break: break-all;
 }
 
-.log-info { color: var(--text-primary); }
-.log-success { color: var(--success-color); }
+.log-entry:hover {
+    background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+}
+
+.log-info { color: color-mix(in srgb, var(--text-primary) 92%, var(--text-secondary)); }
+.log-success { color: color-mix(in srgb, var(--ui-icon-green) 88%, var(--text-primary)); }
 .log-error { color: var(--danger-color); }
 .log-warning { color: var(--warning-color); }
 .log-system { color: var(--info-color); }
+
+.log-token-time { color: var(--text-muted); }
+.log-token-meta { color: color-mix(in srgb, var(--text-muted) 82%, var(--darker-bg)); }
+.log-token-tag { color: color-mix(in srgb, var(--ui-icon-cyan) 78%, var(--text-primary)); }
+.log-token-level--debug { color: var(--ui-icon-violet); }
+.log-token-level--info { color: var(--ui-icon-cyan); }
+.log-token-level--warn { color: var(--warning-color); }
+.log-token-level--error { color: var(--danger-color); }
+.log-token-status--fail { color: var(--danger-color); }
+.log-token-status--skip { color: var(--warning-color); }
+.log-token-status--pass { color: var(--ui-icon-green); }
+.log-token-stack { color: color-mix(in srgb, var(--text-secondary) 84%, var(--text-muted)); }
 
 .log-tab-content {
     display: none;

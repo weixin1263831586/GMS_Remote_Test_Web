@@ -42,13 +42,13 @@ a { color:var(--primary-light); text-decoration:none; }
 #tab-query .wrap > table > thead > tr > th { position:sticky; top:0; z-index:2; }
 .change-title { max-width:420px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .change-title a { margin-right:8px; }
-.change-title--actions { display:flex; align-items:center; gap:var(--ui-spacing-xs); max-width:none; overflow:visible; }
+.change-title--actions { display:flex; align-items:center; gap:var(--ui-button-group-gap); max-width:none; overflow:visible; }
 .change-title--actions > span { min-width:0; flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; }
 .change-title--actions > .ui-table-actions { flex:none; }
 .error { color:var(--danger-color); }
 .status-line { margin-bottom:var(--ui-spacing-sm); }
 .status-line:empty { display:none; }
-.conn-banner { display:none; align-items:center; gap:12px; flex-wrap:wrap; margin:12px 16px 0; padding:10px 14px; border-radius: var(--ui-radius-card); border:1px solid var(--ui-danger-border); background:var(--ui-danger-bg); color:var(--danger-color); }
+.conn-banner { display:none; align-items:center; gap:var(--ui-spacing-md); flex-wrap:wrap; margin:12px 16px 0; padding:10px 14px; border-radius: var(--ui-radius-card); border:1px solid var(--ui-danger-border); background:var(--ui-danger-bg); color:var(--danger-color); }
 .conn-banner.show { display:flex; }
 .conn-banner.ok { border-color:color-mix(in srgb, var(--success-color) 45%, var(--border-color)); background:color-mix(in srgb, var(--success-color) 12%, var(--card-bg)); color:var(--success-color); }
 .conn-banner .conn-msg { flex:1; min-width:200px; line-height:1.5; }

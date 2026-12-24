@@ -47,6 +47,7 @@
             ? String(options.kindClassPrefix)
             : `${lineClassPrefix}--`;
         const classifier = typeof options.classify === 'function' ? options.classify : classifyLine;
+        const renderLine = typeof options.renderLine === 'function' ? options.renderLine : null;
 
         // Each entry is either a plain string or { text, kind?, meta? }.
         let entries = [];
@@ -203,11 +204,11 @@
             const style = window.getComputedStyle(el);
             const parsed = parseFloat(style.lineHeight);
             if (Number.isFinite(parsed) && parsed > 10 && parsed < 60) {
-                rowHeight = parsed;
+                rowHeight = Math.round(parsed);
             } else {
                 const fontSize = parseFloat(style.fontSize);
                 rowHeight = Number.isFinite(fontSize) && fontSize > 0
-                    ? Math.round(fontSize * 1.5 * 100) / 100
+                    ? Math.round(fontSize * 1.65)
                     : DEFAULT_ROW_HEIGHT;
             }
             return rowHeight;
@@ -242,7 +243,7 @@
             if (!force && start === renderedStart && end === renderedEnd) return;
             renderedStart = start;
             renderedEnd = end;
-            slice.style.transform = `translateY(${start * h}px)`;
+            slice.style.top = `${start * h}px`;
             const frag = document.createDocumentFragment();
             for (let i = start; i < end; i += 1) {
                 const item = activeItems[i];
@@ -252,7 +253,11 @@
                 span.className = kind ? `${lineClassPrefix} ${kindClassPrefix}${kind}` : lineClassPrefix;
                 span.style.height = `${h}px`;
                 span.style.lineHeight = `${h}px`;
-                span.textContent = text;
+                if (renderLine) {
+                    renderLine(span, text, kind, item);
+                } else {
+                    span.textContent = text;
+                }
                 frag.appendChild(span);
             }
             slice.replaceChildren(frag);

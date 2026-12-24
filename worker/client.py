@@ -212,12 +212,30 @@ class ControllerClient:
             raise RuntimeError("Controller未返回ADB Proxy配对凭据")
         return pair_code
 
+    MAX_JOB_EVENTS_PER_BATCH = 200
+    MAX_COMMAND_EVENTS_PER_BATCH = 100
+
     def events(self, job_id: str, attempt_id: str, events: list[dict[str, Any]]):
+        if not events:
+            return {"success": True, "inserted": 0}
         path = f"/api/cluster/jobs/{quote(job_id, safe='')}/events"
-        body = {"attempt_id": attempt_id, "events": events}
-        # 事件接口还会校验令牌绑定的 Worker ID。
-        return self._request_with_worker_header("POST", path, json.dumps(body, separators=(",", ":")).encode(),
-                                                "application/json")
+        # Controller 限制单批最多 200 条事件；超限时按 200 条分片上报，
+        # 避免整批 422 导致 Worker offset 卡死丢尾。
+        total_inserted = 0
+        last_result: dict[str, Any] = {"success": True, "inserted": 0}
+        for start in range(0, len(events), self.MAX_JOB_EVENTS_PER_BATCH):
+            chunk = events[start:start + self.MAX_JOB_EVENTS_PER_BATCH]
+            body = {"attempt_id": attempt_id, "events": chunk}
+            # 事件接口还会校验令牌绑定的 Worker ID。
+            last_result = self._request_with_worker_header(
+                "POST", path, json.dumps(body, separators=(",", ":")).encode(),
+                "application/json",
+            )
+            if isinstance(last_result, dict) and isinstance(last_result.get("inserted"), int):
+                total_inserted += last_result["inserted"]
+        if isinstance(last_result, dict) and len(events) > self.MAX_JOB_EVENTS_PER_BATCH:
+            return {**last_result, "inserted": total_inserted}
+        return last_result
 
     def command_events(self, command_id: str, events: list[dict[str, Any]], timeout: int = 5):
         """命令过程日志上报（烧写等长长命令的实时输出通道）。
@@ -225,10 +243,23 @@ class ControllerClient:
         timeout 默认压到 5s：调用方是后台 uploader 线程，失败由其退避重试，
         不需要 60s 的长超时占用连接。
         """
+        if not events:
+            return {"success": True, "inserted": 0}
         path = f"/api/cluster/workers/{quote(self.config.worker_id, safe='')}/commands/{quote(command_id, safe='')}/events"
-        body = {"events": events}
-        return self._request_with_worker_header("POST", path, json.dumps(body, separators=(",", ":")).encode(),
-                                                "application/json", timeout=timeout)
+        total_inserted = 0
+        last_result: dict[str, Any] = {"success": True, "inserted": 0}
+        for start in range(0, len(events), self.MAX_COMMAND_EVENTS_PER_BATCH):
+            chunk = events[start:start + self.MAX_COMMAND_EVENTS_PER_BATCH]
+            body = {"events": chunk}
+            last_result = self._request_with_worker_header(
+                "POST", path, json.dumps(body, separators=(",", ":")).encode(),
+                "application/json", timeout=timeout,
+            )
+            if isinstance(last_result, dict) and isinstance(last_result.get("inserted"), int):
+                total_inserted += last_result["inserted"]
+        if isinstance(last_result, dict) and len(events) > self.MAX_COMMAND_EVENTS_PER_BATCH:
+            return {**last_result, "inserted": total_inserted}
+        return last_result
 
     def upload_artifact(self, job_id: str, attempt_id: str, path, artifact_type: str = "file"):
         path = Path(path)

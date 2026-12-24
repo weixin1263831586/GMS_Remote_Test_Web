@@ -65,6 +65,7 @@ human user in their own shell.
 | AOA, report diagnosis and domain resource queries | `gms-rt-aoa-profiles`, `gms-rt-aoa-profile-show`, `gms-rt-aoa-certifications`, `gms-rt-aoa-probe`, `gms-rt-aoa-recover`, `gms-rt-reports-diagnose`, `gms-rt-reports-diagnosis-show`, `gms-rt-suites-files`, `gms-rt-suites-search`, `gms-rt-knowledge-spaces`, `gms-rt-knowledge-documents`, `gms-rt-knowledge-read`, `gms-rt-knowledge-versions`, `gms-rt-firmware-shares`, `gms-rt-gerrit-search`, `gms-rt-gerrit-review-queue` |
 | Additional resource management and audit | `gms-rt-devices-packages`, `gms-rt-devices-review-release`, `gms-rt-suites-list`, `gms-rt-suites-archives`, `gms-rt-suites-download`, `gms-rt-suites-extract`, `gms-rt-suites-verify`, `gms-rt-firmware-info`, `gms-rt-firmware-download`, `gms-rt-sdk-revision`, `gms-rt-knowledge-ask`, `gms-rt-knowledge-import`, `gms-rt-knowledge-sources`, `gms-rt-knowledge-sync`, `gms-rt-audit-logs`, `gms-rt-audit-detail` |
 | External knowledge (background only, ADR 0014) | `gms-rt-knowledge-search` |
+| Autonomous convergence | `gms-rt-convergence-list`, `gms-rt-convergence-status`, `gms-rt-convergence-evidence`, `gms-rt-convergence-read-source`, `gms-rt-convergence-propose-patch`, `gms-rt-convergence-full-regression`, `gms-rt-convergence-export-patches` |
 
 Resource mutation previews (`--dry-run` where advertised) are local only.
 They do not send a request, acquire a device claim, or validate server permissions.

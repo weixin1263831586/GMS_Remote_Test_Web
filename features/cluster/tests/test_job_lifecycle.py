@@ -501,7 +501,7 @@ class ClusterJobLifecycleTests(unittest.TestCase):
         self.assertEqual(reloaded["status"], "failed")
         self.assertIn("did not reconnect", reloaded["error"])
         self.assertEqual(reloaded["attempt"]["status"], "failed")
-        self.assertEqual(reloaded["leases"][0]["status"], "released")
+        self.assertEqual(reloaded["leases"][0]["status"], "revoked")
         self.assertEqual(self.repo.list_devices("worker-246")[0]["state"], "available")
         # 回收是幂等的。
         self.assertEqual(self.repo.fail_abandoned_worker_lost_jobs(0), [])

@@ -38,6 +38,28 @@ def open_build_artifact(
     )
 
 
+def read_build_server_file(
+    server_id: str,
+    workspace_root: str,
+    rel_path: str,
+    *,
+    start_line: int = 1,
+    end_line: int = 200,
+    server_password: str = "",
+    timeout: int = 20,
+) -> dict[str, Any]:
+    """Cross-feature surface: read a bounded slice of a source file on a build server."""
+    return get_build_service().read_build_server_file(
+        server_id,
+        workspace_root,
+        rel_path,
+        start_line=start_line,
+        end_line=end_line,
+        server_password=server_password,
+        timeout=timeout,
+    )
+
+
 async def list_build_jobs(
     request: Request,
     status: str = Query(""),
@@ -77,4 +99,5 @@ __all__ = [
     "list_build_jobs",
     "open_build_artifact",
     "patch_identities",
+    "read_build_server_file",
 ]

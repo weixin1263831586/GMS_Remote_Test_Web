@@ -2,14 +2,14 @@
 /* 会话、对话和执行步骤三栏。 */
 .agent-layout.agent-layout-with-sessions { --ui-workspace-detail-columns: minmax(0, 5fr) minmax(0, 1fr); }
 
-.agent-heading-status { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px 12px; }
+.agent-heading-status { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: var(--ui-spacing-sm) var(--ui-spacing-md); }
 .agent-session-item.live .agent-session-status { color: var(--success-color); }
 .agent-session-status { flex: none; white-space: nowrap; }
 .agent-session-time { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .agent-session-delete { border: 0; border-left: 1px solid var(--border-light); background: transparent; color: var(--text-muted); cursor: pointer; }
 .agent-session-delete:hover { color: var(--danger-color); background: color-mix(in srgb, var(--danger-color) 10%, transparent); }
-#agent-chat-messages { gap: 18px; padding: 18px 16px; background: var(--card-bg); min-height: 0; }
-.agent-message-row { justify-content: flex-start; align-items: flex-start; gap: 10px; }
+#agent-chat-messages { gap: var(--ui-spacing-lg); padding: 18px 16px; background: var(--card-bg); min-height: 0; }
+.agent-message-row { justify-content: flex-start; align-items: flex-start; gap: var(--ui-spacing-sm); }
 /* 头像在 DOM 中居首；用户消息使用 row-reverse 将头像置于右缘。 */
 .agent-message-row.user { flex-direction: row-reverse; justify-content: flex-start; }
 .agent-avatar { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; border: 1px solid var(--border-light); border-radius: 50%; background: var(--lighter-bg); color: var(--primary-light); }
@@ -19,7 +19,7 @@
 .agent-message { max-width: calc(100% - 40px); min-width: 0; box-shadow: none; }
 .agent-message.assistant { flex: 1; background: color-mix(in srgb, var(--success-color) 9%, var(--card-bg)); border-color: color-mix(in srgb, var(--success-color) 35%, var(--border-color)); }
 .agent-message.user { background: color-mix(in srgb, var(--primary-color) 13%, var(--card-bg)); border-color: color-mix(in srgb, var(--primary-color) 45%, var(--border-color)); }
-.agent-message-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 12px; }
+.agent-message-header { display: flex; justify-content: space-between; align-items: center; gap: var(--ui-spacing-md); padding: 8px 12px; }
 .agent-role {  color: var(--text-primary); }
 .agent-message-body { padding-top: 2px; line-height: 1.7; }
 .agent-answer { max-inline-size: 110ch; }
@@ -38,7 +38,7 @@
 /* 高度对齐右侧按钮列：textarea 的 rows 固有高度会让 flex stretch 失效，
    显式 height:100% 跟随按钮列撑满（70px），多行内容在框内滚动。 */
 #agent-input { flex: 1; height: 100%; min-height: 0; max-height: 220px; resize: none; line-height: 1.6; }
-.agent-send-actions { display: flex; flex-direction: column; gap: var(--ui-spacing-sm); justify-content: flex-end; }
+.agent-send-actions { display: flex; flex-direction: column; gap: var(--ui-button-group-gap); justify-content: flex-end; }
 .agent-execute-action { border-color: color-mix(in srgb, var(--success-color) 55%, transparent); color: var(--success-color); }
 /* The execution timeline shares the workspace's compact spacing. */
 .agent-run-header { background: var(--card-bg); }
@@ -70,7 +70,7 @@
 .agent-step-marker { display: inline-flex; align-items: center; justify-content: center; width: var(--step-marker-size); height: var(--step-marker-size); margin-top: var(--step-marker-offset); color: var(--step-color); background: var(--card-bg); border: 1px solid var(--step-color); border-radius: 50%; z-index: 1; }
 .agent-step[data-status="running"] .agent-step-card { border-color: color-mix(in srgb, var(--primary-color) 55%, var(--border-color)); }
 .agent-step[data-status="error"] .agent-step-card { border-color: color-mix(in srgb, var(--danger-color) 45%, var(--border-color)); }
-.agent-step-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.agent-step-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: var(--ui-control-icon-gap); margin-bottom: 6px; }
 .agent-step-title { min-width: 0; overflow-wrap: anywhere;   }
 .agent-step-detail { color: var(--text-secondary); line-height: 1.6; overflow-wrap: anywhere; white-space: pre-line; }
 .agent-step-time { display: flex; justify-content: space-between; gap: var(--ui-spacing-sm); margin-top: 6px; color: var(--text-muted);  }
@@ -84,7 +84,7 @@
     .agent-conversation-pane { height: min(75dvh, 700px); min-height: 420px; }
     .agent-execution-pane { min-height: 300px; max-height: 70dvh; }
     #agent-chat-messages { padding: 12px; }
-    .agent-composer { gap: 6px; }
+    .agent-composer { gap: var(--ui-control-icon-gap); }
 }
 
 
@@ -101,7 +101,7 @@
     border-radius: 6px;
 }
 .agent-image-preview img { display: block; width: 72px; height: 56px; object-fit: contain; background: var(--darker-bg); }
-.agent-message-images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.agent-message-images { display: flex; flex-wrap: wrap; gap: var(--ui-spacing-sm); margin-top: 6px; }
 .agent-message-images .agent-image-preview { cursor: zoom-in; height: auto; min-height: 0; background: transparent; }
 .agent-message-images .agent-image-preview img { width: 144px; height: 104px; max-width: 100%; }
 .agent-image-viewer-modal.modal { cursor: zoom-out; }

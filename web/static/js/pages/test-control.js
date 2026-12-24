@@ -82,9 +82,8 @@ async function startTest() {
             void requestBrowserNotificationPermission();
         }
 
-        // 只清当前 Worker scope 的日志，保留其他 Worker 的隐藏历史
-        // 和无 scope 的全局条目。
-        clearWorkerLogs(workspaceWorkerId());
+        // 开始新测试时只清空当前 Worker 的测试日志（module），保留系统日志历史。
+        clearWorkerLogs(workspaceWorkerId(), ['module']);
 
         const startResult = await apiCall('/api/test/start', 'POST', {
             worker_id: workspaceWorkerId(),
@@ -238,6 +237,17 @@ function updateTestToggleButton(isTesting) {
     }
 
     // 浏览按钮随统一契约一并禁用（上面 data-test-config-control 已覆盖）。
+    if (typeof window.gmsWritePrivateStorage === 'function') {
+        window.gmsWritePrivateStorage(
+            'gms_test_toggle_paint_state',
+            JSON.stringify({
+                workerId: typeof workspaceWorkerId === 'function' ? workspaceWorkerId() : '',
+                testing: Boolean(state.testing),
+                stopping: Boolean(state.testStopping),
+            }),
+            true
+        );
+    }
 }
 
 function cleanTest() {
@@ -284,3 +294,21 @@ async function downloadTestLog() {
         showToast('保存日志失败: ' + error.message, 'error');
     }
 }
+
+// 刷新首帧即恢复上次已确认的“停止测试/停止中”按钮态，避免 F5 时从“开始测试”闪跳。
+(function restoreTestTogglePaintState() {
+    if (!window.gmsReadPrivateStorage?.('active_cluster_job', true)) return;
+    const raw = window.gmsReadPrivateStorage?.('gms_test_toggle_paint_state', true);
+    if (!raw) return;
+    try {
+        const saved = JSON.parse(raw);
+        if (!saved || (!saved.testing && !saved.stopping)) return;
+        const currentWorker = typeof workspaceWorkerId === 'function' ? workspaceWorkerId() : '';
+        if (saved.workerId && currentWorker && saved.workerId !== currentWorker) return;
+        state.testing = Boolean(saved.testing);
+        state.testStopping = Boolean(saved.stopping);
+        updateTestToggleButton();
+    } catch (_) {
+        window.gmsRemovePrivateStorage?.('gms_test_toggle_paint_state', true);
+    }
+})();

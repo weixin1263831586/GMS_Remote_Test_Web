@@ -69,6 +69,7 @@
     --ui-spacing-sm: 8px;
     --ui-spacing-md: 12px;
     --ui-spacing-lg: 16px;
+    --ui-button-group-gap: var(--ui-spacing-xs);
     --ui-radius-control: 6px;
     --ui-radius-card: var(--ui-radius-control);
 }
@@ -168,7 +169,7 @@ input:is([type=checkbox],[type=radio]):focus-visible {
 }
 .ui-toolbar-fields { flex: 1 1 auto; flex-wrap: wrap; }
 .ui-toolbar-grow { flex: 1 1 180px; min-width: 0; }
-.ui-toolbar-actions { flex: 0 0 auto; margin-inline-start: auto; flex-wrap: wrap; }
+.ui-toolbar-actions { flex: 0 0 auto; margin-inline-start: auto; flex-wrap: wrap; gap: var(--ui-button-group-gap); }
 .ui-workspace-toolbar--filter > :is(input:not([type=checkbox],[type=radio]), select, .ui-workspace-control:not(button)),
 .ui-workspace-toolbar--filter :is(.ui-toolbar-fields, .ui-toolbar-actions) > :is(input:not([type=checkbox],[type=radio]), select),
 .ui-workspace-toolbar--filter :is(.ui-toolbar-fields, .ui-toolbar-grow) :is(input:not([type=checkbox],[type=radio]), select),

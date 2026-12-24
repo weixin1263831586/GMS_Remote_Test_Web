@@ -1068,8 +1068,8 @@
                 ${shown.source_file ? `<div><b>原始文件：</b>${escapeHtml(shown.source_file)}</div>` : ''}
                 ${shown.original_sha256 ? `<div><b>SHA-256：</b><code>${escapeHtml(shown.original_sha256)}</code></div>` : ''}
                 ${shown.summary ? `<div style="margin-top:6px;"><b>摘要：</b>${escapeHtml(shown.summary)}</div>` : ''}
-                ${links.length ? `<div style="margin-top:6px;"><b>关联：</b><div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">${links.map(l => `<button type="button" class="btn-xs" data-link-type="${escapeHtml(l.target_type)}" data-link-id="${escapeHtml(l.target_id)}" data-click="kbOpenKnowledgeLink" data-r0="dataset.linkType" data-r1="dataset.linkId">${escapeHtml(kbKnowledgeLinkLabel(l))}</button>`).join('')}</div></div>` : ''}
-                ${attachments.length ? `<div style="margin-top:6px;"><b>附件：</b><div style="margin-top:4px;">${attachments.map(a => `<a class="btn-xs" style="display:inline-block;margin:0 4px 4px 0;text-decoration:none;" href="/api/knowledge/docs/${encodeURIComponent(doc.doc_id)}/attachments/${encodeURIComponent(a.attachment_id)}/download">${escapeHtml(a.original_name)}</a>`).join('')}</div></div>` : ''}
+                ${links.length ? `<div style="margin-top:6px;"><b>关联：</b><div class="ui-action-group" style="margin-top:4px;">${links.map(l => `<button type="button" class="btn-xs" data-link-type="${escapeHtml(l.target_type)}" data-link-id="${escapeHtml(l.target_id)}" data-click="kbOpenKnowledgeLink" data-r0="dataset.linkType" data-r1="dataset.linkId">${escapeHtml(kbKnowledgeLinkLabel(l))}</button>`).join('')}</div></div>` : ''}
+                ${attachments.length ? `<div style="margin-top:6px;"><b>附件：</b><div class="ui-action-group" style="margin-top:4px;">${attachments.map(a => `<a class="btn-xs" style="text-decoration:none;" href="/api/knowledge/docs/${encodeURIComponent(doc.doc_id)}/attachments/${encodeURIComponent(a.attachment_id)}/download">${escapeHtml(a.original_name)}</a>`).join('')}</div></div>` : ''}
             `;
         }
 

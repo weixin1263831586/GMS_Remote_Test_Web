@@ -2,13 +2,13 @@
 #radar-settings-modal .radar-hint{color:var(--text-secondary);line-height:1.5;margin:0 0 8px}
 #radar-settings-form,#radar-settings-fields{display:grid;gap:var(--ui-spacing-md);margin:0;border:0;padding:0;min-width:0}
 #radar-settings-form label{display:grid;gap:var(--ui-spacing-xs);color:var(--text-primary);min-width:0}
-#radar-settings-modal .radar-check{display:flex;align-items:center;gap:8px;cursor:pointer}
+#radar-settings-modal .radar-check{display:flex;align-items:center;gap:var(--ui-spacing-sm);cursor:pointer}
 #radar-settings-form input:not([type=checkbox]),#radar-settings-form select,#radar-settings-form textarea{width:100%;box-sizing:border-box;background:var(--lighter-bg);color:var(--text-primary);}
 #radar-settings-form textarea{min-height:72px;resize:vertical}
 #radar-settings-modal .radar-form-row{display:grid;grid-template-columns:1fr 1fr;gap:var(--ui-spacing-md)}
 #radar-settings-modal .radar-form-row>label{align-content:start}
 #radar-settings-modal .radar-task-fieldset{border:1px solid var(--border-color);border-radius:var(--ui-radius-control);min-width:0;padding:10px 12px;margin:0}
 #radar-settings-form legend{padding:0 5px}
-#radar-settings-modal .radar-task-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+#radar-settings-modal .radar-task-grid{display:grid;grid-template-columns:1fr 1fr;gap:var(--ui-spacing-sm);margin:8px 0}
 #radar-settings-feedback{margin:0;color:var(--danger-color);white-space:pre-wrap}
 @media(max-width:560px){#radar-settings-modal .radar-form-row,#radar-settings-modal .radar-task-grid{grid-template-columns:1fr}}

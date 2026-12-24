@@ -263,8 +263,13 @@ def stream_sftp_range(
             logger.debug("Native OpenSSH stream unavailable, falling back to SFTP readv: %s", exc)
     step = max(32 * 1024, int(read_size))
     concurrency = max(1, int(max_concurrent_requests))
-    batch_limit = max(step, int(batch_bytes))
+    # Paramiko SFTPFile.readv() only pipelines up to
+    # `max_concurrent_prefetch_requests` 32 KiB packets per call and falls back
+    # to synchronous self.read() for any trailing chunks beyond that budget.
+    max_pipeline_bytes = concurrency * 32 * 1024
     if isinstance(sftp_file, paramiko.SFTPFile) and callable(getattr(sftp_file, "readv", None)):
+        readv_step = min(step, max_pipeline_bytes)
+        batch_limit = min(max(readv_step, int(batch_bytes)), max_pipeline_bytes)
         pos = offset
         remaining = length
         while remaining > 0:
@@ -272,7 +277,7 @@ def stream_sftp_range(
             batch: list[tuple[int, int]] = []
             batch_pos = pos
             while batch_remaining > 0:
-                window = min(step, batch_remaining)
+                window = min(readv_step, batch_remaining)
                 batch.append((batch_pos, window))
                 batch_pos += window
                 batch_remaining -= window

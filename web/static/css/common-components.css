@@ -276,7 +276,7 @@ select option {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
 }
 
 .device-routing-toggle { gap: var(--ui-spacing-xs); }
@@ -300,7 +300,7 @@ select option {
 .adb-proxy-assignment {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--ui-spacing-sm);
     padding: 4px 0;
     border-bottom: 1px solid var(--border-color);
 }
@@ -424,12 +424,12 @@ select option {
 
 /* 设备配置资源查看弹框：外框走 modal-workspace，这里只补专用样式 */
 .dcfg-header {
-    gap: 16px;
+    gap: var(--ui-spacing-lg);
 }
 
 .dcfg-tabs {
     display: flex;
-    gap: var(--ui-spacing-xs);
+    gap: var(--ui-button-group-gap);
     flex: 0 0 auto;
     align-items: center;
     overflow-x: auto;
@@ -549,7 +549,7 @@ select option {
     color: var(--text-secondary);
     display: flex;
     align-items: center;
-    gap: 3px;
+    gap: var(--ui-control-icon-gap-compact);
     flex-shrink: 0;
 }
 
@@ -654,7 +654,7 @@ select option {
 #device-config-modal .dcfg-ovr-status {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
     padding: 6px 0;
 
     flex-shrink: 0;
@@ -663,7 +663,7 @@ select option {
 #device-config-modal .dcfg-ovr-chip {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: var(--ui-control-icon-gap-compact);
     padding: 2px 8px;
     border-radius: 10px;
     border: 1px solid var(--border-color);
@@ -699,7 +699,7 @@ select option {
 #device-config-modal .dcfg-ovr-add {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
     padding: 8px 0;
     border-top: 1px solid var(--border-color);
     border-bottom: 1px solid var(--border-color);
@@ -1028,7 +1028,7 @@ select option {
     cursor: pointer;
     display: grid;
     grid-template-columns: 8px 1fr;
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
 }
 
 .notification-item:hover {
@@ -1102,7 +1102,7 @@ select option {
     left: 50%;
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--ui-spacing-sm);
     max-width: calc(100% - 32px);
     padding: 8px 12px;
     border: 1px solid var(--border-color);

@@ -8,7 +8,7 @@
 .tech-dialog--device-aoa select.ui-control { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 /* Account choices first; keep help below as a quiet two-line note, not warning cards. */
 .tech-dialog--client-account-switch .client-account-switch-help {
-  display: grid; gap: 4px; margin-top: 12px; padding-top: 10px;
+  display: grid; gap: var(--ui-spacing-xs); margin-top: 12px; padding-top: 10px;
   border-top: 1px solid var(--tech-edge-soft);
 }
 .tech-dialog--client-account-switch .client-account-switch-help p {
@@ -45,7 +45,7 @@
   .tech-dialog--firmware .firmware-artifact-row > label { white-space: normal; }
 }
 /* Report transfer has a directional center rail, each side owns three fields. */
-.tech-dialog--report-copy .report-transfer-grid { display: grid; grid-template-columns: minmax(0,1fr) 30px minmax(0,1fr); gap: 10px; align-items: stretch; }
+.tech-dialog--report-copy .report-transfer-grid { display: grid; grid-template-columns: minmax(0,1fr) 30px minmax(0,1fr); gap: var(--ui-spacing-sm); align-items: stretch; }
 .tech-dialog--report-copy .report-transfer-panel { padding: 14px; }
 .tech-dialog--report-copy .tech-field-glyph { display: none; }
 .tech-dialog--report-copy .tech-field-stack { grid-template-columns: minmax(0,1fr); }
@@ -60,11 +60,11 @@
 }
 /* Device routing: paired endpoints above device inventory and live assignments. */
 .device-routing-modal-content.tech-dialog .device-routing-fields {
-  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px;
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--ui-spacing-md);
   padding: 8px 10px; border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); background: var(--tech-panel);
 }
 .device-routing-modal-content.tech-dialog .device-routing-fields .tech-field-card {
-  display: grid; grid-template-columns: 22px minmax(0,1fr); align-items: center; gap: 6px 8px;
+  display: grid; grid-template-columns: 22px minmax(0,1fr); align-items: center; gap: var(--ui-control-icon-gap) var(--ui-spacing-sm);
   min-height: 0; margin: 0; padding: 0; border: 0; background: transparent;
 }
 .device-routing-modal-content.tech-dialog .device-routing-fields .tech-field-card > label {
@@ -73,14 +73,14 @@
 .device-routing-modal-content.tech-dialog .device-routing-fields .tech-field-card > :is(select,input,.password-input-wrap) {
   grid-column: 1 / -1; width: 100%; min-width: 0;
 }
-.device-routing-modal-content .device-routing-toolbar { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--ui-spacing-sm); }
+.device-routing-modal-content .device-routing-toolbar { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--ui-button-group-gap); }
 .device-routing-modal-content .device-routing-section-head { flex-wrap: wrap; }
 .device-routing-modal-content .adb-proxy-host-grid { padding: 0; border: 0; background: transparent; margin-bottom: var(--ui-spacing-sm); }
 @media (max-width: 560px) {
   .device-routing-modal-content .adb-proxy-assignment { flex-wrap: wrap; }
 }
 .device-routing-modal-content.tech-dialog .device-routing-inventory {
-  display: grid; grid-template-columns: 22px minmax(0,1fr); gap: 6px 8px;
+  display: grid; grid-template-columns: 22px minmax(0,1fr); gap: var(--ui-control-icon-gap) var(--ui-spacing-sm);
   padding: 8px 10px; margin: 8px 0 0;
 }
 .device-routing-modal-content.tech-dialog .device-routing-inventory > label { min-width: 0; }
@@ -105,7 +105,7 @@
 .device-routing-notes { margin-top: 6px; color: var(--text-secondary);  }
 .device-routing-notes p { margin: 6px 0 0; }
 /* Diagnosis: summary sidebar and independently scrolling evidence pane. */
-.tech-dialog--report-diagnosis .report-diagnosis-body { display: grid; grid-template-columns: minmax(240px,300px) minmax(0,1fr); gap: 12px; overflow: hidden; padding: 20px; }
+.tech-dialog--report-diagnosis .report-diagnosis-body { display: grid; grid-template-columns: minmax(240px,300px) minmax(0,1fr); gap: var(--ui-spacing-md); overflow: hidden; padding: 20px; }
 .tech-dialog--report-diagnosis .report-diagnosis-summary { display: block; overflow-y: auto; margin: 0; padding: 16px; border: 1px solid var(--tech-edge-soft); border-radius: 11px; background: var(--tech-panel); }
 .tech-dialog--report-diagnosis .report-diagnosis-result { overflow-y: auto; align-content: start; border: 1px solid var(--tech-edge-soft); border-radius: 11px; padding: 16px; }
 .tech-dialog--report-diagnosis .dx-hero { background: var(--tech-panel); padding: 14px; border-color: var(--tech-edge-soft); }
@@ -149,7 +149,7 @@
 .tech-dialog--kb-upload #kb-upload-status:has(.kb-upload-percent) {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--ui-spacing-sm);
 }
 .tech-dialog--kb-upload .kb-upload-label {
     flex: 1 1 auto;
@@ -200,8 +200,8 @@
     .tech-dialog--report-diagnosis .modal-header { flex-wrap: wrap; }
 }
 /* Runtime-created dialogs have their own content composition. */
-.report-import-choices { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; }
-.report-import-choice { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 14px; min-height: 160px; padding: 20px 16px; border: 1px solid var(--primary-light); border-radius: 12px; background: var(--tech-panel); color: var(--text-primary); cursor: pointer; }
+.report-import-choices { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--ui-spacing-lg); }
+.report-import-choice { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: var(--ui-spacing-md); min-height: 160px; padding: 20px 16px; border: 1px solid var(--primary-light); border-radius: 12px; background: var(--tech-panel); color: var(--text-primary); cursor: pointer; }
 .report-import-choice:hover { background: var(--tech-control); border-color: var(--primary-light); }
 .report-import-choice > .ui-icon { width: 38px; height: 38px; color: var(--primary-light); }
 .report-import-choice > span { color: var(--text-secondary);  }
@@ -211,7 +211,7 @@
 
 }
 .tech-dialog--report-reply .modal-body,
-.tech-dialog--redmine-reply .modal-body { display: grid; grid-template-columns: minmax(0,1fr) minmax(200px,.6fr); gap: 12px; align-content: start; }
+.tech-dialog--redmine-reply .modal-body { display: grid; grid-template-columns: minmax(0,1fr) minmax(200px,.6fr); gap: var(--ui-spacing-md); align-content: start; }
 .tech-dialog--report-reply .modal-body > div:has(textarea),
 .tech-dialog--redmine-reply .modal-body > div:has(textarea) { grid-column: 1; grid-row: 2 / span 2; }
 .tech-dialog--report-reply .modal-body > div:has([type=file]),
@@ -223,7 +223,7 @@
 /* Route probe status notice is a semantic business variant. */
 .tech-dialog--route-check .tech-notice { margin: 0; padding: var(--ui-spacing-xs); border: 0; background: transparent; }
 @media(max-width: 700px) {
- .report-import-choices { grid-template-columns: 1fr; gap: 14px; }
+ .report-import-choices { grid-template-columns: 1fr; gap: var(--ui-spacing-md); }
  .report-import-choice { min-height: 150px; }
  .tech-dialog--report-reply .modal-body,
  .tech-dialog--redmine-reply .modal-body { display: block; }
@@ -236,8 +236,8 @@ dialog.gms-native-dialog { margin: 0; padding: 16px; border: 0; max-width: none;
 dialog.gms-native-dialog:not([open]) { display: none; }
 dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backdrop-filter: blur(3px); }
 .tech-dialog--input textarea { min-height: 160px; resize: vertical; }
-.dx-summary-cards { display: grid; gap: 12px; margin-bottom: 18px; }
-.dx-summary-card { display: grid; grid-template-columns: 34px minmax(0,1fr); gap: 2px 12px; align-items: center; padding: 10px; border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); background: var(--tech-panel); }
+.dx-summary-cards { display: grid; gap: var(--ui-spacing-md); margin-bottom: 18px; }
+.dx-summary-card { display: grid; grid-template-columns: 34px minmax(0,1fr); gap: var(--ui-compact-list-line-gap) var(--ui-spacing-md); align-items: center; padding: 10px; border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); background: var(--tech-panel); }
 .dx-summary-card > .ui-icon { grid-row: 1 / span 2; width: 28px; height: 28px; color: var(--primary-light); }
 .dx-summary-card > span {  color: var(--text-secondary); }
 .dx-summary-card > strong {  color: var(--text-primary); overflow-wrap: anywhere; }
@@ -254,7 +254,7 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 /* Shared-firmware uses modal-workspace geometry; keep its footer outside the scrolling grid. */
 #firmware-share-modal .firmware-share-body {
   display: flex; flex-direction: column; flex: 1 1 auto;
-  min-width: 0; min-height: 0; gap: 10px;
+  min-width: 0; min-height: 0; gap: var(--ui-spacing-sm);
   overflow-y: auto; overflow-x: hidden;
 }
 #firmware-share-modal .firmware-share-body .tech-intro { margin: 0; }
@@ -341,25 +341,25 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 /* Tailscale has one layout owner. Preserve the five platform rows and the
    final responsive column allocation; shared theme owns the outer chrome. */
 #tailscale-info-modal .tech-tailscale-body { padding: 8px 12px 6px; }
-#tailscale-info-modal .tech-tailscale-rows { display: grid; gap: 5px; }
+#tailscale-info-modal .tech-tailscale-rows { display: grid; gap: var(--ui-spacing-xs); }
 #tailscale-info-modal .tech-tailscale-row {
   display: grid; grid-template-columns: 28px 112px minmax(0,1fr) var(--ui-action-width-icon);
-  align-items: center; gap: 7px; min-height: 46px; margin: 0;
+  align-items: center; gap: var(--ui-spacing-sm); min-height: 46px; margin: 0;
   padding: 5px 8px; border: 1px solid var(--border-light);
   background: var(--card-bg); border-radius: var(--ui-radius-card);
 }
 #tailscale-info-modal .tech-field-glyph :is(.ui-icon,.tech-brand-icon) { width: 20px; height: 20px; }
-#tailscale-info-modal .tech-tailscale-row > label { display: flex; align-items: center; min-width: 0; gap: 12px; margin: 0; color: var(--text-primary); white-space: nowrap; }
+#tailscale-info-modal .tech-tailscale-row > label { display: flex; align-items: center; min-width: 0; gap: var(--ui-spacing-md); margin: 0; color: var(--text-primary); white-space: nowrap; }
 #tailscale-info-modal .tech-tailscale-row > label::before { content: ''; width: 1px; height: 20px; background: var(--tech-edge); flex: none; }
 #tailscale-info-modal .tech-tailscale-row > input { width: 100%; min-width: 0; }
 #tailscale-info-modal .tech-row-action { justify-self: end; gap: var(--ui-control-icon-gap); }
 #tailscale-info-modal .tech-row-action .ui-icon { width: var(--ui-control-icon-size); height: var(--ui-control-icon-size); }
-#tailscale-info-modal .tech-tailscale-help { display: flex; align-items: flex-start; min-height: 0; gap: 7px; margin: 5px 0 0; padding: 3px 2px; line-height: 1.35; background: transparent; border: 0; color: var(--text-secondary); }
+#tailscale-info-modal .tech-tailscale-help { display: flex; align-items: flex-start; min-height: 0; gap: var(--ui-spacing-sm); margin: 5px 0 0; padding: 3px 2px; line-height: 1.35; background: transparent; border: 0; color: var(--text-secondary); }
 #tailscale-info-modal .tech-hint-icon { color: var(--tech-bright); flex: none; }
 #tailscale-info-modal .tech-hint-icon .ui-icon { width: 16px; height: 16px; }
 #tailscale-info-modal :is(.tech-footer-ticks,.tech-footer-trace) { display: none; }
 @media (max-width: 800px) {
-  #tailscale-info-modal .tech-tailscale-row { grid-template-columns: 28px 100px minmax(0,1fr) var(--ui-action-width-icon); gap: 6px; padding: 6px; }
+  #tailscale-info-modal .tech-tailscale-row { grid-template-columns: 28px 100px minmax(0,1fr) var(--ui-action-width-icon); gap: var(--ui-control-icon-gap); padding: 6px; }
 }
 @media (max-width: 570px) {
   #tailscale-info-modal .tech-tailscale-row { grid-template-columns: 28px minmax(0,1fr) var(--ui-action-width-icon); grid-template-areas: 'icon label label' 'input input action'; }
@@ -373,7 +373,7 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 }
 #report-diagnosis-modal .report-diagnosis-body {
   grid-template-columns: minmax(240px,27%) minmax(0,1fr);
-  align-items: stretch; gap: 15px; padding: 18px;
+  align-items: stretch; gap: var(--ui-spacing-md); padding: 18px;
 }
 #report-diagnosis-modal .report-diagnosis-body > :is(.report-diagnosis-summary,.report-diagnosis-result) {
   display: flex; flex-direction: column; min-height: 0; overflow: hidden;
@@ -398,7 +398,7 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 
 
 /* Stable workspace shell during capture and refresh. */
-.tech-dialog--ui-control .ui-control-body { display: flex; flex-direction: column; gap: 8px; }
+.tech-dialog--ui-control .ui-control-body { display: flex; flex-direction: column; gap: var(--ui-spacing-sm); }
 .tech-dialog--ui-control .ui-control-body > #ui-control-status { flex: none; }
 .tech-dialog--ui-control .ui-control-serial { min-width: 0; max-width: 32%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;  color: var(--text-secondary); }
 .tech-dialog--ui-control .ui-control-workspace { display: grid; flex: 1 1 auto; grid-template-columns: minmax(0,min(35%,440px)) minmax(0,1fr); align-items: stretch; gap: var(--ui-spacing-sm); min-height: 0; }
@@ -437,7 +437,7 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 }
 .tech-dialog--ui-control .ui-ctrl-el[role="button"] { cursor: pointer; }
 .tech-dialog--ui-control .ui-ctrl-el.is-inert { opacity: .75; }
-.tech-dialog--ui-control .ui-ctrl-el-main { display: flex; align-items: flex-start; gap: 6px; }
+.tech-dialog--ui-control .ui-ctrl-el-main { display: flex; align-items: flex-start; gap: var(--ui-control-icon-gap); }
 .tech-dialog--ui-control .ui-ctrl-el-main > .ui-icon {
   flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--tech-bright);
 }
@@ -541,7 +541,7 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 .audit-detail-block { background: var(--tech-panel); border: 1px solid var(--tech-edge-soft); }
 .audit-detail-block-title { margin-bottom: var(--ui-spacing-sm); color: var(--text-primary); }
 .audit-detail-block-code { margin: 0; max-height: 220px; word-break: break-word; line-height: 1.45; color: var(--text-secondary); }
-.audit-detail-field { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px; padding: 5px 0; border-bottom: 1px solid var(--border-color); }
+.audit-detail-field { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--ui-control-icon-gap); padding: 5px 0; border-bottom: 1px solid var(--border-color); }
 .audit-detail-label { color: var(--text-secondary); }
 .audit-detail-value { color: var(--text-primary); overflow-wrap: anywhere; }
 .audit-detail-value code { user-select: all; }

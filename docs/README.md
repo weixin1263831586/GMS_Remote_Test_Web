@@ -27,6 +27,7 @@
 - [AI 治理与诊断质量](architecture/ai-governance.md)：执行账本、证据、失败身份、质量门禁。
 - [平台安全模型](security.md)与[开发指南](development.md)。
 - [弹框视觉与布局契约](ui/purple-tech-modal-style.md)：共享切角框架、内容级验收及缓存版本同步。
+- [全局 UI 尺寸与控件间距契约](ui-sizing.md)：`web/static/css/ui-sizing.css` 单一真源（`--ui-page-edge`、`--ui-spacing-*`、控件高度与表格行高规范）。
 - [全局图标和操作文案规范](ui/icon-semantics.md)：图标颜色、操作语义、状态和测试界面约定。
 
 ## 维护规则

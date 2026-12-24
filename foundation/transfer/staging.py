@@ -365,6 +365,7 @@ def _stage_sequential(
     max_bytes: int,
     read_size: int,
     on_progress: Callable[[dict[str, Any]], None] | None,
+    progress_interval_seconds: float,
     compute_sha256: bool,
 ) -> tuple[int, str]:
     _remove_meta(part_path)
@@ -403,8 +404,10 @@ def _stage_sequential(
             output.seek(existing)
             started = time.monotonic()
             last_report_at = started
+            last_reported_bytes = -1
             written = 0
             if size:
+                last_reported_bytes = existing
                 _report_progress(
                     on_progress, downloaded=existing, total=size,
                     session_bytes=0, started=started,
@@ -434,8 +437,13 @@ def _stage_sequential(
                 output.write(chunk)
                 if size:
                     now = time.monotonic()
-                    if now - last_report_at >= 0.5 or total_written == size:
+                    if (
+                        progress_interval_seconds <= 0
+                        or now - last_report_at >= progress_interval_seconds
+                        or total_written == size
+                    ):
                         last_report_at = now
+                        last_reported_bytes = total_written
                         _report_progress(
                             on_progress,
                             downloaded=total_written,
@@ -452,7 +460,7 @@ def _stage_sequential(
                 raise ValueError("Transferred binary file is empty")
             output.flush()
             os.fsync(output.fileno())
-            if size and written > 0:
+            if size and total_written > last_reported_bytes:
                 _report_progress(
                     on_progress,
                     downloaded=total_written,
@@ -477,6 +485,7 @@ def stage_resumable_binary(
     read_size: int = DEFAULT_SSH_TRANSFER_READ_BYTES,
     source_identity: str = "",
     on_progress: Callable[[dict[str, Any]], None] | None = None,
+    progress_interval_seconds: float = 0.5,
     compute_sha256: bool = True,
     auto_publish: bool = False,
     keep_partial_on_error: bool = True,
@@ -511,6 +520,7 @@ def stage_resumable_binary(
                 max_bytes=max_bytes,
                 read_size=max(32 * 1024, int(read_size)),
                 on_progress=on_progress,
+                progress_interval_seconds=progress_interval_seconds,
                 compute_sha256=compute_sha256,
             )
         if auto_publish:

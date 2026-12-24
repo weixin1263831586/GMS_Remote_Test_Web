@@ -48,6 +48,9 @@ def get_model_by_tool() -> dict[str, type]:
     if _MODEL_BY_TOOL is None:
         from features.automation import (
             AutomationReservationReleaseRequest,
+            ConvergenceReasonRequest,
+            ConvergenceSessionCreateRequest,
+            PatchProposalRequest,
             PlanEnabledRequest,
             TestPlanRequest,
         )
@@ -114,6 +117,10 @@ def get_model_by_tool() -> dict[str, type]:
             "automation_plan_update": TestPlanRequest,
             "automation_plan_set_enabled": PlanEnabledRequest,
             "automation_run_release_reservation": AutomationReservationReleaseRequest,
+            "convergence_session_create": ConvergenceSessionCreateRequest,
+            "convergence_propose_patch": PatchProposalRequest,
+            "convergence_iteration_reject": ConvergenceReasonRequest,
+            "convergence_session_cancel": ConvergenceReasonRequest,
             "ops_kill_switch_set": KillSwitchRequest,
             "ops_disk_cleanup": DiskCleanupRequest,
         }

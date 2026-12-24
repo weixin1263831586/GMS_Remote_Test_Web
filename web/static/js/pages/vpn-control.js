@@ -392,6 +392,7 @@ function updateVpnStatus(connected) {
         }
         if (btn) btn.innerHTML = GmsUi.testEmoji('📡') + ' 检查 VPN';
         state.vpnConnected = true;
+        _persistVpnPaintState(true);
     } else {
         if (label) {
             label.textContent = '状态: 未连接';
@@ -399,6 +400,7 @@ function updateVpnStatus(connected) {
         }
         if (btn) btn.innerHTML = GmsUi.testEmoji('🔌') + ' 连接 VPN';
         state.vpnConnected = false;
+        _persistVpnPaintState(false);
     }
 
     if (previous === true && connected === false) {
@@ -421,6 +423,8 @@ window.GmsResources.listen(window, 'gms:workspace-context', event => {
 });
 
 // ==================== VPN Credential Modal ====================
+const VPN_PAINT_STATE_KEY = 'gms_vpn_paint_state';
+
 function _currentVpnTargetWorkerId() {
     // 远端 Worker 模式返回该 worker id，否则空串表示 Controller/配置主机。
     const workerId = (typeof workspaceWorkerId === 'function')
@@ -430,6 +434,31 @@ function _currentVpnTargetWorkerId() {
         && isLocalWorkspaceWorker(workerId)) return '';
     return workerId;
 }
+
+function _persistVpnPaintState(connected) {
+    if (typeof connected !== 'boolean' || typeof window.gmsWritePrivateStorage !== 'function') return;
+    window.gmsWritePrivateStorage(
+        VPN_PAINT_STATE_KEY,
+        JSON.stringify({ workerId: _currentVpnTargetWorkerId(), connected }),
+        true
+    );
+}
+
+function _restoreVpnPaintState() {
+    const raw = window.gmsReadPrivateStorage?.(VPN_PAINT_STATE_KEY, true);
+    if (!raw) return;
+    try {
+        const saved = JSON.parse(raw);
+        if (!saved || typeof saved.connected !== 'boolean') return;
+        const currentWorker = _currentVpnTargetWorkerId();
+        if (String(saved.workerId || '') !== currentWorker) return;
+        updateVpnStatus(saved.connected);
+    } catch (_) {
+        window.gmsRemovePrivateStorage?.(VPN_PAINT_STATE_KEY, true);
+    }
+}
+
+_restoreVpnPaintState();
 
 async function showVpnCredentialModal() {
     const select = document.getElementById('vpn-credential-name');

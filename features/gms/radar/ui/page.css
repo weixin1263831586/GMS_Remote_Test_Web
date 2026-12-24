@@ -35,7 +35,7 @@ small{color:var(--text-secondary)}
 #counts thead th:not(:first-child, :last-child){text-align:right}
 details{border:1px solid var(--border-color);border-radius:var(--ui-radius-control);margin-top:8px;padding:10px}
 summary{cursor:pointer;overflow-wrap:anywhere}
-.diff{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.diff{display:grid;grid-template-columns:1fr 1fr;gap:var(--ui-spacing-md)}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--dark-bg);border-radius:var(--ui-radius-control);padding:12px;max-height:440px;overflow:auto}
 a{color:var(--primary-light)}
 [hidden]{display:none!important}

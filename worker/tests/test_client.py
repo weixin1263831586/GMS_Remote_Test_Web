@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from foundation.outbound import ResolvedOutboundTarget
+from worker.app import WorkerAgent
 from worker.client import ControllerClient
 from worker.config import WorkerConfig
 
@@ -89,3 +91,77 @@ def test_command_events_keep_fencing_headers_and_controller_tls(pinned_controlle
     assert target.addresses == ("10.0.0.3",)
     assert opened.call_args.kwargs == {"timeout": 5, "context": client.ssl_context}
     pinned_controller.assert_called_once_with(request.full_url, allowed_private_hosts={"controller"})
+
+
+def test_events_chunks_batches_at_200_limit(pinned_controller):
+    client = _client()
+    sent_sizes: list[int] = []
+
+    def fake_open(request, _target, **_kwargs):
+        payload = json.loads(request.data.decode("utf-8"))
+        sent_sizes.append(len(payload["events"]))
+        return _json_response(json.dumps({"success": True, "inserted": len(payload["events"])}).encode())
+
+    events = [{"sequence": i, "message": f"line-{i}"} for i in range(450)]
+    with patch("worker.client.open_outbound", side_effect=fake_open):
+        result = client.events("job-1", "att-1", events)
+
+    assert sent_sizes == [200, 200, 50]
+    assert result["inserted"] == 450
+
+
+def test_flush_log_events_splits_overlong_lines_at_4096_chars(tmp_path):
+    app = object.__new__(WorkerAgent)
+    app.config = WorkerConfig(worker_id="worker-1", controller_url="https://controller", token="tok")
+    captured: list[dict] = []
+    app.client = MagicMock()
+    app.client.events.side_effect = lambda _j, _a, batch: captured.extend(batch) or {"success": True, "inserted": len(batch)}
+
+    long_line = "A" * 9000
+    (tmp_path / "stdout.log").write_text(long_line + "\n", encoding="utf-8")
+    row = {"job_id": "job-1", "attempt_id": "att-1", "work_dir": str(tmp_path)}
+    offsets = {"stdout.log": 0, "stderr.log": 0}
+
+    next_seq = app._flush_log_events(row, offsets, 0)
+
+    assert next_seq == 3
+    assert [len(item["message"]) for item in captured] == [4096, 4096, 808]
+    assert "".join(item["message"] for item in captured) == long_line
+
+
+def test_drain_log_events_loops_until_eof_across_multiple_batches(tmp_path, monkeypatch):
+    monkeypatch.setenv("GMS_WORKER_LOG_BATCH_CHARS", "4096")
+    app = object.__new__(WorkerAgent)
+    app.config = WorkerConfig(worker_id="worker-1", controller_url="https://controller", token="tok")
+    batches: list[int] = []
+    messages: list[str] = []
+
+    def fake_events(_j, _a, batch):
+        batches.append(len(batch))
+        messages.extend(item["message"] for item in batch)
+        return {"success": True, "inserted": len(batch)}
+
+    app.client = MagicMock()
+    app.client.events.side_effect = fake_events
+
+    lines = [f"12-24 10:10:00 I/ModuleListener: module-{i:04d} PASSED {'x' * 40}" for i in range(180)]
+    lines.extend([
+        "=============== Summary ===============",
+        "1107/1107 modules completed",
+        "=============== Result/Log Location ===============",
+    ])
+    stdout_path = tmp_path / "stdout.log"
+    stdout_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    row = {"job_id": "job-2", "attempt_id": "att-2", "work_dir": str(tmp_path)}
+    offsets = {"stdout.log": 0, "stderr.log": 0}
+
+    next_seq = app._drain_log_events(row, offsets, 0)
+
+    assert len(batches) >= 3
+    assert next_seq == len(lines)
+    assert offsets["stdout.log"] == stdout_path.stat().st_size
+    assert messages[-3:] == [
+        "=============== Summary ===============",
+        "1107/1107 modules completed",
+        "=============== Result/Log Location ===============",
+    ]

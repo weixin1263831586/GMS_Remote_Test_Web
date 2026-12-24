@@ -15,7 +15,7 @@ body.workspace-scope-single .host-workspace-surface .host-workspace-pane {
     display: flex;
     align-items: center;
     flex: 1 1 auto;
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
     min-width: 0;
     white-space: nowrap;
 }
@@ -24,7 +24,7 @@ body.workspace-scope-single .host-workspace-surface .host-workspace-pane {
     display: inline-flex;
     align-items: center;
     flex: 0 0 auto;
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
     color: var(--text-secondary);
     white-space: nowrap;
 }
@@ -128,7 +128,7 @@ body.workspace-scope-single .host-workspace-surface .host-pane-single-name {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
     max-width: 360px;
     min-width: 0;
     text-align: center;
@@ -167,7 +167,7 @@ body.workspace-scope-single .host-workspace-surface .host-pane-single-name {
 }
 
 .host-workspace-surface .layout-quad .host-pane-placeholder-content {
-    gap: 7px;
+    gap: var(--ui-spacing-sm);
 }
 
 .host-workspace-surface .layout-quad .host-pane-placeholder-icon {
@@ -192,7 +192,7 @@ body.workspace-scope-single .host-workspace-surface .host-pane-single-name {
 @media (max-width: 760px) {
     .host-workspace-surface .host-pane-status { max-width: 108px; }
     .host-workspace-surface .host-workspace-pane-header,
-    .host-workspace-surface .host-pane-identity { gap: 5px; }
+    .host-workspace-surface .host-pane-identity { gap: var(--ui-spacing-xs); }
 }
 
 .host-pane-placeholder {

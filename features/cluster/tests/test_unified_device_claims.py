@@ -147,7 +147,7 @@ def test_force_release_refuses_to_detach_active_cluster_job(tmp_path):
     released, message = locks.force_unlock_device("ABC")
 
     assert not released
-    assert "集群任务或预约" in message
+    assert "集群测试任务" in message
     assert repository.get_job(job["id"])["leases"][0]["status"] == "active"
     assert locks.get_lock_status("ABC") is not None
 

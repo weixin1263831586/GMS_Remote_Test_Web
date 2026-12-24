@@ -41,7 +41,7 @@
 #auth-gate .auth-bootstrap-hint {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
     margin-bottom: var(--ui-spacing-sm);
     color: var(--text-primary);
 }
@@ -68,7 +68,7 @@
 #auth-gate .auth-bootstrap-command-field {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
     flex: 1 1 0;
     min-width: 0;
     min-height: var(--ui-control-height);

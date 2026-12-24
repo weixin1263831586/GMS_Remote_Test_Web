@@ -32,7 +32,7 @@
 .tech-dialog .tech-frame-accent { stroke: var(--primary-light); stroke-width: 4; stroke-linejoin: miter; filter: drop-shadow(0 0 4px var(--ui-focus-glow)); }
 .tech-dialog .tech-rule-ticks { stroke: var(--primary-color); stroke-width: 3; stroke-linecap: butt; }
 :is(.modal,.modal-backdrop,.auth-gate) .tech-dialog > :is(.modal-header,.modal-head,.section-head) {
-  position: relative; gap: 10px;
+  position: relative; gap: var(--ui-spacing-sm);
   border-bottom: 1px solid var(--ui-modal-divider);
   box-shadow: none; flex-shrink: 0;
   box-sizing: border-box;
@@ -50,7 +50,7 @@
   fill: none; stroke: var(--tech-edge); stroke-width: 1; pointer-events: none;
   z-index: 1; overflow: visible;
 }
-.tech-dialog .tech-title-group { display: flex; align-items: center; gap: 13px; flex: 1; min-width: 0; }
+.tech-dialog .tech-title-group { display: flex; align-items: center; gap: var(--ui-spacing-md); flex: 1; min-width: 0; }
 .tech-dialog .tech-title-glyph {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   width: 28px; height: 28px; border-radius: 8px;
@@ -165,7 +165,7 @@
   }
 }
 .tech-dialog .modal-info-text { padding: 8px 10px; border-radius: 7px;  line-height: 1.7; }
-.tech-dialog .tech-notice { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 8px 10px; background: var(--card-bg); border-left: 3px solid var(--warning-color); border-radius: 7px; color: var(--warning-color);  }
+.tech-dialog .tech-notice { display: flex; align-items: center; gap: var(--ui-spacing-md); margin-top: 10px; padding: 8px 10px; background: var(--card-bg); border-left: 3px solid var(--warning-color); border-radius: 7px; color: var(--warning-color);  }
 .tech-dialog .tech-notice .ui-icon { flex: none; width: 20px; height: 20px; color: var(--tech-bright); }
 @media(max-width: 800px) {
   .tech-dialog .tech-form-grid { grid-template-columns: 1fr; }
@@ -189,7 +189,7 @@
   :is(.modal,.modal-backdrop,.auth-gate) .tech-dialog > :is(.modal-header,.modal-head,.section-head):not(:has(> .tech-header-rule))::after { left: 16px; width: 68px; }
 }
 @media (max-width: 480px) {
-  .tech-dialog .tech-title-group { gap: 8px; }
+  .tech-dialog .tech-title-group { gap: var(--ui-spacing-sm); }
 }
 @media (prefers-reduced-motion: reduce) {
   .tech-dialog .tech-frame-accent { filter: none; }
@@ -308,7 +308,7 @@
 }
 
 /* Workspace window controls: shared by results, device config and UI control. */
-.tech-dialog .modal-window-header-actions { display: inline-flex; align-items: center; gap: var(--ui-spacing-sm); flex: 0 0 auto; }
+.tech-dialog .modal-window-header-actions { display: inline-flex; align-items: center; gap: var(--ui-button-group-gap); flex: 0 0 auto; }
 :is(.modal,.modal-backdrop,.auth-gate) .tech-dialog .modal-window-header-actions > button {
   box-sizing: border-box;
   display: inline-grid;

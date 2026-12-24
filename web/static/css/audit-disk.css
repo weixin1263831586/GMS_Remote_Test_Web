@@ -1,7 +1,7 @@
 /* Sidebar detail & scope cards reuse the shared audit-mail-facts rhythm
    with clean dividers and subtle tiles for file-type breakdown items. */
 #page-security-audit #audit-disk-panel .audit-disk-facts {
-    gap: 7px;
+    gap: var(--ui-spacing-sm);
     padding: 10px 14px;
 }
 #page-security-audit #audit-disk-panel .audit-disk-facts > div {
@@ -23,13 +23,13 @@
 #page-security-audit #audit-disk-panel .audit-disk-breakdown-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px 8px;
+    gap: var(--ui-control-icon-gap) var(--ui-spacing-sm);
 }
 #page-security-audit #audit-disk-panel .audit-disk-breakdown-grid > div {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
-    gap: 6px;
+    gap: var(--ui-control-icon-gap);
     min-width: 0;
     overflow: hidden;
     padding: 4px 7px;
@@ -101,7 +101,7 @@
 }
 /* Table header uses the existing typography; only its sort affordance changes. */
 #page-security-audit .audit-disk-sort-button {
-    display: inline-flex; justify-content: center; align-items: center; gap: 6px;
+    display: inline-flex; justify-content: center; align-items: center; gap: var(--ui-control-icon-gap);
     width: 100%; padding: 0; color: inherit; cursor: pointer;
     background: transparent; border: 0; white-space: nowrap;
 }

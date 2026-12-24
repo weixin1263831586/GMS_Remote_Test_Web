@@ -65,7 +65,7 @@ LAYOUTS = {
             ('WorkerA', 'Suite'): Route(('right', 18), ('left', 0), ((650, 398), (650, 540))),
             ('WorkerB', 'Suite'): Route(('bottom', 0), ('top', 0)),
             ('Controller', 'Build'): Route(('right', -20), ('left', 0),
-                                          ((940, 200), (940, 60)), (940, 128)),
+                                          ((940, 200), (940, 60)), (940, 128), 130),
             ('Controller', 'External'): Route(('right', 18), ('left', 18)),
         },
     ),

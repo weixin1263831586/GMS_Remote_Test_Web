@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import os
 import posixpath
-import shlex
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -310,61 +309,29 @@ def read_sdk_source_file(
             "content": content,
         }
 
-    # Mode 2: Remote SSH build server (reusing build service server definition + encrypted secret)
-    from features.build import get_build_service
-    from foundation.ssh_connection import open_ssh_connection
-    from foundation.ssh_executor import SSHExecutor
+    # Mode 2: Remote/configured build server via features.build public facade
+    # (reuses foundation.ssh_pool inside SshTmuxBuildBackend without touching
+    # build internals or opening a fresh SSH connection per file read).
+    from features.build import BuildNotFoundError, read_build_server_file
 
-    build_svc = get_build_service()
-    server = build_svc.store.get_server(server_id)
-    if server is None:
-        raise LookupError(f"Build server not found: {server_id}")
-
-    server_copy = dict(server)
+    server_password = ""
     if automation_store is not None and base_run.get("id"):
         try:
             secret = automation_store.get_run_secret(str(base_run["id"]), "build_server_password")
             if secret:
-                server_copy["password"] = secret
+                server_password = str(secret)
         except Exception:
             logger.debug("No build_server_password secret for run %s", base_run.get("id"))
 
-    remote_root = posixpath.normpath(sdk_path)
-    remote_target = posixpath.normpath(posixpath.join(remote_root, normalized))
-    if remote_target != remote_root and not remote_target.startswith(remote_root + "/"):
-        raise ValueError("Resolved remote path escapes SDK root")
-
-    connect_kwargs = build_svc.executor._connect_kwargs(server_copy)
-    ssh = open_ssh_connection(**connect_kwargs)
     try:
-        quoted = shlex.quote(remote_target)
-        # Verify file exists, get total line count, and read bounded slice in one round-trip
-        cmd = (
-            f"test -f {quoted} && wc -l < {quoted} && printf '__GMS_SRC_SPLIT__\\n' "
-            f"&& sed -n '{start_line},{capped_end}p' {quoted}"
+        return read_build_server_file(
+            server_id,
+            sdk_path,
+            normalized,
+            start_line=start_line,
+            end_line=capped_end,
+            server_password=server_password,
+            timeout=20,
         )
-        result = SSHExecutor().run(ssh, cmd, timeout=20)
-        out_text = result.stdout or ""
-        err_text = (result.stderr or "").strip()
-        if result.code != 0 or "__GMS_SRC_SPLIT__\n" not in out_text:
-            raise LookupError(f"Remote SDK file not found or unreadable: {normalized} ({err_text or 'missing'})")
-        count_part, body_part = out_text.split("__GMS_SRC_SPLIT__\n", 1)
-        try:
-            total = int(count_part.strip())
-        except ValueError:
-            total = 0
-        body_lines = body_part.splitlines()
-        numbered = [f"{start_line + idx}: {line}" for idx, line in enumerate(body_lines)]
-        actual_end = start_line + len(body_lines) - 1 if body_lines else start_line - 1
-        return {
-            "path": normalized,
-            "start_line": start_line,
-            "end_line": max(0, actual_end),
-            "total_lines": total,
-            "truncated": actual_end < total if total else False,
-            "source_mode": "ssh",
-            "build_server_id": server_id,
-            "content": "\n".join(numbered),
-        }
-    finally:
-        ssh.close()
+    except BuildNotFoundError as exc:
+        raise LookupError(str(exc)) from exc

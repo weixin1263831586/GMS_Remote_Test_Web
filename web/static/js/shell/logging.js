@@ -6,12 +6,259 @@
 const _logQueue = [];
 let _logFlushScheduled = false;
 
+const LOG_SESSION_KEYS = {
+    system: 'gms_system_log_entries',
+    module: 'gms_module_log_entries',
+};
+const LOG_PERSIST_MAX_ENTRIES = 500;
+const LOG_PERSIST_MAX_CHARS = 196608;
+const _persistedLogs = { system: [], module: [] };
+const _logPersistTimers = { system: null, module: null };
+const _restoredJobKeyCounts = { system: new Map(), module: new Map() };
+
+function _logPersistLimit() {
+    return Math.max(1, Math.min(getLogMaxEntries(), LOG_PERSIST_MAX_ENTRIES));
+}
+
+function _jobReplayKey(item) {
+    const jobId = item?.meta?.jobId;
+    if (!jobId) return '';
+    return `${jobId}\u0000${item.meta?.workerId || ''}\u0000${item.text || ''}`;
+}
+
+function _trimPersistedLogs(src) {
+    const list = _persistedLogs[src];
+    if (!list) return;
+    const maxEntries = _logPersistLimit();
+    if (list.length > maxEntries) {
+        list.splice(0, list.length - maxEntries);
+    }
+}
+
+function _persistLogsNow(src) {
+    const key = LOG_SESSION_KEYS[src];
+    const list = _persistedLogs[src];
+    if (!key || !list) return;
+    if (_logPersistTimers[src] !== null) {
+        clearTimeout(_logPersistTimers[src]);
+        _logPersistTimers[src] = null;
+    }
+    _trimPersistedLogs(src);
+    if (!list.length) {
+        window.gmsRemovePrivateStorage?.(key, true);
+        return;
+    }
+    if (typeof window.gmsWritePrivateStorage !== 'function') return;
+    let payload = JSON.stringify(list);
+    while (payload.length > LOG_PERSIST_MAX_CHARS && list.length > 1) {
+        const dropCount = Math.max(1, Math.ceil(list.length * 0.2));
+        list.splice(0, dropCount);
+        payload = JSON.stringify(list);
+    }
+    if (payload.length <= LOG_PERSIST_MAX_CHARS) {
+        window.gmsWritePrivateStorage(key, payload, true);
+    }
+}
+
+function _schedulePersistLogs(src) {
+    if (_logPersistTimers[src] !== null) return;
+    if (typeof window.GmsResources?.timeout === 'function') {
+        _logPersistTimers[src] = window.GmsResources.timeout(() => _persistLogsNow(src), 150);
+    } else {
+        _persistLogsNow(src);
+    }
+}
+
+function _consumeRestoredJobDuplicate(src, item) {
+    const key = _jobReplayKey(item);
+    if (!key) return false;
+    const counts = _restoredJobKeyCounts[src];
+    const remaining = counts?.get(key) || 0;
+    if (remaining <= 0) return false;
+    if (remaining === 1) counts.delete(key);
+    else counts.set(key, remaining - 1);
+    return true;
+}
+
+function _restorePersistedLogsForSource(src) {
+    const key = LOG_SESSION_KEYS[src];
+    const list = _persistedLogs[src];
+    if (!key || !list) return;
+    const raw = window.gmsReadPrivateStorage?.(key, true);
+    if (!raw) return;
+    let parsed;
+    try {
+        parsed = JSON.parse(raw);
+    } catch (_) {
+        window.gmsRemovePrivateStorage?.(key, true);
+        return;
+    }
+    if (!Array.isArray(parsed) || !parsed.length) return;
+    const restored = [];
+    for (const entry of parsed) {
+        if (!entry || typeof entry !== 'object' || typeof entry.text !== 'string') continue;
+        restored.push({
+            text: entry.text,
+            kind: typeof entry.kind === 'string' && entry.kind ? entry.kind : 'info',
+            meta: {
+                workerId: String(entry.meta?.workerId || ''),
+                jobId: String(entry.meta?.jobId || ''),
+            },
+        });
+    }
+    if (!restored.length) return;
+    list.push(...restored);
+    _trimPersistedLogs(src);
+
+    const counts = _restoredJobKeyCounts[src];
+    counts.clear();
+    for (const item of list) {
+        const replayKey = _jobReplayKey(item);
+        if (replayKey) counts.set(replayKey, (counts.get(replayKey) || 0) + 1);
+    }
+
+    const viewer = _shellLogViewers[src];
+    if (viewer) {
+        viewer.appendEntries(list);
+        return;
+    }
+    const logOutput = getLogContainer(src);
+    if (!logOutput) return;
+    const fragment = document.createDocumentFragment();
+    list.forEach(({text, kind, meta}) => {
+        const logEntry = document.createElement('div');
+        logEntry.className = `log-entry log-${kind}`;
+        logEntry.textContent = text;
+        if (meta.workerId) logEntry.dataset.workerId = meta.workerId;
+        if (meta.jobId) logEntry.dataset.jobId = meta.jobId;
+        if (!_entryMatchesScope(meta)) {
+            logEntry.style.display = 'none';
+        }
+        fragment.appendChild(logEntry);
+    });
+    logOutput.appendChild(fragment);
+}
+
+function _restorePersistedLogs() {
+    // Ctrl+Shift+R / Ctrl+F5 强制刷新清除系统日志（以及连接/自动刷新去重标记），
+    // 但保留测试日志，避免误清已结束或运行中的测试结果。
+    const hardRefresh = Boolean(window.GmsPageRefresh?.consume?.('system-log'));
+    if (hardRefresh) {
+        window.gmsRemovePrivateStorage?.(LOG_SESSION_KEYS.system, true);
+        window.gmsRemovePrivateStorage?.('gms_ws_connected_display_id', true);
+        window.gmsRemovePrivateStorage?.('gms_last_device_refresh_sig', true);
+    } else {
+        _restorePersistedLogsForSource('system');
+    }
+    _restorePersistedLogsForSource('module');
+}
+
+const _SHELL_LOG_LOCAL_TIME_RE = /^(\[\d{2}:\d{2}:\d{2}\]\s*)/;
+const _SHELL_LOG_TRADEFED_HEAD_RE = /^(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:\s+[A-Z]{2,5})?\s+)([VDIWEF]\/[^:\s]+:?)/;
+const _SHELL_LOG_BRACKET_TAG_RE = /^(\[[^\]]+\])/;
+const _SHELL_LOG_ERROR_HEAD_RE = /^(Error:)/;
+const _SHELL_LOG_BANNER_RE = /^={5,}.+={5,}$/;
+const _SHELL_LOG_STACK_RE = /^(?:at\s+[\w.$<>]+\.[\w$<>]+\([^)]*\)|File\s+"[^"]+",\s+line\s+\d+.*)$/;
+const _SHELL_LOG_STATUS_RE = /\b(FAILED|FAILURE|SKIPPED|IGNORED|ASSUMPTION_FAILURE|PASSED)\b/g;
+const _SHELL_LOG_OLC_META_RE = /(\s*\{olc_[^}]+\})\s*$/;
+
+function _appendLogSpan(parent, className, value) {
+    const token = document.createElement('span');
+    token.className = className;
+    token.textContent = value;
+    parent.appendChild(token);
+}
+
+function _appendLogTextWithStatus(parent, text) {
+    if (!text) return;
+    _SHELL_LOG_STATUS_RE.lastIndex = 0;
+    let lastIndex = 0;
+    let match;
+    while ((match = _SHELL_LOG_STATUS_RE.exec(text)) !== null) {
+        if (match.index > lastIndex) {
+            parent.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+        }
+        const word = match[1];
+        const statusClass = (word === 'FAILED' || word === 'FAILURE')
+            ? 'log-token-status--fail'
+            : (word === 'PASSED' ? 'log-token-status--pass' : 'log-token-status--skip');
+        _appendLogSpan(parent, statusClass, word);
+        lastIndex = match.index + word.length;
+    }
+    if (lastIndex < text.length) {
+        parent.appendChild(document.createTextNode(text.slice(lastIndex)));
+    }
+}
+
+function _renderShellLogLine(el, text, kind) {
+    const raw = String(text ?? '');
+    if (!raw) {
+        el.textContent = '';
+        return;
+    }
+    let rest = raw;
+    let tailMeta = '';
+    const metaMatch = _SHELL_LOG_OLC_META_RE.exec(rest);
+    if (metaMatch) {
+        tailMeta = metaMatch[0];
+        rest = rest.slice(0, metaMatch.index);
+    }
+
+    const timeMatch = _SHELL_LOG_LOCAL_TIME_RE.exec(rest);
+    if (timeMatch) {
+        _appendLogSpan(el, 'log-token-time', timeMatch[1]);
+        rest = rest.slice(timeMatch[1].length);
+    }
+
+    const tfMatch = _SHELL_LOG_TRADEFED_HEAD_RE.exec(rest);
+    if (tfMatch) {
+        _appendLogSpan(el, 'log-token-time', tfMatch[1]);
+        const levelChar = tfMatch[2].charAt(0);
+        const levelClass = levelChar === 'E' || levelChar === 'F'
+            ? 'log-token-level--error'
+            : (levelChar === 'W'
+                ? 'log-token-level--warn'
+                : (levelChar === 'D' || levelChar === 'V'
+                    ? 'log-token-level--debug'
+                    : 'log-token-level--info'));
+        _appendLogSpan(el, levelClass, tfMatch[2]);
+        rest = rest.slice(tfMatch[0].length);
+    } else if (kind === 'info' || !kind) {
+        const trimmedRest = rest.trim();
+        if (_SHELL_LOG_BANNER_RE.test(trimmedRest)) {
+            _appendLogSpan(el, 'log-token-tag', rest);
+            rest = '';
+        } else if (_SHELL_LOG_STACK_RE.test(trimmedRest)) {
+            _appendLogSpan(el, 'log-token-stack', rest);
+            rest = '';
+        } else {
+            const errMatch = _SHELL_LOG_ERROR_HEAD_RE.exec(rest);
+            const tagMatch = errMatch ? null : _SHELL_LOG_BRACKET_TAG_RE.exec(rest);
+            if (errMatch) {
+                _appendLogSpan(el, 'log-token-level--error', errMatch[1]);
+                rest = rest.slice(errMatch[1].length);
+            } else if (tagMatch) {
+                _appendLogSpan(el, 'log-token-tag', tagMatch[1]);
+                rest = rest.slice(tagMatch[1].length);
+            }
+        }
+    }
+
+    if (rest) {
+        _appendLogTextWithStatus(el, rest);
+    }
+    if (tailMeta) {
+        _appendLogSpan(el, 'log-token-meta', tailMeta);
+    }
+}
+
 function _createShellLogViewer() {
     if (!window.GmsLogViewer) return null;
     return window.GmsLogViewer.create({
         getMaxLines: getLogMaxEntries,
         lineClassPrefix: 'log-entry',
         kindClassPrefix: 'log-',
+        renderLine: _renderShellLogLine,
     });
 }
 
@@ -196,15 +443,27 @@ function flushLogQueue() {
     for (const src of ['system', 'module']) {
         const bucket = buckets[src];
         if (!bucket.length) continue;
+        const formatted = [];
+        for (const {message, type, timestamp, showTimestamp, workerId, jobId} of bucket) {
+            const item = {
+                text: showTimestamp ? `[${timestamp}] ${message}` : String(message ?? ''),
+                kind: type || 'info',
+                meta: {workerId, jobId},
+            };
+            if (_consumeRestoredJobDuplicate(src, item)) {
+                continue;
+            }
+            formatted.push(item);
+            _persistedLogs[src].push(item);
+        }
+        if (!formatted.length) continue;
+        _trimPersistedLogs(src);
+        _schedulePersistLogs(src);
         const viewer = _shellLogViewers[src];
         if (viewer) {
             const logOutput = getLogContainer(src);
             const shouldFollow = isLogScrolledNearBottom(logOutput);
-            viewer.appendEntries(bucket.map(({message, type, timestamp, showTimestamp, workerId, jobId}) => ({
-                text: showTimestamp ? `[${timestamp}] ${message}` : String(message ?? ''),
-                kind: type || 'info',
-                meta: {workerId, jobId},
-            })));
+            viewer.appendEntries(formatted);
             _renderShellLogSource(src, {followBottom: shouldFollow});
             continue;
         }
@@ -214,13 +473,13 @@ function flushLogQueue() {
 
         // Use DocumentFragment for batch DOM insertion
         const fragment = document.createDocumentFragment();
-        bucket.forEach(({ message, type, timestamp, showTimestamp, workerId, jobId }) => {
+        formatted.forEach(({ text, kind, meta }) => {
             const logEntry = document.createElement('div');
-            logEntry.className = `log-entry log-${type}`;
-            logEntry.textContent = showTimestamp ? `[${timestamp}] ${message}` : message;
-            if (workerId) logEntry.dataset.workerId = workerId;
-            if (jobId) logEntry.dataset.jobId = jobId;
-            if (!_entryMatchesScope({ workerId, jobId })) {
+            logEntry.className = `log-entry log-${kind}`;
+            _renderShellLogLine(logEntry, text, kind);
+            if (meta.workerId) logEntry.dataset.workerId = meta.workerId;
+            if (meta.jobId) logEntry.dataset.jobId = meta.jobId;
+            if (!_entryMatchesScope(meta)) {
                 logEntry.style.display = 'none';
             }
             fragment.appendChild(logEntry);
@@ -247,19 +506,38 @@ function flushLogQueue() {
 // 日志面板是跨主机共用的（隐藏而非删除）：其他 Worker 的隐藏历史保留；
 // 没有 worker scope 的 Controller/本机操作日志在所有主机下都可见，因此
 // 也必须清掉，否则按钮会提示成功但烧写/上传日志仍原样留在页面。
-function clearWorkerLogs(workerId = '') {
+function clearWorkerLogs(workerId = '', sources = ['system', 'module']) {
     const scope = String(workerId || (window.workspaceWorkerId ? window.workspaceWorkerId() : ''));
+    const targetSources = Array.isArray(sources) && sources.length
+        ? sources.filter(src => src === 'system' || src === 'module')
+        : ['system', 'module'];
+    const sourceSet = new Set(targetSources);
 
     // requestAnimationFrame 尚未 flush 的旧日志也要同步丢弃，否则清空后
     // 下一帧又会被补回，看起来像“清除日志无效”。
     for (let index = _logQueue.length - 1; index >= 0; index--) {
+        const queuedSource = _logQueue[index].source === 'module' ? 'module' : 'system';
+        if (!sourceSet.has(queuedSource)) continue;
         const queuedWorker = String(_logQueue[index].workerId || '');
         if (!scope || !queuedWorker || queuedWorker === scope) {
             _logQueue.splice(index, 1);
         }
     }
 
-    for (const src of ['system', 'module']) {
+    for (const src of targetSources) {
+        const list = _persistedLogs[src];
+        if (!list) continue;
+        for (let index = list.length - 1; index >= 0; index--) {
+            const itemWorker = String(list[index]?.meta?.workerId || '');
+            if (!scope || !itemWorker || itemWorker === scope) {
+                list.splice(index, 1);
+            }
+        }
+        _restoredJobKeyCounts[src]?.clear();
+        _persistLogsNow(src);
+    }
+
+    for (const src of targetSources) {
         const viewer = _shellLogViewers[src];
         if (viewer) {
             viewer.clearWhere((item) => {
@@ -317,6 +595,15 @@ window.GmsResources.listen(document, 'click', (event) => {
     if (!button) return;
     switchLogTab('system');
 });
+
+window.GmsResources.listen(window, 'pagehide', () => {
+    if (_logQueue.length) flushLogQueue();
+    _persistLogsNow('system');
+    _persistLogsNow('module');
+});
+
+// 恢复同标签页会话内缓存的系统日志与测试日志（Ctrl+Shift+R 仅清系统日志）。
+_restorePersistedLogs();
 
 // The parser has already restored and rendered this selection.
 switchLogTab(state.currentLogTab, {persist: false});

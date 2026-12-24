@@ -19,7 +19,7 @@ Worker、设备租约、CTS/GTS/VTS/STS、固件、构建与报告；Web 和 Cod
 flowchart TB
     Browser["Web Browser"]
     Agent["Codex / Kimi / kkagent"]
-    Controller["FastAPI Controller"]
+    Controller["FastAPI Controller (Butler / 收敛 / 传输)"]
     DB[("Controller SQLite / State")]
     WorkerA["Linux Worker A"]
     WorkerB["Linux Worker B"]
@@ -41,7 +41,7 @@ flowchart TB
     WorkerB -->|"ADB / Fastboot"| Devices
     WorkerA --> Suite
     WorkerB --> Suite
-    Controller -->|"SSH"| Build
+    Controller -->|"SSH (ssh_pool)"| Build
     Controller --> External
 ```
 

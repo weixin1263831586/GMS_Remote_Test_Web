@@ -55,7 +55,7 @@
     flex: 0 0 var(--workspace-tab-width);
     align-items: center;
     justify-content: center;
-    gap: 5px;
+    gap: var(--ui-spacing-xs);
     width: var(--workspace-tab-width);
     min-width: var(--workspace-tab-width);
     max-width: var(--workspace-tab-width);
@@ -98,7 +98,7 @@
     justify-content: flex-end;
     flex-direction: row;
     flex-wrap: nowrap;
-    gap: var(--ui-spacing-sm);
+    gap: var(--ui-button-group-gap);
     min-width: 0;
     min-height: var(--ui-tab-height);
     margin: 0;

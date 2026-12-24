@@ -9468,7 +9468,7 @@
     },
     "/api/burn/firmware/async": {
       "post": {
-        "description": "Accept a firmware burn and return before the transfer/flash completes.\n\nThe synchronous endpoint holds the HTTP connection for the whole copy and\nflash. A client that caps one tool call (60s) therefore could not use it,\nand the previous workaround kept a detached CLI process with its own\ntask lifecycle beside the platform's. This endpoint registers the burn in\nthe shared task registry first, then runs the same workflow in-process, so\nstatus, ownership, lease fencing and restart recovery are the platform's.\n\nOnly inputs that outlive the request are accepted: a Worker/Controller\n``firmware_path`` or a staged chunk upload (``finalize_upload``). A\nmultipart ``firmware_file`` stream is closed when this response returns, so\nit stays on the synchronous endpoint and is rejected here.",
+        "description": "Accept a firmware burn and return before the transfer/flash completes.",
         "responses": {
           "200": {
             "content": {

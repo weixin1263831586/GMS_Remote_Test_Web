@@ -182,7 +182,7 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 12px;
+    gap: var(--ui-spacing-md);
     min-width: 0;
     box-sizing: border-box;
     min-height: var(--ui-modal-header-height);
@@ -279,7 +279,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--ui-spacing-sm);
+    gap: var(--ui-button-group-gap);
     justify-content: flex-end;
     flex-shrink: 0;
     margin-top: var(--ui-spacing-lg);
@@ -411,7 +411,7 @@ body.modal-open {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: var(--ui-spacing-sm);
+    gap: var(--ui-button-group-gap);
     min-width: 0;
     flex-shrink: 0;
 }
@@ -426,7 +426,9 @@ body.modal-open {
 .modal-empty-cell { text-align: center; }
 .modal-error-text { color: var(--danger-color); }
 
-.modal-inline-action { margin-inline-start: var(--ui-spacing-sm); }
+.modal-inline-action { margin-inline-start: var(--ui-button-group-gap); }
+.sidebar-settings-tabs { display: flex; gap: var(--ui-button-group-gap); padding: 4px; border-radius: 8px; background: var(--darker-bg); flex-shrink: 0; }
+.guide-image-actions { margin-left: auto; display: flex; align-items: center; gap: var(--ui-button-group-gap); }
 .modal-state-error, [data-modal-status="error"] { color: var(--danger-color); }
 .modal-state-success, [data-modal-status="success"] { color: var(--success-color); }
 [data-modal-status="info"] { color: var(--text-secondary); }
@@ -466,7 +468,7 @@ body.modal-open {
     min-width: var(--ui-action-reserved-width);
     max-width: var(--ui-action-reserved-width);
     padding-inline: 1px;
-    gap: 2px;
+    gap: var(--ui-compact-list-line-gap);
     white-space: nowrap;
     overflow-wrap: normal;
 }
