@@ -20,6 +20,7 @@ from features.redmine.service import RedmineService
 
 _USER_REDMINE_SERVICES: dict[str, RedmineService] = {}
 _USER_REDMINE_SERVICE_LOCK = threading.Lock()
+_USER_REDMINE_INIT_LOCKS: dict[str, threading.Lock] = {}
 _REPORT_ANALYZER_FACTORY = None
 _AI_ANALYZER_FACTORY = None
 _UNSET: Any = object()
@@ -62,7 +63,18 @@ def _build_user_redmine_service(owner_id: str) -> RedmineService:
 def get_redmine_service_for_owner(owner_id: str) -> RedmineService:
     with _USER_REDMINE_SERVICE_LOCK:
         service = _USER_REDMINE_SERVICES.get(owner_id)
-        if service is None:
-            service = _build_user_redmine_service(owner_id)
-            _USER_REDMINE_SERVICES[owner_id] = service
-        return service
+        if service is not None:
+            return service
+        init_lock = _USER_REDMINE_INIT_LOCKS.setdefault(owner_id, threading.Lock())
+    with init_lock:
+        with _USER_REDMINE_SERVICE_LOCK:
+            service = _USER_REDMINE_SERVICES.get(owner_id)
+            if service is not None:
+                return service
+        created = _build_user_redmine_service(owner_id)
+        with _USER_REDMINE_SERVICE_LOCK:
+            existing = _USER_REDMINE_SERVICES.get(owner_id)
+            if existing is not None:
+                return existing
+            _USER_REDMINE_SERVICES[owner_id] = created
+            return created

@@ -71,6 +71,18 @@ def test_unresponsive_ghost_transport_is_explicit_not_adb(cluster):
     assert protocols['GHOST'] == 'unresponsive'
 
 
+def test_loader_device_is_preserved_not_reported_as_adb(cluster):
+    cluster.repository.list_devices.return_value.append({
+        'worker_id': 'local', 'serial': 'RK-LOADER', 'state': 'loader',
+        'properties': {},
+    })
+
+    devices, _properties, protocols, _ = management_inventory.local_management_inventory()
+
+    assert 'RK-LOADER' in devices
+    assert protocols['RK-LOADER'] == 'rockusb-loader'
+
+
 def test_workspace_unresponsive_inventory_exposes_ghost_transport(cluster, monkeypatch):
     from features.devices import runtime
 

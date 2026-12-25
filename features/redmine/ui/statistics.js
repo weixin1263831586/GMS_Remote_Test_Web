@@ -170,11 +170,11 @@ function renderMiniIssueList(title, items, emptyText, sectionId) {
       </div>
     </div>`;
   }).join('');
-  return `<section class="stats-section" id="${sectionId || ''}"><h2>${esc(title)}</h2><div class="issue-mini-list">${rows || `<div class="muted">${esc(emptyText || '暂无数据')}</div>`}</div></section>`;
+  return `<section class="stats-section ui-workspace-panel" id="${sectionId || ''}"><div class="ui-panel-heading"><h2>${esc(title)}</h2></div><div class="issue-mini-list">${rows || `<div class="muted stats-section-empty">${esc(emptyText || '暂无数据')}</div>`}</div></section>`;
 }
 
 function renderSummaryHeader(title, controlsHtml, metaHtml) {
-  return `<div class="dashboard-summary-header ui-workspace-toolbar ui-workspace-toolbar--filter">
+  return `<div class="dashboard-summary-header ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter">
     <h2 class="dashboard-summary-title">${esc(title)}</h2>
     <div class="ui-toolbar-fields">${controlsHtml || ''}</div>
     <div class="muted dashboard-summary-meta">${metaHtml || ''}</div>
@@ -397,18 +397,21 @@ function renderDepartmentOverdue(data) {
       </td>
     </tr>`;
   }).join('');
-  const table = `<div class="dept-table-wrap">
-    <table class="dept-table">
-      <thead><tr><th class="col-person">人员</th><th>历史数量</th><th>未关闭</th><th>本地未关闭</th><th>待回复</th><th>RK ${sd}天未回复</th><th>客户 ${sd}天未回复</th><th>最长未回复天数</th><th>操作</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="9" class="muted">暂无配置用户</td></tr>'}</tbody>
-    </table>
-  </div>`;
+  const table = `<section class="dept-summary-section ui-workspace-panel">
+    <div class="ui-panel-heading"><h2>成员汇总</h2></div>
+    <div class="dept-table-wrap">
+      <table class="dept-table">
+        <thead><tr><th class="col-person">人员</th><th>历史数量</th><th>未关闭</th><th>本地未关闭</th><th>待回复</th><th>RK ${sd}天未回复</th><th>客户 ${sd}天未回复</th><th>最长未回复天数</th><th>操作</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="9" class="muted">暂无配置用户</td></tr>'}</tbody>
+      </table>
+    </div>
+  </section>`;
   document.getElementById('departmentContent').innerHTML = `
     <div class="ui-workspace-stack">
       ${cards}
       ${trendPanels}
+      ${table}
     </div>
-    ${table}
   `;
   // 部门选择移入 header 的 Tab 行（#statsToolbar），内容区不再重复。
   const statsToolbar = document.getElementById('statsToolbar');
@@ -445,7 +448,7 @@ async function loadDepartmentOverdue(force) {
   } catch (e) {
     if (signal.aborted || requestGeneration !== redmineDashboardRequestGeneration.department) return;
     if (hadRenderedDashboard) notifyUser('部门看板刷新失败', e.message, 'error');
-    else box.innerHTML = `<div class="muted">加载失败: ${esc(e.message)}</div>`;
+    else box.innerHTML = `<div class="ui-panel-frame stats-section-empty muted">加载失败: ${esc(e.message)}</div>`;
   } finally {
     window.GmsEmbeddedWorkspace.finishViewRequest('department', signal);
     if (requestGeneration === redmineDashboardRequestGeneration.department) box.setAttribute('aria-busy', 'false');
@@ -519,12 +522,11 @@ async function loadStatistics(force) {
           ${renderTrend('每月解决Redmine问题', workload.resolved_monthly || [], 'month', 'personal_monthly', redmineTrendNames)}
           ${renderTrend('每年解决Redmine问题', workload.resolved_yearly || [], 'year', 'personal_yearly', redmineTrendNames)}
         </div>
+        ${renderMiniIssueList('待回复的问题 (' + (lists.waiting_my_reply || []).length + ')', lists.waiting_my_reply || [], '暂无待回复问题', 'sec-waiting-reply')}
+        ${renderMiniIssueList('RK ' + sd + '天未回复客户的问题 (' + (lists.no_reply_3_days || []).length + ')', lists.no_reply_3_days || [], '暂无RK超过阈值未回复客户问题', 'sec-no-reply-3d')}
+        ${renderMiniIssueList('客户 ' + sd + '天未回复RK的问题 (' + (lists.customer_no_reply_3_days || []).length + ')', lists.customer_no_reply_3_days || [], '暂无客户超过阈值未回复RK问题', 'sec-customer-no-reply')}
+        ${renderMiniIssueList('缺失测试报告的问题 (' + (lists.missing_test_report || []).length + ')', lists.missing_test_report || [], '暂无缺失测试报告问题', 'sec-missing-report')}
       </div>
-
-      ${renderMiniIssueList('待回复的问题 (' + (lists.waiting_my_reply || []).length + ')', lists.waiting_my_reply || [], '暂无待回复问题', 'sec-waiting-reply')}
-      ${renderMiniIssueList('RK ' + sd + '天未回复客户的问题 (' + (lists.no_reply_3_days || []).length + ')', lists.no_reply_3_days || [], '暂无RK超过阈值未回复客户问题', 'sec-no-reply-3d')}
-      ${renderMiniIssueList('客户 ' + sd + '天未回复RK的问题 (' + (lists.customer_no_reply_3_days || []).length + ')', lists.customer_no_reply_3_days || [], '暂无客户超过阈值未回复RK问题', 'sec-customer-no-reply')}
-      ${renderMiniIssueList('缺失测试报告的问题 (' + (lists.missing_test_report || []).length + ')', lists.missing_test_report || [], '暂无缺失测试报告问题', 'sec-missing-report')}
     `;
     box.dataset.loaded = 'true';
     statsUserInitialized = false;
@@ -536,7 +538,7 @@ async function loadStatistics(force) {
   } catch (e) {
     if (signal.aborted || requestGeneration !== redmineDashboardRequestGeneration.stats) return;
     if (hadRenderedDashboard) notifyUser('个人看板刷新失败', e.message, 'error');
-    else box.innerHTML = `<div class="muted">加载失败: ${esc(e.message)}</div>`;
+    else box.innerHTML = `<div class="ui-panel-frame stats-section-empty muted">加载失败: ${esc(e.message)}</div>`;
   } finally {
     window.GmsEmbeddedWorkspace.finishViewRequest('stats', signal);
     if (requestGeneration === redmineDashboardRequestGeneration.stats) box.setAttribute('aria-busy', 'false');
@@ -595,16 +597,19 @@ function renderProjectDashboard(data) {
       <td class="project-filter-cell"></td>
     </tr>`;
   }).join('');
-  const table = `<div class="dept-table-wrap">
-    <table class="dept-table">
-      <thead><tr><th class="col-person">人员</th><th>项目内数量</th><th>未关闭</th><th>已关闭</th><th>操作</th><th class="project-filter-th">${openOnlyBtn || ''}</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="6" class="muted">暂无项目人员数据</td></tr>'}</tbody>
-    </table>
-  </div>`;
+  const table = `<section class="dept-summary-section ui-workspace-panel">
+    <div class="ui-panel-heading"><h2>成员汇总</h2></div>
+    <div class="dept-table-wrap">
+      <table class="dept-table">
+        <thead><tr><th class="col-person">人员</th><th>项目内数量</th><th>未关闭</th><th>已关闭</th><th>操作</th><th class="project-filter-th">${openOnlyBtn || ''}</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="6" class="muted">暂无项目人员数据</td></tr>'}</tbody>
+      </table>
+    </div>
+  </section>`;
   const details = assignees.filter(function(user) { return (user.issues || []).length > 0; }).map(function(user) {
     const issues = (user.issues || []).map(renderProjectIssue).join('');
-    return `<section class="dept-user-block" id="project-user-${esc(user.id || '')}">
-      <div class="dept-user-title"><h2>${esc(user.name || '-')} 未关闭问题 (${(user.issues || []).length})</h2></div>
+    return `<section class="dept-user-block ui-workspace-panel" id="project-user-${esc(user.id || '')}">
+      <div class="dept-user-title ui-panel-heading"><h2>${esc(user.name || '-')} 未关闭问题 (${(user.issues || []).length})</h2></div>
       <div class="issue-mini-list">${issues}</div>
     </section>`;
   }).join('');
@@ -615,8 +620,8 @@ function renderProjectDashboard(data) {
         ${cards}
       </div>
       ${table}
+      ${details || '<div class="ui-panel-frame stats-section-empty muted">当前项目暂无未关闭问题。</div>'}
     </div>
-    ${details || '<div class="muted" style="padding:12px">当前项目暂无未关闭问题。</div>'}
   `;
   document.getElementById('projectContent').dataset.loaded = 'true';
 }
@@ -646,7 +651,7 @@ async function loadProjectDashboard(force) {
   } catch (e) {
     if (signal.aborted || requestGeneration !== redmineDashboardRequestGeneration.project) return;
     if (hadRenderedDashboard) notifyUser('项目看板刷新失败', e.message, 'error');
-    else box.innerHTML = `<div class="muted">加载失败: ${esc(e.message)}</div>`;
+    else box.innerHTML = `<div class="ui-panel-frame stats-section-empty muted">加载失败: ${esc(e.message)}</div>`;
   } finally {
     window.GmsEmbeddedWorkspace.finishViewRequest('project', signal);
     if (requestGeneration === redmineDashboardRequestGeneration.project) box.setAttribute('aria-busy', 'false');

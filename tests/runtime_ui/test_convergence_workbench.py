@@ -104,19 +104,15 @@ class ConvergenceWorkbenchUiTest(RuntimeUiHarness):
         page_errors: list[str] = []
         page.on("pageerror", lambda err: page_errors.append(str(err)))
         try:
-            me = page.request.get(f"{self.base_url}/api/auth/me")
+            me = page.request.get(f"{self.base_url}/api/auth/status")
             self.assertTrue(me.ok, me.text())
-            owner_id = str(me.json().get("data", {}).get("id") or me.json().get("id") or "")
+            owner_id = str(me.json().get("user", {}).get("id") or me.json().get("id") or "")
             self.assertTrue(owner_id, me.text())
             base_run_id = self._seed_baseline_run_and_report(owner_id)
 
-            page.goto(f"{self.base_url}/automation", wait_until="domcontentloaded")
+            # 1. Open 智能收敛 workbench pane via ?tab=convergence (primary tabs are runs/plans/ops)
+            page.goto(f"{self.base_url}/automation?tab=convergence", wait_until="domcontentloaded")
             page.wait_for_function("() => document.documentElement.dataset.initialDataState === 'settled'")
-
-            # 1. Switch to 智能收敛 tab
-            conv_tab = page.locator('[data-workflow="convergence"]')
-            expect(conv_tab).to_be_visible()
-            conv_tab.click()
             expect(page.locator("#workflow-pane-convergence")).to_have_class(
                 "workflow-pane active"
             )

@@ -377,9 +377,14 @@
     background: var(--card-bg);
     color: var(--text-primary);
 }
-.kb-editor-toolbar {
+.ui-workspace-toolbar.kb-editor-toolbar {
     flex-wrap: wrap;
-    gap: var(--ui-spacing-sm);
+    gap: var(--ui-button-group-gap);
+}
+.ui-workspace-toolbar.kb-directory-heading,
+#page-notes [data-kb-source-form].ui-workspace-toolbar,
+#page-notes [data-kb-wiki] .ui-workspace-toolbar {
+    gap: var(--ui-button-group-gap);
 }
 .kb-editor-toolbar > :is(button, a, [data-kb-doc-status]) {
     flex: 0 0 auto;

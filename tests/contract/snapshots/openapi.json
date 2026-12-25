@@ -305,6 +305,11 @@
             "title": "Baudrate",
             "type": "integer"
           },
+          "bytesize": {
+            "default": 8,
+            "title": "Bytesize",
+            "type": "integer"
+          },
           "capture_enabled": {
             "default": false,
             "title": "Capture Enabled",
@@ -333,11 +338,31 @@
             "title": "Note",
             "type": "string"
           },
+          "parity": {
+            "default": "N",
+            "title": "Parity",
+            "type": "string"
+          },
+          "rtscts": {
+            "default": false,
+            "title": "Rtscts",
+            "type": "boolean"
+          },
+          "stopbits": {
+            "default": 1,
+            "title": "Stopbits",
+            "type": "number"
+          },
           "worker_id": {
             "default": "",
             "maxLength": 120,
             "title": "Worker Id",
             "type": "string"
+          },
+          "xonxoff": {
+            "default": false,
+            "title": "Xonxoff",
+            "type": "boolean"
           }
         },
         "title": "BindingUpdate",
@@ -3090,6 +3115,240 @@
           }
         },
         "title": "RadarConfig",
+        "type": "object"
+      },
+      "RemoteSerialBreakRequest": {
+        "properties": {
+          "baudrate": {
+            "default": 1500000,
+            "title": "Baudrate",
+            "type": "integer"
+          },
+          "bytesize": {
+            "default": 8,
+            "title": "Bytesize",
+            "type": "integer"
+          },
+          "device_path": {
+            "maxLength": 256,
+            "minLength": 5,
+            "title": "Device Path",
+            "type": "string"
+          },
+          "duration": {
+            "default": 0.25,
+            "maximum": 2,
+            "minimum": 0.05,
+            "title": "Duration",
+            "type": "number"
+          },
+          "parity": {
+            "default": "N",
+            "title": "Parity",
+            "type": "string"
+          },
+          "rtscts": {
+            "default": false,
+            "title": "Rtscts",
+            "type": "boolean"
+          },
+          "stopbits": {
+            "default": 1,
+            "title": "Stopbits",
+            "type": "number"
+          },
+          "xonxoff": {
+            "default": false,
+            "title": "Xonxoff",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "device_path"
+        ],
+        "title": "RemoteSerialBreakRequest",
+        "type": "object"
+      },
+      "RemoteSerialControlRequest": {
+        "properties": {
+          "baudrate": {
+            "default": 1500000,
+            "title": "Baudrate",
+            "type": "integer"
+          },
+          "bytesize": {
+            "default": 8,
+            "title": "Bytesize",
+            "type": "integer"
+          },
+          "device_path": {
+            "maxLength": 256,
+            "minLength": 5,
+            "title": "Device Path",
+            "type": "string"
+          },
+          "dtr": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dtr"
+          },
+          "parity": {
+            "default": "N",
+            "title": "Parity",
+            "type": "string"
+          },
+          "rts": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rts"
+          },
+          "rtscts": {
+            "default": false,
+            "title": "Rtscts",
+            "type": "boolean"
+          },
+          "stopbits": {
+            "default": 1,
+            "title": "Stopbits",
+            "type": "number"
+          },
+          "xonxoff": {
+            "default": false,
+            "title": "Xonxoff",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "device_path"
+        ],
+        "title": "RemoteSerialControlRequest",
+        "type": "object"
+      },
+      "RemoteSerialReadRequest": {
+        "properties": {
+          "baudrate": {
+            "default": 1500000,
+            "title": "Baudrate",
+            "type": "integer"
+          },
+          "bytesize": {
+            "default": 8,
+            "title": "Bytesize",
+            "type": "integer"
+          },
+          "device_path": {
+            "maxLength": 256,
+            "minLength": 5,
+            "title": "Device Path",
+            "type": "string"
+          },
+          "max_bytes": {
+            "default": 16384,
+            "maximum": 65536,
+            "minimum": 256,
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "parity": {
+            "default": "N",
+            "title": "Parity",
+            "type": "string"
+          },
+          "read_seconds": {
+            "default": 0.5,
+            "maximum": 2,
+            "minimum": 0.1,
+            "title": "Read Seconds",
+            "type": "number"
+          },
+          "rtscts": {
+            "default": false,
+            "title": "Rtscts",
+            "type": "boolean"
+          },
+          "stopbits": {
+            "default": 1,
+            "title": "Stopbits",
+            "type": "number"
+          },
+          "xonxoff": {
+            "default": false,
+            "title": "Xonxoff",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "device_path"
+        ],
+        "title": "RemoteSerialReadRequest",
+        "type": "object"
+      },
+      "RemoteSerialWriteRequest": {
+        "properties": {
+          "append_newline": {
+            "default": false,
+            "title": "Append Newline",
+            "type": "boolean"
+          },
+          "baudrate": {
+            "default": 1500000,
+            "title": "Baudrate",
+            "type": "integer"
+          },
+          "bytesize": {
+            "default": 8,
+            "title": "Bytesize",
+            "type": "integer"
+          },
+          "data": {
+            "default": "",
+            "maxLength": 4096,
+            "title": "Data",
+            "type": "string"
+          },
+          "device_path": {
+            "maxLength": 256,
+            "minLength": 5,
+            "title": "Device Path",
+            "type": "string"
+          },
+          "parity": {
+            "default": "N",
+            "title": "Parity",
+            "type": "string"
+          },
+          "rtscts": {
+            "default": false,
+            "title": "Rtscts",
+            "type": "boolean"
+          },
+          "stopbits": {
+            "default": 1,
+            "title": "Stopbits",
+            "type": "number"
+          },
+          "xonxoff": {
+            "default": false,
+            "title": "Xonxoff",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "device_path"
+        ],
+        "title": "RemoteSerialWriteRequest",
         "type": "object"
       },
       "ReportCopyCreate": {
@@ -16370,6 +16629,246 @@
         ]
       }
     },
+    "/api/devices/console/workers/{worker_id}/ports": {
+      "get": {
+        "description": "Discover serial ports attached to a remote cluster Worker.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Remote Worker Serial Ports",
+        "tags": [
+          "devices-console"
+        ]
+      }
+    },
+    "/api/devices/console/workers/{worker_id}/ports/break": {
+      "post": {
+        "description": "Send a hardware BREAK signal to a serial port on a remote cluster Worker.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteSerialBreakRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Remote Worker Serial Break",
+        "tags": [
+          "devices-console"
+        ]
+      }
+    },
+    "/api/devices/console/workers/{worker_id}/ports/control": {
+      "post": {
+        "description": "Toggle DTR/RTS modem control lines on a remote cluster Worker serial port.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteSerialControlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Remote Worker Serial Control",
+        "tags": [
+          "devices-console"
+        ]
+      }
+    },
+    "/api/devices/console/workers/{worker_id}/ports/read": {
+      "post": {
+        "description": "Read a bounded live sample from a serial port on a remote cluster Worker.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteSerialReadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Remote Worker Serial Tail",
+        "tags": [
+          "devices-console"
+        ]
+      }
+    },
+    "/api/devices/console/workers/{worker_id}/ports/write": {
+      "post": {
+        "description": "Write a bounded UTF-8 payload to a serial port on a remote cluster Worker.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteSerialWriteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Write Remote Worker Serial",
+        "tags": [
+          "devices-console"
+        ]
+      }
+    },
     "/api/devices/db/query": {
       "post": {
         "requestBody": {
@@ -28027,47 +28526,6 @@
           }
         },
         "summary": "Get Api Help"
-      }
-    },
-    "/api/system/skills": {
-      "get": {
-        "description": "下载技能 zip（目录重构后的兼容端点包装）\n\n旧结构 zips skills/<name>/；新结构的技能源位于\nagent/gms-remote-test/skill/（内容即旧 skills/gms-remote-test/ 主体）。\n这里将 skill/ 内容以 gms-remote-test/ 根打包，保持下载语义不变。\n唯一合法的 skill_name 是 gms-remote-test。\n\nReturns:\n    ZIP 文件下载",
-        "parameters": [
-          {
-            "description": "技能名称（兼容参数：当前唯一技能源是 agent/gms-remote-test/skill/）",
-            "in": "query",
-            "name": "skill_name",
-            "required": false,
-            "schema": {
-              "default": "gms-remote-test",
-              "description": "技能名称（兼容参数：当前唯一技能源是 agent/gms-remote-test/skill/）",
-              "title": "Skill Name",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [],
-        "summary": "Download Skills Zip"
       }
     },
     "/api/system/tools/jq": {

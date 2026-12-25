@@ -101,7 +101,8 @@ button:where(
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
     .ui-multi-select-trigger, select > button
-)) {
+)),
+a:where(.btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger):not([hidden]) {
     box-sizing: border-box;
     display: inline-block;
     align-content: center;
@@ -117,6 +118,7 @@ button:where(
     color: var(--text-primary);
     line-height: var(--ui-control-line-height);
     text-align: center;
+    text-decoration: none;
     white-space: normal;
     overflow-wrap: anywhere;
     cursor: pointer;
@@ -144,7 +146,8 @@ button:where(
     .tools-category-name, .btn-act, .modal-window-header-actions button,
     .ui-multi-select-trigger, select > button
 )),
-button:where(.ui-segmented .btn-xs, .ui-pagination button):not(:where([hidden], :has(> :not(.ui-icon, .test-action-icon, .reboot-icon)))) {
+button:where(.ui-segmented .btn-xs, .ui-pagination button):not(:where([hidden], :has(> :not(.ui-icon, .test-action-icon, .reboot-icon)))),
+a:where(.btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger):not(:where([hidden], :has(> :not(.ui-icon, .test-action-icon, .reboot-icon)))) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -196,7 +199,8 @@ button:where(
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
     .ui-multi-select-trigger, select > button
-)) {
+)),
+a:where(.btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger):not(:where(:has(> *), [hidden])) {
     --ui-action-content-block-start: 2px;
     padding-block-start: var(--ui-action-content-block-start);
 }
@@ -217,9 +221,12 @@ button:where(
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
     .ui-multi-select-trigger, select > button
-)):hover:not(:disabled) {
+)):hover:not(:disabled),
+a:where(.btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger):not([hidden]):hover {
     background: var(--lighter-bg);
     border-color: var(--primary-light);
+    color: var(--text-primary);
+    text-decoration: none;
     box-shadow: none;
     transform: none;
 }
@@ -282,7 +289,8 @@ button:where(
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
     .ui-multi-select-trigger, select > button
-)) { min-height: var(--ui-touch-target-height); }
+)),
+    a:where(.btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger):not([hidden]) { min-height: var(--ui-touch-target-height); }
     button:is(.btn-danger,.danger,.warn) { min-height: var(--ui-touch-target-danger-height); }
 }
 

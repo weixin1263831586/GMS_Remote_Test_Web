@@ -1,9 +1,7 @@
 """Connection labels must describe observed ADB state and reflect failed reads."""
 import json
 
-from playwright.sync_api import expect
-
-from tests.runtime_ui.harness import RuntimeUiHarness
+from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 def respond(route, payload, status=200):

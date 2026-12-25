@@ -3,9 +3,7 @@
 import json
 import re
 
-from playwright.sync_api import expect
-
-from tests.runtime_ui.harness import RuntimeUiHarness
+from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 PNG_1X1 = (

@@ -378,13 +378,45 @@ async function rebootDevices() {
             showToast('所选设备当前不可重启，请重新选择', 'warning');
             return;
         }
-        await apiCall(workerId ? '/api/cluster/devices/actions' : '/api/devices/reboot', 'POST',
+        const response = await apiCall(
+            workerId ? '/api/cluster/devices/actions' : '/api/devices/reboot',
+            'POST',
             workerId ? {worker_id: workerId, devices, action: 'reboot'}
-                     : {devices});
-        addWorkerLog(workerId, `正在重启 ${devices.length} 台设备...`, 'info');
-        showToast('设备正在重启', 'success');
+                     : {devices}
+        );
+        const results = response?.results
+            || response?.data?.results
+            || response?.command?.result?.results;
+        if (Array.isArray(results) && results.length > 0) {
+            const failed = results.filter(item => item && item.success === false);
+            const succeeded = results.length - failed.length;
+            if (failed.length === results.length) {
+                const detail = failed
+                    .map(item => `${item.device || ''}: ${item.output || item.error || '重启失败'}`.replace(/^:\s*/, ''))
+                    .join('；');
+                addWorkerLog(workerId, `重启设备失败：${detail}`, 'error');
+                showToast(`重启设备失败：${detail}`, 'error');
+                loadDevices(true).catch(() => {});
+                return;
+            }
+            if (failed.length > 0) {
+                const detail = failed
+                    .map(item => `${item.device || ''}: ${item.output || item.error || '重启失败'}`.replace(/^:\s*/, ''))
+                    .join('；');
+                addWorkerLog(workerId, `部分设备重启失败（成功 ${succeeded} / 失败 ${failed.length}）：${detail}`, 'warning');
+                showToast(`部分设备重启失败（成功 ${succeeded} / 失败 ${failed.length}）`, 'warning');
+            } else {
+                addWorkerLog(workerId, `正在重启 ${succeeded} 台设备...`, 'info');
+                showToast('设备正在重启', 'success');
+            }
+        } else {
+            addWorkerLog(workerId, `正在重启 ${devices.length} 台设备...`, 'info');
+            showToast('设备正在重启', 'success');
+        }
         if (state.usbipConnected) {
             scheduleUsbipReconnect('USB/IP 设备正在重启');
+        } else {
+            loadDevices(true).catch(() => {});
         }
     } catch (error) {
         addLogEntry('重启设备失败: ' + error.message, 'error');
@@ -397,7 +429,7 @@ async function rebootDevices() {
 // POST 本身（200 信封或 accepted）只代表命令已受理，因此只有每台都确认
 // 擦除成功才报完成。
 async function factoryResetDevices() {
-    if (!validateRebootDeviceSelection()) return;
+    if (!validateFactoryResetDeviceSelection()) return;
 
     const selectedDeviceSerials = Array.from(state.selectedDevices).map(deviceId => {
         const device = state.devices.find(d =>
@@ -420,7 +452,7 @@ async function factoryResetDevices() {
 
     try {
         const workerId = selectedClusterWorker();
-        const devices = selectedRebootDeviceIds();
+        const devices = selectedFactoryResetDeviceIds();
         if (!devices.length) {
             showToast('所选设备当前不可恢复出厂，请重新选择', 'warning');
             return;

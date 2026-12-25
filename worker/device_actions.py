@@ -35,9 +35,9 @@ from foundation.fastboot_workflow import (
     diagnose_gsi_burn_failure,
     factory_reset_with_runner,
     fastboot_failure_detail,
-    fastboot_lists_serial,
     subprocess_runner,
     vendor_partition,
+    verify_bootloader_reboot,
 )
 from foundation.firmware_flash_policy import (
     format_rockusb_loader_listing_error,
@@ -618,6 +618,9 @@ def _bootloader_side_effect_argv(argv: list[str]) -> bool:
     )
 
 
+BOOTLOADER_FASTBOOTD_WAIT_SECONDS = 60
+
+
 def _bootloader_lock_unlock_via_fastboot(
     serial: str,
     verb: str,
@@ -659,44 +662,26 @@ def _bootloader_lock_unlock_via_fastboot(
                             **({"applied_pending_boot": True} if applied else {}))
 
     def wait_android_started(*, is_user_build: bool = False) -> dict[str, Any]:
-        """fastboot 消失不能证明 Android 已启动：get-state + shell 可用确认。
-
-        user 固件锁定/解锁会擦除 userdata 并默认关闭 USB 调试，开机进入
-        Setup Wizard 后不会拉起 adbd；确认设备已离开 fastboot 且未落入
-        recovery 即视为重启生效，避免 90s 超时误判。
-        """
-        if is_user_build:
-            for attempt in range(6):
-                listing = run_local_command(["fastboot", "devices"], timeout=10)
-                if (
-                    listing.ok
-                    and not remote_work_unconfirmed(listing)
-                    and not fastboot_lists_serial(listing, serial)
-                ):
-                    state = run_local_command(["adb", "-s", serial, "get-state"], timeout=5)
-                    if state.ok and state.stdout.strip().lower() == "recovery":
-                        output.append("OEM 命令已生效，但设备进入 recovery 未启动到 Android")
-                        return failure_item(applied_pending_boot=True)
-                    output.append("OEM 命令已生效，user 固件已离开 Fastboot 正在开机（首次开机 USB 调试默认关闭）")
-                    return {"device": serial, "success": True,
-                            "output": "\n".join(part for part in output if part)}
-                if attempt + 1 < 6:
-                    time.sleep(3)
-            output.append("OEM 命令已生效，但设备仍停留在 Fastboot 模式")
-            return failure_item(applied_pending_boot=True)
-
-        deadline = time.monotonic() + BOOTLOADER_ANDROID_WAIT_SECONDS
-        while time.monotonic() < deadline:
-            state = run_local_command(["adb", "-s", serial, "get-state"], timeout=5)
-            if state.ok and state.stdout.strip() == "device" and _adb_transport_alive(serial):
-                output.append("OEM 命令已生效，设备已重启并恢复 ADB")
-                return {"device": serial, "success": True,
-                        "output": "\n".join(part for part in output if part)}
-            time.sleep(BOOTLOADER_ANDROID_POLL_SECONDS)
-        output.append("OEM 命令已生效，但未观察到设备重启恢复 ADB（Android 未起来）")
+        verification = verify_bootloader_reboot(
+            serial,
+            lambda argv, timeout: run_local_command(argv, timeout=timeout),
+            is_user_build=is_user_build,
+            android_wait_seconds=BOOTLOADER_ANDROID_WAIT_SECONDS,
+            android_poll_seconds=BOOTLOADER_ANDROID_POLL_SECONDS,
+            sleep=time.sleep,
+            monotonic=time.monotonic,
+            adb_ready_check=lambda: _adb_transport_alive(serial),
+        )
+        output.append(verification.detail)
+        if verification.booted:
+            return {
+                "device": serial,
+                "success": True,
+                "output": "\n".join(part for part in output if part),
+            }
         return failure_item(applied_pending_boot=True)
 
-    preparer = FastbootPreparer(runner)
+    preparer = FastbootPreparer(runner, sleep=time.sleep, monotonic=time.monotonic)
     try:
         prepared = preparer.prepare_bootloader(serial)
         if not _rockchip_bootloader_identity(prepared.identity):
@@ -711,22 +696,19 @@ def _bootloader_lock_unlock_via_fastboot(
     except _BootloaderFlowStoppedError as exc:
         return stopped_item(exc)
     except FastbootPreparationError as exc:
-        # uboot 明确拒绝（unrecognized 兜底已尝试）、进入失败或传输类失败：
-        # 按干净失败上报，设备由人工处置。
         output.append(str(exc))
         return failure_item()
-    # OEM 已生效：单次 reboot 回系统（uboot 解锁擦除后常自行重启，先探测；
-    # listing 退出未确认即截断停止，不视作自行重启）。
+
+    # OEM 已生效：委托 FastbootPreparer 完成 fastbootd 衔接与重启（不擦除 userdata）。
     try:
-        listing = runner(["fastboot", "devices"], 10)
-        if listing.ok and not fastboot_lists_serial(listing, serial):
-            return wait_android_started(is_user_build=prepared.is_user_build)
-        reboot = runner(["fastboot", "-s", serial, "reboot"], 30)
+        settled, settle_outputs, settle_error = preparer.settle_fastbootd_and_reboot(
+            serial, fastbootd_wait_seconds=BOOTLOADER_FASTBOOTD_WAIT_SECONDS,
+        )
     except _BootloaderFlowStoppedError as exc:
         return stopped_item(exc, applied=True)
-    output.append(reboot.output)
-    if fastboot_failure_detail(reboot) is not None:
-        output.append("重启请求被设备拒绝；OEM 命令已生效，设备仍在 fastboot")
+    output.extend(settle_outputs)
+    if not settled:
+        output.append(settle_error)
         return failure_item(applied_pending_boot=True)
     return wait_android_started(is_user_build=prepared.is_user_build)
 
@@ -1126,7 +1108,15 @@ def execute_device_action(
         if action in {"reboot", "reboot_bootloader", "reboot_recovery", "reboot_fastbootd"}:
             target = {"reboot": "", "reboot_bootloader": "bootloader",
                       "reboot_recovery": "recovery", "reboot_fastbootd": "fastboot"}[action]
-            if attached[serial].get("state") == "fastboot":
+            state = attached[serial].get("state")
+            if state in {"rockusb-loader", "loader", "maskrom"}:
+                if action != "reboot":
+                    results.append({"device": serial, "success": False,
+                                    "output": "requested reboot mode requires an ADB or Fastboot connection"})
+                    continue
+                results.append(_reboot_rockusb_loader(serial, options.get("_validate_fencing")))
+                continue
+            if state == "fastboot":
                 if action not in {"reboot", "reboot_fastbootd"}:
                     results.append({"device": serial, "success": False,
                                     "output": "requested reboot mode requires an ADB connection"})
@@ -1180,6 +1170,38 @@ def _loader_listing_error(listed: CommandResult, count: int | None) -> str:
         ok=listed.ok,
         count=count,
     )
+
+
+def _resolve_upgrade_tool() -> Path:
+    bundled = Path(__file__).resolve().parent.parent / "tools" / "upgrade_tool"
+    tool = Path(env_get("GMS_WORKER_UPGRADE_TOOL", str(bundled))).resolve()
+    if not tool.is_file() or not os.access(tool, os.X_OK):
+        raise RuntimeError("upgrade_tool is not installed on this Worker")
+    return tool
+
+
+def _reboot_rockusb_loader(
+    serial: str,
+    validate_fencing: Callable[[], None] | None = None,
+) -> dict[str, Any]:
+    """Reset a single attached RockUSB Loader device via ``upgrade_tool rd``."""
+    try:
+        tool = _resolve_upgrade_tool()
+    except RuntimeError as exc:
+        return {"device": serial, "success": False, "output": str(exc)}
+    listed = run_local_command([str(tool), "ld"], timeout=20)
+    count = parse_rockusb_ld_count(listed.stdout or "")
+    if not listed.ok or count != 1:
+        return {"device": serial, "success": False, "output": _loader_listing_error(listed, count)}
+    if callable(validate_fencing):
+        validate_fencing()
+    completed = run_local_command([str(tool), "rd"], timeout=30)
+    return {
+        "device": serial,
+        "success": completed.ok,
+        "output": (completed.stdout or completed.stderr or "").strip(),
+        **_unconfirmed_exit(completed),
+    }
 
 
 def _wait_until_single_loader(tool: Path) -> None:

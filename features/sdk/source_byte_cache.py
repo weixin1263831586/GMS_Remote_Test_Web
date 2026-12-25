@@ -85,6 +85,7 @@ class SourceByteCache:
         )
         # Reservation order doubles as the LRU order of the gross byte budget.
         self._sizes: OrderedDict[CacheKey, int] = OrderedDict()
+        self._total_bytes: int = 0
         self._lock = threading.Lock()
 
     def admits(self, size: int) -> bool:
@@ -95,7 +96,9 @@ class SourceByteCache:
         with self._lock:
             blob = self._entries.get(key)
             if blob is None:
-                self._sizes.pop(key, None)
+                removed = self._sizes.pop(key, None)
+                if removed is not None:
+                    self._total_bytes -= removed
             elif key in self._sizes:
                 self._sizes.move_to_end(key)
             return blob
@@ -105,34 +108,38 @@ class SourceByteCache:
         if not self.admits(size):
             return
         with self._lock:
-            self._sizes.pop(key, None)
+            previous = self._sizes.pop(key, None)
+            if previous is not None:
+                self._total_bytes -= previous
             self._sizes[key] = size
+            self._total_bytes += size
             self._entries.set(key, blob)
-            self._evict()
+            if self._total_bytes > self.max_total_bytes or len(self._sizes) > (self._entries.max_entries or len(self._sizes)):
+                self._evict()
 
     def _evict(self) -> None:
-        # Iteration does not change the underlying cache's access order.
+        # Reconcile any TTL-expired or entry-capped items only when budget pressure arises.
         self._prune_sizes()
-        total = sum(self._sizes.values())
-        while total > self.max_total_bytes and self._sizes:
+        while self._total_bytes > self.max_total_bytes and self._sizes:
             oldest, size = self._sizes.popitem(last=False)
             self._entries.invalidate(oldest)
-            total -= size
+            self._total_bytes -= size
 
     def _prune_sizes(self) -> None:
         live = set(self._entries)
         for stale in [key for key in self._sizes if key not in live]:
-            del self._sizes[stale]
+            self._total_bytes -= self._sizes.pop(stale)
 
     def total_bytes(self) -> int:
         with self._lock:
             self._prune_sizes()
-            return sum(self._sizes.values())
+            return self._total_bytes
 
     def clear(self) -> None:
         with self._lock:
             self._entries.clear()
             self._sizes.clear()
+            self._total_bytes = 0
 
 
 source_byte_cache = SourceByteCache()

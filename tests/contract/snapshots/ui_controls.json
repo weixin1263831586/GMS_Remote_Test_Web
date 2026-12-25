@@ -1121,7 +1121,6 @@
       "onReportCopySourceSuiteChange",
       "onReportCopySourceWorkerChange",
       "onReportCopyTargetWorkerChange",
-      "onTestResultsFilterChange",
       "onWeeklyReportMemberChange",
       "openClientAccountSwitchModal",
       "openClusterDeviceInfo",

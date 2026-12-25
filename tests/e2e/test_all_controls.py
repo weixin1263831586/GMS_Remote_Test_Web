@@ -2,9 +2,8 @@ import json
 import re
 from urllib.parse import urlparse
 
-from playwright.sync_api import expect
-
 from tests.runtime_ui import harness as runtime_ui_smoke
+from tests.runtime_ui.harness import expect
 
 
 INVENTORY_SCRIPT = """

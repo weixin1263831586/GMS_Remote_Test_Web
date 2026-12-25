@@ -478,7 +478,7 @@ class ModalRedesignTests(RuntimeUiHarness):
                     panel = page.locator("#test-results-list")
                     toolbar = page.locator("#test-results-modal .test-results-toolbar")
                     expect(toolbar).to_have_css("height", "36px")
-                    refresh = toolbar.locator("button")
+                    refresh = toolbar.locator('button[data-click="loadTestResults"]')
                     expect(refresh).to_have_css("height", "24px")
                     for label, busy in (("刷新", False), ("刷新中", True), ("刷新", False)):
                         refresh.evaluate("(el, busy) => setActionButtonBusy(el, busy, '刷新中')", busy)

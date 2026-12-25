@@ -272,7 +272,11 @@
         // 操作完成后刷新 overlay 状态。
         let dcfgOvrPollTimer = null;
         function dcfgOvrPollUntilReachable(context = dcfgCaptureContext(), timeoutMs = 180000) {
-            if (dcfgOvrPollTimer) { dcfgOvrPollTimer(); dcfgOvrPollTimer = null; }
+            if (dcfgOvrPollTimer) {
+                if (typeof dcfgOvrPollTimer === 'function') dcfgOvrPollTimer();
+                else clearTimeout(dcfgOvrPollTimer);
+                dcfgOvrPollTimer = null;
+            }
             const startedAt = Date.now();
             const tick = async () => {
                 if (!dcfgContextIsCurrent(context)) {

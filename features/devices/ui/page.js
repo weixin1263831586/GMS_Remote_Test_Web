@@ -593,12 +593,12 @@
                         : payloadText.length;
                     if (pendingAckBytes >= 16384) {
                         if (ackFlushTimer) {
-                            clearTimeout(ackFlushTimer);
+                            ackFlushTimer();
                             ackFlushTimer = null;
                         }
                         flushSerialAck();
                     } else if (!ackFlushTimer) {
-                        ackFlushTimer = setTimeout(flushSerialAck, 50);
+                        ackFlushTimer = window.GmsResources.timeout(flushSerialAck, 50);
                     }
                 }
             }

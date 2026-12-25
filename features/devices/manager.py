@@ -2,11 +2,13 @@
 设备管理 - 核心业务逻辑
 """
 import logging
+import os
 import re
 import shlex
 import subprocess
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from foundation import adb_suppression
@@ -14,6 +16,7 @@ from foundation.adb_binary import adb_binary
 from foundation.command_result import CommandResult, remote_work_unconfirmed
 from foundation.error_model import ApiError
 from foundation.fastboot_workflow import factory_reset_with_runner
+from foundation.firmware_flash_policy import parse_rockusb_ld_count
 from foundation.networking import is_local_host
 from foundation.processes import run_local_command
 from foundation.remote_execution import (
@@ -26,6 +29,7 @@ from foundation.remote_execution import (
 from foundation.security import is_safe_device_id
 
 from .adb.operations import (
+    RebootResult,
     fastboot_reboot_with_runner,
     reboot_with_runner,
     root_and_remount,
@@ -514,6 +518,110 @@ class DeviceManager:
             if created_ssh and ssh:
                 self.ssh_manager.return_connection(ssh)
 
+    def _reboot_rockusb_loader_device(
+        self,
+        device_id: str,
+        config: dict[str, Any],
+        ssh,
+        run_adb,
+        *,
+        on_result=None,
+        wait_for_online: bool = True,
+        wait_timeout: float = 120.0,
+        poll_interval: float = 2.0,
+    ) -> RebootResult:
+        """通过 ``upgrade_tool rd`` 重启处于 Rockusb Loader 模式的设备。
+
+        ``upgrade_tool rd`` 不支持按串号定向，必须在执行前通过 ``upgrade_tool ld``
+        校验当前主机恰好只有 1 台 Loader 设备，避免误重启其他设备。
+        """
+        if is_local_host(config.get("ubuntu_host", "")):
+            configured = os.environ.get("GMS_WORKER_UPGRADE_TOOL", "").strip()
+            tool = (
+                Path(configured).expanduser()
+                if configured
+                else Path(__file__).resolve().parents[2] / "tools" / "upgrade_tool"
+            )
+            if not tool.is_file():
+                return RebootResult(False, output=f"upgrade_tool 不存在: {tool}")
+            ld_res = run_local_command([str(tool), "ld"], timeout=15)
+            if not ld_res.ok:
+                return RebootResult(
+                    False,
+                    output=(ld_res.stderr or ld_res.stdout or "upgrade_tool ld 执行失败").strip(),
+                )
+            loader_count = parse_rockusb_ld_count(ld_res.stdout or "")
+            if loader_count != 1:
+                return RebootResult(
+                    False,
+                    output=(
+                        f"当前主机检测到 {loader_count} 台 Loader 设备，"
+                        "upgrade_tool rd 仅支持单台 Loader 设备安全重启"
+                    ),
+                )
+            rd_res = run_local_command([str(tool), "rd"], timeout=30)
+        else:
+            gms_suite_dir = str(config.get("gms_suite_dir") or "").strip()
+            candidates = []
+            if gms_suite_dir:
+                candidates.append(f"{gms_suite_dir.rstrip('/')}/.gms_upgrade_tool")
+            candidates.append("upgrade_tool")
+            probe_cmd = " || ".join(f"command -v {shlex.quote(c)}" for c in candidates)
+            probe_res = self.ssh_manager.execute_command(ssh, probe_cmd, timeout=10)
+            remote_tool = (
+                (probe_res.stdout or "").strip().splitlines()[0].strip()
+                if probe_res.ok and (probe_res.stdout or "").strip()
+                else ""
+            )
+            if not remote_tool:
+                return RebootResult(False, output="远端主机未找到 upgrade_tool，无法重启 Loader 设备")
+            ld_res = self.ssh_manager.execute_command(
+                ssh, shlex.join([remote_tool, "ld"]), timeout=15,
+            )
+            if not ld_res.ok:
+                return RebootResult(
+                    False,
+                    output=(ld_res.stderr or ld_res.stdout or "upgrade_tool ld 执行失败").strip(),
+                )
+            loader_count = parse_rockusb_ld_count(ld_res.stdout or "")
+            if loader_count != 1:
+                return RebootResult(
+                    False,
+                    output=(
+                        f"当前主机检测到 {loader_count} 台 Loader 设备，"
+                        "upgrade_tool rd 仅支持单台 Loader 设备安全重启"
+                    ),
+                )
+            rd_res = self.ssh_manager.execute_command(
+                ssh, shlex.join([remote_tool, "rd"]), timeout=30,
+            )
+
+        if on_result is not None:
+            on_result(rd_res)
+        output = (rd_res.stdout or rd_res.stderr or "").strip()
+        if not rd_res.ok:
+            return RebootResult(False, output=output or "upgrade_tool rd 执行失败")
+        if not wait_for_online:
+            return RebootResult(True, output=output)
+
+        start_time = time.time()
+        while time.time() - start_time < wait_timeout:
+            state_output, state_code = run_adb(device_id, "get-state", 10)
+            if state_code == 0 and state_output.strip().lower() == "device":
+                return RebootResult(
+                    True,
+                    output=output,
+                    back_online=True,
+                    wait_time=round(time.time() - start_time, 1),
+                )
+            time.sleep(poll_interval)
+        return RebootResult(
+            True,
+            output=output,
+            back_online=False,
+            wait_time=round(wait_timeout, 1),
+        )
+
     def reboot_device(
         self,
         device_id: str,
@@ -553,12 +661,24 @@ class DeviceManager:
             )
 
             # 停在 Fastboot/Fastbootd（如烧写后等待人工处理）的设备没有
-            # ADB 通道，改用 fastboot reboot 重启。
+            # ADB 通道，改用 fastboot reboot 重启；停在 Rockusb Loader 模式的
+            # 设备改用 upgrade_tool rd 重启（严格单台 Loader 校验）。
             if device_id in self.get_fastboot_devices(ssh):
                 reboot = fastboot_reboot_with_runner(
                     run_fastboot,
                     run_adb,
                     device_id,
+                    wait_for_online=wait_for_online,
+                    wait_timeout=120,
+                    poll_interval=2,
+                )
+            elif device_id in self.get_rockusb_loader_devices(ssh=ssh):
+                reboot = self._reboot_rockusb_loader_device(
+                    device_id,
+                    config,
+                    ssh,
+                    run_adb,
+                    on_result=_track_result,
                     wait_for_online=wait_for_online,
                     wait_timeout=120,
                     poll_interval=2,

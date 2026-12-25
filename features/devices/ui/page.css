@@ -10,9 +10,9 @@ button:disabled,input:disabled{cursor:not-allowed;opacity:var(--ui-disabled-opac
 h1,h2,h3,p{margin:0}
 
 .toolbar p {color:var(--muted);margin-top:3px}
-.panel{background:var(--panel);border:1px solid var(--border);border-radius:var(--ui-radius-card);padding:14px;box-shadow:var(--shadow)}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:var(--ui-radius-card);padding:var(--ui-spacing-md);box-shadow:var(--shadow)}
 .ports-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:var(--ui-spacing-sm)}
-.port-card{display:flex;flex-direction:column;gap:var(--ui-spacing-sm);min-width:0;padding:13px;border:1px solid var(--border);border-radius:var(--ui-radius-card);background:var(--panel-2)}
+.port-card{display:flex;flex-direction:column;gap:var(--ui-spacing-sm);min-width:0;padding:var(--ui-spacing-md);border:1px solid var(--border);border-radius:var(--ui-radius-card);background:var(--panel-2)}
 .port-card.selected{border-color:var(--blue);box-shadow:0 0 0 1px color-mix(in srgb, var(--primary-color) 25%, transparent)}
 .port-card-head{display:flex;gap:var(--ui-spacing-sm);align-items:flex-start;justify-content:space-between}
 .port-title{overflow-wrap:anywhere}

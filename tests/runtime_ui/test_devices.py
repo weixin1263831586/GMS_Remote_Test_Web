@@ -1909,3 +1909,54 @@ class RuntimeDevicesTests(RuntimeUiHarness):
             self.assertTrue(any("恢复出厂完成" in message for message in logs), logs)
         finally:
             page.close()
+
+    def test_worker_fastboot_device_reboot_selection_and_failure_reporting(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            checks = page.evaluate("""() => {
+                const idleWorkerFb = {
+                    device_id: 'worker-1:RK3588', status: 'fastboot',
+                    protocol: 'fastboot', locked: false,
+                    cluster_worker_id: 'worker-1', transport: 'usb',
+                };
+                const lockedWorkerFb = {...idleWorkerFb, locked: true};
+                const proxyWorkerFb = {...idleWorkerFb, transport: 'adb_proxy'};
+                return {
+                    idle: isSelectableRebootDevice(idleWorkerFb),
+                    locked: isSelectableRebootDevice(lockedWorkerFb),
+                    proxy: isSelectableRebootDevice(proxyWorkerFb),
+                };
+            }""")
+            self.assertEqual(checks, {"idle": True, "locked": False, "proxy": False})
+
+            outcome = page.evaluate("""async () => {
+                const logs = [];
+                const toasts = [];
+                state.devices = [{
+                    device_id: 'worker-1:RK3588', serial: 'RK3588', status: 'fastboot',
+                    protocol: 'fastboot', locked: false,
+                    cluster_worker_id: 'worker-1', transport: 'usb',
+                }];
+                state.selectedDevices = new Set(['worker-1:RK3588']);
+                selectedClusterWorker = () => 'worker-1';
+                showConfirmDialog = async () => true;
+                addWorkerLog = (_wid, message, tone) => logs.push([message, tone]);
+                showToast = (message, tone) => toasts.push([message, tone]);
+                loadDevices = async () => {};
+                apiCall = async () => ({
+                    results: [{device: 'RK3588', success: false, output: 'fastboot command failed'}],
+                });
+                await rebootDevices();
+                return {logs, toasts};
+            }""")
+            self.assertTrue(
+                any(tone == "error" and "fastboot command failed" in msg for msg, tone in outcome["toasts"]),
+                outcome["toasts"],
+            )
+            self.assertFalse(
+                any(tone == "success" for _msg, tone in outcome["toasts"]),
+                outcome["toasts"],
+            )
+        finally:
+            page.close()

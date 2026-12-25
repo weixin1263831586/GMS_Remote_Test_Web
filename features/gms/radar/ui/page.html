@@ -45,20 +45,25 @@
   <div id="message" role="status" aria-live="polite"></div>
   <div class="scope ui-toolbar" aria-label="扫描范围"><span data-task="requirements">GMS要求</span><span data-task="packages">GMS包更新</span><span data-task="mainline">Mainline包更新</span><span data-task="artifacts">测试套件更新</span><span data-task="bulletins">Critical_Patch</span><span data-task="exemptions">Mainline包豁免项</span><span data-task="security_patches">Mainline包安全补丁</span></div>
   <section id="history-pane" role="tabpanel" aria-labelledby="history-tab">
-    <div class="panel ui-panel-frame">
-      <div class="actions ui-toolbar"><h2>扫描历史与周期快照</h2><label>记录类型<select id="radar-history-kind"><option value="daily">每日扫描</option><option value="weekly">每周快照</option><option value="monthly">每月快照</option><option value="all">全部记录</option></select></label></div>
-      <p class="muted">分别记录新增、修改和移除。数据源扫描失败时保留原数据，并在结果和邮件中说明。</p>
-      <div class="table-wrap"><table class="ui-table"><thead><tr><th>批次</th><th>触发方式</th><th>开始时间</th><th>扫描结果</th><th>变更</th><th>邮件</th><th>操作</th></tr></thead><tbody id="runs"></tbody></table></div>
-      <div class="pagination ui-pagination"><button id="runs-prev" type="button" data-busy-size="short">上一页</button><span id="runs-page"></span><button id="runs-next" type="button" data-busy-size="short">下一页</button></div>
+    <div class="panel ui-workspace-panel">
+      <div class="actions ui-panel-heading ui-workspace-toolbar ui-workspace-toolbar--filter"><h2>扫描历史与周期快照</h2><label class="radar-history-filter">记录类型<select id="radar-history-kind"><option value="daily">每日扫描</option><option value="weekly">每周快照</option><option value="monthly">每月快照</option><option value="all">全部记录</option></select></label></div>
+      <div class="radar-panel-body">
+        <p class="muted">分别记录新增、修改和移除。数据源扫描失败时保留原数据，并在结果和邮件中说明。</p>
+        <div class="table-wrap"><table class="ui-table"><thead><tr><th>批次</th><th>触发方式</th><th>开始时间</th><th>扫描结果</th><th>变更</th><th>邮件</th><th>操作</th></tr></thead><tbody id="runs"></tbody></table></div>
+        <div class="pagination ui-pagination"><button id="runs-prev" type="button" data-busy-size="short">上一页</button><span id="runs-page"></span><button id="runs-next" type="button" data-busy-size="short">下一页</button></div>
+      </div>
     </div>
-    <section id="detail" class="panel ui-panel-frame" hidden>
-      <h2 id="detail-title"></h2><p id="detail-state" class="muted"></p>
-      <h3 class="radar-subtitle">监控项统计</h3><div id="counts" class="radar-section ui-panel-frame"></div>
-      <div id="scan-errors" hidden></div><p id="mail-error" class="error"></p>
-      <div class="actions ui-toolbar"><button id="preview-mail" type="button" disabled>预览邮件</button><button id="retry-mail" type="button" disabled>重发本次汇总</button></div>
-      <iframe id="email-preview-html" sandbox title="HTML邮件预览" referrerpolicy="no-referrer" hidden></iframe>
-      <pre id="email-preview" hidden></pre><h3 class="radar-subtitle">变更明细</h3><div id="changes" class="radar-section ui-panel-frame"></div>
-      <div class="pagination ui-pagination"><button id="changes-prev" type="button" data-busy-size="short">上一页</button><span id="changes-page"></span><button id="changes-next" type="button" data-busy-size="short">下一页</button></div>
+    <section id="detail" class="panel ui-workspace-panel" hidden>
+      <div class="ui-panel-heading"><h2 id="detail-title"></h2></div>
+      <div class="radar-panel-body">
+        <p id="detail-state" class="muted"></p>
+        <h3 class="radar-subtitle">监控项统计</h3><div id="counts" class="radar-section"></div>
+        <div id="scan-errors" hidden></div><p id="mail-error" class="error"></p>
+        <div class="actions ui-toolbar"><button id="preview-mail" type="button" disabled>预览邮件</button><button id="retry-mail" type="button" disabled>重发本次汇总</button></div>
+        <iframe id="email-preview-html" sandbox title="HTML邮件预览" referrerpolicy="no-referrer" hidden></iframe>
+        <pre id="email-preview" hidden></pre><h3 class="radar-subtitle">变更明细</h3><div id="changes" class="radar-section"></div>
+        <div class="pagination ui-pagination"><button id="changes-prev" type="button" data-busy-size="short">上一页</button><span id="changes-page"></span><button id="changes-next" type="button" data-busy-size="short">下一页</button></div>
+      </div>
     </section>
   </section>
 </main>

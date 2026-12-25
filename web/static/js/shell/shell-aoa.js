@@ -175,10 +175,36 @@ async function aoaAwaitCommand(payload, {onProgress = aoaApplyPlaybackEvent, tra
                 aoaPanelState.playbackStates[index - 1] = command.status;
                 aoaUpdatePlaybackRows(0);
             } else if (trackPlayback) aoaHighlightCommandRow(0);
-            throw new Error(command.error || 'Worker 设备操作失败');
+            throw new Error(aoaFormatCommandFailure(command));
         }
     }
     throw new Error(`等待操作结果超时，请查询命令 ${commandId}；不要重新回放`);
+}
+
+function aoaFormatCommandFailure(command) {
+    const direct = String(command?.error || '').trim();
+    if (direct) return direct;
+    const result = command?.result && typeof command.result === 'object' ? command.result : {};
+    const detail = String(result.error || result.reason || result.message || '').trim();
+    if (detail) return detail;
+    if (result.replay_completed) {
+        const parts = [];
+        const executed = Number(result.commands_executed);
+        const total = Number(result.commands_total);
+        const progress = Number.isFinite(executed) && Number.isFinite(total) && total > 0
+            ? `（${executed}/${total}）` : '';
+        if (result.adb_recovered === false) {
+            const adbState = String(result.adb_state || 'absent');
+            parts.push(`等待后 ADB 未恢复（状态: ${adbState}）`);
+        }
+        if (result.native_mode_restored === false) {
+            parts.push('USB 未恢复至原生模式');
+        }
+        if (parts.length) {
+            return `AOA 回放已完成${progress}，但${parts.join('，')}`;
+        }
+    }
+    return command?.status === 'cancelled' ? '操作已取消' : 'Worker 设备操作失败';
 }
 
 

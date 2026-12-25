@@ -120,10 +120,19 @@ def _get_redmine_stats_config(request: Request | None = None) -> dict[str, Any]:
     return manager.get_redmine_stats_config()
 
 
-def _clear_stats_caches() -> None:
-    _DEPARTMENT_OVERDUE_CACHE.clear()
-    _WORKLOAD_STATS_CACHE.clear()
-    _PROJECT_STATS_CACHE.clear()
+def _clear_stats_caches(owner_id: str | None = None) -> None:
+    if owner_id is None:
+        _DEPARTMENT_OVERDUE_CACHE.clear()
+        _WORKLOAD_STATS_CACHE.clear()
+        _PROJECT_STATS_CACHE.clear()
+        return
+
+    def _matches_owner(key: Any) -> bool:
+        return isinstance(key, tuple) and bool(key) and key[0] == owner_id
+
+    _DEPARTMENT_OVERDUE_CACHE.invalidate_where(_matches_owner)
+    _WORKLOAD_STATS_CACHE.invalidate_where(_matches_owner)
+    _PROJECT_STATS_CACHE.invalidate_where(_matches_owner)
 
 
 def _clear_historical_trend_cache() -> None:
@@ -633,7 +642,7 @@ async def create_dashboard_profile(request: Request):
         return error_response(str(exc), status_code=400)
     if not manager.save_redmine_dashboard_config(denormalize_redmine_dashboard_config(dashboard_cfg)):
         return error_response("failed to save dashboard profile", status_code=503)
-    _clear_stats_caches()
+    _clear_stats_caches(_owner_id_from_request(request))
     return {"success": True, "data": {
         "dashboard": _public_dashboard_config(dashboard_cfg),
         "profile": dashboard_cfg["profiles"][-1],
@@ -653,7 +662,7 @@ async def create_project_profile(request: Request):
         return error_response(str(exc), status_code=400)
     if not manager.save_redmine_dashboard_config(denormalize_redmine_dashboard_config(dashboard_cfg)):
         return error_response("failed to save project profile", status_code=503)
-    _clear_stats_caches()
+    _clear_stats_caches(_owner_id_from_request(request))
     return {"success": True, "data": {
         "dashboard": _public_dashboard_config(dashboard_cfg),
         "profile": dashboard_cfg["project_profiles"][-1],
@@ -827,7 +836,7 @@ async def update_stats_config(request: Request):
             return error_response(str(exc), status_code=400)
     if not manager.save_redmine_stats_config(stats):
         return error_response("failed to save stats config", status_code=503)
-    _clear_stats_caches()
+    _clear_stats_caches(_owner_id_from_request(request))
     if freshness_changed:
         # 数据新鲜度边界变化后重建缓存分桶。
         _clear_historical_trend_cache()

@@ -706,12 +706,60 @@
     // Explicit construction boundary for first-party callers; the patched constructor keeps third-party embedded libraries session-scoped.
     window.gmsCreateSocket = (url, protocols) => new window.WebSocket(url, protocols);
 
+    const PRIVATE_ACTOR_INDEX_KEY = 'gms_private_storage_actors';
+    const MAX_RETAINED_ACTORS = 8;
+
+    function pruneActorLocalStorage(evictedActor) {
+        if (!evictedActor || evictedActor === encodedActor) return;
+        const suffix = ':' + evictedActor;
+        try {
+            const doomed = [];
+            for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.endsWith(suffix)) doomed.push(k);
+            }
+            for (const k of doomed) localStorage.removeItem(k);
+        } catch (_) { /* ignore storage access errors */ }
+    }
+
+    function touchPrivateStorageActor(forceEvictOne = false) {
+        if (!encodedActor) return false;
+        try {
+            const raw = JSON.parse(localStorage.getItem(PRIVATE_ACTOR_INDEX_KEY) || '[]');
+            const list = Array.isArray(raw) ? raw.filter(item => typeof item === 'string' && item && item !== encodedActor) : [];
+            list.push(encodedActor);
+            const limit = forceEvictOne ? Math.max(1, list.length - 1) : MAX_RETAINED_ACTORS;
+            let evicted = false;
+            while (list.length > limit) {
+                const oldest = list.shift();
+                if (oldest && oldest !== encodedActor) {
+                    pruneActorLocalStorage(oldest);
+                    evicted = true;
+                }
+            }
+            localStorage.setItem(PRIVATE_ACTOR_INDEX_KEY, JSON.stringify(list));
+            return evicted;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    touchPrivateStorageActor(false);
+
     function withPrivateStore(session, fn, fallback) {
         const scoped = window.gmsPrivateStorageKey;
         return (key, ...rest) => {
             const name = scoped(key);
-            try { return name ? fn(session ? sessionStorage : localStorage, name, ...rest) : fallback; }
-            catch (_) { return fallback; }
+            if (!name) return fallback;
+            const store = session ? sessionStorage : localStorage;
+            try { return fn(store, name, ...rest); }
+            catch (err) {
+                if (!session && err && err.name === 'QuotaExceededError' && touchPrivateStorageActor(true)) {
+                    try { return fn(store, name, ...rest); }
+                    catch (_) { return fallback; }
+                }
+                return fallback;
+            }
         };
     }
     window.gmsPrivateStorageKey = key => lifetime.signal.aborted ? null : key + ':' + encodedActor;

@@ -605,6 +605,7 @@ window.GmsResources.listen(document, 'click', (event) => {
 });
 
 window.GmsResources.listen(window, 'pagehide', () => {
+    _stopFileProgressTimer();
     if (_logQueue.length) flushLogQueue();
     _persistLogsNow('system');
     _persistLogsNow('module');
@@ -618,17 +619,104 @@ switchLogTab(state.currentLogTab, {persist: false});
 
 // One file selector presents upload, firmware and recovery progress.
 let fileProgressRevision = 0;
-function setFileProgress(percentage, label, tone = 'active') {
+let fileProgressStartedAt = null;
+let fileProgressTaskKey = '';
+let fileProgressLastLabel = '';
+let fileProgressLastTone = 'active';
+let fileProgressTimerId = null;
+
+function _formatFileProgressElapsed(elapsedMs) {
+    const totalSeconds = Math.max(0, Math.floor((Number(elapsedMs) || 0) / 1000));
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+    const pad = value => String(value).padStart(2, '0');
+    return hours > 0
+        ? `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
+        : `${pad(minutes)}:${pad(seconds)}`;
+}
+
+function _formatFileProgressLabel(baseLabel, tone, elapsedMs) {
+    if (!baseLabel || elapsedMs === null || elapsedMs === undefined) return baseLabel;
+    const formatted = _formatFileProgressElapsed(elapsedMs);
+    if (tone === 'success') return `${baseLabel} · 耗时 ${formatted}`;
+    if (tone === 'warning' || tone === 'danger') return `${baseLabel} · 已用 ${formatted}`;
+    return `${baseLabel} · ${formatted}`;
+}
+
+function _stopFileProgressTimer() {
+    if (fileProgressTimerId !== null) {
+        clearInterval(fileProgressTimerId);
+        fileProgressTimerId = null;
+    }
+}
+
+function _startFileProgressTimer() {
+    if (fileProgressTimerId !== null) return;
+    fileProgressTimerId = setInterval(() => {
+        if (fileProgressStartedAt === null || fileProgressLastTone !== 'active' || !fileProgressLastLabel) {
+            _stopFileProgressTimer();
+            return;
+        }
+        const info = document.getElementById('progress-info');
+        if (!info) {
+            _stopFileProgressTimer();
+            return;
+        }
+        const text = _formatFileProgressLabel(
+            fileProgressLastLabel,
+            'active',
+            Date.now() - fileProgressStartedAt,
+        );
+        info.title = info.textContent = text;
+    }, 1000);
+}
+
+function setFileProgress(percentage, label, tone = 'active', options = {}) {
     const bar = document.getElementById('upload-progress');
     const fill = document.getElementById('upload-progress-fill');
     const info = document.getElementById('progress-info');
     if (!bar || !fill || !info) return null;
     const value = Math.max(0, Math.min(100, Number(percentage) || 0));
+    const baseLabel = String(label || '');
+    const taskKey = typeof options?.taskKey === 'string' ? options.taskKey : '';
+    let elapsedMs = null;
+
+    if (!baseLabel) {
+        _stopFileProgressTimer();
+        fileProgressStartedAt = null;
+        fileProgressTaskKey = '';
+        fileProgressLastLabel = '';
+        fileProgressLastTone = 'active';
+    } else if (tone === 'active') {
+        const taskSwitched = Boolean(taskKey && fileProgressTaskKey && taskKey !== fileProgressTaskKey);
+        if (fileProgressStartedAt === null || fileProgressLastTone !== 'active' || taskSwitched) {
+            fileProgressStartedAt = Date.now();
+        }
+        if (taskKey) {
+            fileProgressTaskKey = taskKey;
+        }
+        fileProgressLastLabel = baseLabel;
+        fileProgressLastTone = 'active';
+        elapsedMs = Date.now() - fileProgressStartedAt;
+        _startFileProgressTimer();
+    } else {
+        _stopFileProgressTimer();
+        if (fileProgressStartedAt !== null) {
+            elapsedMs = Date.now() - fileProgressStartedAt;
+        }
+        fileProgressStartedAt = null;
+        fileProgressTaskKey = '';
+        fileProgressLastLabel = baseLabel;
+        fileProgressLastTone = tone;
+    }
+
+    const displayLabel = _formatFileProgressLabel(baseLabel, tone, elapsedMs);
     fill.style.width = value + '%';
     fill.dataset.tone = tone;
-    info.title = info.textContent = label;
+    info.title = info.textContent = displayLabel;
     bar.setAttribute('aria-valuenow', String(value));
-    document.getElementById('drop-zone')?.setAttribute('aria-disabled', String(Boolean(label) && tone === 'active'));
+    document.getElementById('drop-zone')?.setAttribute('aria-disabled', String(Boolean(baseLabel) && tone === 'active'));
     return ++fileProgressRevision;
 }
 function clearFileProgress(revision = fileProgressRevision) {
@@ -640,7 +728,12 @@ function isFileProgressBusy() {
 }
 function updateProgressBar(percentage, message = '', title = '进度') {
     debugLog('[Progress] updateProgressBar called:', percentage, message, title);
-    setFileProgress(percentage, `${title} ${percentage.toFixed(1)}%`, percentage >= 100 ? 'success' : 'active');
+    setFileProgress(
+        percentage,
+        `${title} ${percentage.toFixed(1)}%`,
+        percentage >= 100 ? 'success' : 'active',
+        { taskKey: title },
+    );
     if (message) addLogEntry(message, 'info');
     if (percentage >= 100) {
         // 保留完成态显示，直到下次任务/选文件/刷新页面；仅重置逻辑进度以允许下次任务从 0% 开始。

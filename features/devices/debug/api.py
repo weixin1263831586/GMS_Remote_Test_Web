@@ -96,7 +96,7 @@ async def debug_action(request: Request, session_id: str, body: DebugAction,
 def review_session(request: Request, session_id: str):
     return browser_session_page(request, '''<!doctype html><html lang="zh-CN" data-ui-type-root="review"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>调试会话授权</title><link rel="stylesheet" href="/static/css/device-deployment-review.css"><link rel="stylesheet" href="/static/css/modal.css">
+<title>调试会话授权</title><link rel="stylesheet" href="/static/css/device-deployment-review.css"><link rel="stylesheet" href="/static/css/ui-foundations.css"><link rel="stylesheet" href="/static/css/modal.css">
 <link rel="stylesheet" href="/static/css/ui-sizing.css"><link rel="stylesheet" href="/static/css/typography.css">
 ''' + LOGIN_ASSETS + '''
 <script src="/static/js/pages/device-debug-review.js" defer></script></head>
@@ -104,5 +104,5 @@ def review_session(request: Request, session_id: str):
 <button id="review-login-open" type="button">登录 / 切换审批账号</button>
 <dl id="details" class="ui-detail-grid"></dl><p id="status" role="status">正在读取调试请求…</p>
 <button id="approve" class="primary" disabled>批准调试会话</button><button id="revoke" disabled>撤销授权</button>
-<a href="/">返回平台</a><h2>最近操作</h2><ol id="operations"></ol>
+<a href="/">返回平台</a><section class="ui-workspace-panel" style="margin-top:var(--ui-spacing-md)"><div class="ui-panel-heading"><h2>最近操作</h2></div><ol id="operations" style="margin:0;padding:var(--ui-spacing-sm) var(--ui-spacing-lg)"></ol></section>
 </main>''' + LOGIN_PANEL + '''</body></html>''')

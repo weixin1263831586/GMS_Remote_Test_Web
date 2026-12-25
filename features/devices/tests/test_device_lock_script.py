@@ -127,3 +127,153 @@ exit 0
         "-s RK3572GMS1 getvar is-userspace",
         "-s RK3572GMS1 reboot",
     ]
+
+
+def test_lock_script_standalone_lock_a17_uses_board_lock_without_wipe(tmp_path: Path) -> None:
+    """独立工具模式：纯 A17 vendor 选 board:lock 且默认不执行 fastboot -w。"""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    command_log = tmp_path / "cli.log"
+    _write_executable(
+        bin_dir / "adb",
+        """#!/bin/bash
+printf 'adb %s\\n' "$*" >> "$CLI_LOG"
+case "$*" in
+    *"ro.board.platform"*) printf 'rk3588\\n' ;;
+    *"ro.vendor.api_level"*) printf '202604\\n' ;;
+    *"reboot bootloader"*) touch "$FASTBOOT_FLAG" ;;
+esac
+exit 0
+""",
+    )
+    _write_executable(
+        bin_dir / "fastboot",
+        """#!/bin/bash
+printf 'fastboot %s\\n' "$*" >> "$CLI_LOG"
+if [[ "$1" == "devices" ]]; then
+    if [[ -f "$FASTBOOT_FLAG" ]]; then
+        printf 'rk3588tablet\\tfastboot\\n'
+    fi
+elif [[ "$3" == "getvar" && "$4" == "product" ]]; then
+    printf 'product: rk3588_a17\\n' >&2
+elif [[ "$3" == "getvar" && "$4" == "is-userspace" ]]; then
+    printf 'is-userspace: yes\\n' >&2
+fi
+exit 0
+""",
+    )
+
+    result = subprocess.run(
+        ["bash", str(LOCK_SCRIPT), "rk3588tablet", "lock"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "CLI_LOG": str(command_log),
+            "FASTBOOT_FLAG": str(tmp_path / "in_fastboot"),
+        },
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    lines = command_log.read_text().splitlines()
+    assert "adb -s rk3588tablet reboot bootloader" in lines
+    assert "fastboot -s rk3588tablet oem board:lock" in lines
+    assert "fastboot -s rk3588tablet -w" not in lines
+    assert lines[-1] == "fastboot -s rk3588tablet reboot"
+
+
+def test_lock_script_standalone_legacy_vendor_uses_at_lock_vboot(tmp_path: Path) -> None:
+    """独立工具模式：旧 vendor / GRF+SSI (api_level=34) 选 at-lock-vboot 且不执行 fastboot -w。"""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    command_log = tmp_path / "cli.log"
+    _write_executable(
+        bin_dir / "adb",
+        """#!/bin/bash
+printf 'adb %s\\n' "$*" >> "$CLI_LOG"
+case "$*" in
+    *"ro.board.platform"*) printf 'rk3562\\n' ;;
+    *"ro.vendor.api_level"*) printf '34\\n' ;;
+    *"reboot bootloader"*) touch "$FASTBOOT_FLAG" ;;
+esac
+exit 0
+""",
+    )
+    _write_executable(
+        bin_dir / "fastboot",
+        """#!/bin/bash
+printf 'fastboot %s\\n' "$*" >> "$CLI_LOG"
+if [[ "$1" == "devices" ]]; then
+    if [[ -f "$FASTBOOT_FLAG" ]]; then
+        printf 'RK3562GMS1\\tfastboot\\n'
+    fi
+elif [[ "$3" == "getvar" && "$4" == "product" ]]; then
+    printf 'product: rk3562\\n' >&2
+elif [[ "$3" == "getvar" && "$4" == "is-userspace" ]]; then
+    printf 'is-userspace: yes\\n' >&2
+fi
+exit 0
+""",
+    )
+
+    result = subprocess.run(
+        ["bash", str(LOCK_SCRIPT), "RK3562GMS1", "lock"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "CLI_LOG": str(command_log),
+            "FASTBOOT_FLAG": str(tmp_path / "in_fastboot"),
+        },
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    lines = command_log.read_text().splitlines()
+    assert "fastboot -s RK3562GMS1 oem at-lock-vboot" in lines
+    assert "fastboot -s RK3562GMS1 -w" not in lines
+    assert lines[-1] == "fastboot -s RK3562GMS1 reboot"
+
+
+def test_lock_script_prefers_platform_tools_over_usr_bin_fastboot(tmp_path: Path) -> None:
+    """非交互式 SSH 仅带 /usr/bin PATH 时，脚本优先使用 $HOME/Software/platform-tools/fastboot。"""
+    fake_home = tmp_path / "home"
+    pt_dir = fake_home / "Software" / "platform-tools"
+    pt_dir.mkdir(parents=True)
+    command_log = tmp_path / "pt_fastboot.log"
+    _write_executable(
+        pt_dir / "fastboot",
+        """#!/bin/bash
+printf 'pt-fastboot %s\\n' "$*" >> "$CLI_LOG"
+if [[ "$3" == "getvar" && "$4" == "is-userspace" ]]; then
+    printf 'is-userspace: yes\\n' >&2
+fi
+exit 0
+""",
+    )
+
+    result = subprocess.run(
+        ["bash", str(LOCK_SCRIPT), "RK3588GMS1", "-"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        env={
+            "HOME": str(fake_home),
+            "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "CLI_LOG": str(command_log),
+        },
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    lines = command_log.read_text().splitlines()
+    assert lines == [
+        "pt-fastboot -s RK3588GMS1 reboot fastboot",
+        "pt-fastboot -s RK3588GMS1 getvar is-userspace",
+        "pt-fastboot -s RK3588GMS1 reboot",
+    ]

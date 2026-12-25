@@ -14,6 +14,25 @@ from itertools import pairwise
 from statistics import median
 from typing import Any
 
+from foundation.pdf_table_fidelity import (
+    _horizontal_rules,
+    _merge_band_cell,
+    _vertical_rules,
+    reconcile_table,
+    reconcile_wrapped_rows,
+    split_merged_columns,
+)
+
+
+__all__ = [
+    '_horizontal_rules',
+    '_merge_band_cell',
+    '_vertical_rules',
+    'reconcile_table',
+    'reconcile_wrapped_rows',
+    'split_merged_columns',
+]
+
 
 _TECHNICAL_IDENTIFIER = re.compile(r'\b[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+\b')
 _PROPERTY_OUTPUT = re.compile(r'^\s*\[[\w.-]+\]:\s*\[[^\]\r\n]*\](?:[ \t]+#.*)?\s*$')
@@ -41,7 +60,9 @@ _MAKE_DIRECTIVE_RE = re.compile(
 _XML_TAG_RE = re.compile(r'^<\??(?!details\b|summary\b)[A-Za-z_][\w:.-]*(?:[\s/>]|$)', re.I)
 _TEST_CASE_RE = re.compile(r'^[A-Za-z0-9_./-]+#[A-Za-z0-9_./-]+(?:\[[^\]]*\])?(?:\s|$)')
 _LOG_ERROR_RE = re.compile(
-    r'^(?:(?:报错信息|报错\s*log|测试报错)\d*\s*[：:]|(?:[VDIWEF]/[\w.-]+|[VDIWEF]\s+[A-Z][\w.-]+):\s|error:\s|FAILED:\s)',
+    r'^(?:(?:报错信息|报错\s*log|测试报错)\d*\s*[：:]|(?:[VDIWEF]/[\w.-]+|[VDIWEF]\s+[A-Z][\w.-]+):\s|'
+    r'error:\s|FAILED:\s|fatal:\s|warning:\s|'
+    r'test\s+failed\b|command\s+failed\b|permission\s+denied\b|no\s+such\s+file\b)',
     re.I,
 )
 _EXCEPTION_RE = re.compile(
@@ -179,31 +200,7 @@ def _overlap_fraction(a: tuple[float, float, float, float], b: tuple[float, floa
     return intersection / min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
 
 
-def _horizontal_rules(
-    paths: list[tuple[float, float, float, float]],
-    box: tuple[float, float, float, float],
-) -> list[float]:
-    """Detect native rules spanning most of a table, including segmented lines."""
-    left_edge, bottom, right_edge, top = box
-    groups: list[list[Any]] = []
-    for x1, y1, x2, y2 in paths:
-        if y2 - y1 > 1.5 or y2 < bottom - 12 or y1 > top + 12 or x2 <= left_edge or x1 >= right_edge:
-            continue
-        y = (y1 + y2) / 2
-        group = next((g for g in groups if abs(g[0] - y) <= 1.5), None)
-        if group is None:
-            group = [y, []]
-            groups.append(group)
-        group[1].append((max(left_edge, x1), min(right_edge, x2)))
-    rules: list[float] = []
-    for y, intervals in groups:
-        end, coverage = left_edge, 0.0
-        for left, right in sorted(intervals):
-            coverage += max(0.0, right - max(left, end))
-            end = max(end, right)
-        if coverage >= 0.9 * (right_edge - left_edge):
-            rules.append(y)
-    return sorted(rules, reverse=True)
+# Table rule & cell reconciliation helpers are imported from foundation.pdf_table_fidelity above.
 
 
 def _native_glyph_lines(textpage: Any) -> list[list[tuple[str, float, float, float, float]]]:
@@ -465,7 +462,7 @@ def _boxed_code_kind(source: str) -> str | None:
         return 'text'
     if source.count('→') >= 3:
         return 'text'
-    if len(lines) >= 3 and sum(line.startswith(('✅', '❌')) for line in lines) >= 3:
+    if len(lines) >= 3 and sum(line.startswith(('✅', '❌', '✓', '✔', '✗', '✘', '✕', '✖')) for line in lines) >= 3:
         return 'text'
     if len(lines) >= 2 and re.match(r'^Module\s+Size\s+Used\s+by$', lines[0]):
         return 'text'
@@ -666,10 +663,21 @@ def _collect_boxed_region_candidates(
             if not box[1] <= (overlaps[0][1] + overlaps[0][3]) / 2 <= box[3]:
                 continue
         label = _item_label(item)
-        contained = len(overlaps) == 1 and (
-            _property_node_bounds(box, overlaps[0])
-            if is_property_output
-            else _contains_box(box, overlaps[0], tolerance=6)
+        # Skip tiny inline glyph/emoji pictures (e.g. ✅/❌ rendered as ~10x10pt icons)
+        # inside a proven wide code box; genuine diagrams are much larger.
+        if (
+            label == 'picture'
+            and not is_property_output
+            and len(overlaps) == 1
+            and (overlaps[0][2] - overlaps[0][0]) <= 20.0
+            and (overlaps[0][3] - overlaps[0][1]) <= 20.0
+            and (box[2] - box[0]) >= 120.0
+            and _contains_box(box, overlaps[0], tolerance=6)
+        ):
+            continue
+        contained = len(overlaps) >= 1 and len(overlaps) == len(prov) and all(
+            _property_node_bounds(box, b) if is_property_output else _contains_box(box, b, tolerance=6)
+            for b in overlaps
         )
         # Allow a bare-URL hyperlink inside a code box when the URL text is
         # already present verbatim in the native source (e.g. Gerrit links in
@@ -679,7 +687,7 @@ def _collect_boxed_region_candidates(
             bool(hyperlink) and (not compact_source or _compact(str(hyperlink)) not in compact_source)
         )
         if (
-            len(prov) != 1
+            (is_property_output and len(prov) != 1)
             or not contained
             or label not in _ALLOWED_BOXED_NODE_LABELS
             or not isinstance(getattr(item, 'text', None), str)
@@ -833,7 +841,13 @@ def _restore_line_spacing(
     base: float,
     step: float,
 ) -> list[str]:
-    """Reconstruct indentation and internal spacing from verified monospace glyph columns."""
+    """Reconstruct indentation and internal spacing from verified glyph geometry."""
+
+    def _indent_columns(distance: float) -> int:
+        if not step or distance < 0.5 * step:
+            return 0
+        count = round(distance / step)
+        return count if 0 <= count <= 120 else 0
 
     def _columns(distance: float) -> int:
         if not step or distance < 0:
@@ -847,7 +861,8 @@ def _restore_line_spacing(
             restored.append(line)
             continue
         first = next(i for i, g in enumerate(glyphs) if not g[0].isspace())
-        parts = [' ' * _columns(glyphs[first][1] - base)]
+        indent = ' ' * _indent_columns(glyphs[first][1] - base)
+        parts = [indent]
         index = first
         while index < len(glyphs):
             ch = glyphs[index][0]
@@ -863,7 +878,7 @@ def _restore_line_spacing(
                 parts.append(' ' * max(1, end - index, count))
             index = end
         candidate = ''.join(parts)
-        restored.append(candidate if candidate.split() == line.split() else line)
+        restored.append(candidate if candidate.split() == line.split() else indent + line.lstrip())
     return restored
 
 
@@ -916,6 +931,34 @@ def _merge_wrap_continuations(
     return result
 
 
+def _estimate_space_step(region: list[list[tuple[str, float, float, float, float]]]) -> float:
+    """Estimate one-space horizontal step from inter-glyph gaps, space boxes, or ASCII widths."""
+    # Prefer actual horizontal gap between adjacent non-space glyphs separated by a single space;
+    # PDFium frequently reports zero/tight charbox width for space glyphs while preserving true gaps.
+    gaps = [
+        gs[j + 1][1] - gs[j - 1][3]
+        for gs in region
+        for j in range(1, len(gs) - 1)
+        if gs[j][0] == ' '
+        and not gs[j - 1][0].isspace()
+        and not gs[j + 1][0].isspace()
+        and 0.5 < (gs[j + 1][1] - gs[j - 1][3]) < 12.0
+    ]
+    if len(gaps) >= 2:
+        med = median(gaps)
+        if sum(1 for v in gaps if abs(v - med) <= 0.35 * med) / len(gaps) >= 0.6:
+            return med
+    spaces = [g[4] for glyphs in region for g in glyphs if g[0] == ' ' and g[4] > 0.2]
+    if len(spaces) >= 2:
+        med = median(spaces)
+        if sum(1 for v in spaces if abs(v - med) <= 0.35 * med) / len(spaces) >= 0.6:
+            return med
+    ascii_widths = [g[4] for glyphs in region for g in glyphs if '!' <= g[0] <= '~' and g[4] > 0.5]
+    if len(ascii_widths) >= 4:
+        return median(ascii_widths) * 0.6
+    return 0.0
+
+
 def _restore_boxed_lines(
     source: str,
     box: tuple[float, float, float, float],
@@ -933,22 +976,65 @@ def _restore_boxed_lines(
         glyphs = [g for g in line if left <= g[1] <= right and bottom <= g[2] <= top]
         if any(not g[0].isspace() for g in glyphs):
             region.append(glyphs)
-    # Both character order and token boundaries must agree before changing
-    # horizontal spacing; do not insert/remove spaces inside a native token.
-    if (
-        not region
-        or len(region) != len(native_lines)
-        or any(''.join(g[0] for g in glyphs).split() != line.split() for glyphs, line in zip(region, native_lines))
-    ):
+    if not region:
         return source
-    spaces = [g[4] for glyphs in region for g in glyphs if g[0] == ' ' and g[4] > 0.2]
-    step = median(spaces) if len(spaces) >= 2 else 0.0
-    if step and any(abs(v - step) > 0.2 * step for v in spaces):
-        step = 0.0
+
+    def _norm_glyph_text(glyphs: list[tuple[str, float, float, float, float]]) -> str:
+        return ''.join(g[0] for g in glyphs).replace('\ufffe', '-').replace('\x02', '-')
+
+    step = _estimate_space_step(region)
     base = min(next(g[1] for g in glyphs if not g[0].isspace()) for glyphs in region)
-    restored = _restore_line_spacing(region, native_lines, base, step)
-    merged = _merge_wrap_continuations(restored, region, left, base, step, right)
-    candidate = '\n'.join(merged)
+
+    # Fast exact 1-to-1 line correspondence path (also enables wrap continuation merging).
+    if len(region) == len(native_lines) and all(
+        _norm_glyph_text(glyphs).split() == line.split() for glyphs, line in zip(region, native_lines)
+    ):
+        restored = _restore_line_spacing(region, native_lines, base, step)
+        merged = _merge_wrap_continuations(restored, region, left, base, step, right)
+        candidate = '\n'.join(merged)
+        return candidate if re.sub(r'\s+', '', candidate) == re.sub(r'\s+', '', source) else source
+
+    # Fallback alignment when PDFium joined soft-hyphenated wrapped lines or minor space tokens differ:
+    # consume 1..4 consecutive glyph lines matching each native line's compact characters and apply
+    # verified leading indentation from the first physical line's leftmost glyph.
+    if not step:
+        return source
+    aligned: list[tuple[list[tuple[str, float, float, float, float]] | None, str]] = []
+    r_idx = 0
+    for nline in native_lines:
+        if not nline.strip():
+            aligned.append((None, nline))
+            continue
+        nc = re.sub(r'\s+', '', nline)
+        matched_first = None
+        acc = ''
+        for span in range(1, 5):
+            if r_idx + span > len(region):
+                break
+            acc += re.sub(r'\s+', '', _norm_glyph_text(region[r_idx + span - 1]))
+            if acc == nc:
+                matched_first = region[r_idx]
+                r_idx += span
+                break
+            if len(acc) > len(nc):
+                break
+        if matched_first is None:
+            return source
+        aligned.append((matched_first, nline))
+    if r_idx != len(region):
+        return source
+
+    restored_lines: list[str] = []
+    for first_gs, nline in aligned:
+        if first_gs is None:
+            restored_lines.append(nline)
+            continue
+        first_i = next(i for i, g in enumerate(first_gs) if not g[0].isspace())
+        dist = first_gs[first_i][1] - base
+        cols = round(dist / step) if dist >= 0.5 * step else 0
+        indent = ' ' * (cols if 0 <= cols <= 120 else 0)
+        restored_lines.append(indent + nline.lstrip())
+    candidate = '\n'.join(restored_lines)
     return candidate if re.sub(r'\s+', '', candidate) == re.sub(r'\s+', '', source) else source
 
 
@@ -993,162 +1079,7 @@ def _merge_one_split_code(document: Any, number: int, textpage: Any, width: floa
     return False
 
 
-def _merge_band_cell(parts: list[tuple[Any, Any]], idx: int, textpage: Any, height: float) -> Any | None:
-    """Merge vertically split table cells within a validated ruled band, or return None on ambiguity."""
-    cell = parts[0][0]
-    if len(parts) > 1:
-        nonempty = [p for p in parts if p[0].text.strip()]
-        if nonempty:
-            cell = nonempty[0][0]
-        if any(p[0].column_header != cell.column_header or p[0].row_header != cell.row_header for p in nonempty):
-            return None
-        if not nonempty:
-            return cell.model_copy(update={'start_row_offset_idx': idx, 'end_row_offset_idx': idx + 1})
-        # Blank inferred cells need not have a meaningful bbox.
-        left = min(p[1][0] for p in nonempty)
-        right = max(p[1][2] for p in nonempty)
-        bottom = min(p[1][1] for p in nonempty)
-        top = max(p[1][3] for p in nonempty)
-        current = ' '.join(p[0].text.strip() for p in nonempty)
-        source = textpage.get_text_bounded(left, bottom, right, top)
-        if _compact(source) != _compact(current):
-            return None
-        corrected = reconcile_text(current, source)
-        if not _clean(corrected):
-            return None
-        bbox = cell.bbox
-        origin = getattr(bbox.coord_origin, 'value', bbox.coord_origin)
-        bbox = bbox.model_copy(
-            update={
-                'l': left,
-                'r': right,
-                't': height - top if origin == 'TOPLEFT' else top,
-                'b': height - bottom if origin == 'TOPLEFT' else bottom,
-            }
-        )
-        cell = cell.model_copy(update={'text': corrected, 'bbox': bbox})
-    return cell.model_copy(update={'start_row_offset_idx': idx, 'end_row_offset_idx': idx + 1})
-
-
-def reconcile_wrapped_rows(
-    table: Any,
-    textpage: Any,
-    width: float,
-    height: float,
-    paths: list[tuple[float, float, float, float]],
-    box: tuple[float, float, float, float],
-) -> None:
-    """Merge inferred rows only within the same native ruled band.
-
-    Unruled, merged-cell or ambiguous tables retain their original structure.
-    """
-    data = table.data
-    cells = list(data.table_cells)
-    nrows, ncols = data.num_rows, data.num_cols
-    if not (2 <= nrows <= 200 and 1 <= ncols <= 40) or not cells or len(cells) > nrows * ncols:
-        return
-    grid: dict[tuple[int, int], tuple[Any, tuple[float, float, float, float] | None]] = {}
-    for cell in cells:
-        row, col = cell.start_row_offset_idx, cell.start_col_offset_idx
-        bounds = _box_bounds(cell.bbox, height)
-        if (
-            (cell.text.strip() and not _inside(bounds, width, height))
-            or cell.row_span != 1
-            or cell.col_span != 1
-            or (row, col) in grid
-            or not (0 <= row < nrows and 0 <= col < ncols)
-        ):
-            return
-        grid[row, col] = (cell, bounds)
-    rules = _horizontal_rules(paths, box)
-    if len(rules) < 3:
-        return
-    bands = []
-    for row in range(nrows):
-        centers = [
-            (bounds[1] + bounds[3]) / 2
-            for col in range(ncols)
-            if (row, col) in grid
-            for cell, bounds in [grid[row, col]]
-            if cell.text.strip()
-        ]
-        candidates = {
-            i for center in centers for i in range(len(rules) - 1) if rules[i + 1] + 0.5 < center < rules[i] - 0.5
-        }
-        if not centers or len(candidates) != 1:
-            return
-        band = candidates.pop()
-        if any(not rules[band + 1] + 0.5 < center < rules[band] - 0.5 for center in centers):
-            return
-        bands.append(band)
-    if bands != sorted(bands) or len(set(bands)) == nrows:
-        return
-    new_cells = []
-    for idx, band in enumerate(dict.fromkeys(bands)):
-        rows = [row for row, value in enumerate(bands) if value == band]
-        for col in range(ncols):
-            parts = [grid[row, col] for row in rows if (row, col) in grid]
-            if not parts:
-                return
-            merged_cell = _merge_band_cell(parts, idx, textpage, height)
-            if merged_cell is None:
-                return
-            new_cells.append(merged_cell)
-    data.table_cells = new_cells
-    data.num_rows = len(set(bands))
-
-
-def reconcile_table(
-    table: Any,
-    textpage: Any,
-    width: float,
-    height: float,
-    paths: list[tuple[float, float, float, float]] | None = None,
-    table_box: tuple[float, float, float, float] | None = None,
-) -> None:
-    """Use each cell's own native coordinates; never move data across cells.
-
-    When native horizontal rules are available and sibling cells in the same row
-    sit cleanly inside one ruled band, clip any vertically spilling cell box to
-    that band before extracting native text so adjacent rows do not bleed in.
-    """
-    rules = _horizontal_rules(paths, table_box) if paths and table_box else []
-    row_bands: dict[int, tuple[float, float]] = {}
-    if len(rules) >= 3:
-        by_row: dict[int, list[tuple[float, float, float, float]]] = {}
-        for cell in table.data.table_cells:
-            if getattr(cell, 'row_span', 1) != 1:
-                continue
-            box = _box_bounds(getattr(cell, 'bbox', None), height)
-            if _inside(box, width, height) and (getattr(cell, 'text', '') or '').strip():
-                by_row.setdefault(cell.start_row_offset_idx, []).append(box)
-        for row_idx, boxes in by_row.items():
-            # Identify a band that strictly encloses at least one cell in this row
-            # (e.g. the narrow key column) while another cell spills downward.
-            strict_bands = []
-            for b in boxes:
-                for i in range(len(rules) - 1):
-                    if b[1] >= rules[i + 1] - 1.5 and b[3] <= rules[i] + 1.5:
-                        strict_bands.append((rules[i + 1], rules[i]))
-                        break
-            if strict_bands and len(set(strict_bands)) == 1:
-                row_bands[row_idx] = strict_bands[0]
-
-    for cell in table.data.table_cells:
-        current = getattr(cell, 'text', None)
-        box = _box_bounds(getattr(cell, 'bbox', None), height)
-        if not isinstance(current, str) or not current.strip() or not _inside(box, width, height):
-            continue
-        band = row_bands.get(getattr(cell, 'start_row_offset_idx', -1))
-        if band and getattr(cell, 'row_span', 1) == 1 and (box[1] < band[0] - 2.0 or box[3] > band[1] + 2.0):
-            clipped = (box[0], max(box[1], band[0]), box[2], min(box[3], band[1]))
-            if clipped[3] > clipped[1] + 2.0:
-                clipped_src = _bounded_text(textpage, clipped)
-                if _clean(clipped_src) and _compact(clipped_src) in _compact(current):
-                    cell.text = _unwrap_native(clipped_src)
-                    continue
-        source = textpage.get_text_bounded(*box)
-        cell.text = reconcile_text(current, source)
+# Table reconciliation helpers live in foundation.pdf_table_fidelity (re-exported above).
 
 
 # ---------------------------------------------------------------------------
@@ -1206,6 +1137,7 @@ def _reconcile_page_items(ctx: _PageContext) -> None:
         label = _item_label(item)
         if label in {'table', 'document_index'} and getattr(item, 'data', None):
             reconcile_wrapped_rows(item, ctx.textpage, ctx.width, ctx.height, ctx.paths, box)
+            split_merged_columns(item, ctx.textpage, ctx.width, ctx.height, ctx.paths, box)
             reconcile_table(item, ctx.textpage, ctx.width, ctx.height, ctx.paths, box)
             continue
         if label == 'picture':
@@ -1225,6 +1157,22 @@ def _reconcile_page_items(ctx: _PageContext) -> None:
         corrected = reconcile_text(current, source, code=label == 'code')
         if corrected == current:
             corrected = _reconcile_identifiers(current, source)
+        # Preserve paragraph break when a short standalone parenthesized subheading
+        # (e.g. "（3）开机向导 Wi-Fi 设置概率无法 skip") was merged with its body paragraph.
+        if (
+            label in {'text', 'paragraph'}
+            and '\n' in _normalize_newlines(source)
+            and not getattr(item, 'hyperlink', None)
+        ):
+            src_lines = [ln.strip() for ln in _normalize_newlines(source).splitlines() if ln.strip()]
+            if (
+                len(src_lines) >= 2
+                and re.fullmatch(r'[（(]\d+[）)]\s*[^。！？；;，,：:]{2,48}', src_lines[0])
+                and not src_lines[0].endswith(('-', '_', '/', '(', '（'))
+                and not src_lines[1].startswith(('）', ')', '：', ':', '，', ',', '。', '报错'))
+                and _compact(corrected) == _compact(source)
+            ):
+                corrected = f'{src_lines[0]}\n\n{_unwrap_native(chr(10).join(src_lines[1:]))}'
         if (
             label in {'text', 'paragraph'}
             and _assignment(corrected)
@@ -1239,7 +1187,7 @@ def _reconcile_page_items(ctx: _PageContext) -> None:
 
 
 def _single_code_box_corroborated(source: str, current: str) -> bool:
-    """Allow native multi-line recovery when a single CodeItem was flattened or lost wrap hyphens."""
+    """Allow native multi-line recovery when a single CodeItem was flattened or column-scrambled."""
     if not _boxed_code_kind(source) or not _clean(current):
         return False
     a = re.sub(r'[\s_-]+', '', source.translate(_QUOTE_DASH_TRANSLATE))
@@ -1248,10 +1196,13 @@ def _single_code_box_corroborated(source: str, current: str) -> bool:
         return False
     if a == b:
         return True
-    if len(source.splitlines()) <= len(current.splitlines()):
-        return False
     common = sum((Counter(a) & Counter(b)).values())
-    return common / max(len(a), len(b)) >= 0.92
+    ratio = common / max(len(a), len(b))
+    if len(source.splitlines()) > len(current.splitlines()):
+        return ratio >= 0.92
+    # Also recover when Docling fragmented multi-column terminal output (e.g. lsmod)
+    # into more pieces than native lines while preserving >=95% of characters.
+    return ratio >= 0.95
 
 
 def _reconcile_boxed_code(
@@ -1266,7 +1217,11 @@ def _reconcile_boxed_code(
     """Recover one code item from a bounded native background and its layout fragments."""
     glyph_lines = None
     for box in boxes:
-        if any(_boxes_intersect(box, image) for image in images):
+        if any(
+            _boxes_intersect(box, image)
+            and ((image[2] - image[0]) > 20.0 or (image[3] - image[1]) > 20.0)
+            for image in images
+        ):
             continue
         source = _bounded_text(textpage, box)
         if not source or len(source) > 20000:
@@ -1295,7 +1250,7 @@ def _reconcile_boxed_code(
             text = item.text
             if _item_label(item) == 'list_item':
                 marker = (getattr(item, 'marker', None) or '').strip()
-                if marker in {'+', '-', '*'} and not text.lstrip().startswith(marker):
+                if marker in {'+', '-', '*', '✅', '❌', '✓', '✔', '✗', '✘', '✕', '✖'} and not text.lstrip().startswith(marker):
                     candidate = f'{marker} {text}'
                     if _compact(candidate) in compact_source:
                         text = candidate
@@ -1439,16 +1394,34 @@ def _header_repeat_key(text: str) -> str:
     return re.sub(r'[\d\s\W_]+', '', unicodedata.normalize('NFKC', text or '')).lower()
 
 
+def _iterate_all_layers(document: Any, **kwargs: Any) -> list[tuple[Any, int]]:
+    """Iterate both BODY and FURNITURE layers so misclassified page_header items are visible."""
+    from docling_core.types.doc import ContentLayer
+
+    try:
+        return list(
+            document.iterate_items(
+                included_content_layers={ContentLayer.BODY, ContentLayer.FURNITURE},
+                **kwargs,
+            )
+        )
+    except TypeError:
+        return list(document.iterate_items(**kwargs))
+
+
 def _rescue_false_page_headers(
     ctx: _PageItemPipelineContext,
     repeated_header_keys: set[str],
     code_boxes: list[tuple[float, float, float, float]],
+    repeated_footer_keys: set[str] | None = None,
 ) -> None:
-    """Promote unique top-of-page body/code items misclassified as page_header back to BODY."""
+    """Promote unique page_header/page_footer body or code items misclassified as FURNITURE back to BODY."""
     from docling_core.types.doc import ContentLayer, DocItemLabel, TextItem
 
-    for item, _ in list(ctx.document.iterate_items(page_no=ctx.number, traverse_pictures=False)):
-        if _item_label(item) != 'page_header':
+    footer_keys = repeated_footer_keys or set()
+    for item, _ in _iterate_all_layers(ctx.document, page_no=ctx.number, traverse_pictures=False):
+        label = _item_label(item)
+        if label not in {'page_header', 'page_footer'}:
             continue
         text = getattr(item, 'text', None)
         if not isinstance(text, str) or not text.strip() or item.children or _has_rich_annotations(item):
@@ -1457,7 +1430,8 @@ def _rescue_false_page_headers(
         if _PAGE_NUMBER_ONLY_RE.fullmatch(stripped):
             continue
         key = _header_repeat_key(stripped)
-        if key and key in repeated_header_keys:
+        repeated = repeated_header_keys if label == 'page_header' else footer_keys
+        if key and key in repeated:
             continue
         resolved = _single_page_bounds(item, ctx.number, ctx.width, ctx.height)
         if resolved is None:
@@ -1467,7 +1441,7 @@ def _rescue_false_page_headers(
         substantive = (
             in_code_box
             or len(stripped) >= 12
-            or stripped.endswith(('：', ':', '。', '，', ',', '）', ')'))
+            or stripped.endswith(('：', ':', '。', '，', ',', '）', ')', '！', '？'))
             or bool(_boxed_code_kind(stripped))
         )
         if not substantive:
@@ -1480,6 +1454,18 @@ def _rescue_false_page_headers(
             prov=[prov_item],
             content_layer=ContentLayer.BODY,
         )
+        parent_cref = getattr(getattr(item, 'parent', None), 'cref', '')
+        if parent_cref == '#/furniture':
+            body_items = list(ctx.document.iterate_items(page_no=ctx.number, traverse_pictures=False))
+            if body_items:
+                if label == 'page_header' and hasattr(ctx.document, 'insert_item_before_sibling'):
+                    ctx.document.insert_item_before_sibling(new_item=new_item, sibling=body_items[0][0])
+                    ctx.document.delete_items(node_items=[item])
+                    continue
+                if label == 'page_footer' and hasattr(ctx.document, 'insert_item_after_sibling'):
+                    ctx.document.insert_item_after_sibling(new_item=new_item, sibling=body_items[-1][0])
+                    ctx.document.delete_items(node_items=[item])
+                    continue
         ctx.document.replace_item(new_item=new_item, old_item=item)
 
 
@@ -1495,14 +1481,20 @@ def _demote_false_code_blocks(ctx: _PageItemPipelineContext) -> None:
             continue
         stripped = text.strip()
         is_callout = bool(_CALLOUT_EMOJI_PREFIX_RE.match(stripped))
+        is_formula_note = (
+            '计算公式' in stripped
+            and len(stripped) <= 260
+            and len([ln for ln in stripped.splitlines() if ln.strip()]) <= 4
+            and not any(tok in stripped for tok in ('$ ', 'git ', ':=', '+=', '<?', '</', '{', '}', '-->'))
+        )
         is_plain_prose = (
             _boxed_code_kind(stripped) is None
             and len(stripped) <= 220
             and bool(re.search(r'[\u4e00-\u9fff]', stripped))
             and not any(tok in stripped for tok in ('$ ', 'git ', ':=', '+=', '<?', '</', '{', '}', '-->', '├──', '└──'))
-            and (stripped.endswith(('。', '！', '？', '）', ')')) or '计算公式' in stripped)
+            and stripped.endswith(('。', '！', '？', '）', ')'))
         )
-        if not (is_callout or is_plain_prose):
+        if not (is_callout or is_formula_note or is_plain_prose):
             continue
         resolved = _single_page_bounds(item, ctx.number, ctx.width, ctx.height)
         if resolved is None:
@@ -1557,33 +1549,93 @@ def _should_merge_split_fragments(
     center_b = (right_box[1] + right_box[3]) / 2
     same_line = abs(center_a - center_b) <= max(line_h * 0.65, 6.5) and right_box[0] >= left_box[2] - 8.0
     vertical_gap = left_box[1] - right_box[3]
-    next_line = -4.0 <= vertical_gap <= max(line_h * 1.45, 16.0)
+    is_torn_id = (a.endswith(('_', '-', '/')) and bool(re.match(r'^[A-Za-z0-9_./:-]', b))) or (
+        bool(re.search(r'[A-Za-z0-9]$', a)) and b.startswith('_')
+    )
+    is_numbered_leadin = bool(re.match(r'^[（(]\d+[）)]', a)) or '报错' in a
+    is_step_leadin = bool(re.match(r'^\d+\.\s+', a))
+    if is_torn_id:
+        min_gap = -max(line_h * 1.15, 14.0)
+        max_gap = max(line_h * 2.2, 28.0)
+    elif (is_numbered_leadin and b.endswith(('：', ':'))) or (is_step_leadin and b.startswith(('（', '('))):
+        min_gap = -4.0
+        max_gap = max(line_h * 1.9, 24.0)
+    else:
+        min_gap = -4.0
+        max_gap = max(line_h * 1.45, 16.0)
+    next_line = min_gap <= vertical_gap <= max_gap
     if not (same_line or next_line):
         return False
 
     # 1. Same visual line split (e.g. "（13）testZeroTouch_" + "zeroTouchWrapperLaunched 报错：...")
     if same_line:
         return True
-    # 2. Identifier or path split across a line wrap (e.g. "/GMS-Test-" / "Suite/...", "Make" / "_Model_...")
-    if (a.endswith(('_', '-', '/')) and re.match(r'^[A-Za-z0-9_./:-]', b)) or (
-        re.search(r'[A-Za-z0-9]$', a) and b.startswith('_')
-    ):
+    # 2. Identifier or path split across a line wrap (e.g. "/GMS-Test-" / "Suite/...", "ro.virtual_" / "ab.userspace...")
+    if is_torn_id:
         return True
     # 3. Unclosed parenthesis or double quote in left fragment (e.g. "使能下面三个" / "宏）：")
     if a.count('（') > a.count('）') or a.count('(') > a.count(')') or (a.count('"') % 2 == 1):
         return True
     # 4. Incomplete lead-in sentence wrapped onto next line (e.g. "根据报错信息修改应用" / "android:targetSdkVersion：")
+    is_standalone_paren_subheading = (
+        bool(re.fullmatch(r'[（(]\d+[）)]\s*[^。！？；;，,：:]{2,48}', a))
+        and '报错' not in a
+        and not a.endswith(('-', '_', '/', '(', '（'))
+        and not b.startswith(('）', ')', '：', ':', '，', ',', '。', '报错'))
+    )
     if (
-        left_label != 'section_header'
+        not is_standalone_paren_subheading
+        and (left_label != 'section_header' or is_numbered_leadin or (is_step_leadin and b.startswith(('（', '('))))
         and not a.endswith(('。', '！', '？', '：', ':', ';', '；', '）', ')'))
         and (
             b.endswith(('：', ':', '）', ')'))
             or (right_label == 'list_item' and len(b) <= 24 and b.endswith(('：', ':', '）', ')', '。')))
-            or (re.search(r'[\u4e00-\u9fff]$', a) and re.match(r'^[a-z0-9_.:/"\']', b))
+            or (re.search(r'[\u4e00-\u9fff]$', a) and re.match(r'^[a-zA-Z0-9_.:/"\'（(]', b))
+        )
+    ):
+        return True
+    # 5. Colon lead-in followed directly by a single-line file path or arrow navigation chain.
+    if (
+        left_label != 'section_header'
+        and a.endswith(('：', ':'))
+        and '\n' not in b
+        and (
+            bool(re.fullmatch(r'[A-Za-z0-9_./&+@-]+/[A-Za-z0-9_./&+@-]+\.[A-Za-z0-9]{1,8}\s*[。.]?', b))
+            or bool(re.fullmatch(r'[^\n]{2,140}→[^\n]{2,140}[。.]?', b))
         )
     ):
         return True
     return False
+
+
+def _has_blocking_merge_annotations(item: Any) -> bool:
+    """Block paragraph merges on hyperlinks or structural annotations, while allowing simple bold/italic."""
+    return bool(getattr(item, 'hyperlink', None)) or any(
+        getattr(item, key, None) for key in _RICH_ANNOTATION_FIELDS
+    )
+
+
+def _repair_interleaved_path_split(left: Any, right: Any) -> bool:
+    """Repair Docling horizontal interleaving where a path wrap (e.g. Rockchip_) spliced into the next list item."""
+    lt = getattr(left, 'text', '')
+    rt = getattr(right, 'text', '')
+    if not isinstance(lt, str) or not isinstance(rt, str):
+        return False
+    rt_s = rt.strip()
+    if not re.fullmatch(r'[A-Za-z0-9_.-]+\.(?:pdf|txt|sh|mk|xml|patch|ko|apk|zip)', rt_s):
+        return False
+    m = re.search(r'([A-Za-z0-9_./-]+/[A-Za-z0-9_.-]*_)([^\n]+)$', lt.rstrip())
+    if not m:
+        return False
+    interleaved = m.group(2).strip()
+    if not re.search(r'[\u4e00-\u9fff]', interleaved) or len(interleaved) < 6:
+        return False
+    fixed_left = lt[: m.start(2)] + rt_s
+    left.text = fixed_left
+    left.orig = fixed_left
+    right.text = interleaved
+    right.orig = interleaved
+    return True
 
 
 def _merge_split_paragraphs(
@@ -1608,10 +1660,13 @@ def _merge_split_paragraphs(
         for left, right in pairwise(items):
             if (
                 getattr(left, 'content_layer', None) != getattr(right, 'content_layer', None)
-                or _has_rich_annotations(left)
-                or _has_rich_annotations(right)
+                or _has_blocking_merge_annotations(left)
+                or _has_blocking_merge_annotations(right)
             ):
                 continue
+            if _repair_interleaved_path_split(left, right):
+                changed = True
+                break
             left_label, right_label = _item_label(left), _item_label(right)
             if left_label == 'section_header' and _heading_key(left.text) in page_bookmarks:
                 continue
@@ -1655,6 +1710,37 @@ def _merge_split_paragraphs(
             ctx.document.delete_items(node_items=[right])
             changed = True
             break
+
+
+def _restore_unboxed_code_indentation(ctx: _PageItemPipelineContext) -> None:
+    """Restore leading indentation for multi-line CodeItems that bypassed boxed-code recovery."""
+    glyph_lines: list[list[tuple[str, float, float, float, float]]] | None = None
+    for item, _ in list(ctx.document.iterate_items(page_no=ctx.number, traverse_pictures=False)):
+        if _item_label(item) != 'code' or item.children:
+            continue
+        text = getattr(item, 'text', None)
+        if not isinstance(text, str) or '\n' not in text:
+            continue
+        if any(re.match(r'^ {2,}\S', ln) for ln in text.splitlines()):
+            continue
+        resolved = _single_page_bounds(item, ctx.number, ctx.width, ctx.height)
+        if resolved is None:
+            continue
+        prov_item, box = resolved
+        if glyph_lines is None:
+            glyph_lines = _native_glyph_lines(ctx.textpage)
+        if not glyph_lines:
+            return
+        padded = (
+            max(0.0, box[0] - 2.0),
+            max(0.0, box[1] - 2.0),
+            min(ctx.width, box[2] + 2.0),
+            min(ctx.height, box[3] + 2.0),
+        )
+        restored = _restore_boxed_lines(text, padded, glyph_lines)
+        if restored != text:
+            _update_item_text_only(item, prov_item, restored)
+            item.orig = restored
 
 
 def _reconcile_page_headings(
@@ -1745,16 +1831,20 @@ def reconcile_native_document(
                 bookmarks_by_page.setdefault(page_no, {}).setdefault(key, int(level) if isinstance(level, int) else 1)
 
     header_pages: dict[str, set[int]] = {}
-    for item, _ in document.iterate_items(traverse_pictures=False):
-        if _item_label(item) != 'page_header':
+    footer_pages: dict[str, set[int]] = {}
+    for item, _ in _iterate_all_layers(document, traverse_pictures=False):
+        label = _item_label(item)
+        if label not in {'page_header', 'page_footer'}:
             continue
         text = getattr(item, 'text', None)
         prov = getattr(item, 'prov', None) or ()
         if isinstance(text, str) and text.strip() and len(prov) == 1:
             key = _header_repeat_key(text)
             if key:
-                header_pages.setdefault(key, set()).add(prov[0].page_no)
+                target = header_pages if label == 'page_header' else footer_pages
+                target.setdefault(key, set()).add(prov[0].page_no)
     repeated_header_keys = {key for key, pages in header_pages.items() if len(pages) >= 2}
+    repeated_footer_keys = {key for key, pages in footer_pages.items() if len(pages) >= 2}
 
     pdf = pdfium.PdfDocument(str(path))
     try:
@@ -1782,7 +1872,12 @@ def reconcile_native_document(
                         document=document,
                     )
                     code_boxes = _native_code_backgrounds(page, ctx.width, ctx.height)
-                    _rescue_false_page_headers(ctx, repeated_header_keys, code_boxes)
+                    _rescue_false_page_headers(
+                        ctx,
+                        repeated_header_keys,
+                        code_boxes,
+                        repeated_footer_keys=repeated_footer_keys,
+                    )
                     while _merge_one_split_code(document, number, textpage, ctx.width, ctx.height):
                         pass
                     _reconcile_page_items(ctx)
@@ -1797,7 +1892,9 @@ def reconcile_native_document(
                         code_boxes,
                         ctx.images,
                     )
+                    _restore_unboxed_code_indentation(ctx)
                     _demote_false_code_blocks(ctx)
+                    _repair_deterministic_code_wraps(ctx)
                     _reconcile_text_pictures(ctx)
                     _merge_split_paragraphs(ctx, doc_body_height, bookmarks_by_page.get(number, {}))
                     _reconcile_page_headings(
@@ -1814,6 +1911,85 @@ def reconcile_native_document(
                 emit_document_progress('reconciling', completed=completed, total=len(numbers))
     finally:
         pdf.close()
+
+
+_DETERM_HASH_IDENT_END_RE = re.compile(r'[A-Za-z0-9_.$]+#[A-Za-z0-9_]{8,}$')
+_DETERM_IDENT_CONT_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_\[\]]*$')
+_DETERM_SUITE_RE = re.compile(r'^(?:[A-Z][a-z]+(?:Test|Cases|Host|Suite|Tests|Module)|(?:cts|gts|vts|sts|wvts)_[a-z0-9_]+)')
+_DETERM_INTERVAL_END_RE = re.compile(r'[\[(][^\]\)\n]{1,80},\s*$')
+_DETERM_INTERVAL_CLOSE_RE = re.compile(r'^(?:[\s+-]*\d+(?:\.\d+)?|[A-Za-z_][A-Za-z0-9_]*=[^\]\)\n]{1,24})\s*[\])]')
+_DETERM_CJK_COMMENT_END_RE = re.compile(r'(?:\\\s+#{1,2}|\s{2,}##)\s*\S.*[\u4e00-\u9fff]$')
+_DETERM_CLI_STARTERS = frozenset({
+    'adb', 'awk', 'cat', 'cd', 'chmod', 'chown', 'cp', 'echo', 'export', 'fastboot',
+    'find', 'git', 'grep', 'if', 'import', 'java', 'ls', 'make', 'mkdir', 'mv',
+    'python', 'python3', 'return', 'rm', 'sed', 'set', 'sh', 'sudo', 'while',
+})
+_DETERM_NON_CONT_PREFIX_RE = re.compile(r'^(?:#|//|-|\+|\*|\$|报错|关键|解决|说明|测试|当前|若|将|注意|生成|结果|备注)')
+
+
+def repair_deterministic_code_text(text: str) -> str:
+    """Join unambiguous PDF right-margin wraps inside code blocks without altering content."""
+    lines = text.splitlines()
+    if len(lines) < 2:
+        return text
+    merged: list[str] = []
+    idx = 0
+    while idx < len(lines):
+        curr = lines[idx]
+        while idx + 1 < len(lines):
+            curr_r = curr.rstrip()
+            nxt = lines[idx + 1]
+            nxt_s = nxt.strip()
+            if not curr_r or not nxt_s or nxt.startswith((' ', '\t')):
+                break
+            first_tok = nxt_s.split()[0].rstrip(':;=({[.,').lower()
+            if (
+                len(curr_r) >= 45
+                and _DETERM_HASH_IDENT_END_RE.search(curr_r)
+                and _DETERM_IDENT_CONT_RE.match(nxt_s)
+                and not _DETERM_SUITE_RE.match(nxt_s)
+                and first_tok not in _DETERM_CLI_STARTERS
+            ):
+                curr = curr_r + nxt_s
+                idx += 1
+                continue
+            if _DETERM_INTERVAL_END_RE.search(curr_r) and _DETERM_INTERVAL_CLOSE_RE.match(nxt_s):
+                curr = curr_r + ' ' + nxt_s
+                idx += 1
+                continue
+            if (
+                _DETERM_CJK_COMMENT_END_RE.search(curr_r)
+                and len(nxt_s) <= 32
+                and len(nxt_s.split()) <= 2
+                and '=' not in nxt_s
+                and ':=' not in nxt_s
+                and first_tok not in _DETERM_CLI_STARTERS
+                and not _DETERM_NON_CONT_PREFIX_RE.match(nxt_s)
+            ):
+                sep = '' if '\u4e00' <= nxt_s[0] <= '\u9fff' else ' '
+                curr = curr_r + sep + nxt_s
+                idx += 1
+                continue
+            break
+        merged.append(curr)
+        idx += 1
+    return '\n'.join(merged)
+
+
+def _repair_deterministic_code_wraps(ctx: _PageItemPipelineContext) -> None:
+    """Apply deterministic right-margin wrap joins to native code items on one page."""
+    for item, _ in _iterate_all_layers(ctx.document, traverse_pictures=False):
+        if _item_label(item) != 'code':
+            continue
+        prov = getattr(item, 'prov', None) or ()
+        if not any(getattr(p, 'page_no', None) == ctx.number for p in prov):
+            continue
+        text = getattr(item, 'text', None)
+        if not isinstance(text, str) or '\n' not in text:
+            continue
+        repaired = repair_deterministic_code_text(text)
+        if repaired != text:
+            item.text = repaired
 
 
 # ---------------------------------------------------------------------------

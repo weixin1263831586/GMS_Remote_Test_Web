@@ -1657,6 +1657,36 @@
   },
   {
     "methods": [
+      "GET"
+    ],
+    "path": "/api/devices/console/workers/{worker_id}/ports"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/devices/console/workers/{worker_id}/ports/break"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/devices/console/workers/{worker_id}/ports/control"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/devices/console/workers/{worker_id}/ports/read"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/devices/console/workers/{worker_id}/ports/write"
+  },
+  {
+    "methods": [
       "WEBSOCKET"
     ],
     "path": "/api/devices/console/ws/{port_key}"

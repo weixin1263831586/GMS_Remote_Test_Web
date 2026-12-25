@@ -19,7 +19,9 @@ A reused result keeps its recorded completeness: an incomplete index stays
 from __future__ import annotations
 
 import logging
+import os
 import shutil
+import uuid
 from pathlib import Path
 
 from foundation.private_config import atomic_binary_output
@@ -42,12 +44,23 @@ _COPY_CHUNK_BYTES = 1024 * 1024
 
 
 def _copy_atomically(source: Path, target: Path) -> bool:
-    """Publish a verified-length copy of ``source`` at ``target``.
+    """Publish a verified-length copy (or same-FS hardlink) of ``source`` at ``target``.
 
-    The temporary file lives beside the target so the rename stays on one
-    filesystem; flush and fsync run before the rename so a crash cannot expose
-    a body that was never durable.
+    Prefers an atomic same-filesystem hardlink to avoid duplicating derived
+    text across snapshots, falling back to a durable byte copy when cross-FS
+    or link limits prevent hardlinking.
     """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_link = target.parent / f".{target.name}.{uuid.uuid4().hex}.link"
+    try:
+        os.link(source, tmp_link)
+        os.replace(tmp_link, target)
+        return True
+    except OSError:
+        try:
+            tmp_link.unlink(missing_ok=True)
+        except OSError:
+            pass
     try:
         with source.open("rb") as reader, atomic_binary_output(target) as writer:
             shutil.copyfileobj(reader, writer, length=_COPY_CHUNK_BYTES)

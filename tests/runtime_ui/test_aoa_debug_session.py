@@ -1,7 +1,5 @@
 """A single-step debug session retains its identity, HID and editable commands."""
-from playwright.sync_api import expect
-
-from tests.runtime_ui.harness import RuntimeUiHarness
+from tests.runtime_ui.harness import RuntimeUiHarness, expect
 from tests.runtime_ui.test_aoa_workbench import json_response
 
 

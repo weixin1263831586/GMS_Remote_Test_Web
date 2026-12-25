@@ -516,10 +516,8 @@ class FrontendIntegrityTests(unittest.TestCase):
         shell = read_shell_bundle()
         icon_auto = read_text("web/static/js/shell/icon-auto.js")
 
-        self.assertIn(
-            "'OpenGrok': '/static/icons/favicons/rockchip-opengrok.svg'",
-            icon_auto,
-        )
+        self.assertIn("PRODUCT_BRANDING.tool_icon_overrides", icon_auto)
+        self.assertIn("const overrideIcon = tool?.title ? PRODUCT_TOOL_ICON_OVERRIDES[tool.title] : '';", icon_auto)
         self.assertNotIn("/default/img/apple-touch-icon.png", shell)
         self.assertNotIn("/default/img/apple-touch-icon.png", icon_auto)
 
@@ -631,11 +629,18 @@ class FrontendIntegrityTests(unittest.TestCase):
 
     def test_firmware_download_progress_uses_upload_progress_bar_not_log_rows(self):
         websocket = read_text("web/static/js/shell/websocket-manager.js")
+        logging_js = read_text("web/static/js/shell/logging.js")
 
         self.assertIn("function routeFirmwareDownloadProgress", websocket)
         self.assertIn("Download\\s+Image", websocket)
         self.assertIn("updateProgressBar(percentage, '', '固件下载')", websocket)
         self.assertIn("if (routeFirmwareDownloadProgress(data.log))", websocket)
+        self.assertIn("function _formatFileProgressElapsed", logging_js)
+        self.assertIn("function _formatFileProgressLabel", logging_js)
+        self.assertIn("耗时 ${formatted}", logging_js)
+        self.assertIn("已用 ${formatted}", logging_js)
+        self.assertIn("{ taskKey: title }", logging_js)
+        self.assertIn("_stopFileProgressTimer();", logging_js)
 
     def test_burn_session_silences_duplicate_usb_and_auto_refresh_logs(self):
         """烧写会话期间 devices_changed/自动刷新不重复打印；迁移日志是唯一叙述。

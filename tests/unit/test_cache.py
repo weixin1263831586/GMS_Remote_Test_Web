@@ -379,3 +379,75 @@ async def test_clearing_during_dynamic_load_detaches_shared_waiters_and_prevents
     assert await asyncio.gather(*waiters) == ['old config', 'old config']
     assert cache.get('stats') == 'new config'
     assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_invalidate_where_is_tenant_scoped_and_drops_inflight_stale_loads():
+    cache = TTLCache(60, max_entries=16)
+    cache.set(('alice', 'dept'), 'a1')
+    cache.set(('bob', 'dept'), 'b1')
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def slow_alice():
+        started.set()
+        await finish.wait()
+        return 'stale-a2'
+
+    inflight = asyncio.create_task(cache.get_or_load_async(('alice', 'proj'), slow_alice))
+    await started.wait()
+    removed = cache.invalidate_where(lambda key: key[0] == 'alice')
+    assert removed == 1
+    assert cache.get(('alice', 'dept')) is None
+    assert cache.get(('bob', 'dept')) == 'b1'
+    finish.set()
+    assert await inflight == 'stale-a2'
+    assert cache.get(('alice', 'proj')) is None
+    assert cache.stats()['stale_drops'] >= 1
+
+
+@pytest.mark.asyncio
+async def test_singleflight_coalesces_different_positive_ttls_and_tracks_stats():
+    cache = TTLCache(600, max_entries=16)
+    started, finish = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def load():
+        nonlocal calls
+        calls += 1
+        started.set()
+        await finish.wait()
+        return {'v': 1}
+
+    t1 = asyncio.create_task(cache.get_or_load_async('shared', load, ttl_seconds=60))
+    await started.wait()
+    t2 = asyncio.create_task(cache.get_or_load_async('shared', load, ttl_seconds=120))
+    await asyncio.sleep(0)
+    finish.set()
+    assert await asyncio.gather(t1, t2) == [{'v': 1}, {'v': 1}]
+    assert calls == 1
+    stats = cache.stats()
+    assert stats['coalesced'] == 1
+    assert stats['entries'] == 1
+
+
+@pytest.mark.asyncio
+async def test_on_hit_runs_outside_cache_lock():
+    cache = TTLCache(60, max_entries=8)
+    cache.set('k', {'n': 1})
+    lock_held_in_callback = None
+
+    def probe_lock():
+        acquired = cache._lock.acquire(blocking=False)
+        if acquired:
+            cache._lock.release()
+        return acquired
+
+    def on_hit_check(val):
+        nonlocal lock_held_in_callback
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            lock_held_in_callback = not pool.submit(probe_lock).result(timeout=2)
+        return {**val, 'hit': True}
+
+    result = await cache.get_or_load_async('k', lambda: asyncio.sleep(0), on_hit=on_hit_check)
+    assert result == {'n': 1, 'hit': True}
+    assert lock_held_in_callback is False

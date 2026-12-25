@@ -785,11 +785,11 @@ function renderTestResults(results, columns, options = {}) {
         }
     }
 
-    // 按实际返回的列分配宽度：目录、设备及产品标识优先，数值列保留八位数字空间。
+    // 按实际返回的列分配宽度：目录、Test Plan、设备及产品标识优先，避免 gts-interactive 与 Warning 表头折行。
     const columnWeights = new Map([
-        ['session', 65], ['pass', 90], ['fail', 90], ['warning', 80],
-        ['modules complete', 140], ['result directory', 250], ['test plan', 85],
-        ['device serial(s)', 155], ['build id', 155], ['product', 180], ['project', 130],
+        ['session', 72], ['pass', 72], ['fail', 72], ['warning', 90],
+        ['modules complete', 135], ['result directory', 235], ['test plan', 145],
+        ['device serial(s)', 150], ['build id', 145], ['product', 135], ['project', 115],
     ]);
     const weights = cols.map(name => columnWeights.get(name.toLowerCase()) ?? 100);
     const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);

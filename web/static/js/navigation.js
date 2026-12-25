@@ -79,6 +79,11 @@ const validateRebootDeviceSelection = () => validateSelectedDevices(
     ids => `所选设备当前不可执行重启操作: ${ids.join(', ')}`
 );
 
+const validateFactoryResetDeviceSelection = () => validateSelectedDevices(
+    isSelectableFactoryResetDevice,
+    ids => `所选设备当前不可执行恢复出厂操作: ${ids.join(', ')}`
+);
+
 const validateBootloaderDeviceSelection = () => validateSelectedDevices(
     isSelectableBootloaderDevice,
     ids => {

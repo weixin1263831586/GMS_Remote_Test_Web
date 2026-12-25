@@ -140,7 +140,7 @@ input:is([type=checkbox],[type=radio]):focus-visible {
     color: var(--text-secondary);
 }
 .ui-workspace-footer-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ui-workspace-toolbar .ui-workspace-control:not(button),
+.ui-workspace-toolbar .ui-workspace-control:not(button, a.btn-xxs, a.btn-xs, a.btn-small, a.btn-lg),
 .ui-control.ui-control--dense:not(button),
 :where(.ui-form--dense) .form-row > :is(.entry-field,.combo-box):where(input:not([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color]),select:not([multiple]):is(:not([size]),[size="1"])) {
     box-sizing: border-box;

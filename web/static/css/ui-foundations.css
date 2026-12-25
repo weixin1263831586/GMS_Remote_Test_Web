@@ -1371,7 +1371,7 @@ div.ui-detail-table .ui-detail-pair--compact > .ui-meta {
 :is(.ui-action-group, .ui-table-actions, .ui-toolbar-actions, .ui-workspace-toolbar,
     .workspace-actions, .page-header-actions, .modal-window-header-actions,
     .tech-header-actions, .modal-buttons, .modal-footer, .modal-actions,
-    .tech-dialog-footer, .ui-segmented) > button {
+    .tech-dialog-footer, .ui-segmented) > :is(button, a:where(.btn-xxs, .btn-xs, .btn-small, .btn-lg)) {
     margin-inline: 0;
 }
 

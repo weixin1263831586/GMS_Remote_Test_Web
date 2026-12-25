@@ -1,12 +1,28 @@
 /* Sidebar detail & scope cards reuse the shared audit-mail-facts rhythm
-   with clean dividers and subtle tiles for file-type breakdown items. */
-#page-security-audit #audit-disk-panel .audit-disk-facts {
+   with clean dividers and subtle tiles for file-type breakdown items.
+   Compact vertical rhythm keeps the default 3-card stack within 856px
+   viewports without triggering a permanent side scrollbar. */
+#page-security-audit #audit-disk-panel .audit-side-panels {
     gap: var(--ui-spacing-sm);
-    padding: 10px 14px;
+}
+#page-security-audit #audit-disk-panel .audit-disk-facts {
+    gap: 5px;
+    padding: 8px 14px;
 }
 #page-security-audit #audit-disk-panel .audit-disk-facts > div {
     align-items: baseline;
-    line-height: 1.45;
+    line-height: 1.35;
+}
+#page-security-audit #audit-disk-panel .audit-side-footnote {
+    padding-top: 6px;
+    padding-bottom: 7px;
+    line-height: 1.35;
+}
+#page-security-audit #audit-disk-panel .audit-notes-list {
+    padding-top: 8px;
+    padding-bottom: 8px;
+    gap: 4px;
+    line-height: 1.35;
 }
 #page-security-audit #audit-disk-panel .audit-disk-facts strong {
     font-variant-numeric: tabular-nums;

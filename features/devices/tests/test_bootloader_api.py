@@ -635,3 +635,112 @@ def test_user_build_lock_still_flags_pending_when_stuck_in_fastboot_or_recovery(
     assert item["applied_pending_boot"] is True
     assert expected_fragment in item["error"]
     assert holder == {"retain_lock": True}
+
+
+def test_bootloader_lock_prefers_resolved_platform_tools_fastboot(
+    monkeypatch, tmp_path,
+) -> None:
+    """非交互 SSH 探测到 platform-tools fastboot 时，Python 侧 fastboot 命令统一走该二进制。"""
+    resolved_bin = "/home/hcq/Software/platform-tools/fastboot"
+
+    class _ResolvedFastbootManager(_UserBuildLockManager):
+        def execute_command(self, _ssh, cmd, timeout=0):
+            if cmd == bootloader_api._REMOTE_FASTBOOT_RESOLVE_CMD:
+                self.commands.append(cmd)
+                return CommandResult(stdout=f"{resolved_bin}\n", code=0)
+            if cmd == f"{resolved_bin} devices":
+                self.commands.append(cmd)
+                if self.in_fastboot and (not self.script_ran or self.stays_in_fastboot):
+                    return CommandResult(stdout="rk3588tablet\tfastboot\n", code=0)
+                return CommandResult(stdout="", code=0)
+            return super().execute_command(_ssh, cmd, timeout=timeout)
+
+    manager = _ResolvedFastbootManager()
+    source = "bootloader-pt-fastboot:fixture"
+    with _locked(source, ["rk3588tablet"]) as records:
+        response, _holder = _run_lock_block(
+            manager, monkeypatch, tmp_path,
+            ["rk3588tablet"], _lease_tokens(records), source,
+        )
+    payload = json.loads(response.body)
+
+    assert response.status_code == 200, payload
+    assert any(
+        cmd.startswith(f"{resolved_bin} -s rk3588tablet oem board:lock")
+        for cmd in manager.commands
+    ), manager.commands
+    assert f"{resolved_bin} devices" in manager.commands
+
+
+def test_user_build_lock_catches_delayed_recovery_during_watch_window(
+    monkeypatch, tmp_path,
+) -> None:
+    """user 固件离开 fastboot 后延迟掉入 recovery（如 init_user0_failed）必须被捕获，不能误报 200。"""
+
+    class _DelayedRecoveryManager(_UserBuildLockManager):
+        def __init__(self) -> None:
+            super().__init__()
+            self.get_state_calls = 0
+
+        def execute_command(self, _ssh, cmd, timeout=0):
+            if cmd.endswith("get-state"):
+                self.commands.append(cmd)
+                self.get_state_calls += 1
+                if self.get_state_calls < 3:
+                    return CommandResult(
+                        stderr="error: device 'rk3588tablet' not found", code=1
+                    )
+                return CommandResult(stdout="recovery\n", code=0)
+            return super().execute_command(_ssh, cmd, timeout=timeout)
+
+    manager = _DelayedRecoveryManager()
+    source = "bootloader-user-delayed-recovery:fixture"
+    with _locked(source, ["rk3588tablet"]) as records:
+        response, holder = _run_lock_block(
+            manager, monkeypatch, tmp_path,
+            ["rk3588tablet"], _lease_tokens(records), source,
+        )
+    payload = json.loads(response.body)
+    item = payload["details"]["results"][0]
+
+    assert response.status_code == 502
+    assert item["success"] is False
+    assert item["applied_pending_boot"] is True
+    assert "recovery" in item["error"]
+    assert holder == {"retain_lock": True}
+    assert manager.get_state_calls == 3
+
+
+def test_bootloader_lock_skips_fastbootd_script_when_device_auto_reboots_after_oem(
+    monkeypatch, tmp_path,
+) -> None:
+    """部分设备（如 rk3572_tablet）在 oem 后立即离开 fastboot，不得再跑 reboot fastboot 导致 180s 超时。"""
+
+    class _AutoRebootAfterOemManager(_UserBuildLockManager):
+        def __init__(self) -> None:
+            super().__init__()
+            self.oem_ran = False
+
+        def execute_command(self, _ssh, cmd, timeout=0):
+            if " oem " in cmd:
+                self.oem_ran = True
+                self.in_fastboot = False
+            elif cmd == "fastboot devices" and self.oem_ran:
+                self.commands.append(cmd)
+                return CommandResult(stdout="", code=0)
+            return super().execute_command(_ssh, cmd, timeout=timeout)
+
+    manager = _AutoRebootAfterOemManager()
+    source = "bootloader-auto-reboot:fixture"
+    with _locked(source, ["rk3588tablet"]) as records:
+        response, holder = _run_lock_block(
+            manager, monkeypatch, tmp_path,
+            ["rk3588tablet"], _lease_tokens(records), source,
+        )
+    payload = json.loads(response.body)
+
+    assert response.status_code == 200, payload
+    assert payload["success"] is True
+    assert holder == {}
+    assert manager.script_ran is False
+    assert not any(cmd.startswith("bash ") for cmd in manager.commands)

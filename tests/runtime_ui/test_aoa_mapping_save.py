@@ -1,10 +1,8 @@
 """A measured calibration must visibly report whether Controller persistence worked."""
 import json
 
-from playwright.sync_api import expect
-
 from tests.aoa_fixtures import verified_mapping
-from tests.runtime_ui.harness import RuntimeUiHarness
+from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class RuntimeAoaMappingSaveTests(RuntimeUiHarness):

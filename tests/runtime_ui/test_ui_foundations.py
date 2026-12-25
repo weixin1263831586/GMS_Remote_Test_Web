@@ -932,7 +932,9 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                 self.assertEqual(page.evaluate(geometry), baseline)
             page.evaluate("updateProgressBar(65, '', '固件下载')")
             self.assertTrue(page.locator('#upload-progress').is_visible())
-            self.assertEqual(info.get_attribute('title'), '固件下载 65.0%')
+            self.assertRegex(info.get_attribute('title') or '', r'^固件下载 65\.0% · \d{2}:\d{2}$')
+            page.evaluate("updateProgressBar(100, '', '固件下载')")
+            self.assertRegex(info.get_attribute('title') or '', r'^固件下载 100\.0% · 耗时 \d{2}:\d{2}$')
             self.assertTrue(page.evaluate("""() => {
                 const old = setFileProgress(100, '上传完成', 'success');
                 setFileProgress(25, '固件下载 25%');

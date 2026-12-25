@@ -40,8 +40,8 @@ commit `641e843` 之前，RK3572 用 `oem board:<action>`、其余平台一律�
 | 路径 | 入口 | 解锁命令 | 锁定命令 | unrecognized 兜底 | 后续动作 |
 |---|---|---|---|---|---|
 | **GSI 烧写**（直连） | GSI 烧写 API → `gsi_burn.prepare_gsi_command` | Python 侧执行（`apply_oem_action`） | **不回锁**，烧完保持解锁 | 有 | `reboot fastboot` → 等 fastbootd → 脚本 flash `system`/`misc`（/vendor），`GMS_GSI_DEFER_REBOOT=1` 时由 Python 控制重启 |
-| **设备锁定/解锁**（直连） | `/api/devices/bootloader-lock\|unlock` → `bootloader_api._run_bootloader_lock_block` | 同上 | 同上 | 有 | `run_Device_Lock.sh <serial> -`：`reboot fastboot` → 等 fastbootd（`FASTBOOTD_TIMEOUT_SECONDS`，默认 60s）→ `reboot`，再等 ADB device（60s）；每个副作用以逐台 lease 凭证（`lease_id`+generation）登记执行标识，任一命令退出未确认即停止后续并保留设备锁（`retain_lock`/`applied_pending_boot`）；脚本失败且退出已确认时尽力 `fastboot reboot` 拉回系统 |
-| **设备锁定/解锁**（集群 Worker） | `/api/cluster/devices/actions` `bootloader_lock/unlock` → `worker/device_actions.py` | 识别 RK（serial/board/product 含 RKxxxx/rockchip）→ 按 identity/vendor 选 `oem at-unlock-vboot`/`board:unlock`；其他设备 `fastboot flashing unlock` | 同解锁逻辑，动作为 `lock` | 有（与直连同源 `apply_oem_action`；标准 flashing 路径按 `fastboot_failure_detail` 判定） | 先进 bootloader Fastboot（`FastbootPreparer` 等待）；OEM 后单次 `reboot` 并以 `get-state`+`shell` 确认 Android 恢复（90s 窗口，未起来按 `applied_pending_boot`）；任一命令退出未确认即停止后续、保留设备锁（`remote_exit_confirmed: false`） |
+| **设备锁定/解锁**（直连） | `/api/devices/bootloader-lock\|unlock` → `bootloader_api._run_bootloader_lock_block` | 同上 | 同上 | 有 | `run_Device_Lock.sh <serial> -`：`reboot fastboot` → 等 fastbootd（`FASTBOOTD_TIMEOUT_SECONDS`，默认 60s）→ `reboot`，再等 Android 启动（默认不执行 `fastboot -w`）；每个副作用以逐台 lease 凭证（`lease_id`+generation）登记执行标识，任一命令退出未确认即停止后续并保留设备锁（`retain_lock`/`applied_pending_boot`）；脚本失败且退出已确认时尽力 `fastboot reboot` 拉回系统 |
+| **设备锁定/解锁**（集群 Worker） | `/api/cluster/devices/actions` `bootloader_lock/unlock` → `worker/device_actions.py` | 识别 RK（serial/board/product 含 RKxxxx/rockchip）→ 按 identity/vendor 选 `oem at-unlock-vboot`/`board:unlock`；其他设备 `fastboot flashing unlock` | 同解锁逻辑，动作为 `lock` | 有（与直连同源 `apply_oem_action`；标准 flashing 路径按 `fastboot_failure_detail` 判定） | 先进 bootloader Fastboot（`FastbootPreparer` 等待）；OEM 后进入 fastbootd（`reboot fastboot` + `getvar is-userspace`）→ `reboot`（默认不执行 `fastboot -w`）并确认 Android 恢复（未起来按 `applied_pending_boot`）；任一命令退出未确认即停止后续、保留设备锁（`remote_exit_confirmed: false`） |
 
 ## uboot 支持性判定手段（四层次）
 
@@ -57,5 +57,5 @@ commit `641e843` 之前，RK3572 用 `oem board:<action>`、其余平台一律�
 ## 失败兜底与恢复
 
 - `apply_oem_action`：仅在应答明确含 `unrecognized` 时以备选命令重试一次；传输类失败按原样抛出（设备可能已接受命令，不盲目重试）。
-- `scripts/execution/run_Device_Lock.sh`：oem 参数为 `-` 时跳过 oem 执行（oem 已在 Python 侧完成），只负责 `reboot fastboot` → 等 fastbootd（`FASTBOOTD_TIMEOUT_SECONDS`，默认 60s）→ `reboot`。
+- `scripts/execution/run_Device_Lock.sh`：oem 参数为 `-` 时跳过 oem 执行（oem 已在 Python 侧完成），优先使用 `platform-tools` 下的 `fastboot`，负责 `reboot fastboot` → 等 fastbootd（`FASTBOOTD_TIMEOUT_SECONDS`，默认 60s）→ `reboot`（不执行 `fastboot -w`）。
 - `bootloader_api._run_bootloader_lock_block`：逐设备记录结果（成功/失败均记录）；脚本失败时尽力执行 `fastboot -s <serial> reboot` 把滞留 fastboot 的设备拉回系统；空 `results` 按失败返回，不得判为成功。

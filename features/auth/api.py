@@ -37,7 +37,7 @@ from .service import (
 
 router = APIRouter(prefix="/api/auth")
 _client_ssh_authenticator: Callable[[str, str, str], tuple[bool, str, str | None]] | None = None
-_client_ssh_probe_cache = TTLCache[str, bool](ttl_seconds=30)
+_client_ssh_probe_cache = TTLCache[str, bool](ttl_seconds=30, max_entries=256)
 
 # 客户端 SSH 不可达（服务未安装/未启动/网络不通）的特征，区别于密码错误；
 # 命中时登录层附带 SSHD 安装指南，提示先在客户端开启 SSH。

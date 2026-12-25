@@ -50,6 +50,9 @@ def _annotation_is_ttl_tuple(annotation: ast.AST | None) -> bool:
 def _is_float_or_tuple(node: ast.AST) -> bool:
     if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == "tuple":
         elts = node.slice.elts if isinstance(node.slice, ast.Tuple) else []
+        # A 2-tuple of floats (e.g. coordinate band (y0, y1)) is geometry, not a TTL entry.
+        if len(elts) == 2 and _is_float(elts[0]) and _is_float(elts[1]):
+            return False
         return bool(elts) and _is_float(elts[0])
     return _is_float(node)
 
@@ -65,6 +68,30 @@ def _handrolled_ttl_assignments(tree: ast.AST) -> list[int]:
             keys = [key.value for key in node.value.keys if isinstance(key, ast.Constant)]
             if any(key in _TTL_KEY_MARKERS for key in keys) and any(key in _TTL_PAYLOAD_KEYS for key in keys):
                 lines.append(node.lineno)
+    return sorted(set(lines))
+
+
+def _unbounded_ttl_cache_calls(tree: ast.AST) -> list[int]:
+    """Flag ``TTLCache(...)`` calls that omit ``max_entries`` or pass ``None``."""
+    lines: list[int] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        is_ttl_cache = (
+            (isinstance(func, ast.Name) and func.id == "TTLCache")
+            or (isinstance(func, ast.Attribute) and func.attr == "TTLCache")
+            or (
+                isinstance(func, ast.Subscript)
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "TTLCache"
+            )
+        )
+        if not is_ttl_cache:
+            continue
+        max_kw = next((kw for kw in node.keywords if kw.arg == "max_entries"), None)
+        if max_kw is None or (isinstance(max_kw.value, ast.Constant) and max_kw.value.value is None):
+            lines.append(node.lineno)
     return sorted(set(lines))
 
 
@@ -105,7 +132,17 @@ class CacheBoundaryTests(unittest.TestCase):
                     violations.append(
                         f"{relative}:{lineno} hand-rolled TTL cache; use foundation.cache.TTLCache"
                     )
+                for lineno in _unbounded_ttl_cache_calls(tree):
+                    violations.append(
+                        f"{relative}:{lineno} unbounded TTLCache; pass explicit max_entries=..."
+                    )
         self.assertEqual(violations, [], "\n".join(violations))
+
+    def test_detector_flags_unbounded_ttl_cache_calls(self):
+        self.assertEqual(_unbounded_ttl_cache_calls(ast.parse("c = TTLCache(60)\n")), [1])
+        self.assertEqual(_unbounded_ttl_cache_calls(ast.parse("c = TTLCache(60, max_entries=None)\n")), [1])
+        self.assertEqual(_unbounded_ttl_cache_calls(ast.parse("c = TTLCache[str, int](60)\n")), [1])
+        self.assertEqual(_unbounded_ttl_cache_calls(ast.parse("c = TTLCache(60, max_entries=64)\n")), [])
 
 
 if __name__ == "__main__":

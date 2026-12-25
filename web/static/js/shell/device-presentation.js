@@ -41,9 +41,10 @@ window.GmsDevicePresentation = (() => {
     }
 
     function runtimeState(device) {
-        const states = [device.protocol, device.cluster_state, device.status];
+        const states = [device.protocol, device.cluster_state, device.status]
+            .map(value => String(value || '').toLowerCase());
         if (states.includes('fastboot')) return 'fastboot';
-        if (states.some(value => ['loader', 'rockusb'].includes(value))) return 'loader';
+        if (states.some(value => ['rockusb-loader', 'loader', 'maskrom', 'rockusb'].includes(value))) return 'loader';
         for (const value of ['usb_only', 'unresponsive', 'unauthorized', 'offline']) {
             if (states.includes(value)) return value;
         }

@@ -589,10 +589,20 @@ function isSelectableBurnStateDevice(device) {
 
 function isSelectableRebootDevice(device) {
     if (isSelectableTestDevice(device)) return true;
-    // 停在 Fastboot/Fastbootd 的设备也支持重启：本机走 fastboot reboot；
-    // 远端 Worker 设备仍需回到 ADB 状态后发起。
+    // 停在 Fastboot/Fastbootd 或 Rockusb Loader 的设备均支持重启：
+    // Fastboot 走 fastboot reboot，Loader 走 upgrade_tool rd（后端校验单台 Loader）；
+    // ADB Proxy 远程设备没有本地 USB 通道，不允许在 Fastboot/Loader 态重启。
     const status = workspaceDeviceStatus(device);
-    return status === 'fastboot' && !device.locked && !device.cluster_worker_id;
+    return (status === 'fastboot' || status === 'loader')
+        && !device.locked
+        && device.transport !== 'adb_proxy';
+}
+
+function isSelectableFactoryResetDevice(device) {
+    if (isSelectableTestDevice(device)) return true;
+    // 恢复出厂仅支持 ADB 在线与 Fastboot/Fastbootd 设备，不支持 Loader 烧写态。
+    const status = workspaceDeviceStatus(device);
+    return status === 'fastboot' && !device.locked && device.transport !== 'adb_proxy';
 }
 
 // 设备选择的三类概念（审核 P2）：
@@ -618,6 +628,10 @@ function selectedTestDeviceIds() {
 
 function selectedRebootDeviceIds() {
     return selectedDeviceIdsMatching(isSelectableRebootDevice);
+}
+
+function selectedFactoryResetDeviceIds() {
+    return selectedDeviceIdsMatching(isSelectableFactoryResetDevice);
 }
 
 function selectedWorkspaceDeviceIds() {

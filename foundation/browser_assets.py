@@ -5,6 +5,14 @@ from __future__ import annotations
 import hashlib
 import re
 from pathlib import Path
+from typing import Any
+
+from foundation.cache import TTLCache
+
+
+_BUSINESS_ASSET_CACHE: TTLCache[Path, tuple[int, int, bytes, str, str]] = TTLCache(
+    3600, max_entries=256,
+)
 
 
 # Feature routes own allowlists; rendering and serving share path resolution.
@@ -55,24 +63,68 @@ def is_business_asset_url(url: str) -> bool:
     return True
 
 
-def business_asset_response(url: str, media_type: str):
-    """Serve an already allowlisted business asset without public caching."""
+def _etag_matches(if_none_match: str, etag: str) -> bool:
+    if not if_none_match:
+        return False
+    target = etag.removeprefix("W/").strip()
+    for token in if_none_match.split(","):
+        cleaned = token.strip()
+        if cleaned == "*" or cleaned.removeprefix("W/").strip() == target:
+            return True
+    return False
+
+
+def _read_business_asset_cached(path: Path) -> tuple[bytes, str, str]:
+    st = path.stat()
+    cached = _BUSINESS_ASSET_CACHE.get(path)
+    if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+        return cached[2], cached[3], cached[4]
+    content = path.read_bytes()
+    digest = hashlib.sha256(content).hexdigest()
+    etag = f'"{digest}"'
+    short_digest = digest[:12]
+    _BUSINESS_ASSET_CACHE.set(path, (st.st_mtime_ns, st.st_size, content, etag, short_digest))
+    return content, etag, short_digest
+
+
+def business_asset_response(url: str, media_type: str, request: Any | None = None):
+    """Serve an already allowlisted business asset with ETag / immutable caching."""
     from fastapi.responses import Response
 
     from foundation.error_model import ApiError
 
     try:
-        content = _business_asset_path(url, Path(__file__).resolve().parents[1]).read_bytes()
-    except FileNotFoundError as exc:
+        path = _business_asset_path(url, Path(__file__).resolve().parents[1])
+        content, etag, short_digest = _read_business_asset_cached(path)
+    except OSError as exc:
         raise ApiError.not_found("UI asset not found") from exc
+
+    query_v = ""
+    if_none_match = ""
+    if request is not None:
+        query_params = getattr(request, "query_params", None)
+        if query_params is not None:
+            query_v = str(query_params.get("v") or "").strip()
+        headers = getattr(request, "headers", None)
+        if headers is not None:
+            if_none_match = str(headers.get("if-none-match") or "").strip()
+
+    cache_control = (
+        "private, max-age=31536000, immutable"
+        if query_v and query_v == short_digest
+        else "private, no-cache"
+    )
+    response_headers = {
+        "Cache-Control": cache_control,
+        "ETag": etag,
+        "X-Content-Type-Options": "nosniff",
+    }
+    if _etag_matches(if_none_match, etag):
+        return Response(status_code=304, headers=response_headers)
     return Response(
         content,
         media_type=media_type,
-        headers={
-            "Cache-Control": "private, no-store, no-cache, must-revalidate",
-            "ETag": '"' + hashlib.sha256(content).hexdigest() + '"',
-            "X-Content-Type-Options": "nosniff",
-        },
+        headers=response_headers,
     )
 
 
@@ -94,15 +146,17 @@ class StaticAssetVersioner:
         self.directory = static_directory
         self.frozen = frozen
         self._versions: dict[str, str] = {}
+        self._closure_stats: dict[str, tuple[tuple[Path, int, int], ...]] = {}
 
     def _path(self, url: str) -> Path:
         if url.startswith("/static/"):
             return self.directory / url.removeprefix("/static/")
         return _business_asset_path(url, self.directory.parent.parent)
 
-    def _closure(self, url: str) -> list[bytes]:
+    def _closure_with_stats(self, url: str) -> tuple[list[bytes], tuple[tuple[Path, int, int], ...]]:
         """Own content first, then every first-party ``@import`` target in order."""
         ordered: list[bytes] = []
+        stats: list[tuple[Path, int, int]] = []
         seen: set[Path] = set()
         pending = [self._path(url)]
         while pending:
@@ -111,7 +165,9 @@ class StaticAssetVersioner:
             if resolved in seen:
                 continue
             seen.add(resolved)
-            content = _VERSION_TOKEN.sub(b"", path.read_bytes())
+            st = resolved.stat()
+            stats.append((resolved, st.st_mtime_ns, st.st_size))
+            content = _VERSION_TOKEN.sub(b"", resolved.read_bytes())
             ordered.append(content)
             if path.suffix == ".css":
                 css = content.decode("utf-8-sig", errors="replace")
@@ -124,6 +180,10 @@ class StaticAssetVersioner:
                     target = self._path(match.group(2))
                     if match.group(2) not in imports and target.is_file():
                         pending.append(target)
+        return ordered, tuple(stats)
+
+    def _closure(self, url: str) -> list[bytes]:
+        ordered, _ = self._closure_with_stats(url)
         return ordered
 
     def digest(self, url: str) -> str | None:
@@ -131,16 +191,36 @@ class StaticAssetVersioner:
         if self.frozen and url in self._versions:
             return self._versions[url]
         try:
-            ordered = self._closure(url)
+            ordered, stats = self._closure_with_stats(url)
         except OSError:
             return None  # 文件缺失时保持原样，不做失败即崩
-        # 直接以内容哈希为缓存值：mtime/size 短路存在同长度快速改写的粒度盲区。
         digest = hashlib.sha256(b"\0".join(ordered)).hexdigest()[:12]
         self._versions[url] = digest
+        self._closure_stats[url] = stats
         return digest
 
+    def _stats_unchanged(self, url: str) -> bool:
+        snapshot = self._closure_stats.get(url)
+        if not snapshot:
+            return False
+        try:
+            for resolved, mtime_ns, size in snapshot:
+                st = resolved.stat()
+                if st.st_mtime_ns != mtime_ns or st.st_size != size:
+                    return False
+        except OSError:
+            return False
+        return True
+
     def is_current(self) -> bool:
-        return self.frozen or all(self._peek(url) == digest for url, digest in list(self._versions.items()))
+        if self.frozen:
+            return True
+        for url, digest in list(self._versions.items()):
+            if self._stats_unchanged(url):
+                continue
+            if self._peek(url) != digest:
+                return False
+        return True
 
     def _peek(self, url: str) -> str | None:
         try:

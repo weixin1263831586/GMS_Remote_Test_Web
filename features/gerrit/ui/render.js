@@ -140,7 +140,7 @@ function renderLists(lists, prefix) {
     + renderChangeList('已废弃', lists.abandoned || [], idPrefix + '-abandoned');
 }
 function renderChangeList(title, rows, sectionId) {
-  return '<section class="list-section" id="' + esc(sectionId || '') + '"><h2>' + esc(title) + '</h2><div class="wrap"><table class="ui-table"><thead><tr><th>变更</th><th>项目</th><th>分支</th><th>状态</th><th>更新时间</th></tr></thead><tbody>'
+  return '<section class="list-section ui-workspace-panel" id="' + esc(sectionId || '') + '"><div class="ui-panel-heading"><h2>' + esc(title) + '</h2></div><div class="wrap"><table class="ui-table"><thead><tr><th>变更</th><th>项目</th><th>分支</th><th>状态</th><th>更新时间</th></tr></thead><tbody>'
     + (rows || []).map(renderStatsRow).join('')
     + ((rows || []).length ? '' : '<tr><td colspan="5" class="table-placeholder">无记录</td></tr>')
     + '</tbody></table></div></section>';
@@ -172,7 +172,7 @@ function renderDepartmentUsers(users) {
       + '<td data-click="_actStopPropagation2"><div class="ui-table-actions"><button class="btn-danger dept-action-btn ui-control ui-control--dense" data-busy-size="short" data-click="removeDepartmentOwner" data-a0="' + esc(owner) + '" data-r1="el">移出</button></div></td>'
       + '</tr>';
   }).join('');
-  return '<section class="list-section"><div class="dept-section-head"><h2>成员汇总</h2><span class="muted dept-hint">点击任意成员行可在个人看板查看其详细提交。</span></div><div class="dept-table-wrap"><table class="dept-table ui-table"><thead><tr><th>姓名</th><th>邮箱</th><th class="ui-col-num">历史提交</th><th class="ui-col-num">已合并</th><th class="ui-col-num">未合并</th><th class="ui-col-num">待评审</th><th class="ui-col-num">待成员评审</th><th>错误</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
+  return '<section class="list-section ui-workspace-panel"><div class="dept-section-head ui-panel-heading"><h2>成员汇总</h2><span class="muted dept-hint">点击任意成员行可在个人看板查看其详细提交。</span></div><div class="dept-table-wrap"><table class="dept-table ui-table"><thead><tr><th>姓名</th><th>邮箱</th><th class="ui-col-num">历史提交</th><th class="ui-col-num">已合并</th><th class="ui-col-num">未合并</th><th class="ui-col-num">待评审</th><th class="ui-col-num">待成员评审</th><th>错误</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
 }
 // 按部门中文数字编号排序，无编号部门置后。
 // 用码点而非 localeCompare：拼音序会把“系统二部”排到“系统一部”前面（èr<yī）。

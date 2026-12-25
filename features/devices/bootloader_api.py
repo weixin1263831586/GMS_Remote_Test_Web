@@ -15,7 +15,12 @@ from features.auth import (
 from foundation.command_result import CommandResult, remote_work_unconfirmed
 from foundation.config_paths import default_suites_path
 from foundation.error_model import ApiError, record_internal_error
-from foundation.fastboot_workflow import FastbootPreparer, fastboot_lists_serial
+from foundation.fastboot_workflow import (
+    FastbootPreparer,
+    adb_state_is_ready,
+    fastboot_lists_serial,
+    verify_bootloader_reboot,
+)
 from foundation.remote_execution import (
     begin_remote_execution,
     observe_remote_execution,
@@ -42,46 +47,27 @@ from .support import (
 logger = logging.getLogger(__name__)
 router = APIRouter()
 _BOOTLOADER_ANDROID_WAIT_SECONDS = 120
-_BOOTLOADER_USER_FASTBOOT_EXIT_POLLS = 6
-_BOOTLOADER_USER_FASTBOOT_EXIT_INTERVAL_SECONDS = 3
+_BOOTLOADER_REBOOT_SCRIPT_TIMEOUT_SECONDS = 180
+_REMOTE_FASTBOOT_RESOLVE_CMD = (
+    'for d in "$HOME/Software/platform-tools" "$HOME/android-sdk/platform-tools"; do '
+    '[ -x "$d/fastboot" ] && printf "%s/fastboot" "$d" && exit 0; '
+    'done; command -v fastboot 2>/dev/null || printf fastboot'
+)
 
 
-def _verify_user_build_reboot(ssh, device_id: str) -> tuple[bool, str]:
-    """Verify a ``user`` build device left Fastboot after lock/unlock reboot.
-
-    On ``user`` GMS builds, bootloader lock/unlock wipes ``userdata`` and
-    leaves USB debugging disabled at Setup Wizard, so ``adb get-state``
-    permanently reports ``device not found`` even after Android boots cleanly.
-    Confirming the serial disappears from ``fastboot devices`` (and did not
-    drop into ``recovery``) matches ``factory_reset_with_runner`` semantics
-    without holding the device lease hostage for 120s.
-    """
-    for attempt in range(_BOOTLOADER_USER_FASTBOOT_EXIT_POLLS):
-        listing = runtime.ssh_manager.execute_command(ssh, "fastboot devices")
-        if (
-            listing.ok
-            and not remote_work_unconfirmed(listing)
-            and not fastboot_lists_serial(listing, device_id)
-        ):
-            state_result = runtime.ssh_manager.execute_command(
-                ssh, f"adb -s {device_id} get-state"
-            )
-            adb_state = (state_result.stdout or "").strip().lower()
-            if state_result.ok and not remote_work_unconfirmed(state_result) and adb_state == "recovery":
-                return (
-                    False,
-                    "设备操作命令已生效，但设备进入 recovery 未启动到 Android（当前 adb 状态: recovery）",
-                )
-            return (
-                True,
-                "user 固件命令已生效并已离开 Fastboot 正在开机（首次开机 USB 调试默认关闭，可按需完成向导或通过 AOA 开启）",
-            )
-        if attempt + 1 < _BOOTLOADER_USER_FASTBOOT_EXIT_POLLS:
-            time.sleep(_BOOTLOADER_USER_FASTBOOT_EXIT_INTERVAL_SECONDS)
-    return (
-        False,
-        "设备操作命令已生效，但设备仍停留在 Fastboot 模式，未启动到 Android",
+def _resolve_remote_fastboot(ssh) -> str:
+    """Resolve the remote fastboot binary, preferring platform-tools over /usr/bin/fastboot."""
+    result = runtime.ssh_manager.execute_command(
+        ssh, _REMOTE_FASTBOOT_RESOLVE_CMD, timeout=5
     )
+    if result.ok and not remote_work_unconfirmed(result):
+        candidate = (result.stdout or "").strip().splitlines()
+        if candidate and candidate[0].strip():
+            return candidate[0].strip()
+    return "fastboot"
+
+
+_adb_state_is_ready = adb_state_is_ready
 
 
 def _api_success(data=None, message="操作成功"):
@@ -94,10 +80,6 @@ def _api_error(message, status_code=500):
 
 def _help_or_continue(help_requested: bool, method: str, path: str):
     return runtime.help_or_continue(help_requested, method, path)
-
-
-def _adb_state_is_ready(output: str, code: int) -> bool:
-    return code == 0 and output.strip() == "device"
 
 
 def _adb_proxy_devices(devices: list[str]) -> list[str]:
@@ -221,6 +203,173 @@ async def _manage_bootloader_lock(
         return ApiError.internal(message).to_response()
 
 
+def _upload_lock_scripts(ssh, config: dict) -> tuple[str | None, object | None]:
+    """Upload ``fastboot_common.sh`` and ``run_Device_Lock.sh`` via SFTP."""
+    local_script = os.path.join(
+        runtime.project_root, "scripts/execution", "run_Device_Lock.sh"
+    )
+    remote_script = os.path.join(
+        default_suites_path(config, runtime.config_manager.get_ubuntu_user(config)),
+        "run_Device_Lock.sh",
+    )
+    local_common = os.path.join(
+        runtime.project_root, "scripts/execution", "fastboot_common.sh"
+    )
+    remote_common = os.path.join(os.path.dirname(remote_script), "fastboot_common.sh")
+    if not os.path.isfile(local_common):
+        return None, _api_error("Fastboot helper missing", status_code=503)
+    if not os.path.exists(local_script):
+        return None, _api_error(f"Script file not found: {local_script}", status_code=404)
+    try:
+        with open_sftp_channel(ssh) as sftp:
+            sftp.put(local_common, remote_common)
+            sftp.put(local_script, remote_script)
+        runtime.ssh_manager.execute_command(ssh, f"chmod +x {shlex.quote(remote_script)}")
+    except Exception as exc:
+        logger.error("device-lock script upload failed: %s", exc)
+        return None, _api_error("脚本上传失败（远端 SSH/SFTP 错误）", status_code=502)
+    return remote_script, None
+
+
+def _lock_single_device(
+    ssh,
+    *,
+    remote_script: str,
+    remote_fastboot: str,
+    device_id: str,
+    action: str,
+    token: dict,
+    source_id: str,
+    result_holder: dict | None,
+) -> dict:
+    """Execute the fenced bootloader lock/unlock sequence for one device."""
+    remote_fields: dict[str, object] = {}
+    retain_lock = False
+    oem_applied = False
+
+    def execute_mutation(kind: str, cmd: str, timeout: int | None = None) -> CommandResult:
+        nonlocal remote_fields, retain_lock
+        execution = begin_remote_execution(
+            kind,
+            claim_id=str(token.get("lease_id") or ""),
+            claim_generation=token.get("generation"),
+            task_id=source_id,
+            source_id=source_id,
+        )
+        try:
+            result = (
+                runtime.ssh_manager.execute_command(ssh, cmd)
+                if timeout is None
+                else runtime.ssh_manager.execute_command(ssh, cmd, timeout=timeout)
+            )
+            execution = observe_remote_execution(execution, result)
+        except Exception:
+            retain_lock = True
+            if result_holder is not None:
+                result_holder["retain_lock"] = True
+            remote_fields = public_remote_execution(execution)
+            reconcile_remote_execution(execution)
+            raise ApiError.upstream_failure(
+                "Bootloader command exit could not be confirmed", service="ssh"
+            ) from None
+        remote_fields = public_remote_execution(execution)
+        if remote_work_unconfirmed(result):
+            retain_lock = True
+            if result_holder is not None:
+                result_holder["retain_lock"] = True
+            raise ApiError.upstream_failure(
+                "Bootloader command exit could not be confirmed", service="ssh"
+            )
+        return result
+
+    def _resolve_argv(argv: list[str]) -> list[str]:
+        return [remote_fastboot, *argv[1:]] if argv and argv[0] == "fastboot" else argv
+
+    def remote_runner(argv: list[str], timeout: int) -> CommandResult:
+        resolved = _resolve_argv(argv)
+        if resolved[3:4] == ["oem"]:
+            return execute_mutation(f"bootloader_{action}", shlex.join(resolved), timeout)
+        if resolved[3:4] == ["reboot"]:
+            return execute_mutation("bootloader_enter_fastboot", shlex.join(resolved), timeout)
+        return runtime.ssh_manager.execute_command(ssh, shlex.join(resolved), timeout=timeout)
+
+    def probe_runner(argv: list[str], _timeout: int) -> CommandResult:
+        return runtime.ssh_manager.execute_command(ssh, shlex.join(_resolve_argv(argv)))
+
+    try:
+        preparer = FastbootPreparer(remote_runner)
+        prepared = preparer.prepare_bootloader(device_id)
+        oem_output = preparer.apply_oem_action(prepared, action)
+        oem_applied = True
+
+        # 部分设备（如 rk3572_tablet）在 oem board:lock/unlock 后会立即自行
+        # 重启离开 fastboot；若仍盲目跑 run_Device_Lock.sh，脚本里的
+        # `fastboot reboot fastboot` 会一直 `< waiting for device >` 直到 180s 超时。
+        post_oem_listing = probe_runner(["fastboot", "devices"], 10)
+        if post_oem_listing.ok and not remote_work_unconfirmed(post_oem_listing) and not fastboot_lists_serial(post_oem_listing, device_id):
+            code, output, error = 0, "", ""
+        else:
+            result = execute_mutation(
+                "bootloader_reboot_script",
+                shlex.join(["bash", remote_script, device_id, "-"]),
+                timeout=_BOOTLOADER_REBOOT_SCRIPT_TIMEOUT_SECONDS,
+            )
+            code, output, error = result.code, result.stdout, result.stderr
+        boot_pending = False
+        if code == 0:
+            verification = verify_bootloader_reboot(
+                device_id,
+                probe_runner,
+                is_user_build=prepared.is_user_build,
+                android_wait_seconds=_BOOTLOADER_ANDROID_WAIT_SECONDS,
+                sleep=time.sleep,
+                monotonic=time.monotonic,
+            )
+            if verification.booted:
+                if prepared.is_user_build and verification.detail:
+                    output = f"{output}\n{verification.detail}".strip() if output else verification.detail
+            else:
+                boot_pending = True
+                error = f"{error}\n{verification.detail}" if error else verification.detail
+        else:
+            reboot = execute_mutation(
+                "bootloader_fastboot_reboot",
+                f"{shlex.quote(remote_fastboot)} -s {device_id} reboot",
+            )
+            boot_pending = True
+            error = "\n".join(filter(None, (
+                error, reboot.output, f"设备 {device_id} 的操作命令已生效，需核对重启状态",
+            )))
+        if boot_pending and result_holder is not None:
+            result_holder["retain_lock"] = True
+        time.sleep(2)
+        result_output = "\n".join(
+            part.strip()
+            for part in (oem_output, output, error)
+            if part and part.strip()
+        )
+        return {
+            "device": device_id,
+            "success": not boot_pending,
+            "output": result_output[-500:],
+            **({"error": result_output[-500:], "applied_pending_boot": True,
+                "reconcile_required": True} if boot_pending else {}),
+            **remote_fields,
+        }
+    except Exception as exc:
+        message = str(exc)
+        if oem_applied:
+            if result_holder is not None:
+                result_holder["retain_lock"] = True
+            message = f"设备 {device_id} 的操作命令已生效，需核对重启状态: {message}"
+        return {
+            "device": device_id, "success": False, "error": message,
+            **({"retain_lock": True} if retain_lock else {}),
+            **({"applied_pending_boot": True} if oem_applied else {}),
+            **remote_fields,
+        }
+
+
 def _run_bootloader_lock_block(
     config: dict,
     devices: list[str],
@@ -231,36 +380,11 @@ def _run_bootloader_lock_block(
 ):
     """Synchronous body of the bootloader lock/unlock flow (thread offload)."""
     with runtime.ssh_manager.connection(config) as ssh:
-        local_script = os.path.join(
-            runtime.project_root, "scripts/execution", "run_Device_Lock.sh"
-        )
-        remote_script = os.path.join(
-            default_suites_path(
-                config, runtime.config_manager.get_ubuntu_user(config)
-            ),
-            "run_Device_Lock.sh",
-        )
-        local_common = os.path.join(runtime.project_root, "scripts/execution", "fastboot_common.sh")
-        remote_common = os.path.join(os.path.dirname(remote_script), "fastboot_common.sh")
-        if not os.path.isfile(local_common):
-            return _api_error("Fastboot helper missing", status_code=503)
-        if not os.path.exists(local_script):
-            return _api_error(
-                f"Script file not found: {local_script}", status_code=404
-            )
-        try:
-            with open_sftp_channel(ssh) as sftp:
-                sftp.put(local_common, remote_common)
-                sftp.put(local_script, remote_script)
-            runtime.ssh_manager.execute_command(
-                ssh, f"chmod +x {shlex.quote(remote_script)}"
-            )
-        except Exception as exc:
-            # SFTP/SSH 基础设施失败属于远端故障：语义码 502，异常原文只进
-            # 日志，不回显给客户端（可能包含远端路径/主机细节）。
-            logger.error("device-lock script upload failed: %s", exc)
-            return _api_error("脚本上传失败（远端 SSH/SFTP 错误）", status_code=502)
+        remote_script, upload_error = _upload_lock_scripts(ssh, config)
+        if upload_error is not None:
+            return upload_error
 
+        remote_fastboot = _resolve_remote_fastboot(ssh)
         results = []
         for device_id in devices:
             device_key = f"{device_lock_manager.local_worker_id}:{device_id}"
@@ -268,161 +392,18 @@ def _run_bootloader_lock_block(
                 (item for item in tokens or [] if item.get("device_id") == device_key),
                 {},
             )
-            remote_fields: dict[str, object] = {}
-            retain_lock = False
-            oem_applied = False
-
-            def execute_mutation(
-                kind: str, cmd: str, timeout: int | None = None, *, token=token,
-            ) -> CommandResult:
-                nonlocal remote_fields, retain_lock
-                execution = begin_remote_execution(
-                    kind,
-                    claim_id=str(token.get("lease_id") or ""),
-                    claim_generation=token.get("generation"),
-                    task_id=source_id,
+            results.append(
+                _lock_single_device(
+                    ssh,
+                    remote_script=remote_script,
+                    remote_fastboot=remote_fastboot,
+                    device_id=device_id,
+                    action=action,
+                    token=token,
                     source_id=source_id,
+                    result_holder=result_holder,
                 )
-                try:
-                    result = (
-                        runtime.ssh_manager.execute_command(ssh, cmd)
-                        if timeout is None
-                        else runtime.ssh_manager.execute_command(ssh, cmd, timeout=timeout)
-                    )
-                    execution = observe_remote_execution(execution, result)
-                except Exception:
-                    retain_lock = True
-                    if result_holder is not None:
-                        result_holder["retain_lock"] = True
-                    remote_fields = public_remote_execution(execution)
-                    reconcile_remote_execution(execution)
-                    raise ApiError.upstream_failure(
-                        "Bootloader command exit could not be confirmed", service="ssh"
-                    ) from None
-                remote_fields = public_remote_execution(execution)
-                if remote_work_unconfirmed(result):
-                    retain_lock = True
-                    if result_holder is not None:
-                        result_holder["retain_lock"] = True
-                    raise ApiError.upstream_failure(
-                        "Bootloader command exit could not be confirmed", service="ssh"
-                    )
-                return result
-
-            try:
-                def remote_runner(argv: list[str], timeout: int) -> CommandResult:
-                    if argv[3:4] == ["oem"]:
-                        return execute_mutation(f"bootloader_{action}", shlex.join(argv), timeout)
-                    if argv[3:4] == ["reboot"]:
-                        return execute_mutation("bootloader_enter_fastboot", shlex.join(argv), timeout)
-                    return runtime.ssh_manager.execute_command(
-                        ssh,
-                        shlex.join(argv),
-                        timeout=timeout,
-                    )
-
-                preparer = FastbootPreparer(remote_runner)
-                prepared = preparer.prepare_bootloader(device_id)
-                # oem 命令（含 unrecognized 兜底重试）统一在 Python 侧执行：
-                # 失败会带着明确原因进入失败记录，而不是把设备留在 fastboot
-                # 后因脚本 `set -e` 退出且缺少失败记录被误报成功。
-                oem_output = preparer.apply_oem_action(prepared, action)
-                oem_applied = True
-
-                cmd = shlex.join(["bash", remote_script, device_id, "-"])
-                result = execute_mutation("bootloader_reboot_script", cmd)
-                code = result.code
-                output, error = result.stdout, result.stderr
-                boot_pending = False
-                if code == 0:
-                    if prepared.is_user_build:
-                        left_fastboot, detail = _verify_user_build_reboot(ssh, device_id)
-                        if left_fastboot:
-                            output = f"{output}\n{detail}".strip() if output else detail
-                        else:
-                            boot_pending = True
-                            error = f"{error}\n{detail}" if error else detail
-                    else:
-                        deadline = time.monotonic() + _BOOTLOADER_ANDROID_WAIT_SECONDS
-                        adb_ready = False
-                        last_state = ""
-                        while time.monotonic() < deadline:
-                            check_result = runtime.ssh_manager.execute_command(
-                                ssh, f"adb -s {device_id} get-state"
-                            )
-                            last_state = (
-                                check_result.stdout or check_result.stderr or ""
-                            ).strip()
-                            if not remote_work_unconfirmed(check_result) and _adb_state_is_ready(
-                                check_result.stdout, check_result.code,
-                            ):
-                                # get-state=device 只说明 adbd 已注册；系统仍在
-                                # 初始化时 shell 通道会立即关闭。与
-                                # usbip.wait_for_adb_serial_ready 保持一致，必须
-                                # 再确认一次 shell 可用，否则会把"还在开机"误报
-                                # 成解锁/上锁已完成。
-                                shell_result = runtime.ssh_manager.execute_command(
-                                    ssh, f"adb -s {device_id} shell echo ready"
-                                )
-                                if (
-                                    shell_result.ok and not remote_work_unconfirmed(shell_result)
-                                    and shell_result.stdout.strip() == "ready"
-                                ):
-                                    adb_ready = True
-                                    break
-                            time.sleep(1)
-                        if not adb_ready:
-                            # oem 命令与 fastboot reboot 都已成功执行，设备却没
-                            # 回到 Android。这不是命令失败：把它报成 failed 会
-                            # 诱导调用方重复执行解锁/上锁这一高风险操作，而命令
-                            # 早已生效（例如解锁后设备停在 recovery）。保留
-                            # "已生效"证据，交由响应层给出确定语义。
-                            boot_pending = True
-                            error = (
-                                f"{error}\n" if error else ""
-                            ) + (
-                                f"设备操作命令已生效，但设备未在 {_BOOTLOADER_ANDROID_WAIT_SECONDS} 秒内启动到 "
-                                f"Android（当前 adb 状态: {last_state or 'unknown'}）"
-                            )
-                else:
-                    # 脚本失败后设备可能停在 fastboot/fastbootd，尽力把它
-                    # 重启回系统，避免界面显示"无法开机"。
-                    reboot = execute_mutation(
-                        "bootloader_fastboot_reboot", f"fastboot -s {device_id} reboot",
-                    )
-                    boot_pending = True
-                    error = "\n".join(filter(None, (
-                        error, reboot.output, f"设备 {device_id} 的操作命令已生效，需核对重启状态",
-                    )))
-                if boot_pending and result_holder is not None:
-                    result_holder["retain_lock"] = True
-                time.sleep(2)
-                result_output = "\n".join(
-                    part.strip()
-                    for part in (oem_output, output, error)
-                    if part and part.strip()
-                )
-                results.append({
-                    "device": device_id,
-                    "success": not boot_pending,
-                    "output": result_output[-500:],
-                    **({"error": result_output[-500:], "applied_pending_boot": True,
-                        "reconcile_required": True} if boot_pending else {}),
-                    **remote_fields,
-                })
-            except Exception as exc:
-                message = str(exc)
-                if oem_applied:
-                    if result_holder is not None:
-                        result_holder["retain_lock"] = True
-                    message = f"设备 {device_id} 的操作命令已生效，需核对重启状态: {message}"
-                results.append({
-                    "device": device_id, "success": False, "error": message,
-                    **({"retain_lock": True} if retain_lock else {}),
-                    **({"applied_pending_boot": True} if oem_applied else {}),
-                    **remote_fields,
-                })
-
+            )
         action_text = "unlock" if action == "unlock" else "lock"
         return _bootloader_operation_response(results, action_text)
 

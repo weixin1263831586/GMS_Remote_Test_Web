@@ -25,6 +25,8 @@ def cached_key(
     cache_key: str,
     fingerprint: Callable[[], object],
     load: Callable[[], bytes],
+    *,
+    max_entries: int = 256,
 ) -> bytes:
     # Serialize misses as well as publication: a slow reader must not overwrite
     # a newer key, and concurrent cold readers should validate the file once.
@@ -38,6 +40,9 @@ def cached_key(
             key = load()
             after = fingerprint()
             if before is not None and before == after:
+                if max_entries > 0 and cache_key not in cache:
+                    while len(cache) >= max_entries:
+                        cache.pop(next(iter(cache)), None)
                 cache[cache_key] = (after, key)
                 return key
         raise RuntimeError("Key source changed repeatedly while loading; retry the operation")

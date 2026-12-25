@@ -14,6 +14,7 @@
             currentParent: '',
             currentDocId: '',
             currentNodeId: '',
+            treeFocus: 'doc',
             currentDoc: null,
             historyVersion: null,
             docGeneration: 0,
@@ -142,13 +143,14 @@
             }
             const pending = kbState.pendingDoc;
             const selectedDoc = pending?.docId || kbState.currentDocId;
+            const folderFocused = !selectedDoc || kbState.treeFocus === 'folder';
             for (const button of document.querySelectorAll('#page-notes .kb-nav-button[data-click]')) {
                 const action = button.dataset.click;
                 const id = button.dataset.a0 || '';
                 const isDoc = action === 'kbOpenDoc';
-                const selected = isDoc ? id === selectedDoc
+                const selected = isDoc ? !folderFocused && id === selectedDoc
                     : action === 'kbSelectSpace' ? id === kbState.currentSpace
-                    : id === kbState.currentParent;
+                    : folderFocused && id === kbState.currentParent;
                 button.classList.toggle('is-selected', selected);
                 if (isDoc) {
                     const loading = Boolean(pending && id === pending.docId);
@@ -251,12 +253,16 @@
                     : (parseTimestampMillis(a[field + '_at']) || 0) - (parseTimestampMillis(b[field + '_at']) || 0);
                 return (direction === 'desc' ? -delta : delta) || nameOrder || a.node_id.localeCompare(b.node_id);
             };
+            const selectedDoc = kbState.pendingDoc?.docId || kbState.currentDocId;
+            const folderFocused = !selectedDoc || kbState.treeFocus === 'folder';
             function render(pid, depth) {
                 const siblings = children[pid] || [];
                 if (field !== 'manual') siblings.sort(compare);
                 return siblings.map(n => {
                     const isDoc = n.type === 'doc';
-                    const active = (isDoc && n.doc_id === kbState.currentDocId) || (!isDoc && n.node_id === kbState.currentParent);
+                    const active = isDoc
+                        ? (!folderFocused && n.doc_id === selectedDoc)
+                        : (folderFocused && n.node_id === kbState.currentParent);
                     const click = isDoc ? 'kbOpenDoc' : 'kbSelectFolder';
                     const clickArg = isDoc ? escapeHtml(n.doc_id) : escapeHtml(n.node_id);
                     const id = escapeHtml(n.node_id);
@@ -276,7 +282,7 @@
                     `;
                 }).join('');
             }
-            tree.innerHTML = `<button class="btn-xs kb-nav-button ui-sidebar-entry${kbState.currentParent ? '' : ' is-selected'}" data-click="kbSelectFolder" data-a0="">全部文档</button>` + (render('', 0) || '<div class="ui-empty-state ui-sidebar-empty" data-ui-type-size="body">暂无目录</div>');
+            tree.innerHTML = `<button class="btn-xs kb-nav-button ui-sidebar-entry${folderFocused && !kbState.currentParent ? ' is-selected' : ''}" data-click="kbSelectFolder" data-a0="">全部文档</button>` + (render('', 0) || '<div class="ui-empty-state ui-sidebar-empty" data-ui-type-size="body">暂无目录</div>');
             tree.scrollTop = scroll;
             kbSyncNavSelection();
         }
@@ -545,6 +551,7 @@
         function kbSelectFolder(nodeId) {
             if (kbState.treeBusy) return;
             kbState.currentParent = nodeId || '';
+            kbState.treeFocus = 'folder';
             if (nodeId) kbToggleFolder(nodeId, true);
             kbSyncNavSelection();
             if (kbState.treeSpace !== kbState.currentSpace) kbLoadTree();
@@ -985,6 +992,7 @@
             previous?.controller.abort();
             const pending = {docId, key, controller: new AbortController(), promise: null};
             kbState.pendingDoc = pending;
+            kbState.treeFocus = 'doc';
             kbSyncNavSelection();
             pending.promise = (async () => {
                 try {
@@ -1069,7 +1077,7 @@
                 ${shown.original_sha256 ? `<div><b>SHA-256：</b><code>${escapeHtml(shown.original_sha256)}</code></div>` : ''}
                 ${shown.summary ? `<div style="margin-top:6px;"><b>摘要：</b>${escapeHtml(shown.summary)}</div>` : ''}
                 ${links.length ? `<div style="margin-top:6px;"><b>关联：</b><div class="ui-action-group" style="margin-top:4px;">${links.map(l => `<button type="button" class="btn-xs" data-link-type="${escapeHtml(l.target_type)}" data-link-id="${escapeHtml(l.target_id)}" data-click="kbOpenKnowledgeLink" data-r0="dataset.linkType" data-r1="dataset.linkId">${escapeHtml(kbKnowledgeLinkLabel(l))}</button>`).join('')}</div></div>` : ''}
-                ${attachments.length ? `<div style="margin-top:6px;"><b>附件：</b><div class="ui-action-group" style="margin-top:4px;">${attachments.map(a => `<a class="btn-xs" style="text-decoration:none;" href="/api/knowledge/docs/${encodeURIComponent(doc.doc_id)}/attachments/${encodeURIComponent(a.attachment_id)}/download">${escapeHtml(a.original_name)}</a>`).join('')}</div></div>` : ''}
+                ${attachments.length ? `<div style="margin-top:6px;"><b>附件：</b><div class="ui-action-group" style="margin-top:4px;">${attachments.map(a => `<a class="btn-xs" href="/api/knowledge/docs/${encodeURIComponent(doc.doc_id)}/attachments/${encodeURIComponent(a.attachment_id)}/download">${escapeHtml(a.original_name)}</a>`).join('')}</div></div>` : ''}
             `;
         }
 

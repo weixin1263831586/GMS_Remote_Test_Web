@@ -143,12 +143,17 @@
     .clickable-stat { cursor:pointer; transition:transform .15s,box-shadow .15s; }
     .clickable-stat:hover { transform:translateY(-2px); box-shadow:var(--shadow-md); }
     .stats-section { margin-bottom:var(--ui-spacing-lg); }
+    .ui-workspace-stack > :is(.stats-section, .dept-user-block) { margin-bottom:0; }
     .stats-section[id], .dept-user-block[id] { scroll-margin-top:var(--ui-spacing-sm); }
-    .stats-section h2 {  margin:0 0 10px; }
+    .stats-section-empty { padding:var(--ui-spacing-sm); }
     .dashboard-summary-header { margin-bottom:var(--ui-spacing-sm); }
     .dashboard-summary-title { margin:0; }
     .dashboard-summary-meta { min-width:0; }
     .issue-mini-list { display:grid; gap:var(--ui-spacing-sm); }
+    :is(.stats-section, .dept-user-block).ui-workspace-panel > .issue-mini-list { gap:0; }
+    :is(.stats-section, .dept-user-block).ui-workspace-panel > .issue-mini-list > .issue-mini { border:0; border-bottom:1px solid var(--border); border-radius:0; }
+    :is(.stats-section, .dept-user-block).ui-workspace-panel > .issue-mini-list > .issue-mini:last-child { border-bottom:0; }
+    .ui-dashboard .dept-summary-section.ui-workspace-panel > .dept-table-wrap { border:0; border-radius:0; margin-bottom:0; }
     .issue-mini { display:grid; grid-template-columns:86px minmax(0, 1fr) 118px; gap:var(--ui-spacing-sm); align-items:center; padding:8px 12px; background:var(--card-bg); border:1px solid var(--border); border-radius: var(--ui-radius-card);  }
     .issue-mini-id { line-height:1.45; }
     .issue-mini-right { display:flex; align-items:center; gap:var(--ui-spacing-sm); justify-content:flex-end; }
@@ -168,9 +173,8 @@
     .toggle-btn.active { background:var(--primary-strong); color:var(--text-on-accent); }
     .dept-table th.project-filter-th { width:132px; min-width:132px; }
     .project-filter-cell { width:132px; min-width:132px; }
-    .dept-user-block { margin-bottom:18px; }
-    .dept-user-title { display:flex; justify-content:space-between; align-items:center; gap:var(--ui-spacing-sm); margin:0 0 8px; }
-    .dept-user-title h2 { margin:0;  }
+    .dept-user-block { margin-bottom:var(--ui-spacing-lg); }
+    .dept-user-title { justify-content:space-between; }
 
     /* Layout */
     .panel { background:var(--panel); border:1px solid var(--border); border-radius:var(--ui-radius-card); overflow:hidden; }

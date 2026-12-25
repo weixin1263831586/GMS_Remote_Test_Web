@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 class TestReportDB(SqliteStore):
     """SQLite-backed report store with mandatory principal ownership."""
 
+    __test__ = False
     _REQUIRED_TABLES = frozenset({"reports"})
     _FILE_MODE = 0o600
     _BEGIN_IMMEDIATE_SCHEMA = False

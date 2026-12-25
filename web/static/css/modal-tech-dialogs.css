@@ -250,7 +250,7 @@
   position: relative; z-index: 2;
   display: inline-flex; flex: 0 0 auto;
   align-items: center; justify-content: flex-end;
-  gap: var(--ui-spacing-sm); margin-left: auto; min-width: 0;
+  gap: var(--ui-button-group-gap); margin-left: auto; min-width: 0;
 }
 .tech-dialog .tech-header-actions > button {
   flex: 0 0 auto; margin: 0; align-self: center;

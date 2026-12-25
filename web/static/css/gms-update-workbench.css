@@ -1,6 +1,8 @@
 :root { color-scheme: dark; --border:var(--border-color); --muted:var(--text-secondary); --bg:var(--dark-bg); --text:var(--text-primary); --head:var(--light-bg); --card:var(--card-bg); --primary:var(--primary-color); }
 /* All eight tabs share one left-aligned navigation and right-aligned action bar. */
-.mainline-toolbar { flex:0 0 auto; flex-wrap:wrap; justify-content:space-between; margin-bottom:var(--ui-spacing-sm); }
+.gms-table-panel { flex:1; min-height:0; min-width:0; }
+.gms-table-panel .table-split { border:0; border-radius:0; }
+.mainline-toolbar { flex:0 0 auto; flex-wrap:wrap; justify-content:space-between; }
 .mainline-toolbar > .tabs { flex:0 1 auto; max-width:100%; }
 .mainline-toolbar > .filters.ui-workspace-toolbar--filter { flex:0 1 auto; justify-content:flex-end; max-width:100%; margin:0 0 0 auto; padding-inline:0; }
 .mainline-toolbar .filters > :not([data-busy-size]) { flex:0 0 auto; min-width:0; max-width:100%; width:auto; box-sizing:border-box; }
@@ -18,7 +20,7 @@
 .mainline-toolbar .filters #issue_type { width:100px; }
 .mainline-toolbar .filters #product_section { width:120px; }
 .mainline-toolbar :is(.filters,.tabs) button:not([data-busy-size],.ui-multi-select-trigger) { padding-inline:var(--ui-button-inset-compact); white-space:nowrap; }
-#section-badge { flex:0 0 auto; margin-bottom:var(--ui-spacing-sm); text-align:right; white-space:normal; overflow-wrap:anywhere; }
+#section-badge { flex:0 0 auto; padding:var(--ui-spacing-xs) var(--ui-spacing-sm); border-bottom:1px solid var(--border); text-align:right; white-space:normal; overflow-wrap:anywhere; }
 #section-badge[hidden] { display:none; }
 @media (max-width:600px) {
   .mainline-toolbar > .filters { width:100%; }

@@ -47,18 +47,24 @@ _result_cache: TTLCache[str, dict[str, Any]] = TTLCache(
 )
 
 
-def _local_results_meta(suite_path: str) -> tuple[int, str, int, int, int]:
+def _local_results_meta(suite_path: str) -> tuple[int, int, str, int, int, int, int]:
     """Probe result metadata without starting Tradefed."""
     suite_root = os.path.dirname(suite_path.rstrip("/"))
     results_root = os.path.join(suite_root, "results")
     try:
-        entries = [
-            e for e in os.listdir(results_root)
-            if os.path.isdir(os.path.join(results_root, e))
-        ]
+        root_mtime = os.stat(results_root).st_mtime_ns
+        entries: list[tuple[str, int]] = []
+        with os.scandir(results_root) as it:
+            for entry in it:
+                try:
+                    if entry.is_dir():
+                        entries.append((entry.name, entry.stat().st_mtime_ns))
+                except OSError:
+                    continue
     except OSError:
-        return 0, "", 0, 0, 0
-    newest = max(entries) if entries else ""
+        return 0, 0, "", 0, 0, 0, 0
+    newest = max((name for name, _ in entries), default="")
+    max_entry_mtime = max((mtime for _, mtime in entries), default=0)
     newest_dir_mtime = 0
     newest_xml_mtime = 0
     newest_xml_size = 0
@@ -76,7 +82,9 @@ def _local_results_meta(suite_path: str) -> tuple[int, str, int, int, int]:
             pass
     return (
         len(entries),
+        root_mtime,
         newest,
+        max_entry_mtime,
         newest_dir_mtime,
         newest_xml_mtime,
         newest_xml_size,
@@ -275,35 +283,12 @@ async def collect_tradefed_results(
 
     key = _build_cache_key(config, suite_path, is_local)
 
-    # Pre-command cache check: skip the expensive tradefed JVM launch
-    # entirely when we already have fresh enriched results.
-    if not force_refresh:
-        cached = _cache_get(key)
-        if cached is not None:
-            return cached
-
-    if is_local:
-        launcher = (
-            _within(tradefed_bin, suite_path, "tradefed_bin")
-            if tradefed_bin
-            else find_tradefed_binary_local(suite_path)
-        )
-        if not launcher:
-            return {
-                "success": False,
-                "status_code": 404,
-                "error": f"No tradefed binary found in {suite_path}",
-            }
-        output, error, code = await asyncio.to_thread(
-            execute_tradefed_command_local, suite_path, launcher
-        )
-    else:
-        ssh = await acquire_ssh_async(runtime.ssh_manager.get_connection, config)
-        if not ssh:
-            return {"success": False, "status_code": 500, "error": "SSH connection failed"}
-        try:
-            launcher = tradefed_bin or await asyncio.to_thread(
-                find_tradefed_binary, ssh, suite_path
+    async def _load_uncached() -> dict[str, Any]:
+        if is_local:
+            launcher = (
+                _within(tradefed_bin, suite_path, "tradefed_bin")
+                if tradefed_bin
+                else find_tradefed_binary_local(suite_path)
             )
             if not launcher:
                 return {
@@ -312,33 +297,60 @@ async def collect_tradefed_results(
                     "error": f"No tradefed binary found in {suite_path}",
                 }
             output, error, code = await asyncio.to_thread(
-                execute_tradefed_command, ssh, suite_path, launcher
+                execute_tradefed_command_local, suite_path, launcher
             )
-        finally:
-            await asyncio.to_thread(runtime.ssh_manager.return_connection, ssh)
-
-    if code != 0:
-        return {
-            "success": False,
-            "status_code": 500,
-            "error": error or f"Command failed with exit code: {code}",
-            "raw_output": output,
-        }
-    payload = _payload(output)
-    results = payload.get("results", [])
-
-    # Enrich with project labels (reads XML headers).
-    if results:
-        if is_local:
-            await asyncio.to_thread(_enrich_local_results, results, suite_path)
         else:
-            ssh2 = await acquire_ssh_async(runtime.ssh_manager.get_connection, config)
+            ssh = await acquire_ssh_async(runtime.ssh_manager.get_connection, config)
+            if not ssh:
+                return {"success": False, "status_code": 500, "error": "SSH connection failed"}
             try:
-                if ssh2:
-                    await asyncio.to_thread(_enrich_remote_results, results, ssh2, suite_path)
+                launcher = tradefed_bin or await asyncio.to_thread(
+                    find_tradefed_binary, ssh, suite_path
+                )
+                if not launcher:
+                    return {
+                        "success": False,
+                        "status_code": 404,
+                        "error": f"No tradefed binary found in {suite_path}",
+                    }
+                output, error, code = await asyncio.to_thread(
+                    execute_tradefed_command, ssh, suite_path, launcher
+                )
             finally:
-                if ssh2:
-                    await asyncio.to_thread(runtime.ssh_manager.return_connection, ssh2)
+                await asyncio.to_thread(runtime.ssh_manager.return_connection, ssh)
 
-    _cache_put(key, payload)
-    return payload
+        if code != 0:
+            return {
+                "success": False,
+                "status_code": 500,
+                "error": error or f"Command failed with exit code: {code}",
+                "raw_output": output,
+            }
+        payload = _payload(output)
+        results = payload.get("results", [])
+
+        # Enrich with project labels (reads XML headers).
+        if results:
+            if is_local:
+                await asyncio.to_thread(_enrich_local_results, results, suite_path)
+            else:
+                ssh2 = await acquire_ssh_async(runtime.ssh_manager.get_connection, config)
+                try:
+                    if ssh2:
+                        await asyncio.to_thread(_enrich_remote_results, results, ssh2, suite_path)
+                finally:
+                    if ssh2:
+                        await asyncio.to_thread(runtime.ssh_manager.return_connection, ssh2)
+
+        return payload
+
+    # Singleflight coalescing prevents concurrent requests from launching
+    # duplicate Tradefed JVMs and SSH sessions for the same suite.
+    result = await _result_cache.get_or_load_async(
+        key,
+        _load_uncached,
+        refresh=force_refresh,
+        cache_if=lambda payload: bool(payload.get("success")),
+        on_hit=lambda payload: {**copy.deepcopy(payload), "cached": True},
+    )
+    return copy.deepcopy(result) if not result.get("cached") else result

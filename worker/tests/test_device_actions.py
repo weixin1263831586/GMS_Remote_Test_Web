@@ -54,6 +54,64 @@ def test_special_reboot_uses_typed_target_and_fencing(action, target):
     assert validate.call_count >= 2
 
 
+def test_reboot_rockusb_loader_single_device_uses_upgrade_tool_rd_with_fencing(tmp_path):
+    from unittest.mock import Mock
+
+    tool = tmp_path / "upgrade_tool"
+    tool.write_text("#!/bin/sh\n", encoding="utf-8")
+    tool.chmod(0o755)
+    validate = Mock()
+    ld_output = "List of rockusb connected(1)\nDevNo=1\tVid=0x2207,Pid=0x350a,LocationID=101\tMode=Loader\n"
+    responses = [
+        CommandResult(stdout=ld_output, stderr=""),
+        CommandResult(stdout="Reset Device OK.\n", stderr=""),
+    ]
+    with patch.dict("os.environ", {"GMS_WORKER_UPGRADE_TOOL": str(tool)}), patch(
+        "worker.device_actions.probe_devices",
+        return_value=[{"serial": "41386579624e37ef", "state": "rockusb-loader"}],
+    ), patch("worker.device_actions.run_local_command", side_effect=responses) as run:
+        result = execute_device_action(
+            "reboot", ["worker-246:41386579624e37ef"], {"_validate_fencing": validate}
+        )
+    assert result["summary"] == {"total": 1, "success": 1, "failed": 0}
+    assert [call.args[0] for call in run.call_args_list] == [
+        [str(tool), "ld"],
+        [str(tool), "rd"],
+    ]
+    assert validate.call_count >= 2
+
+
+def test_reboot_rockusb_loader_fails_closed_when_multiple_loaders_present(tmp_path):
+    tool = tmp_path / "upgrade_tool"
+    tool.write_text("#!/bin/sh\n", encoding="utf-8")
+    tool.chmod(0o755)
+    ld_output = (
+        "List of rockusb connected(2)\n"
+        "DevNo=1\tVid=0x2207,Pid=0x350a,LocationID=101\tMode=Loader\n"
+        "DevNo=2\tVid=0x2207,Pid=0x350a,LocationID=102\tMode=Loader\n"
+    )
+    with patch.dict("os.environ", {"GMS_WORKER_UPGRADE_TOOL": str(tool)}), patch(
+        "worker.device_actions.probe_devices",
+        return_value=[{"serial": "41386579624e37ef", "state": "rockusb-loader"}],
+    ), patch(
+        "worker.device_actions.run_local_command",
+        return_value=CommandResult(stdout=ld_output, stderr=""),
+    ) as run:
+        result = execute_device_action("reboot", ["worker-246:41386579624e37ef"])
+    assert result["summary"] == {"total": 1, "success": 0, "failed": 1}
+    assert [call.args[0] for call in run.call_args_list] == [[str(tool), "ld"]]
+
+
+def test_reboot_rockusb_loader_rejects_non_reboot_modes():
+    with patch(
+        "worker.device_actions.probe_devices",
+        return_value=[{"serial": "41386579624e37ef", "state": "rockusb-loader"}],
+    ), patch("worker.device_actions.run_local_command") as run:
+        result = execute_device_action("reboot_bootloader", ["worker-246:41386579624e37ef"])
+    assert result["summary"] == {"total": 1, "success": 0, "failed": 1}
+    assert run.call_count == 0
+
+
 def test_remount_runs_both_steps_on_selected_serial():
     with patch("worker.device_actions.probe_devices", return_value=[{"serial": "ABC"}]), patch(
         "worker.device_actions.run_local_command", return_value=CommandResult()
@@ -1228,7 +1286,9 @@ class _BootloaderScript:
         self.calls: list[list[str]] = []
         self.oem_responses: list[CommandResult] = []
         self.flashing_response: CommandResult | None = None
+        self.reboot_fastboot_response: CommandResult = CommandResult(stdout="Rebooting into fastboot OKAY\n")
         self.reboot_response: CommandResult | None = None
+        self.in_fastbootd = False
         self.auto_reboot_after_oem = False
 
     def __call__(self, argv, timeout=30, **kwargs):
@@ -1236,7 +1296,8 @@ class _BootloaderScript:
         self.calls.append(argv)
         if argv[0] == "adb":
             if argv[3:5] == ["shell", "getprop"]:
-                value = self.board if argv[5] == "ro.board.platform" else self.vendor_api
+                prop = argv[5]
+                value = self.board if prop == "ro.board.platform" else self.vendor_api
                 return CommandResult(stdout=f"[{value}]\n")
             if argv[3:] == ["shell", "true"]:
                 return CommandResult() if self.android_ready else CommandResult(code=1)
@@ -1254,8 +1315,13 @@ class _BootloaderScript:
                 return CommandResult(stdout=listing)
             if argv[3:] == ["reboot", "bootloader"]:
                 raise AssertionError("fastbootd→bootloader path not exercised")
+            if argv[3:] == ["reboot", "fastboot"]:
+                if self.reboot_fastboot_response.ok:
+                    self.in_fastbootd = True
+                return self.reboot_fastboot_response
             if argv[3:] == ["getvar", "is-userspace"]:
-                return CommandResult(stdout="is-userspace: no\n")
+                flag = "yes" if self.in_fastbootd else "no"
+                return CommandResult(stdout=f"is-userspace: {flag}\n")
             if argv[3:] == ["getvar", "product"]:
                 return CommandResult(stdout=f"(product) {self.product}\n")
             if argv[3:4] == ["oem"]:
@@ -1273,6 +1339,7 @@ class _BootloaderScript:
                 if self.reboot_response is None:
                     raise AssertionError("unexpected fastboot reboot")
                 self.fastboot_visible = False
+                self.in_fastbootd = False
                 self.android_ready = self.android_after_reboot
                 return self.reboot_response
         raise AssertionError(f"unexpected argv: {argv}")
@@ -1309,11 +1376,15 @@ def test_bootloader_unlock_rockchip_enters_fastboot_runs_oem_then_reboots():
     assert "at-unlock-vboot" in item["output"]
     assert "恢复 ADB" in item["output"]
     assert _bootloader_oems(script) == [["fastboot", "-s", "ABC", "oem", "at-unlock-vboot"]]
+    assert [argv for argv in script.calls if argv[3:] in (["reboot", "fastboot"], ["-w"], ["reboot"])] == [
+        ["fastboot", "-s", "ABC", "reboot", "fastboot"],
+        ["fastboot", "-s", "ABC", "reboot"],
+    ]
     assert _bootloader_reboots(script) == [["fastboot", "-s", "ABC", "reboot"]]
     # get-state + shell true 各确认一次 Android 已启动。
     assert [argv for argv in script.calls if argv[3:] == ["get-state"]] == [["adb", "-s", "ABC", "get-state"]]
-    # 副作用前各有一次 fencing 校验：adb reboot bootloader / oem / reboot。
-    assert validate.call_count == 4  # execute 入口 1 次 + 三个副作用前置
+    # 副作用前各有一次 fencing 校验：adb reboot bootloader / oem / reboot fastboot / reboot。
+    assert validate.call_count == 5  # execute 入口 1 次 + 四个副作用前置
 
 
 def test_bootloader_lock_non_rockchip_keeps_standard_flashing_without_oem_or_reboot():

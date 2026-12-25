@@ -5,7 +5,10 @@ h1{margin:0 0 6px}
 h2{margin:0 0 12px}
 p{margin:6px 0}
 .muted{color:var(--text-secondary)}
-.panel{padding:var(--ui-spacing-md);margin-top:var(--ui-spacing-sm)}
+.panel{margin-top:var(--ui-spacing-sm)}
+.panel > .ui-panel-heading{justify-content:space-between}
+.radar-panel-body{padding:var(--ui-spacing-sm) var(--ui-spacing-md) var(--ui-spacing-md)}
+.radar-history-filter{display:flex;align-items:center;gap:var(--ui-spacing-xs)}
 .scope,.actions{flex-wrap:wrap}
 .scope span{border:1px solid var(--border-color);background:var(--light-bg);border-radius:var(--ui-radius-control);padding:4px 10px}
 .status{white-space:pre-wrap;color:var(--primary-light)}
@@ -18,8 +21,8 @@ th,td{text-align:left;border-bottom:1px solid var(--border-color)}
 main label{display:grid;gap:var(--ui-spacing-xs)}
 main select:not(#radar-history-kind){width:100%}
 small{color:var(--text-secondary)}
-.radar-section{margin:var(--ui-spacing-md) 0;overflow:auto}
-.radar-subtitle{margin:18px 0 9px}
+.radar-section{margin:var(--ui-spacing-sm) 0 var(--ui-spacing-md);overflow:auto;border-top:1px solid var(--border-color)}
+.radar-subtitle{margin:var(--ui-spacing-md) 0 var(--ui-spacing-xs)}
 .radar-section table{font-variant-numeric:tabular-nums}
 .radar-added{color:var(--success-color)!important}
 .radar-modified{color:var(--warning-color)!important}

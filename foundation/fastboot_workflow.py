@@ -12,16 +12,21 @@ from foundation.processes import run_local_command
 
 __all__ = [
     "ANDROID_17_VENDOR_API_LEVEL",
+    "BootloaderBootVerification",
     "BootloaderOemProfile",
     "FastbootPreparationError",
     "FastbootPreparer",
     "PreparedFastbootDevice",
     "Runner",
+    "adb_state_is_ready",
     "build_gsi_burn_argv",
     "diagnose_gsi_burn_failure",
+    "fastboot_failure_detail",
+    "fastboot_lists_serial",
     "resolve_bootloader_oem_profile",
     "subprocess_runner",
     "vendor_partition",
+    "verify_bootloader_reboot",
 ]
 
 
@@ -581,6 +586,163 @@ class FastbootPreparer:
         self.unlock_bootloader(prepared)
         self.enter_fastbootd(prepared)
         return prepared
+
+    def settle_fastbootd_and_reboot(
+        self,
+        serial: str,
+        *,
+        fastbootd_wait_seconds: int = 60,
+        reboot_fastboot_timeout: int = 60,
+        reboot_timeout: int = 30,
+    ) -> tuple[bool, list[str], str]:
+        """Transition a Rockchip bootloader-Fastboot device through fastbootd and reboot.
+
+        If the device already left Fastboot after the OEM command (e.g. uboot
+        auto-rebooted), returns ``(True, [], "")`` immediately. Otherwise runs
+        ``reboot fastboot`` -> wait ``is-userspace: yes`` -> ``reboot`` without
+        erasing userdata.
+        """
+        outputs: list[str] = []
+        listing = self.runner(["fastboot", "devices"], 10)
+        if listing.ok and not fastboot_lists_serial(listing, serial):
+            return True, outputs, ""
+
+        to_fastbootd = self.runner(
+            ["fastboot", "-s", serial, "reboot", "fastboot"],
+            reboot_fastboot_timeout,
+        )
+        if to_fastbootd.output:
+            outputs.append(to_fastbootd.output)
+        if fastboot_failure_detail(to_fastbootd) is not None:
+            return False, outputs, "进入 fastbootd 失败；OEM 命令已生效，设备仍在 fastboot"
+
+        fastbootd_ready = False
+        deadline = self.monotonic() + max(1, int(fastbootd_wait_seconds))
+        while self.monotonic() < deadline:
+            probe = self.runner(["fastboot", "-s", serial, "getvar", "is-userspace"], 10)
+            if probe.ok and "is-userspace: yes" in (probe.output or "").lower():
+                fastbootd_ready = True
+                break
+            self.sleep(1)
+        if not fastbootd_ready:
+            return (
+                False,
+                outputs,
+                f"设备未在 {fastbootd_wait_seconds}s 内进入 fastbootd；OEM 命令已生效",
+            )
+
+        reboot = self.runner(["fastboot", "-s", serial, "reboot"], reboot_timeout)
+        if reboot.output:
+            outputs.append(reboot.output)
+        if fastboot_failure_detail(reboot) is not None:
+            return False, outputs, "重启请求被设备拒绝；OEM 命令已生效，设备仍在 fastbootd"
+        return True, outputs, ""
+
+
+def adb_state_is_ready(output: str, code: int) -> bool:
+    """Return True only when ``adb get-state`` exited 0 with exact ``device``."""
+    return code == 0 and (output or "").strip() == "device"
+
+
+@dataclass(frozen=True)
+class BootloaderBootVerification:
+    """Outcome of post-reboot readiness verification after bootloader lock/unlock."""
+
+    booted: bool
+    detail: str
+
+
+def verify_bootloader_reboot(
+    serial: str,
+    runner: Runner,
+    *,
+    is_user_build: bool = False,
+    android_wait_seconds: int = 120,
+    android_poll_seconds: float = 1.0,
+    user_fastboot_exit_polls: int = 6,
+    user_fastboot_exit_interval: float = 3.0,
+    user_recovery_watch_polls: int = 7,
+    user_recovery_watch_interval: float = 3.0,
+    sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
+    adb_ready_check: Callable[[], bool] | None = None,
+) -> BootloaderBootVerification:
+    """Verify a device booted into Android after bootloader lock/unlock reboot.
+
+    Shared by direct SSH (``bootloader_api``) and Cluster Worker
+    (``worker.device_actions``).
+
+    - ``user`` builds may disable USB debugging at Setup Wizard, so disappearance
+      from ``fastboot devices`` is confirmed first, followed by a bounded
+      ``adb get-state`` watch window that returns early on ``device`` or flags
+      a delayed drop into ``recovery``.
+    - ``userdebug`` / ``eng`` builds wait for ``adb get-state == device`` plus
+      a live ADB shell channel within ``android_wait_seconds``.
+    """
+    if is_user_build:
+        for attempt in range(user_fastboot_exit_polls):
+            listing = runner(["fastboot", "devices"], 10)
+            if (
+                listing.ok
+                and not remote_work_unconfirmed(listing)
+                and not fastboot_lists_serial(listing, serial)
+            ):
+                for watch in range(user_recovery_watch_polls):
+                    state_result = runner(["adb", "-s", serial, "get-state"], 5)
+                    adb_state = (state_result.stdout or "").strip().lower()
+                    if state_result.ok and not remote_work_unconfirmed(state_result):
+                        if adb_state == "recovery":
+                            return BootloaderBootVerification(
+                                False,
+                                "设备操作命令已生效，但设备进入 recovery 未启动到 Android（当前 adb 状态: recovery）",
+                            )
+                        if adb_state == "device":
+                            return BootloaderBootVerification(
+                                True,
+                                "user 固件命令已生效，设备已启动回 Android",
+                            )
+                    if watch + 1 < user_recovery_watch_polls:
+                        sleep(user_recovery_watch_interval)
+                return BootloaderBootVerification(
+                    True,
+                    "user 固件命令已生效并已离开 Fastboot 正在开机（首次开机 USB 调试默认关闭，可按需完成向导或通过 AOA 开启）",
+                )
+            if attempt + 1 < user_fastboot_exit_polls:
+                sleep(user_fastboot_exit_interval)
+        return BootloaderBootVerification(
+            False,
+            "设备操作命令已生效，但设备仍停留在 Fastboot 模式，未启动到 Android",
+        )
+
+    deadline = monotonic() + android_wait_seconds
+    last_state = ""
+    while monotonic() < deadline:
+        check_result = runner(["adb", "-s", serial, "get-state"], 5)
+        last_state = (check_result.stdout or check_result.stderr or "").strip()
+        if (
+            not remote_work_unconfirmed(check_result)
+            and adb_state_is_ready(check_result.stdout, check_result.code)
+        ):
+            if adb_ready_check is not None:
+                ready = adb_ready_check()
+            else:
+                shell_result = runner(["adb", "-s", serial, "shell", "echo", "ready"], 10)
+                ready = (
+                    shell_result.ok
+                    and not remote_work_unconfirmed(shell_result)
+                    and shell_result.stdout.strip() == "ready"
+                )
+            if ready:
+                return BootloaderBootVerification(
+                    True,
+                    "OEM 命令已生效，设备已重启并恢复 ADB",
+                )
+        sleep(android_poll_seconds)
+    return BootloaderBootVerification(
+        False,
+        f"设备操作命令已生效，但设备未在 {android_wait_seconds} 秒内启动到 "
+        f"Android（当前 adb 状态: {last_state or 'unknown'}）",
+    )
 
 
 def vendor_partition(image_path: str, *, gki: bool | None = None) -> str:

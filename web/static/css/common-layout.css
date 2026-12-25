@@ -276,6 +276,7 @@
     flex-wrap: nowrap;
     justify-content: center;
     align-items: center;
+    gap: var(--ui-button-group-gap);
     width: 100%;
     min-height: var(--ui-control-height-dense);
     margin-top: auto;

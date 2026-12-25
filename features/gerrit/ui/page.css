@@ -27,11 +27,10 @@ html[data-gerrit-initial-tab="query"] #tab-query { display:flex !important; }
 .clickable-stat { cursor:pointer; transition:transform .15s,box-shadow .15s; }
 .clickable-stat:hover { transform:translateY(-2px); box-shadow:var(--shadow-md); }
 :root { --ui-select-add-min-width: 180px; }
-.list-section h2 { margin:0 0 var(--ui-spacing-sm); }
-.dept-section-head { display:flex; align-items:baseline; gap:var(--ui-spacing-sm); margin-bottom:var(--ui-spacing-sm); flex-wrap:wrap; }
-.dept-section-head h2 { margin:0; }
+.dept-section-head { flex-wrap:wrap; }
 .list-section { margin-bottom:var(--ui-spacing-lg); }
 .list-section[id] { scroll-margin-top:var(--ui-spacing-sm); }
+.ui-dashboard .list-section.ui-workspace-panel > :is(.wrap, .dept-table-wrap) { border:0; border-radius:0; margin-bottom:0; }
 table { width:100%; border-collapse:collapse; min-width:820px; }
 th,td { border-bottom:1px solid var(--border); text-align:left; }
 a { color:var(--primary-light); text-decoration:none; }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import mimetypes
 import os
 import re
@@ -11,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import tarfile
+import time
 import urllib.parse
 import urllib.request
 import uuid
@@ -25,6 +27,93 @@ from foundation.runtime_env import env_get
 from foundation.transport_policy import ARTIFACT_TRANSFER
 
 from .config import WorkerConfig, _is_production
+
+
+_SUITE_ARCHIVE_EXTENSIONS = (".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2")
+
+
+def _suite_meta_path(archive: Path) -> Path:
+    return archive.with_name(f".{archive.name}.sha256.meta.json")
+
+
+def _read_verified_suite_sha256(archive: Path) -> str | None:
+    """Return cached SHA-256 only when the archive stat fingerprint still matches."""
+    meta_path = _suite_meta_path(archive)
+    try:
+        if meta_path.is_symlink() or not meta_path.is_file():
+            return None
+        st = archive.stat()
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        if (
+            isinstance(meta, dict)
+            and meta.get("size") == st.st_size
+            and meta.get("mtime_ns") == st.st_mtime_ns
+            and meta.get("ino") == st.st_ino
+            and isinstance(meta.get("sha256"), str)
+            and re.fullmatch(r"[a-f0-9]{64}", meta["sha256"])
+        ):
+            return meta["sha256"]
+    except (OSError, ValueError, TypeError):
+        return None
+    return None
+
+
+def _write_verified_suite_meta(archive: Path, digest: str) -> None:
+    """Atomically persist the archive stat fingerprint and verified SHA-256."""
+    meta_path = _suite_meta_path(archive)
+    tmp_meta = archive.with_name(f".{archive.name}.{uuid.uuid4().hex}.meta.tmp")
+    try:
+        st = archive.stat()
+        payload = {
+            "sha256": digest,
+            "size": st.st_size,
+            "mtime_ns": st.st_mtime_ns,
+            "ino": st.st_ino,
+            "verified_at": int(time.time()),
+        }
+        tmp_meta.write_text(json.dumps(payload), encoding="utf-8")
+        tmp_meta.replace(meta_path)
+    except OSError:
+        try:
+            tmp_meta.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _evict_suite_cache_lru(target_root: Path, *, keep_path: Path) -> None:
+    """Enforce optional GMS_WORKER_SUITE_CACHE_MAX_BYTES via oldest-mtime LRU eviction."""
+    try:
+        max_cache_bytes = int(env_get("GMS_WORKER_SUITE_CACHE_MAX_BYTES", "0"))
+    except (TypeError, ValueError):
+        return
+    if max_cache_bytes <= 0:
+        return
+    candidates: list[tuple[int, int, Path]] = []
+    total_bytes = 0
+    for path in target_root.iterdir():
+        if path.is_symlink() or not path.is_file():
+            continue
+        if not path.name.lower().endswith(_SUITE_ARCHIVE_EXTENSIONS):
+            continue
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        total_bytes += st.st_size
+        if path.resolve() != keep_path.resolve():
+            candidates.append((st.st_mtime_ns, st.st_size, path))
+    if total_bytes <= max_cache_bytes:
+        return
+    candidates.sort(key=lambda item: item[0])
+    for _, size, victim in candidates:
+        if total_bytes <= max_cache_bytes:
+            break
+        try:
+            victim.unlink(missing_ok=True)
+            _suite_meta_path(victim).unlink(missing_ok=True)
+            total_bytes -= size
+        except OSError:
+            continue
 
 
 def execute_suite_action(config: WorkerConfig, payload: dict[str, Any],
@@ -67,11 +156,22 @@ def execute_suite_action(config: WorkerConfig, payload: dict[str, Any],
         if destination.is_symlink():
             raise ValueError('Suite cache destination must not be a symlink')
         if expected_sha256 and destination.is_file():
+            # Fast-path: trust sidecar digest when (size, mtime_ns, ino) matches,
+            # avoiding multi-GB full-file re-hashing on every cache hit.
+            if _read_verified_suite_sha256(destination) == expected_sha256:
+                try:
+                    os.utime(destination, None)
+                    _write_verified_suite_meta(destination, expected_sha256)
+                except OSError:
+                    pass
+                return {'archive_path': str(destination), 'file_size': destination.stat().st_size,
+                        'sha256': expected_sha256, 'cache_hit': True, 'message': f'cache hit: {filename}'}
             cached = hashlib.sha256()
             with destination.open('rb') as handle:
                 for block in iter(lambda: handle.read(1024 * 1024), b''):
                     cached.update(block)
             if cached.hexdigest() == expected_sha256:
+                _write_verified_suite_meta(destination, expected_sha256)
                 return {'archive_path': str(destination), 'file_size': destination.stat().st_size,
                         'sha256': expected_sha256, 'cache_hit': True, 'message': f'cache hit: {filename}'}
         # uuid 后缀：并发下载同一文件名时互不覆盖对方的 .part 临时文件。
@@ -164,6 +264,8 @@ def execute_suite_action(config: WorkerConfig, payload: dict[str, Any],
             if expected_sha256 and checksum.hexdigest() != expected_sha256:
                 raise ValueError('Suite SHA-256 mismatch; the previous cache entry was preserved')
             temporary.replace(destination)
+            _write_verified_suite_meta(destination, checksum.hexdigest())
+            _evict_suite_cache_lru(target_root, keep_path=destination)
         except Exception:
             temporary.unlink(missing_ok=True)
             raise
@@ -497,13 +599,41 @@ TRAEFED_LAUNCHER_FAMILIES = {
 }
 
 
+# XTS 套件目录下的大体积非启动器子目录：results/logs/testcases/jdk 等
+# 可能包含上万个子目录，启动注册期若下钻会把扫盘拖慢到数分钟，导致 Worker
+# 注册超时、Controller 就绪探针返回 503。tradefed 启动器只位于 tools/ 路径。
+_SUITE_SCAN_PRUNE_DIRS = frozenset({
+    "results",
+    "logs",
+    "testcases",
+    "jdk",
+    "subplans",
+    "lib",
+    "non-tradefed_results",
+    "invocations",
+    "media",
+    "__pycache__",
+})
+
+
+def _prune_suite_walk_dirs(dirs: list[str], depth: int) -> None:
+    if depth >= 5:
+        dirs[:] = []
+        return
+    dirs[:] = [
+        d for d in dirs
+        if not d.startswith(".") and d.lower() not in _SUITE_SCAN_PRUNE_DIRS
+    ]
+
+
 def tradefed_launcher_families(suite_roots: list[Path]) -> set[str]:
     """注册期如实探测 tradefed 启动器，避免无套件的 Worker 谎报能力。
 
     与 ``scan_suites`` 相同的目录约定与遍历深度上限（suite_roots 下
-    ≤5 层），但只看文件名集合、不读版本，注册期开销可控。未挂载套件盘
-    的 Worker / 本地 bridge 因此上报 ``cts/gts/vts/sts=False``，
-    Controller 不会再向其派发必败任务。
+    ≤5 层），跳过 results/logs/testcases/jdk 等非启动器大目录，只看
+    文件名集合、不读版本，保证注册期在毫秒级完成。未挂载套件盘的 Worker
+    / 本地 bridge 因此上报 ``cts/gts/vts/sts=False``，Controller 不会再
+    向其派发必败任务。
     """
     found: set[str] = set()
     for root in suite_roots:
@@ -511,9 +641,7 @@ def tradefed_launcher_families(suite_roots: list[Path]) -> set[str]:
             continue
         for current, dirs, files in os.walk(root):
             depth = len(Path(current).relative_to(root).parts)
-            if depth > 5:
-                dirs[:] = []
-                continue
+            _prune_suite_walk_dirs(dirs, depth)
             for filename in TRAEFED_LAUNCHER_FAMILIES.keys() & set(files):
                 if os.access(Path(current) / filename, os.X_OK):
                     found.add(TRAEFED_LAUNCHER_FAMILIES[filename])
@@ -535,9 +663,7 @@ def scan_suite_roots(roots: list[Path]) -> list[dict[str, Any]]:
             continue
         for current, dirs, files in os.walk(root):
             depth = len(Path(current).relative_to(root).parts)
-            if depth > 5:
-                dirs[:] = []
-                continue
+            _prune_suite_walk_dirs(dirs, depth)
             for filename in names.intersection(files):
                 executable = Path(current) / filename
                 tools_path = str(executable.parent)

@@ -54,10 +54,18 @@ _ASSIGNEE_TREND_HISTORICAL_CACHE = TTLCache[tuple, dict](
 )
 
 
-def clear_historical_trend_cache() -> None:
+def clear_historical_trend_cache(owner_key: str | None = None) -> None:
     """Reset both sides of the trend boundary after configuration changes."""
-    _ASSIGNEE_TREND_CACHE.clear()
-    _ASSIGNEE_TREND_HISTORICAL_CACHE.clear()
+    if owner_key is None:
+        _ASSIGNEE_TREND_CACHE.clear()
+        _ASSIGNEE_TREND_HISTORICAL_CACHE.clear()
+        return
+
+    def _matches_owner(key: Any) -> bool:
+        return isinstance(key, tuple) and bool(key) and key[0] == owner_key
+
+    _ASSIGNEE_TREND_CACHE.invalidate_where(_matches_owner)
+    _ASSIGNEE_TREND_HISTORICAL_CACHE.invalidate_where(_matches_owner)
 
 
 @dataclass
@@ -758,10 +766,6 @@ class RedmineClient:
         失败时返回空段但**不写缓存**——避免把瞬态失败（过滤语法/网络/5xx）冻结
         成一份长期空数据；返回的空段仍能让合并逻辑走另一段兜底的可用性语义。
         """
-        cached = cache.get(cache_key)
-        if cached is not None:
-            return copy.deepcopy(cached)
-
         async def load():
             buckets: dict[str, dict[str, int]] = {g: {} for g in granularity_fields}
             issues = await self.fetch_issues_by_assignee(
@@ -784,7 +788,9 @@ class RedmineClient:
             return self._format_trend(buckets, granularity_fields, label_keys)
 
         try:
-            return copy.deepcopy(await cache.get_or_load_async(cache_key, load))
+            # _merge_trend_fields builds fresh dicts from the returned rows,
+            # so singleflight lookup needs no redundant pre-check or deepcopy.
+            return await cache.get_or_load_async(cache_key, load)
         except Exception as exc:
             # 拉取失败时不写缓存：服务端过滤语法错误、网络抖动、Redmine 5xx 等
             # 一旦把空段冻结进缓存（历史段 TTL 长达 7 天），后续请求会持续命中

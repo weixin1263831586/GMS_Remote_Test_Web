@@ -65,6 +65,13 @@ def _request_user_id(request: Request) -> str:
     return owner_id_from_request(request)
 
 
+def _invalidate_user_stats_cache(user_id: str) -> None:
+    """Invalidate only the requesting user's Gerrit dashboard cache entries."""
+    _STATS_CACHE.invalidate_where(
+        lambda key: isinstance(key, tuple) and bool(key) and key[0] == user_id
+    )
+
+
 def _config_for_request(request: Request):
     # Gerrit 看板配置统一读写 configs/config_runtime.json。
     return config_manager.for_owner(_request_user_id(request))
@@ -185,7 +192,7 @@ async def update_gerrit_dashboard_config(request: Request):
     merged = {**current, **updates}
     if not manager.save_gerrit_dashboard_config(merged):
         return ApiError.dependency_unavailable("failed to save Gerrit dashboard config").to_response()
-    _STATS_CACHE.clear()
+    _invalidate_user_stats_cache(_request_user_id(request))
     return {"success": True, "data": _public_config(_dashboard_config_for_request(request), manager=manager)}
 
 
@@ -213,7 +220,7 @@ async def create_gerrit_personal_profile(request: Request):
         return error_response(str(exc), status_code=400)
     if not manager.save_gerrit_dashboard_config(dashboard_cfg):
         return ApiError.dependency_unavailable("failed to save Gerrit personal profile").to_response()
-    _STATS_CACHE.clear()
+    _invalidate_user_stats_cache(_request_user_id(request))
     return {"success": True, "data": {"dashboard": _public_config(dashboard_cfg, manager=manager), "profile": dashboard_cfg["personal_profiles"][-1]}}
 
 
@@ -237,7 +244,7 @@ async def create_gerrit_department_profile(request: Request):
         return error_response(str(exc), status_code=400)
     if not manager.save_gerrit_dashboard_config(dashboard_cfg):
         return ApiError.dependency_unavailable("failed to save Gerrit department profile").to_response()
-    _STATS_CACHE.clear()
+    _invalidate_user_stats_cache(_request_user_id(request))
     return {"success": True, "data": {"dashboard": _public_config(dashboard_cfg, manager=manager), "profile": dashboard_cfg["department_profiles"][-1]}}
 
 
@@ -252,7 +259,7 @@ async def add_gerrit_department_owner(profile_id: str, request: Request):
         return error_response(str(exc), status_code=400)
     if not manager.save_gerrit_dashboard_config(dashboard_cfg):
         return ApiError.dependency_unavailable("failed to save Gerrit department owner").to_response()
-    _STATS_CACHE.clear()
+    _invalidate_user_stats_cache(_request_user_id(request))
     profile = select_gerrit_department_profile(dashboard_cfg, profile_id)
     return {"success": True, "data": {"dashboard": _public_config(dashboard_cfg, manager=manager), "profile": profile}}
 
@@ -268,7 +275,7 @@ async def delete_gerrit_department_owner(profile_id: str, request: Request):
         return error_response(str(exc), status_code=400)
     if not manager.save_gerrit_dashboard_config(dashboard_cfg):
         return ApiError.dependency_unavailable("failed to remove Gerrit department owner").to_response()
-    _STATS_CACHE.clear()
+    _invalidate_user_stats_cache(_request_user_id(request))
     profile = select_gerrit_department_profile(dashboard_cfg, profile_id)
     return {"success": True, "data": {"dashboard": _public_config(dashboard_cfg, manager=manager), "profile": profile}}
 
@@ -282,7 +289,7 @@ async def sync_gerrit_redmine_members(request: Request):
     )
     if not manager.save_gerrit_dashboard_config(dashboard_cfg):
         return ApiError.dependency_unavailable("failed to sync Redmine members to Gerrit dashboard").to_response()
-    _STATS_CACHE.clear()
+    _invalidate_user_stats_cache(_request_user_id(request))
     return {"success": True, "data": _public_config(_dashboard_config_for_request(request), manager=manager)}
 
 

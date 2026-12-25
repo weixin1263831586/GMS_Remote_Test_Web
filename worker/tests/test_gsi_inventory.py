@@ -87,6 +87,29 @@ def test_scan_suites_reports_verifier_launcher(tmp_path: Path) -> None:
     ]
 
 
+def test_scan_suites_prunes_results_logs_testcases_and_jdk(tmp_path: Path) -> None:
+    from worker.suite_actions import tradefed_launcher_families
+
+    suite_dir = tmp_path / "android-cts-17_r3" / "android-cts"
+    tools = suite_dir / "tools"
+    tools.mkdir(parents=True)
+    launcher = tools / "cts-tradefed"
+    launcher.write_text("#!/bin/sh\n", encoding="utf-8")
+    launcher.chmod(0o755)
+
+    for pruned in ("results", "logs", "testcases", "jdk"):
+        decoy_dir = suite_dir / pruned / "2026.12.25_run"
+        decoy_dir.mkdir(parents=True)
+        decoy = decoy_dir / "gts-tradefed"
+        decoy.write_text("#!/bin/sh\n", encoding="utf-8")
+        decoy.chmod(0o755)
+
+    config = SimpleNamespace(suite_roots=[tmp_path])
+    suites = scan_suites(config)
+    assert [(s["suite_type"], s["suite_version"]) for s in suites] == [("CTS", "17_r3")]
+    assert tradefed_launcher_families([tmp_path]) == {"cts"}
+
+
 def test_worker_gsi_uses_python_preparation_and_thin_script(tmp_path: Path) -> None:
     firmware_dir = tmp_path / "firmware"
     firmware_dir.mkdir()

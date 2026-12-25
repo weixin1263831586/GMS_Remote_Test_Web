@@ -381,6 +381,8 @@ def test_asset_digest_includes_referenced_image(tmp_path):
 
 
 def test_business_asset_urls_share_version_mapping_and_response():
+    from types import SimpleNamespace
+
     from foundation.browser_assets import business_asset_response
 
     versioner = StaticAssetVersioner(ROOT / "web/static")
@@ -398,8 +400,16 @@ def test_business_asset_urls_share_version_mapping_and_response():
         )
         assert response.headers["etag"] == f'"{digest}"'
         assert "private" in response.headers["cache-control"]
-        assert "no-store" in response.headers["cache-control"]
+        assert "no-cache" in response.headers["cache-control"]
         assert response.headers["x-content-type-options"] == "nosniff"
+        versioned_req = SimpleNamespace(query_params={"v": token}, headers={})
+        versioned_resp = business_asset_response(url, "application/javascript", request=versioned_req)
+        assert "immutable" in versioned_resp.headers["cache-control"]
+        not_modified_req = SimpleNamespace(
+            query_params={}, headers={"if-none-match": f'W/"{digest}"'}
+        )
+        not_modified = business_asset_response(url, "application/javascript", request=not_modified_req)
+        assert not_modified.status_code == 304
 
 
 def test_business_asset_digest_changes_after_content_update(tmp_path):

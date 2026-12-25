@@ -135,7 +135,8 @@
             dcfgRequestGeneration += 1;
             dcfgDeviceSerial = null;
             if (dcfgOvrPollTimer) {
-                dcfgOvrPollTimer();
+                if (typeof dcfgOvrPollTimer === 'function') dcfgOvrPollTimer();
+                else clearTimeout(dcfgOvrPollTimer);
                 dcfgOvrPollTimer = null;
             }
         }

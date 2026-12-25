@@ -52,6 +52,14 @@ const DEBUG = false;
 // ADB Proxy 互斥标志：供先于 navigation.js 加载的模块提前声明读写。
 let adbProxyOperationRunning = false;
 
+const DOM_CACHE_MAX_ENTRIES = 128;
+
+function pruneDisconnectedDomCache() {
+    for (const [key, node] of Object.entries(state.domCache)) {
+        if (!node || !node.isConnected) delete state.domCache[key];
+    }
+}
+
 function $(id) {
     const cached = state.domCache[id];
     if (cached) {
@@ -59,7 +67,17 @@ function $(id) {
         delete state.domCache[id];
     }
     const el = document.getElementById(id);
-    if (el) state.domCache[id] = el;
+    if (el) {
+        const keys = Object.keys(state.domCache);
+        if (keys.length >= DOM_CACHE_MAX_ENTRIES) {
+            pruneDisconnectedDomCache();
+            const remaining = Object.keys(state.domCache);
+            if (remaining.length >= DOM_CACHE_MAX_ENTRIES) {
+                delete state.domCache[remaining[0]];
+            }
+        }
+        state.domCache[id] = el;
+    }
     return el;
 }
 

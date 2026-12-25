@@ -46,3 +46,29 @@ def test_shell_pages_use_the_shared_page_content_template():
         markup = template.read_text(encoding="utf-8")
         assert "page-content" in markup, template.name
         assert "container" in markup, template.name
+
+
+def test_embedded_dashboard_sections_and_panels_use_canonical_headings():
+    """Guard against bare 0px flush-left headings and nested panel frames."""
+    redmine_js = (ROOT / "features/redmine/ui/statistics.js").read_text(encoding="utf-8")
+    assert 'class="stats-section ui-workspace-panel"' in redmine_js
+    assert 'class="dept-summary-section ui-workspace-panel"' in redmine_js
+    assert 'class="dept-user-block ui-workspace-panel"' in redmine_js
+    assert 'class="dept-user-title ui-panel-heading"' in redmine_js
+    assert 'class="dashboard-summary-header ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter"' in redmine_js
+
+    gerrit_js = (ROOT / "features/gerrit/ui/render.js").read_text(encoding="utf-8")
+    assert 'class="list-section ui-workspace-panel"' in gerrit_js
+    assert 'class="ui-panel-heading"' in gerrit_js
+
+    radar_html = (ROOT / "features/gms/radar/ui/page.html").read_text(encoding="utf-8")
+    assert 'class="panel ui-workspace-panel"' in radar_html
+    assert 'class="radar-section ui-panel-frame"' not in radar_html
+
+    gms_html = (ROOT / "features/gms/ui/page.html").read_text(encoding="utf-8")
+    assert 'class="gms-table-panel ui-workspace-panel"' in gms_html
+
+    automation_html = (ROOT / "features/automation/ui/page.html").read_text(encoding="utf-8")
+    assert 'class="build-job-list ui-sidebar-list"' in automation_html
+    assert 'class="ui-workspace-toolbar ui-workspace-heading ui-workspace-divider ui-sidebar-heading"' in automation_html
+

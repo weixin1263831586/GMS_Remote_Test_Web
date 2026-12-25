@@ -31,7 +31,7 @@ from foundation.document_progress import (
 )
 from foundation.error_model import ApiError
 from foundation.processes import _kill_process_group, open_process_group
-from foundation.runtime_env import pdf_python
+from foundation.runtime_env import env_flag, env_get, pdf_python
 
 
 logger = logging.getLogger(__name__)
@@ -42,10 +42,12 @@ MAX_STRUCTURE_BYTES = 64 * 1024 * 1024
 STANDARD_CONVERSION_TIMEOUT = 600
 LONG_CONVERSION_TIMEOUT = 1800
 LONG_DOCUMENT_PAGES = 40
-PDF_PARSER_REVISION = "docling-2.154.0-rapidocr-v16"
+PDF_PARSER_REVISION = "docling-2.154.0-rapidocr-v25"
 # Reuse heavyweight models and serialize access to their mutable pipelines.
 _CONVERSION_LOCK = Lock()
 _CID = re.compile(r"\(cid:\d+\)", re.IGNORECASE)
+_ESCAPED_PLACEHOLDER_RE = re.compile(r"&lt;([A-Za-z0-9_.\-/:\u4e00-\u9fff]+)&gt;")
+_WILDCARD_STARS_RE = re.compile(r"(?<!\\)\*{3,}")
 
 
 # Category -> API outcome for every non-cancelled document failure. A user-side
@@ -164,7 +166,7 @@ def has_broken_text(text: str) -> bool:
 
 def _inference_threads() -> int:
     """Scale CPU inference threads to host cores without starving the controller."""
-    configured = os.environ.get("GMS_PDF_NUM_THREADS", "").strip()
+    configured = str(env_get("GMS_PDF_NUM_THREADS", "") or "").strip()
     if configured:
         try:
             value = int(configured)
@@ -180,7 +182,7 @@ def _is_clean_digital_pdf(path: Path, page_count: int) -> bool:
     """Detect image-free digital PDFs with intact native text so full-page OCR can be skipped."""
     if not path.is_file() or page_count <= 0:
         return False
-    if os.environ.get("GMS_PDF_FORCE_OCR", "").strip().lower() in {"1", "true", "yes"}:
+    if env_flag("GMS_PDF_FORCE_OCR", default=False):
         return False
     try:
         import pypdfium2 as pdfium
@@ -252,7 +254,7 @@ def _converter(
     try:
         from docling.datamodel.pipeline_options import TableFormerMode, TableStructureOptions
 
-        mode_name = os.environ.get("GMS_PDF_TABLE_MODE", "fast").strip().lower()
+        mode_name = str(env_get("GMS_PDF_TABLE_MODE", "fast") or "fast").strip().lower()
         table_mode = TableFormerMode.ACCURATE if mode_name == "accurate" else TableFormerMode.FAST
         pipeline_kwargs["table_structure_options"] = TableStructureOptions(mode=table_mode)
     except Exception:
@@ -353,6 +355,9 @@ def _convert_accepts_fast_flags() -> bool:
 _MARKDOWN_FENCE = re.compile(r"^( {0,3})(\x60{3,}|~{3,})([^\r\n]*)(\r?\n|$)")
 _INLINE_CODE_SPAN = re.compile(r"(\x60+[^\x60\r\n]*?\x60+)")
 _MD_LINK_RE = re.compile(r"\[([^\]\r\n]+)\]\(((?:https?://|mailto:)[^\s)\r\n]+)\)")
+_NESTED_BRACKET_LINK_RE = re.compile(
+    r"\[([^\r\n]*\[[^\]\r\n]+\][^\r\n]*)\]\(((?:https?://|mailto:)[^\s)\r\n]+)\)"
+)
 _SPLIT_SCHEME_LINK_RE = re.compile(r"(https?://)\[([^\]\r\n]+)\]\((https?://[^\s)\r\n]+)\)")
 _TABLE_WRAPPED_URL_CELL_RE = re.compile(
     r"(\|\s*)(https?://[^\s|]+(?:[ \t]+[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+)+)(\s*(?=\|))"
@@ -420,12 +425,21 @@ def _compact_table_url_cell(match: re.Match[str]) -> str:
     return prefix + re.sub(r"[ \t]+", "", raw_url) + suffix
 
 
+def _escape_nested_link_brackets(match: re.Match[str]) -> str:
+    label, url = match.group(1), match.group(2)
+    escaped = label.replace("[", r"\[").replace("]", r"\]")
+    return f"[{escaped}]({url})"
+
+
 def _clean_prose_segment(segment: str) -> str:
     segment = _SPLIT_SCHEME_LINK_RE.sub(_merge_split_scheme_link, segment)
+    segment = _NESTED_BRACKET_LINK_RE.sub(_escape_nested_link_brackets, segment)
     segment = _MD_LINK_RE.sub(_trim_overexpanded_link, segment)
     segment = _TABLE_WRAPPED_URL_CELL_RE.sub(_compact_table_url_cell, segment)
     segment = _UNDERSCORE_SPACE_RE.sub("_", segment)
     segment = segment.replace("&amp;", "&")
+    segment = _ESCAPED_PLACEHOLDER_RE.sub(r"`<\1>`", segment)
+    segment = _WILDCARD_STARS_RE.sub(lambda m: r"\*" * len(m.group(0)), segment)
     segment = _CJK_INTER_SPACE.sub("", segment)
     segment = _CJK_BEFORE_CLOSE.sub("", segment)
     segment = _CJK_AFTER_OPEN.sub("", segment)
@@ -471,6 +485,74 @@ def _postprocess_pdf_markdown(markdown: str, *, shift_headings: bool = False) ->
             lines[start] = first[1] + first[2] + kind + first[4]
     rendered = "".join(lines)
     return re.sub(r"\n{3,}", "\n\n", rendered)
+
+
+_CROSS_PAGE_FENCE_RE = re.compile(
+    r"(```([^\n`]*)\n((?:(?!\n```)[\s\S])*?)\n```)"
+    r"\n\n(## PDF 第 \d+ 页)\n\n"
+    r"(```([^\n`]*)\n((?:(?!\n```)[\s\S])*?)\n```)",
+)
+
+
+def _should_stitch_cross_page_fences(lang1: str, body1: str, lang2: str, body2: str) -> bool:
+    """Return True when two code fences separated only by a page marker form one split block."""
+    l1 = lang1.strip().casefold()
+    l2 = lang2.strip().casefold()
+    generic = {"", "text", "unknown", "none", "plain", "plaintext"}
+    if l1 != l2 and l1 not in generic and l2 not in generic:
+        return False
+    lines1 = [ln for ln in body1.splitlines() if ln.strip()]
+    lines2 = [ln for ln in body2.splitlines() if ln.strip()]
+    if not lines1 or not lines2:
+        return False
+    last1 = lines1[-1].rstrip()
+    first2_raw = lines2[0]
+    first2 = first2_raw.lstrip()
+    # Unclosed delimiters across the first block strongly indicate a page-break split.
+    if (
+        body1.count("{") > body1.count("}")
+        or body1.count("(") > body1.count(")")
+        or body1.count("[") > body1.count("]")
+    ):
+        return True
+    # Explicit line continuation / trailing operator / diff hunk continuation.
+    if last1.endswith(("\\", ",", ";", "=", "|", "&&", "||", "→", "{")):
+        return True
+    if first2_raw.startswith((" ", "\t")) or first2.startswith(("}", "]", ")", "</", "├", "└", "│", "@@")):
+        return True
+    # Matching concrete code language (e.g. diff, makefile, xml) without starting a fresh shell command.
+    if l1 == l2 and l1 in {"diff", "makefile", "xml"}:
+        return True
+    if (l1 == "shell" or l2 == "shell") and not re.match(r"^(?:[$#]\s+)", first2):
+        return True
+    # Test suite / module header followed across a page break by qualified test case(s) (pkg.Class#method).
+    is_test_head = bool(
+        re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]*(?:TestCases|Tests?|Suite)", last1)
+        or re.fullmatch(r"[A-Za-z_][\w.]*#[A-Za-z_]\w*(?:\[[^\]]*\])?", last1)
+    )
+    is_test_cont = bool(re.fullmatch(r"[A-Za-z_][\w.]*#[A-Za-z_]\w*(?:\[[^\]]*\])?", first2))
+    if is_test_head and is_test_cont:
+        return True
+    return False
+
+
+def _stitch_cross_page_code_fences(markdown: str) -> str:
+    """Merge adjacent fenced code blocks separated only by a page header when continuation is proven."""
+    changed = True
+    while changed:
+        changed = False
+
+        def _repl(match: re.Match[str]) -> str:
+            nonlocal changed
+            _, lang1, body1, page_hdr, _, lang2, body2 = match.groups()
+            if not _should_stitch_cross_page_fences(lang1, body1, lang2, body2):
+                return match.group(0)
+            changed = True
+            chosen_lang = lang1.strip() or lang2.strip()
+            return f"```{chosen_lang}\n{body1}\n{body2}\n```\n\n{page_hdr}"
+
+        markdown = _CROSS_PAGE_FENCE_RE.sub(_repl, markdown)
+    return markdown
 
 
 def _pdf_code_fence_languages(markdown):
@@ -722,7 +804,16 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
                          "bookmarks": bookmarks if include_structure else []}
             if include_structure and len(json.dumps(structure, ensure_ascii=False).encode("utf-8")) > MAX_STRUCTURE_BYTES:
                 raise DocumentTooLargeError("PDF 结构化解析产物超过大小限制")
-            return ParsedPdf("\n\n".join(parts), structure if include_structure else {})
+            stitched = _stitch_cross_page_code_fences("\n\n".join(parts))
+            try:
+                from foundation.pdf_llm_repair import repair_pdf_markdown_code_blocks
+
+                stitched, repair_stats = repair_pdf_markdown_code_blocks(stitched)
+                if include_structure:
+                    structure["llm_repair"] = repair_stats
+            except Exception as repair_exc:
+                logger.warning("PDF selective LLM repair skipped: %s", repair_exc)
+            return ParsedPdf(stitched, structure if include_structure else {})
     except (DocumentDecodeCancelledError, DocumentParseError):
         raise
     except ImportError as exc:

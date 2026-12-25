@@ -337,6 +337,7 @@ def _build_devices_management_payload(
                 ),
                 "status": (
                     "fastboot" if protocol == "fastboot"
+                    else "loader" if protocol in {"loader", "rockusb-loader", "maskrom", "rockusb"}
                     else "usb_only" if protocol == "usb_only"
                     else "unresponsive" if protocol == "unresponsive"
                     else "online"
