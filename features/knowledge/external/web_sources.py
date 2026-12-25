@@ -114,7 +114,7 @@ class _WebKnowledgeStore(SqliteStore):
 
     def _apply_schema(self, conn: sqlite3.Connection) -> None:
         conn.executescript(_SCHEMA)
-        WebKnowledgeProvider._migrate_citations(conn)
+        conn.execute("PRAGMA user_version = 1")
 
 
 class WebKnowledgeProvider:
@@ -145,28 +145,6 @@ class WebKnowledgeProvider:
         else:
             with connect_readonly(path, timeout=5) as conn:
                 yield conn
-
-    @staticmethod
-    def _migrate_citations(conn):
-        if conn.execute('PRAGMA user_version').fetchone()[0] >= 1:
-            return
-        with conn:
-            conn.execute('BEGIN IMMEDIATE')
-            if conn.execute('PRAGMA user_version').fetchone()[0] >= 1:
-                return
-            collisions = conn.execute(
-                'SELECT token FROM clauses GROUP BY token HAVING count(*) > 1'
-            ).fetchall()
-            for (token,) in collisions:
-                rows = conn.execute(
-                    'SELECT rowid,source_id,revision,section,requirement_id,condition,original,url '
-                    'FROM clauses WHERE token=?', (token,),
-                ).fetchall()
-                if len({tuple(row)[1:] for row in rows}) > 1:
-                    conn.executemany('UPDATE clauses SET token=? WHERE rowid=?', [
-                        (_clause_token(*tuple(row)[1:]), row['rowid']) for row in rows
-                    ])
-            conn.execute('PRAGMA user_version=1')
 
     def revoke_partner_grant(self, owner_id):
         if self._path().is_file():

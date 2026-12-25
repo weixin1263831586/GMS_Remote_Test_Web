@@ -60,8 +60,6 @@
     position: sticky; top: 0; z-index: 2;
     text-align: left;
 }
-#page-security-audit .audit-disk-table :is(th:nth-child(3),th:nth-child(4),th:nth-child(6)),
-#page-security-audit .audit-disk-table :is(td:nth-child(3),td:nth-child(4),td:nth-child(6)) { text-align: center; }
 #page-security-audit.page-ui-rework .audit-disk-table tbody td {
     max-width: 0;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -101,7 +99,7 @@
 }
 /* Table header uses the existing typography; only its sort affordance changes. */
 #page-security-audit .audit-disk-sort-button {
-    display: inline-flex; justify-content: center; align-items: center; gap: var(--ui-control-icon-gap);
+    display: inline-flex; justify-content: flex-start; align-items: center; gap: var(--ui-control-icon-gap);
     width: 100%; padding: 0; color: inherit; cursor: pointer;
     background: transparent; border: 0; white-space: nowrap;
 }

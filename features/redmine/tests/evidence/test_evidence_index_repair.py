@@ -123,67 +123,6 @@ def _derivation_calls(monkeypatch) -> list[int]:
 # ------------------------------------------------------- no-progress guard
 
 
-def _drop_budget_column(db_path) -> None:
-    """Turn a current store into a pre-migration one (real DB fault setup)."""
-    import sqlite3
-
-    conn = sqlite3.connect(db_path)
-    try:
-        with conn:
-            conn.execute(
-                "ALTER TABLE redmine_evidence_artifacts DROP COLUMN derived_budget"
-            )
-    finally:
-        conn.close()
-
-
-def test_pre_migration_rows_are_rebuilt_once_and_schema_is_idempotent(tmp_path):
-    """无 derived_budget 列的旧库：迁移幂等，旧行只重建一次。"""
-    store = EvidenceStore(tmp_path / "owner-legacy")
-    snapshot, artifact = _snapshot(store, _zip_payload({"small.txt": b"ok-text"}))
-    store.update_artifact(
-        artifact["artifact_id"],
-        derived_status="missing",
-        error="跳过 1 个超阈值 zip 成员，检索索引不完整",
-    )
-    _drop_budget_column(store.db_path)
-
-    reopened = EvidenceStore(store.db_path.parent)
-    # 迁移幂等：同一库再次打开（另一进程的启动路径）不报错也不丢行。
-    again = EvidenceStore(store.db_path.parent)
-    reopened_row = reopened.get_artifact(artifact["artifact_id"])
-    assert reopened_row is not None and again is not None
-    internals = reopened._internal_artifact_paths(snapshot["snapshot_id"])
-    assert internals[artifact["artifact_id"]]["derived_budget"] == 0
-
-    evidence_fetch.repair_budget_indexes(
-        reopened, reopened.get_snapshot(snapshot["snapshot_id"])
-    )
-    rebuilt = reopened.get_artifact(artifact["artifact_id"])
-    assert rebuilt["derived_status"] == "ready"
-    assert (
-        reopened._internal_artifact_paths(snapshot["snapshot_id"])[artifact["artifact_id"]][
-            "derived_budget"
-        ]
-        == evidence_fetch.DERIVED_TEXT_MAX_CHARS
-    )
-    # 第二次修复在同一预算下不再重跑：迁移后不会每次启动都重新解包。
-    before = reopened.resolve_internal(
-        reopened._internal_artifact_paths(snapshot["snapshot_id"])[artifact["artifact_id"]][
-            "derived_text_path"
-        ]
-    ).read_bytes()
-    evidence_fetch.repair_budget_indexes(
-        reopened, reopened.get_snapshot(snapshot["snapshot_id"])
-    )
-    assert reopened.get_artifact(artifact["artifact_id"])["derived_status"] == "ready"
-    assert reopened.resolve_internal(
-        reopened._internal_artifact_paths(snapshot["snapshot_id"])[artifact["artifact_id"]][
-            "derived_text_path"
-        ]
-    ).read_bytes() == before
-
-
 def test_current_budget_index_is_never_re_parsed_again(tmp_path, monkeypatch):
     """Already-current rows stop the rebuild: repeated searches derive once."""
     store = EvidenceStore(tmp_path / "owner-current")

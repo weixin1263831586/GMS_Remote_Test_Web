@@ -18,31 +18,6 @@ from pathlib import Path
 from foundation.database import connect_readonly, open_write_sqlite, sqlite_transaction
 
 
-def ensure_columns(
-    conn: sqlite3.Connection,
-    table: str,
-    column_defs: dict[str, str],
-    *,
-    return_added: bool = False,
-) -> set[str]:
-    """Idempotently add missing columns to ``table``.
-
-    Returns the full post-migration column set by default, or only the newly
-    added column names when ``return_added=True``.
-    """
-    existing = {
-        str(row[1])
-        for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
-    }
-    added: set[str] = set()
-    for column_name, ddl_tail in column_defs.items():
-        if column_name not in existing:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column_name} {ddl_tail}")
-            existing.add(column_name)
-            added.add(column_name)
-    return added if return_added else existing
-
-
 class SqliteStore:
     """Base class for process-safe, self-healing SQLite feature stores.
 
@@ -95,7 +70,7 @@ class SqliteStore:
 
     def _init_schema(self) -> None:
         with self._schema_lock, sqlite_transaction(self._open_connection()) as conn:
-            if self._BEGIN_IMMEDIATE_SCHEMA:
+            if self._BEGIN_IMMEDIATE_SCHEMA and not conn.in_transaction:
                 conn.execute("BEGIN IMMEDIATE")
             self._apply_schema(conn)
             if self._SCHEMA_VERSION is not None:
@@ -140,9 +115,15 @@ class SqliteStore:
             raise
 
     @contextmanager
-    def _transaction(self) -> Iterator[sqlite3.Connection]:
+    def _transaction(self, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
         """Open a self-healing write connection wrapped in a transaction."""
-        with sqlite_transaction(self._connect()) as conn:
+        with sqlite_transaction(self._connect(), immediate=immediate) as conn:
+            yield conn
+
+    @contextmanager
+    def _write_transaction(self) -> Iterator[sqlite3.Connection]:
+        """Open a self-healing write connection with an explicit ``BEGIN IMMEDIATE``."""
+        with sqlite_transaction(self._connect(), immediate=True) as conn:
             yield conn
 
     @contextmanager
@@ -154,5 +135,4 @@ class SqliteStore:
 
 __all__ = [
     "SqliteStore",
-    "ensure_columns",
 ]

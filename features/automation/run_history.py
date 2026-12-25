@@ -307,7 +307,6 @@ def _build_dispatch_section(
         'sdk_revision': sdk_revision,
         'patches': patches,
         **({'gerrit_keep_patch': gerrit_keep_patch} if gerrit_keep_patch is not None else {}),
-        'legacy_jenkins_job': str(run.get('jenkins_job') or ''),
     }
     detail_parts = []
     if build_architecture == 'grf_ssi':

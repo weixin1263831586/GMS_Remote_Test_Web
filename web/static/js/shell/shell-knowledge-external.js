@@ -210,6 +210,7 @@
                     const th = document.createElement('th');
                     th.textContent = title;
                     th.scope = 'col';
+                    if (title === '索引条目') th.className = 'ui-col-num';
                     header.append(th);
                 }
                 const body = table.createTBody();
@@ -222,8 +223,9 @@
                         cell.textContent = String(value);
                         cell.title = String(value);
                     }
+                    row.cells[3].className = 'ui-col-num';
                     const actions = document.createElement('div');
-                    actions.className = 'kb-source-actions ui-table-actions ui-table-actions--end';
+                    actions.className = 'kb-source-actions ui-table-actions';
                     row.insertCell().append(actions);
                     actions.append(button('编辑', () => edit(source)),
                         button('同步', event => run(async () => {
@@ -279,13 +281,14 @@
                     partner.cells[2].title = Object.entries(panelCoverage.by_label || {})
                         .map(([label, total]) => `${label}：${total}`).join('；');
                 }
+                partner.cells[3].className = 'ui-col-num';
                 partner.cells[3].title = indexed
                     ? `条款候选：${coverage.clause_candidates}；章节：${coverage.sections ?? 0}；表格行：${coverage.table_rows ?? 0}`
                     : count;
                 partner.cells[4].title = (scanning ? progressTitle : status)
                     + (partnerIndex?.indexed_at ? '；索引时间：' + partnerIndex.indexed_at : '');
                 const actions = document.createElement('div');
-                actions.className = 'kb-source-actions ui-table-actions ui-table-actions--end';
+                actions.className = 'kb-source-actions ui-table-actions';
                 partner.insertCell().append(actions);
                 const sync = button('同步', event => {
                     run(async () => {

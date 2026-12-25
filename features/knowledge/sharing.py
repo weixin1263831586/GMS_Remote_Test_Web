@@ -5,7 +5,7 @@ from features.auth import get_authenticated_user
 from features.users import owner_id_from_request
 from foundation.error_model import ApiError
 
-from .storage import LEGACY_DEFAULT_SPACES, PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE
+from .storage import PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE
 
 
 def private_owner(request):
@@ -38,8 +38,8 @@ def storage_scope(store, request, space_id, *, write=False, default=False):
             raise ApiError.unauthenticated("公共知识库需要登录")
         store.ensure_default_spaces(PUBLIC_KNOWLEDGE_OWNER)
         return PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE
-    if space_id in {item[0] for item in LEGACY_DEFAULT_SPACES} or (default and not space_id):
-        return owner, store.default_space_id(owner, space_id or "gms", create=write)
+    if default and not space_id:
+        return owner, store.default_space_id(owner, "gms", create=write)
     if space_id and space_id not in {row["space_id"] for row in store.list_spaces(owner)}:
         raise ApiError.not_found("知识库不存在")
     return owner, space_id

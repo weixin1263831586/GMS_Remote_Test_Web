@@ -41,7 +41,7 @@ from typing import Any
 
 from foundation.files import sha256_file
 from foundation.runtime_env import env_get
-from foundation.sqlite_store import SqliteStore, ensure_columns
+from foundation.sqlite_store import SqliteStore
 from foundation.task_lifecycle import (
     TaskKindContract,
     TaskPhase,
@@ -213,136 +213,7 @@ class EvidenceStore(SqliteStore):
                 ON redmine_evidence_artifacts(attachment_id);
             """
         )
-        self._migrate_derived_status(conn)
-        self._migrate_derived_budget(conn)
-        self._migrate_snapshot_actor(conn)
         ensure_task_outbox(conn)
-
-    def _migrate_derived_budget(self, conn: sqlite3.Connection) -> None:
-        """Idempotent cross-process migration: add the derivation-budget record.
-
-        ``derived_budget`` holds the derived-text character budget that was in
-        force when the recorded derivation last ran. It is what makes "this
-        index loss is only a budget effect" a checkable fact rather than a
-        guess parsed out of an error string: the search-time rebuild (see
-        ``fetch.repair_budget_indexes``) only re-derives after the budget
-        actually changed. Historical rows keep 0 ("no attempt recorded") and
-        are rebuilt once under the current budget.
-        """
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            ensure_columns(
-                conn,
-                "redmine_evidence_artifacts",
-                {"derived_budget": "INTEGER NOT NULL DEFAULT 0"},
-            )
-        except Exception:
-            conn.rollback()
-            raise
-        conn.commit()
-
-    def _migrate_snapshot_actor(self, conn: sqlite3.Connection) -> None:
-        """Idempotent cross-process migration: add the snapshot actor column.
-
-        A snapshot table created before actor attribution has no ``actor_id``
-        while the registry projection reads it on every status change, so the
-        legacy column is added under the same write lock used by the other
-        migrations. Historical rows keep an empty actor and stay out of the
-        shared registry rather than borrowing the owner's identity.
-        """
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            ensure_columns(
-                conn,
-                "redmine_evidence_snapshots",
-                {"actor_id": "TEXT NOT NULL DEFAULT ''"},
-            )
-        except Exception:
-            conn.rollback()
-            raise
-        conn.commit()
-
-    def _migrate_derived_status(self, conn: sqlite3.Connection) -> None:
-        """Idempotent cross-process migration: add derived_status, backfill.
-
-        Process-safe per the repo architecture rule: BEGIN IMMEDIATE before
-        reading the schema, then ALTER TABLE. Legacy rows marked partial
-        because of a derivation failure are backfilled so historical
-        snapshots keep accurate index warnings.
-        """
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            added = ensure_columns(
-                conn,
-                "redmine_evidence_artifacts",
-                {"derived_status": "TEXT DEFAULT ''"},
-                return_added=True,
-            )
-            if "derived_status" in added:
-                # 旧语义里 status=partial 只由派生失败产生（下载失败是
-                # failed），回填为 partial 保留检索索引警告的准确性。
-                conn.execute(
-                    "UPDATE redmine_evidence_artifacts SET derived_status = 'partial' "
-                    "WHERE status = 'partial' AND derived_text_path != ''"
-                )
-                conn.execute(
-                    "UPDATE redmine_evidence_artifacts SET derived_status = 'missing' "
-                    "WHERE status = 'partial' AND derived_text_path = ''"
-                )
-            # 历史修复与新增列迁移解耦：0.22.62 升级库已带 derived_status
-            # 列，只看列存在性会永远跳过恢复（升级部署恰恰是最需要修复的
-            # 场景）。meta 标记保证任意数据库只执行一次。
-            self._restore_legacy_partial_originals_once(conn)
-        except Exception:
-            conn.rollback()
-            raise
-        conn.commit()
-
-    def _restore_legacy_partial_originals_once(self, conn: sqlite3.Connection) -> None:
-        """一次性执行历史 partial 原件恢复，与新增列迁移解耦。
-
-        标记存在即跳过；标记与恢复在同一 BEGIN IMMEDIATE 事务内读写，
-        并发进程不会重复执行。恢复本身也幂等（磁盘校验通过才翻 ready），
-        标记只是避免每次启动都全表校验。
-        """
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS redmine_evidence_meta ("
-            "key TEXT PRIMARY KEY, value TEXT NOT NULL)"
-        )
-        done = conn.execute(
-            "SELECT value FROM redmine_evidence_meta "
-            "WHERE key = 'legacy_partial_originals_restored'"
-        ).fetchone()
-        if done:
-            return
-        self._restore_legacy_partial_originals(conn)
-        conn.execute(
-            "INSERT INTO redmine_evidence_meta(key, value) "
-            "VALUES ('legacy_partial_originals_restored', '1')"
-        )
-
-    def _restore_legacy_partial_originals(self, conn: sqlite3.Connection) -> None:
-        """旧语义 status=partial 记录的原件重判定。
-
-        新契约是"原件保存成功即 ready"，派生失败只落在 derived_status；
-        历史 partial 记录必须先通过磁盘原件校验才能恢复 ready——
-        摘要不符或原件缺失的记录保持 partial，绝不无条件翻绿。
-        旧记录 error 字段里的派生错误原样保留，与新版"派生告警独立于
-        原件状态"的语义一致。
-        """
-        rows = conn.execute(
-            "SELECT artifact_id, stored_path, sha256, size_bytes "
-            "FROM redmine_evidence_artifacts WHERE status = 'partial' AND stored_path != ''"
-        ).fetchall()
-        for row in rows:
-            path = self.evidence_dir / str(row["stored_path"])
-            if not self._original_file_verified(path, row):
-                continue
-            conn.execute(
-                "UPDATE redmine_evidence_artifacts SET status = 'ready' "
-                "WHERE artifact_id = ?",
-                (str(row["artifact_id"]),),
-            )
 
     @staticmethod
     def _original_file_verified(path: Path, row: sqlite3.Row) -> bool:

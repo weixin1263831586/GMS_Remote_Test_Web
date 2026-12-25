@@ -113,19 +113,7 @@ def _load_records() -> list[dict[str, Any]]:
             return []
         if not isinstance(data, list):
             return []
-        records = [dict(record) for record in data if isinstance(record, dict)]
-        migrated = len(records) != len(data)
-        for record in records:
-            plaintext = record.get("password")
-            if plaintext and not record.get("password_encrypted"):
-                record["password_encrypted"] = encrypt_secret(str(plaintext))
-                migrated = True
-            if "password" in record:
-                record.pop("password", None)
-                migrated = True
-        if migrated:
-            _save_records(records)
-        return records
+        return [dict(record) for record in data if isinstance(record, dict)]
 
 
 def _save_records(records: list[dict[str, Any]]) -> None:

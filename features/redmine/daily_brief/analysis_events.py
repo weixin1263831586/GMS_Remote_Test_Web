@@ -35,7 +35,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from foundation.sqlite_store import SqliteStore, ensure_columns
+from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import parse_utc, register_sqlite_time_functions, utc_iso
 
 
@@ -195,11 +195,6 @@ class DailyBriefAnalysisEventStore(SqliteStore):
         """幂等 DDL，外层 SqliteStore._init_schema 已持有 BEGIN IMMEDIATE 写锁。"""
         for statement in _SCHEMA_DDL:
             conn.execute(statement)
-        ensure_columns(
-            conn,
-            "redmine_daily_brief_analysis_events",
-            {"attempt_no": "INTEGER NOT NULL DEFAULT 1"},
-        )
         self._ready = True
 
     def _ensure_schema(self, conn: sqlite3.Connection) -> None:

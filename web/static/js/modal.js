@@ -311,7 +311,10 @@ const ModalManager = {
         ModalLifecycle.syncBackgroundInert(
             this._activeModals.map(id => document.getElementById(id)),
             this._inertedRoots,
-            child => child.id === 'toast' || child.id === 'snackbar-container' || child.hasAttribute('aria-live')
+            child => child.id === 'toast'
+                || child.id === 'snackbar-container'
+                || child.hasAttribute('aria-live')
+                || child.classList?.contains('ui-multi-select-panel')
         );
     },
 

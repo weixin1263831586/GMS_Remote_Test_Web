@@ -27,6 +27,7 @@ CONSECUTIVE_FAILURE_STAGES = frozenset({
 
 DEFAULT_CONSECUTIVE_FAILURE_THRESHOLD = 3
 DEFAULT_MIN_FREE_GB = 20.0
+MIN_WORKER_LOOP_STALL_SECONDS = 60.0
 
 
 def evaluate(
@@ -79,28 +80,38 @@ def _consecutive_failure_incidents(
     if threshold <= 0:
         return []
     # Group by profile, keep the most recent ordering as delivered.
+    # 跳过无 profile_id 的手动/零散运行，避免全部归入 "-" 反复刷屏。
     streaks: dict[str, list[dict[str, Any]]] = {}
     for run in runs:
-        profile = str(run.get("profile_id") or "-")
+        profile = str(run.get("profile_id") or "").strip()
+        if not profile:
+            continue
         streaks.setdefault(profile, []).append(run)
     incidents = []
     for profile, profile_runs in streaks.items():
         count = 0
         failed_stage = ""
+        latest_run_id = ""
         for run in profile_runs:
             status = str(run.get("status") or "")
             if status in CONSECUTIVE_FAILURE_STAGES:
                 count += 1
                 failed_stage = failed_stage or status
+                latest_run_id = latest_run_id or str(run.get("id") or "").strip()
             else:
                 break  # a non-failure run breaks the consecutive streak
         if count < threshold:
             continue
-        incidents.append({
+        dedup_key = (
+            f"consecutive_failures:{profile}:{failed_stage}:{latest_run_id}"
+            if latest_run_id
+            else f"consecutive_failures:{profile}:{failed_stage}"
+        )
+        incident: dict[str, Any] = {
             "severity": "critical",
             "kind": "consecutive_failures",
             "subject": profile,
-            "dedup_key": f"consecutive_failures:{profile}:{failed_stage}",
+            "dedup_key": dedup_key,
             "message": (
                 f"Profile {profile} 连续 {count} 次运行失败（最近阶段: {failed_stage}）"
             ),
@@ -108,7 +119,11 @@ def _consecutive_failure_incidents(
                 {"action": "查看最近失败运行", "command": "/automation?tab=runs"},
                 {"action": "检查事件诊断", "command": "/automation?tab=events"},
             ],
-        })
+        }
+        if latest_run_id:
+            # 同一条最新失败记录只告警一次，出现新的失败运行（新 run_id）时再触发。
+            incident["dedup_forever"] = True
+        incidents.append(incident)
     return incidents
 
 
@@ -159,7 +174,8 @@ def _worker_loop_incident(worker_status: Any) -> list[dict[str, Any]]:
         interval = float(interval)
     except (TypeError, ValueError):
         return []
-    if ago <= interval * 3:
+    stall_threshold = max(interval * 6, MIN_WORKER_LOOP_STALL_SECONDS)
+    if ago <= stall_threshold:
         return []
     return [{
         "severity": "critical",

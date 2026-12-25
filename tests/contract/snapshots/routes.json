@@ -3405,12 +3405,6 @@
     "methods": [
       "GET"
     ],
-    "path": "/api/system/skills"
-  },
-  {
-    "methods": [
-      "GET"
-    ],
     "path": "/api/system/tools/jq"
   },
   {

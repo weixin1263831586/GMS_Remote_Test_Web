@@ -20,11 +20,13 @@ from foundation.log_slicing import (
 from foundation.log_slicing import (
     slice_log_lines as slice_log_lines,
 )
+from foundation.serial_port import read_device_serial_tail
 
 
 logger = logging.getLogger(__name__)
 
 _MAX_SOURCE_LINES = 400
+_MAX_LOCAL_SOURCE_BYTES = 4 * 1024 * 1024
 _MAX_LOG_SNIPPETS = 8
 _FORBIDDEN_SOURCE_SEGMENTS = frozenset({
     ".env",
@@ -128,8 +130,9 @@ def extract_log_evidence(
     *,
     clusters: list[dict[str, Any]],
     max_snippets: int = _MAX_LOG_SNIPPETS,
+    device_id: str = "",
 ) -> dict[str, Any]:
-    """Attach device logcat and host log evidence from report payload and on-disk logs."""
+    """Attach device logcat, host log, and bound serial tail evidence."""
     device_errors = _normalize_error_list((report_payload or {}).get("device_log_errors"))
     host_errors = _normalize_error_list((report_payload or {}).get("host_log_errors"))
     snippets: list[dict[str, Any]] = []
@@ -159,12 +162,24 @@ def extract_log_evidence(
             remaining = max_snippets - len(snippets)
             snippets.extend(_scan_log_file_snippets(entry, keywords=keywords, max_snippets=remaining))
 
-    return {
+    resolved_device = str(
+        device_id
+        or (report_payload or {}).get("device_id")
+        or (report_payload or {}).get("device_serial")
+        or ""
+    ).strip()
+    serial_tail = read_device_serial_tail(resolved_device, tail=80) if resolved_device else None
+
+    result: dict[str, Any] = {
         "device_log_errors": device_errors,
         "host_log_errors": host_errors,
         "logcat_snippets": snippets[:max_snippets],
         "has_logcat": bool(device_errors or snippets),
     }
+    if serial_tail is not None:
+        result["serial_tail"] = serial_tail
+        result["has_serial_log"] = True
+    return result
 
 
 def _extract_sdk_path_from_build(build_cfg: dict[str, Any]) -> str:
@@ -295,6 +310,10 @@ def read_sdk_source_file(
             raise ValueError("Resolved path escapes SDK root")
         if not target.is_file():
             raise LookupError(f"SDK source file not found: {normalized}")
+        if target.stat().st_size > _MAX_LOCAL_SOURCE_BYTES:
+            raise ValueError(
+                f"SDK source file exceeds {_MAX_LOCAL_SOURCE_BYTES // (1024 * 1024)} MiB limit: {normalized}"
+            )
         raw_text = target.read_text(encoding="utf-8", errors="replace")
         content, total, actual_end, truncated = _slice_lines(
             raw_text, start_line=start_line, end_line=capped_end

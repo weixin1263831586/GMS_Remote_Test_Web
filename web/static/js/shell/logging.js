@@ -310,6 +310,12 @@ function getLogText(source = 'system') {
     return out ? out.innerText : '';
 }
 
+function getLogEvictedLines(source = 'system') {
+    const key = source === 'module' ? 'module' : 'system';
+    const viewer = _shellLogViewers[key];
+    return viewer && typeof viewer.getEvictedLines === 'function' ? viewer.getEvictedLines() : 0;
+}
+
 // 返回系统或模块日志容器。
 function getLogContainer(source = 'system') {
     return document.getElementById(`${source === 'module' ? 'module' : 'system'}-log-output`);
@@ -357,7 +363,9 @@ function addNormalizedLogEntry(log) {
 }
 
 function getLogMaxEntries() {
-    return parseInt(window.gmsReadPrivateStorage('gms-log-max-entries')) || 1000;
+    const defaultMax = window.GmsLogViewer?.DEFAULT_MAX_LINES || 8000;
+    const saved = parseInt(window.gmsReadPrivateStorage('gms-log-max-entries'), 10);
+    return Number.isFinite(saved) && saved > 0 ? saved : defaultMax;
 }
 
 // 集群测试日志游标统一重置：全局游标与 per-job 游标（按 job 记忆，
@@ -632,12 +640,11 @@ function isFileProgressBusy() {
 }
 function updateProgressBar(percentage, message = '', title = '进度') {
     debugLog('[Progress] updateProgressBar called:', percentage, message, title);
-    const revision = setFileProgress(percentage, `${title} ${percentage.toFixed(1)}%`, percentage >= 100 ? 'success' : 'active');
+    setFileProgress(percentage, `${title} ${percentage.toFixed(1)}%`, percentage >= 100 ? 'success' : 'active');
     if (message) addLogEntry(message, 'info');
     if (percentage >= 100) {
-        window.GmsResources.timeout(() => {
-            if (clearFileProgress(revision)) state.currentBurningProgress = 0;
-        }, 3000);
+        // 保留完成态显示，直到下次任务/选文件/刷新页面；仅重置逻辑进度以允许下次任务从 0% 开始。
+        state.currentBurningProgress = 0;
     }
 }
 

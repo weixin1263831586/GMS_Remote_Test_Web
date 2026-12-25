@@ -29,9 +29,8 @@ def resolve_email_config(manager: Any = None) -> dict[str, Any]:
 
     合并顺序（低 → 高，均为非空字段覆盖）：
 
-    1. 全局配置中的兼容段 ``redmine_dashboard.email``；
-    2. 全局默认 ``smtp`` 块；
-    3. owner 运行时显式保存的 ``redmine_dashboard.email``。
+    1. 全局默认 ``smtp`` 块；
+    2. owner 运行时显式保存的 ``redmine_dashboard.email``。
 
     owner 的静态默认值不属于覆盖层。全局关闭邮件时，owner 不能重新开启。
     """
@@ -42,7 +41,6 @@ def resolve_email_config(manager: Any = None) -> dict[str, Any]:
         global_config = config_manager.load_config()
     except Exception:
         global_config = {}
-    _merge_non_empty(merged, (global_config.get("redmine_dashboard") or {}).get("email") or {})
     _merge_non_empty(merged, global_config.get("smtp") or {})
     globally_disabled = merged.get("enabled") is False
     if manager is not None:
@@ -59,22 +57,13 @@ def resolve_email_config(manager: Any = None) -> dict[str, Any]:
 
 
 def email_password(email_cfg: dict[str, Any]) -> str:
-    """SMTP 密码优先取密文解密；遗留明文仅作旧部署兼容读取。"""
+    """SMTP 密码仅从加密字段解密读取。"""
     encrypted = str(email_cfg.get("encrypted_password") or "").strip()
-    if encrypted:
-        try:
-            from foundation.secrets import decrypt_secret
+    if not encrypted:
+        return ""
+    try:
+        from foundation.secrets import decrypt_secret
 
-            return decrypt_secret(encrypted).strip()
-        except Exception:
-            return ""
-    legacy = str(email_cfg.get("password") or "").strip()
-    if legacy:
-        # 迁移告警：新写入已走平台密钥加密（email/api.py），明文分支只为
-        # 旧部署兼容。设定迁移截止点：所有部署改写为 encrypted_password
-        # 后移除本分支（migration mapping: scripts/security/sanitize_tracked_config.py）。
-        logger.warning(
-            "SMTP 密码仍以明文配置读取（遗留部署兼容）；请重新保存邮箱配置"
-            "以迁移为加密存储，明文兼容分支将在后续版本移除"
-        )
-    return legacy
+        return decrypt_secret(encrypted).strip()
+    except Exception:
+        return ""

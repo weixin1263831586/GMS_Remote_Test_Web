@@ -18,7 +18,6 @@ from foundation.job_env import filter_job_env as _filter_job_env
 from foundation.process_sync import hold_sync_lock
 from foundation.processes import open_process_group, run_local_command
 from foundation.runtime_env import env_get
-from foundation.sqlite_store import ensure_columns
 from foundation.test_execution_options import PREPARATION_TEMPLATES, validate_execution_options
 
 from .config import WorkerConfig
@@ -81,20 +80,6 @@ class WorkerRuntime:
             work_dir TEXT NOT NULL, exit_code INTEGER, error TEXT NOT NULL,
             command_id TEXT NOT NULL DEFAULT '', trace_id TEXT NOT NULL DEFAULT '',
             operation_id TEXT NOT NULL DEFAULT '')""")
-        ensure_columns(
-            conn,
-            "jobs",
-            {
-                "command_id": "TEXT NOT NULL DEFAULT ''",
-                "trace_id": "TEXT NOT NULL DEFAULT ''",
-                "operation_id": "TEXT NOT NULL DEFAULT ''",
-            },
-        )
-        ensure_columns(
-            conn,
-            "commands",
-            {"controller_synced": "INTEGER NOT NULL DEFAULT 0"},
-        )
         conn.execute("""CREATE TABLE IF NOT EXISTS device_fences (
             device_id TEXT PRIMARY KEY, generation INTEGER NOT NULL,
             lease_id TEXT NOT NULL, attempt_id TEXT NOT NULL,
@@ -105,11 +90,6 @@ class WorkerRuntime:
             generation INTEGER NOT NULL DEFAULT 0,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY(source_host,busid))""")
-        ensure_columns(
-            conn,
-            "usbip_assignments",
-            {"generation": "INTEGER NOT NULL DEFAULT 0"},
-        )
         conn.execute(f"PRAGMA user_version = {WorkerRuntime._SCHEMA_VERSION}")
 
     def connect(self):

@@ -246,6 +246,13 @@
         }
     }
 
+    const LOCAL_MANAGEMENT_SOURCES = new Set(['local', 'worker-heartbeat']);
+
+    function isLocalManagementInventory(data) {
+        if (typeof data?.is_local === 'boolean') return data.is_local;
+        return LOCAL_MANAGEMENT_SOURCES.has(String(data?.source || '').trim());
+    }
+
     async function loadBindingDeviceOptions(selectedDevice, editingKey, token) {
         const current = () => state.editingKey === editingKey && ModalLifecycle.isCurrentRequest($('binding-modal'), token);
         const select = $('binding-label');
@@ -254,7 +261,8 @@
         try {
             const data = await api('/api/devices/management');
             if (!current()) return;
-            const devices = data.source === 'local' && Array.isArray(data.devices) ? data.devices : [];
+            const localInventory = isLocalManagementInventory(data);
+            const devices = localInventory && Array.isArray(data.devices) ? data.devices : [];
             const options = new Map();
             devices.forEach(device => {
                 const value = String(device.device_id || device.serial_no || '').trim();
@@ -274,7 +282,7 @@
             }
             GmsUi.replaceSelectOptions(select, choices);
             select.value = selectedDevice || '';
-            if (data.source && data.source !== 'local') {
+            if (!localInventory && (data.is_local === false || data.source)) {
                 notice('当前设备清单来自远端主机，不能与 Controller 本机串口绑定', 'error');
             }
         } catch (error) {
@@ -556,11 +564,44 @@
             setSocketStatus(session, '通道已连接', 'waiting');
             rememberConsoleAction(session, 'WebSocket 通道已连接');
         };
+        let pendingAckBytes = 0;
+        let ackFlushTimer = null;
+        const ackUtf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+        const flushSerialAck = () => {
+            ackFlushTimer = null;
+            if (pendingAckBytes <= 0) return;
+            if (generation !== session.socketGeneration || session.closed) return;
+            if (socket.readyState !== WebSocket.OPEN) return;
+            const ackBytes = pendingAckBytes;
+            pendingAckBytes = 0;
+            try {
+                socket.send(JSON.stringify({type: 'ack', bytes: ackBytes}));
+            } catch {
+                // Socket teardown handles cleanup.
+            }
+        };
         socket.onmessage = event => {
             if (generation !== session.socketGeneration || session.closed) return;
             let message;
             try { message = JSON.parse(event.data); } catch { return; }
-            if (message.type === 'data' || message.type === 'backlog') appendOutput(session, message.data || '');
+            if (message.type === 'data' || message.type === 'backlog') {
+                const payloadText = message.data || '';
+                appendOutput(session, payloadText);
+                if (message.type === 'data' && payloadText.length > 0) {
+                    pendingAckBytes += ackUtf8Encoder
+                        ? ackUtf8Encoder.encode(payloadText).length
+                        : payloadText.length;
+                    if (pendingAckBytes >= 16384) {
+                        if (ackFlushTimer) {
+                            clearTimeout(ackFlushTimer);
+                            ackFlushTimer = null;
+                        }
+                        flushSerialAck();
+                    } else if (!ackFlushTimer) {
+                        ackFlushTimer = setTimeout(flushSerialAck, 50);
+                    }
+                }
+            }
             if (message.type === 'backlog') setWritable(session, Boolean(message.writable), Boolean(message.elevation_required));
             if (message.type === 'backlog') {
                 const status = message.port_status || {};

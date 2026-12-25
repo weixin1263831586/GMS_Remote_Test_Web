@@ -134,7 +134,10 @@ window.GmsDevicePresentation = (() => {
             identity, name(device.model || '未上报'), meta(groups.length ? groups.map(group => group.name).join(' / ') : '未分组'),
             name(systemLabel(device)), meta(device.soc_model || '—', 'ui-mono'),
             connection(device), runtime(device), host(device), occupancy(device), battery(device),
-        ].map((content, index) => `<td data-device-field="${['identity', 'model', 'group', 'system', 'soc', 'connection', 'runtime', 'host', 'occupancy', 'battery'][index]}">${content}</td>`).join('');
+        ].map((content, index) => {
+            const field = ['identity', 'model', 'group', 'system', 'soc', 'connection', 'runtime', 'host', 'occupancy', 'battery'][index];
+            return `<td data-device-field="${field}"${field === 'battery' ? ' class="ui-col-num"' : ''}>${content}</td>`;
+        }).join('');
     }
     return Object.freeze({cells, connectionType, runtimeState, occupancyState, systemLabel, hostLabel, hostDescription});
 })();

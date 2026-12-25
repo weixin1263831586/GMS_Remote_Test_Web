@@ -637,14 +637,6 @@ API_DOCS_LIST = [
     },
 
     # ==================== 技能管理 ====================
-    {
-        "method": "GET",
-        "path": "/api/system/skills",
-        "description": "下载 Skill ZIP 离线包。安装或更新 CLI 使用 Agent 安装器。",
-        "params": [],
-        "category": "system",
-        "skill": "gms-rt-system-skills"
-    },
     dict(method="GET", path="/api/agent/install.sh", description="Agent 安装器：生产环境使用预置 CA 严格校验；配对码由 --paircode-prompt 从终端读取，自动化可使用受保护的 --paircode-file", params=[], category="system"),
 dict(method="GET", path="/api/agent/ca.crt", description="分发 Controller CA 证书（公开物，不含私钥）；install.sh 的 TOFU 信任源，也可手动用作 GMS_INSTALL_CA_CERT / GMS_CURL_CA_CERT", params=[], category="system"),
 

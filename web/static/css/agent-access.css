@@ -95,7 +95,6 @@
 .agent-access-table th { position: sticky; top: 0; z-index: 1;     text-align: left; }
 .agent-access-table td { color: var(--text-primary);  line-height: 1.5; white-space: nowrap; }
 .agent-access-table th { white-space: nowrap; }
-.agent-access-table :is(th,td):last-child { text-align: center; }
 .agent-token-id { display: inline; margin-left: 8px; color: var(--text-secondary);  line-height: 1.5; white-space: nowrap; }
 .agent-token-scope-link { border: 0; padding: 0; background: none; color: var(--primary-light);  cursor: pointer; }
 .agent-token-scope-link:hover { text-decoration: underline; }
@@ -199,7 +198,7 @@
 /* SDK 列表：为操作列保留足够空间，不再用表格最小宽度撑出横向空白。
    其余列按剩余空间分配，过长文本省略，原本单行的内容保持单行。 */
 #sdk-config-panel .sdk-source-table {
-    --sdk-action-column-width: calc(2 * var(--ui-action-width-short) + var(--ui-spacing-xs) + 2 * var(--ui-table-cell-padding-inline) + 2px);
+    --sdk-action-column-width: calc(2 * var(--ui-action-width-short) + var(--ui-button-group-gap) + 2 * var(--ui-table-cell-padding-inline) + 2px);
     width: 100%;
     min-width: 0;
     table-layout: fixed;

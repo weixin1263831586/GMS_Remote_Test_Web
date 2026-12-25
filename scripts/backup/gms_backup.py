@@ -216,36 +216,6 @@ def _stage_sources(
         raise BackupError(f'runtime data directory does not exist: {data_root}')
     _copy_tree(data_root, payload / 'project' / 'data')
 
-    # Canonical (current) configuration lives under configs/local/ and
-    # configs/secrets/ — both are archived wholesale below. The flat root
-    # files are the pre-0.20 layout; they are kept ONLY as
-    # legacy-compatibility sources for older deployments whose restore
-    # must keep working. Do not add new configuration here.
-    legacy_config_paths = (
-        Path('configs/config.json'),
-        Path('configs/runtime.json'),
-        Path('configs/config_runtime.json'),
-        Path('configs/cluster.json'),
-        Path('configs/worker_tokens.json'),
-        Path('configs/build_servers.json'),
-        Path('configs/automation_profiles.json'),
-        Path('configs/user_tools_data.json'),
-        Path('configs/redmine_user_map.json'),
-    )
-    for relative in legacy_config_paths:
-        source = config_root / relative.relative_to('configs')
-        if relative == Path('configs/config.json') and source.is_symlink():
-            if source.resolve() != (config_root / 'local/deployment.json').resolve():
-                raise BackupError('unexpected configuration compatibility link')
-            continue
-        if source.is_file():
-            _copy_file(source, payload / 'project' / relative)
-    certificate_dir = config_root / 'certs'
-    if certificate_dir.is_symlink():
-        if certificate_dir.resolve() != (config_root / 'secrets/certs').resolve():
-            raise BackupError('unexpected certificate compatibility link')
-    elif certificate_dir.is_dir():
-        _copy_tree(certificate_dir, payload / 'project' / 'configs/certs')
     for relative in (Path('configs/local'), Path('configs/secrets')):
         source = config_root / relative.relative_to('configs')
         if source.is_dir():

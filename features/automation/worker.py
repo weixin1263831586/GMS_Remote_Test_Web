@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 _task: asyncio.Task | None = None
 _advancement_task: asyncio.Task | None = None
+_advancement_tasks: list[asyncio.Task] = []
 _advancement_stop = threading.Event()
 _stale_swept: bool = False
 _last_build_poll_at: float = 0.0
@@ -43,8 +44,11 @@ def _load_worker_config() -> dict[str, Any]:
         not in ("0", "false", "no", "off"),
         "interval_seconds": max(1, int(env_get("ATS_WORKER_INTERVAL", cfg.get("interval_seconds", 5)))),
         "build_poll_interval_seconds": max(1, int(
-            env_get("ATS_WORKER_BUILD_POLL_INTERVAL", cfg.get("build_poll_interval_seconds", 10))
+            env_get("ATS_WORKER_BUILD_POLL_INTERVAL", cfg.get("build_poll_interval_seconds", 5))
         )),
+        "max_concurrency": max(1, min(8, int(
+            env_get("ATS_WORKER_MAX_CONCURRENCY", cfg.get("max_concurrency", 2))
+        ))),
         "executor": env_get("ATS_WORKER_EXECUTOR", cfg.get("executor", "http")),
         "stale_build_seconds": max(1, int(env_get("ATS_STALE_BUILD_SECONDS", cfg.get("stale_build_seconds", 7200)))),
         "stale_run_seconds": max(1, int(env_get("ATS_STALE_RUN_SECONDS", cfg.get("stale_run_seconds", 86400)))),
@@ -81,9 +85,28 @@ def run_options(run: dict) -> dict:
         return validate_execution_options({})
 
 
+def _list_active_runs(
+    service: Any,
+    *,
+    statuses: tuple[str, ...] | None = None,
+    limit: int = 500,
+) -> list[dict[str, Any]]:
+    """Prefer SQL-filtered active runs; fall back to list_runs for lightweight test fakes."""
+    active_fn = getattr(service, "list_active_runs", None)
+    if callable(active_fn):
+        return list(active_fn(statuses=statuses, limit=limit))
+    from features.automation.models import TERMINAL_STATUSES
+
+    runs = list(service.list_runs(limit=limit))
+    if statuses:
+        allowed = set(statuses)
+        return [run for run in runs if run.get("status") in allowed]
+    return [run for run in runs if run.get("status") not in TERMINAL_STATUSES]
+
+
 def enforce_extra_timeouts(service, cfg: dict) -> int:
     cancelled = 0
-    for run in service.list_runs(limit=500):
+    for run in _list_active_runs(service, statuses=("queued", "test_running"), limit=500):
         options = run_options(run)
         reason = ''
         if run['status'] == 'queued' and options['queue_timeout_seconds']:
@@ -159,7 +182,7 @@ def stale_sweep_once(
             if updated and updated.get("status") == terminal:
                 builds_marked += 1
 
-    for run in auto_svc.list_runs(limit=500):
+    for run in _list_active_runs(auto_svc, limit=500):
         if run["status"] in TERMINAL_STATUSES:
             continue
         age = elapsed_seconds(run.get("updated_at") or run.get("created_at") or "")
@@ -429,11 +452,52 @@ def run_maintenance_sync(
         except Exception:
             logger.exception('[AutomationWorker] staging cleanup failed')
 
+    control_plane = _run_control_plane_sync(
+        automation_service=auto_svc,
+        stop_requested=_advancement_stop,
+    )
     return {
         "polled_builds": polled_builds,
         "device_timeouts": device_timeouts,
         "stage_timeouts": stage_timeouts,
+        **control_plane,
     }
+
+
+def _run_control_plane_sync(
+    *,
+    automation_service: Any | None = None,
+    stop_requested: threading.Event | None = None,
+) -> dict[str, int]:
+    """Run lightweight plan scheduling and convergence ticks without blocking on long runs."""
+    if stop_requested is not None and stop_requested.is_set():
+        return {}
+    try:
+        from foundation.automation_port import advancement_paused
+
+        if advancement_paused():
+            return {"paused_by_kill_switch": 1}
+    except Exception:
+        logger.exception("[AutomationWorker] kill-switch check failed; withholding control plane")
+        return {"paused_by_kill_switch": 1, "gate_error": 1}
+
+    auto_svc = automation_service or _resolve_services()[0]
+    if auto_svc is None:
+        return {}
+    schedule_tick = getattr(auto_svc, 'schedule_tick', None)
+    if callable(schedule_tick):
+        try:
+            schedule_tick()
+        except Exception:
+            logger.exception('[AutomationWorker] plan scheduling failed')
+    try:
+        from features.automation.convergence import ConvergenceService
+
+        if getattr(auto_svc, 'store', None) is not None:
+            ConvergenceService(auto_svc).tick()
+    except Exception:
+        logger.exception('[AutomationWorker] convergence tick failed')
+    return {}
 
 
 def advance_runs_sync(
@@ -441,8 +505,9 @@ def advance_runs_sync(
     *,
     automation_service: Any | None = None,
     stop_requested: threading.Event | None = None,
+    include_control_plane: bool = True,
 ) -> dict[str, int]:
-    """在单航班长任务通道中推进持久化 run。
+    """在受控并发通道中推进持久化 run。
 
     kill-switch（ops 标志 ``advancement_paused``）打开时直接返回：不认领
     新 run、不触发计划调度；正在执行的当前步骤自然完成后停止。维护通道
@@ -463,19 +528,11 @@ def advance_runs_sync(
     auto_svc = automation_service or _resolve_services()[0]
     if auto_svc is None:
         return {"advanced_runs": 0}
-    schedule_tick = getattr(auto_svc, 'schedule_tick', None)
-    if callable(schedule_tick):
-        try:
-            schedule_tick()
-        except Exception:
-            logger.exception('[AutomationWorker] plan scheduling failed')
-    try:
-        from features.automation.convergence import ConvergenceService
-
-        if getattr(auto_svc, 'store', None) is not None:
-            ConvergenceService(auto_svc).tick()
-    except Exception:
-        logger.exception('[AutomationWorker] convergence tick failed')
+    if include_control_plane:
+        _run_control_plane_sync(
+            automation_service=auto_svc,
+            stop_requested=stop_requested,
+        )
     advanced_runs = 0
     cap = 25
     previous_signature: tuple[str, str] | None = None
@@ -548,37 +605,62 @@ def run_tick_sync(
     advancement = advance_runs_sync(
         cfg,
         automation_service=automation_service,
+        include_control_plane=False,
     )
     return {**maintenance, **advancement}
 
 
 async def _tick_once(cfg: dict[str, Any]) -> None:
-    global _advancement_task, _last_tick_at, _last_tick_result
-    # 推进任务先于维护通道启动：维护里的构建轮询、告警外发和磁盘清扫可能
-    # 被慢速网络 I/O 拖住数十秒，而 run 推进只读持久化状态，不能被它们阻塞。
+    global _advancement_task, _advancement_tasks, _last_tick_at, _last_tick_result
+    # 回收已完成的并发推进通道并汇总结果
     completed_advancement: dict[str, Any] = {}
-    if _advancement_task and _advancement_task.done():
-        try:
-            completed_advancement = _advancement_task.result()
-        except asyncio.CancelledError:
-            completed_advancement = {}
-        except Exception:
-            logger.exception("[AutomationWorker] advancement lane failed")
-            completed_advancement = {"advancement_error": True}
-        _advancement_task = None
-    if _advancement_task is None:
-        _advancement_task = start_background_task(
-            asyncio.to_thread(advance_runs_sync, cfg, stop_requested=_advancement_stop),
-            name="automation-advancement-lane",
-            logger=logger,
+    still_running: list[asyncio.Task] = []
+    if _advancement_task is not None and _advancement_task not in _advancement_tasks:
+        _advancement_tasks.append(_advancement_task)
+    for lane in _advancement_tasks:
+        if lane.done():
+            try:
+                res = lane.result()
+                if isinstance(res, dict):
+                    completed_advancement["advanced_runs"] = (
+                        int(completed_advancement.get("advanced_runs", 0))
+                        + int(res.get("advanced_runs", 0))
+                    )
+                    for k, v in res.items():
+                        if k != "advanced_runs":
+                            completed_advancement[k] = v
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("[AutomationWorker] advancement lane failed")
+                completed_advancement["advancement_error"] = True
+        else:
+            still_running.append(lane)
+    max_lanes = max(1, int(cfg.get("max_concurrency", 2)))
+    while len(still_running) < max_lanes:
+        lane_index = len(still_running) + 1
+        still_running.append(
+            start_background_task(
+                asyncio.to_thread(
+                    advance_runs_sync,
+                    cfg,
+                    stop_requested=_advancement_stop,
+                    include_control_plane=False,
+                ),
+                name=f"automation-advancement-lane-{lane_index}",
+                logger=logger,
+            )
         )
-    # 维护任务持续运行，同时长推进任务（如刷机/分析）占用单航班通道
+    _advancement_tasks = still_running
+    _advancement_task = still_running[0] if still_running else None
+    # 维护与轻量控制面（定时计划/闭环收敛）每轮独立运行，不被长耗时推进通道阻塞
     maintenance = await asyncio.to_thread(run_maintenance_sync, cfg)
     _last_tick_at = time.monotonic()
     _last_tick_result = {
         **maintenance,
         **completed_advancement,
-        "advancement_running": not _advancement_task.done(),
+        "advancement_running": any(not lane.done() for lane in _advancement_tasks),
+        "advancement_lanes": sum(1 for lane in _advancement_tasks if not lane.done()),
     }
 
 
@@ -594,7 +676,7 @@ def _next_wake_interval_seconds(default_interval: int) -> float:
 
         now = utc_now()
         soonest = interval
-        for run in auto_svc.list_runs(limit=100):
+        for run in _list_active_runs(auto_svc, limit=100):
             if run.get("status") in TERMINAL_STATUSES:
                 continue
             not_before = str(run.get("not_before") or "").strip()
@@ -671,6 +753,7 @@ def get_worker_status() -> AutomationWorkerStatus:
         "last_tick_result": _last_tick_result,
         "last_tick_seconds_ago": round(last_ago, 1) if last_ago is not None else None,
         "advancement_running": (
-            _advancement_task is not None and not _advancement_task.done()
+            any(not lane.done() for lane in _advancement_tasks)
+            or (_advancement_task is not None and not _advancement_task.done())
         ),
     }

@@ -166,7 +166,7 @@
     /* 限制人员列宽，保留数值列空间。 */
     .dept-table .col-person { width:1%; white-space:nowrap; }
     .toggle-btn.active { background:var(--primary-strong); color:var(--text-on-accent); }
-    .dept-table th.project-filter-th { width:132px; min-width:132px; text-align:right; }
+    .dept-table th.project-filter-th { width:132px; min-width:132px; }
     .project-filter-cell { width:132px; min-width:132px; }
     .dept-user-block { margin-bottom:18px; }
     .dept-user-title { display:flex; justify-content:space-between; align-items:center; gap:var(--ui-spacing-sm); margin:0 0 8px; }

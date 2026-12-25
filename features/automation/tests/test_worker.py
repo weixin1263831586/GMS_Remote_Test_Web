@@ -568,6 +568,88 @@ class ControllerBuildArchiveTests(unittest.TestCase):
             cfg_mgr.load_config.return_value = {}
             cfg = worker._load_worker_config()
         self.assertEqual(cfg["interval_seconds"], 5)
+        self.assertEqual(cfg["build_poll_interval_seconds"], 5)
+        self.assertGreaterEqual(cfg["max_concurrency"], 2)
+
+    def test_tick_once_runs_control_plane_sync_while_advancement_is_busy(self):
+        from features.automation import worker
+
+        control_plane_calls = 0
+
+        def fake_control_plane(*, automation_service=None, stop_requested=None):
+            nonlocal control_plane_calls
+            control_plane_calls += 1
+            return {}
+
+        async def exercise():
+            busy = asyncio.Event()
+
+            async def slow_lane():
+                await busy.wait()
+
+            prev_tasks = list(worker._advancement_tasks)
+            prev_task = worker._advancement_task
+            try:
+                lane = asyncio.create_task(slow_lane())
+                worker._advancement_tasks[:] = [lane]
+                worker._advancement_task = lane
+                cfg = {
+                    "enabled": True,
+                    "executor": "stub",
+                    "max_concurrency": 1,
+                    "interval_seconds": 5,
+                    "build_poll_interval_seconds": 5,
+                    "stale_build_seconds": 7200,
+                    "stale_run_seconds": 86400,
+                    "waiting_device_timeout_seconds": 1800,
+                }
+                with patch.object(worker, "_resolve_services", return_value=(MagicMock(), MagicMock())), \
+                     patch.object(worker, "enforce_extra_timeouts", return_value={"device_timeouts": 0, "stage_timeouts": 0}), \
+                     patch.object(worker, "stale_sweep_once", return_value={"builds": 0, "runs": 0}), \
+                     patch.object(worker, "_run_control_plane_sync", side_effect=fake_control_plane):
+                    await worker._tick_once(cfg)
+            finally:
+                busy.set()
+                await asyncio.gather(*worker._advancement_tasks, return_exceptions=True)
+                worker._advancement_tasks[:] = prev_tasks
+                worker._advancement_task = prev_task
+
+        asyncio.run(exercise())
+        self.assertEqual(control_plane_calls, 1)
+
+    def test_worker_tick_transitioned_flag_is_thread_local(self):
+        import threading
+        from types import SimpleNamespace
+
+        from features.automation.service import AutomationService
+
+        svc = AutomationService.__new__(AutomationService)
+        barrier = threading.Barrier(2)
+        observed: dict[str, bool | None] = {}
+
+        def _make_orch(transitioned: bool):
+            def _advance_next(**_kwargs):
+                return {"id": f"run-{int(transitioned)}", "status": "building"}
+
+            return SimpleNamespace(
+                advance_next=_advance_next,
+                last_advance_transitioned=transitioned,
+            )
+
+        svc.orchestrator = lambda name: _make_orch(name == "true")
+
+        def _worker(tag: str, executor: str):
+            svc.worker_tick(executor)
+            barrier.wait(timeout=5)
+            observed[tag] = svc._last_worker_tick_transitioned
+
+        t1 = threading.Thread(target=_worker, args=("lane1", "true"))
+        t2 = threading.Thread(target=_worker, args=("lane2", "false"))
+        t1.start()
+        t2.start()
+        t1.join(timeout=5)
+        t2.join(timeout=5)
+        self.assertEqual(observed, {"lane1": True, "lane2": False})
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ import asyncio
 import copy
 import json
 import logging
+import threading
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -849,6 +850,17 @@ class AutomationService:
             status=status, limit=limit, created_by=created_by
         )
 
+    def list_active_runs(
+        self,
+        *,
+        statuses: tuple[str, ...] | list[str] | None = None,
+        limit: int = 500,
+    ):
+        return self.store.list_active_runs(statuses=statuses, limit=limit)
+
+    def active_run_ids(self) -> list[str]:
+        return self.store.active_run_ids()
+
     def list_run_summaries(
         self, *, status: str = '', limit: int = 50, created_by: str = ''
     ):
@@ -1192,6 +1204,19 @@ class AutomationService:
             },
         )
         return run
+
+    @property
+    def _last_worker_tick_transitioned(self) -> bool | None:
+        local = self.__dict__.get("_worker_tick_local")
+        return getattr(local, "transitioned", None) if local is not None else None
+
+    @_last_worker_tick_transitioned.setter
+    def _last_worker_tick_transitioned(self, value: bool | None) -> None:
+        local = self.__dict__.get("_worker_tick_local")
+        if local is None:
+            local = threading.local()
+            self.__dict__["_worker_tick_local"] = local
+        local.transitioned = value
 
     def worker_tick(
         self,

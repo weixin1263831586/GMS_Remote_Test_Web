@@ -127,6 +127,7 @@ def run_ops_sweep(cfg: dict[str, Any] | None = None) -> AlertSweepResult:
             message=incident["message"],
             next_actions=incident.get("next_actions") or [],
             suppress_minutes=int(effective.get("suppress_minutes", 60)),
+            dedup_forever=bool(incident.get("dedup_forever", False)),
         )
         event = result.get("event")
         if not event:

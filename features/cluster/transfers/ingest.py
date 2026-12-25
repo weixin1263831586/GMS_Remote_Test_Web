@@ -286,9 +286,11 @@ def import_transfer_for_apk_analysis(transfer_id: str, request: Request):
         test_runtime.create_apk_task(
             task_id, target, filename, owner_id, actor_id=principal_actor_id(request),
         )
-        with test_runtime.global_state.apk_analysis_tasks_lock:
-            task = test_runtime.global_state.apk_analysis_tasks.get(task_id, {})
-            task.update({
+        from features.apk import update_apk_task_metadata
+
+        update_apk_task_metadata(
+            task_id,
+            {
                 "source_type": (
                     "cluster_device" if transfer["transfer_type"] == "device_export"
                     else "cluster_suite"
@@ -298,7 +300,8 @@ def import_transfer_for_apk_analysis(transfer_id: str, request: Request):
                 "source_path": metadata.get("source_path") or metadata.get("path", ""),
                 "source_suite_path": metadata.get("suite_path", ""),
                 "source_transfer_id": transfer_id,
-            })
+            },
+        )
     except ValueError as exc:
         test_runtime.cleanup_files([locals().get("target", "")])
         shutil.rmtree(locals().get("task_dir", ""), ignore_errors=True)
@@ -314,6 +317,44 @@ def import_transfer_for_apk_analysis(transfer_id: str, request: Request):
             "transfer_id": transfer_id,
         },
     }
+
+
+def _safe_extract_zip(archive: Path, destination: Path, *, max_bytes: int) -> None:
+    """Safely extract a zip archive with streaming byte-limit and symlink/path checks."""
+    dest_root = destination.resolve()
+    with zipfile.ZipFile(archive) as bundle:
+        members = bundle.infolist()
+        if len(members) > 100_000:
+            raise ValueError("log archive contains too many files")
+        declared_total = sum(max(0, item.file_size) for item in members)
+        if declared_total > max_bytes:
+            raise ValueError("log archive is too large or contains an unsafe path")
+        extracted_bytes = 0
+        for item in members:
+            mode = (item.external_attr >> 16) & 0o170000
+            if mode in {0o120000, 0o010000, 0o020000, 0o060000, 0o140000}:
+                raise ValueError("log archive contains an unsafe link or special file")
+            member_path = Path(item.filename)
+            if member_path.is_absolute() or ".." in member_path.parts:
+                raise ValueError("log archive is too large or contains an unsafe path")
+            target = (dest_root / item.filename).resolve()
+            if not target.is_relative_to(dest_root):
+                raise ValueError("log archive is too large or contains an unsafe path")
+            if item.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with bundle.open(item, "r") as src, target.open("wb") as dst:
+                while True:
+                    chunk = src.read(65536)
+                    if not chunk:
+                        break
+                    extracted_bytes += len(chunk)
+                    if extracted_bytes > max_bytes:
+                        raise ValueError(
+                            "log archive is too large or contains an unsafe path"
+                        )
+                    dst.write(chunk)
 
 
 @router.post("/transfers/{transfer_id}/report-analysis")
@@ -340,22 +381,11 @@ async def analyze_transferred_log_directory(transfer_id: str, request: Request):
     def extract_and_analyze() -> dict:
         with tempfile.TemporaryDirectory(prefix="gms-cluster-log-") as temp_dir:
             destination = Path(temp_dir).resolve()
-            with zipfile.ZipFile(archive) as bundle:
-                members = bundle.infolist()
-                if len(members) > 100_000:
-                    raise ValueError("log archive contains too many files")
-                total = sum(max(0, item.file_size) for item in members)
-                max_bytes = configured_max_bytes(
-                    "GMS_CLUSTER_LOG_ANALYSIS_MAX_BYTES",
-                    service().config.log_analysis_max_bytes,
-                )
-                unsafe = any(
-                    not (destination / item.filename).resolve().is_relative_to(destination)
-                    for item in members
-                )
-                if total > max_bytes or unsafe:
-                    raise ValueError("log archive is too large or contains an unsafe path")
-                bundle.extractall(destination)
+            max_bytes = configured_max_bytes(
+                "GMS_CLUSTER_LOG_ANALYSIS_MAX_BYTES",
+                service().config.log_analysis_max_bytes,
+            )
+            _safe_extract_zip(archive, destination, max_bytes=max_bytes)
             result = ReportAnalyzer().analyze_log_dir(str(destination))
             if not result:
                 raise ValueError("transferred directory contains no analyzable host logs")

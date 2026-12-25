@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 
 from features.auth import require_elevated_admin
 from foundation.responses import error_response, success_response
+from foundation.tasks import run_in_bulkhead
 
 from .. import reconnect, runtime
 from ..adb.api import (
@@ -337,7 +338,7 @@ async def get_usbip_source_os(
             to_probe.append(host)
 
     async def _probe_one(host: str) -> tuple[str, dict]:
-        probe = await asyncio.to_thread(usbip_manager.probe_source_os, host)
+        probe = await run_in_bulkhead("usbip", usbip_manager.probe_source_os, host, limit=8)
         source_os = str(probe.get("source_os") or "").strip()
         if source_os:
             _record_usbip_source_os(host, source_os)
@@ -373,7 +374,7 @@ async def list_usbip_source_devices(
     config = runtime.config_manager.load_config()
     resolved = _resolve_usbip_device_host(request, config, device_host)
     enforce_usbip_host_access(request, device_host, resolved)
-    result = await asyncio.to_thread(usbip_manager.list_source_devices, resolved)
+    result = await run_in_bulkhead("usbip", usbip_manager.list_source_devices, resolved, limit=8)
     if not result.get("success"):
         # manager 返回的 error 均为策划文案（主机名级别，不含远端 stderr）；
         # 这里只做语义映射，不再原样透传底层异常文本。

@@ -62,11 +62,9 @@ function renderBuildEnvironment(values = {}) {
     if (key) {
         try {
             const draft = JSON.parse(window.gmsPrivateSessionStorage.getItem(key) || 'null');
-            if (draft && typeof draft === 'object') {
-                // Migrate legacy name/value objects without dropping selected rows.
-                rows = (Array.isArray(draft) ? draft : Object.entries(draft))
-                    .filter(row => Array.isArray(row) && row.length === 2 &&
-                        row.every(value => typeof value === 'string'));
+            if (Array.isArray(draft)) {
+                rows = draft.filter(row => Array.isArray(row) && row.length === 2 &&
+                    row.every(value => typeof value === 'string'));
             }
         } catch (_) {}
     }

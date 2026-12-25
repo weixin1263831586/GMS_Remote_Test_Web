@@ -68,20 +68,31 @@ def initialize_runtime_data(services: AppServices) -> None:
     services.redmine.repository.init_db()
     (data_root / 'redmine/attachments').mkdir(parents=True, exist_ok=True)
 
-    from features.automation.repository import AutomationStore
-    from features.cluster.repository import ClusterRepository
+    from features.automation import get_automation_service
     from features.gms import initialize_gms_update
-    from features.reports.repository import TestReportDB
+    from features.reports import test_report_db
+    from foundation.config import settings as runtime_settings
 
-    AutomationStore(data_root / 'automation/automation.sqlite3')
-    from features.cluster import ClusterConfig
+    # 当 data_root 与运行期默认路径一致时，直接复用各域权威单例完成建表，
+    # 避免抛弃型实例化导致配置/租约参数双路径漂移；仅在测试传入隔离
+    # tmp_path 时按指定路径独立初始化。
+    if data_root.resolve() == runtime_settings.data_root.resolve():
+        _ = get_automation_service().store
+        _ = get_cluster_service().repository
+        _ = test_report_db
+    else:
+        from features.automation.repository import AutomationStore
+        from features.cluster import ClusterConfig
+        from features.cluster.repository import ClusterRepository
+        from features.reports.repository import TestReportDB
 
-    cluster_config = ClusterConfig.load()
-    ClusterRepository(
-        data_root / 'cluster/cluster.sqlite3',
-        claim_lease_ttl_seconds=cluster_config.lease_ttl_seconds,
-    )
-    TestReportDB(str(data_root / 'reports/reports.sqlite3'))
+        AutomationStore(data_root / 'automation/automation.sqlite3')
+        cluster_config = ClusterConfig.load()
+        ClusterRepository(
+            data_root / 'cluster/cluster.sqlite3',
+            claim_lease_ttl_seconds=cluster_config.lease_ttl_seconds,
+        )
+        TestReportDB(str(data_root / 'reports/reports.sqlite3'))
 
     initialize_gms_update(data_root / 'gms_update.sqlite3')
 
@@ -135,16 +146,44 @@ async def _periodic_cleanup() -> None:
                        error_delay=300, logger=logger, name='Periodic cleanup')
 
 
+_knowledge_sync_cursor = 0
+
+
+def _parse_knowledge_batch_size() -> int:
+    from foundation.runtime_env import env_get
+
+    raw = str(env_get("GMS_KNOWLEDGE_SYNC_BATCH_SIZE", "20") or "20").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        return 20
+    return max(1, value)
+
+
 def _sync_knowledge_sources() -> None:
+    global _knowledge_sync_cursor
     from features.auth import auth_service
     from features.knowledge import sync_due_web_sources
     from features.redmine import redmine_index_jobs
 
     try:
-        owners = {row["id"] for row in auth_service.list_users() if not row["disabled"]}
+        all_owners = sorted(
+            str(row["id"]) for row in auth_service.list_users() if not row["disabled"]
+        )
     except Exception:
         logger.exception('Knowledge index owner discovery failed')
-        owners = set()
+        all_owners = []
+    batch_size = _parse_knowledge_batch_size()
+    if len(all_owners) > batch_size:
+        start = _knowledge_sync_cursor % len(all_owners)
+        owners = {
+            all_owners[(start + idx) % len(all_owners)]
+            for idx in range(batch_size)
+        }
+        _knowledge_sync_cursor = (start + batch_size) % len(all_owners)
+    else:
+        owners = set(all_owners)
+        _knowledge_sync_cursor = 0
     sync_due_web_sources(owners=owners, owner_index_jobs=redmine_index_jobs)
 
 
@@ -198,13 +237,69 @@ async def _periodic_build_log_archives() -> None:
                        name="Build log archive reconciliation")
 
 
+def _mask_usb_serial(serial: str) -> str:
+    value = str(serial or "").strip()
+    if not value:
+        return ""
+    if len(value) <= 6:
+        return f"{value[:min(2, len(value) - 1)]}****"
+    prefix_length = min(9, len(value) - 4)
+    return f"{value[:prefix_length]}****{value[-2:]}"
+
+
+def _scoped_usb_event_for_owner(event: dict, owner_id: str, lock_owners: dict[str, str]) -> dict:
+    if not lock_owners or event.get("type") != "devices_changed":
+        return event
+
+    def _transform(items):
+        return [
+            _mask_usb_serial(serial)
+            if (holder := lock_owners.get(str(serial))) and holder != owner_id
+            else serial
+            for serial in (items or ())
+        ]
+
+    return {
+        **event,
+        "devices": _transform(event.get("devices")),
+        "connected": _transform(event.get("connected")),
+        "disconnected": _transform(event.get("disconnected")),
+    }
+
+
 async def _dispatch_usb_events(app) -> None:
-    from foundation.websocket_registry import send_public
+    from foundation.device_locks import device_lock_manager
+    from foundation.websocket_registry import notification_owners, send_to_owner
 
     while True:
         try:
             event = await app.state.usb_event_queue.get()
-            await send_public(global_state, event)
+            owners = notification_owners(global_state)
+            if not owners:
+                continue
+            lock_owners: dict[str, str] = {}
+            if event.get("type") == "devices_changed":
+                all_serials = {
+                    str(s)
+                    for key in ("devices", "connected", "disconnected")
+                    for s in (event.get(key) or ())
+                    if s
+                }
+                for serial in all_serials:
+                    claim = device_lock_manager.get_lock_status(serial)
+                    if claim and claim.get("client_id"):
+                        lock_owners[serial] = str(claim["client_id"])
+            await asyncio.gather(
+                *(
+                    send_to_owner(
+                        global_state,
+                        owner,
+                        _scoped_usb_event_for_owner(event, owner, lock_owners),
+                    )
+                    for owner in owners
+                    if owner
+                )
+            )
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -450,6 +545,13 @@ def create_lifespan(services: AppServices):
                 logger.exception('Failed to start serial console service')
             automation_task = None
             try:
+                from features.assistant.convergence_inbox import record_convergence_wake
+                from features.automation.convergence_wake import default_wake_dispatcher
+
+                default_wake_dispatcher.register_internal_handler("assistant", record_convergence_wake)
+            except Exception:
+                logger.exception('Failed to wire convergence assistant wake bridge')
+            try:
                 from features.automation.worker import start_automation_worker
 
                 automation_task = start_automation_worker()
@@ -514,6 +616,12 @@ def create_lifespan(services: AppServices):
                     from features.automation.worker import stop_automation_worker
 
                     await _run_async_cleanup('stop_automation_worker', stop_automation_worker())
+                try:
+                    from features.automation.convergence_wake import default_wake_dispatcher
+
+                    default_wake_dispatcher.unregister_internal_handler("assistant")
+                except Exception:
+                    logger.exception('Shutdown step failed: unregister convergence assistant wake')
                 try:
                     from features.automation.preflight import preflight_coordinator
 

@@ -3,8 +3,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
-import json
-import sqlite3
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -210,26 +208,6 @@ def test_approval_store_is_process_safe_and_single_use(tmp_path):
 
     with ThreadPoolExecutor(4) as pool:
         assert sum(pool.map(start, range(4))) == 1
-
-
-def test_execution_token_schema_migrates_legacy_store_idempotently(tmp_path):
-    db_path = tmp_path / "requests.sqlite3"
-    request_id = "f" * 32
-    payload = {"id": request_id, "owner_id": "owner", "expires_at": time.time() + 300}
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("CREATE TABLE deployments (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, status TEXT NOT NULL, "
-                     "expires_at REAL NOT NULL, payload TEXT NOT NULL, result TEXT NOT NULL DEFAULT '{}')")
-        conn.execute("INSERT INTO deployments VALUES (?,?,'queued',?,?, '{}')",
-                     (request_id, "owner", payload["expires_at"], json.dumps(payload)))
-
-    with ThreadPoolExecutor(4) as pool:
-        stores = list(pool.map(lambda _index: DeploymentStore(tmp_path), range(4)))
-    repository = stores[0]
-    with repository.connect() as conn:
-        columns = {row["name"] for row in conn.execute("PRAGMA table_info(deployments)")}
-        token = conn.execute("SELECT execution_token FROM deployments WHERE id=?", (request_id,)).fetchone()[0]
-    assert "execution_token" in columns and token == ""
-    assert repository.begin_execution(request_id, "runner") is True
 
 
 def test_expired_request_cannot_be_started(tmp_path):
@@ -791,21 +769,6 @@ def test_remote_exit_unconfirmed_receipt_survives_reopen(environment):
     install.assert_not_called()
     real = ClusterRepository(cluster_repository.db_path)
     assert real.claims.held_claim("worker:SERIAL")["status"] == "review_required"
-
-
-def test_legacy_running_deployment_migration_never_assumes_exit(tmp_path):
-    db_path = tmp_path / "requests.sqlite3"
-    payload = {"id": "legacy", "owner_id": "owner", "expires_at": time.time() - 1}
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("CREATE TABLE deployments (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, "
-                     "status TEXT NOT NULL, expires_at REAL NOT NULL, payload TEXT NOT NULL, "
-                     "result TEXT NOT NULL DEFAULT '{}')")
-        conn.execute("INSERT INTO deployments VALUES (?,?,'running',?,?, '{}')",
-                     ("legacy", "owner", payload["expires_at"], json.dumps(payload)))
-    repository = DeploymentStore(tmp_path)
-    assert repository.claim_receipt("legacy", "owner") == ({}, True)
-    assert repository.get("legacy", "owner")["status"] == "interrupted"
-    assert DeploymentStore(tmp_path).claim_receipt("legacy", "owner") == ({}, True)
 
 
 @pytest.mark.parametrize("result,confirmed", [

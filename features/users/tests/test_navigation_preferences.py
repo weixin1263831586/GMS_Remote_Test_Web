@@ -110,17 +110,6 @@ class NavigationPreferencesTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["local_server"], "192.0.2.9")
 
-    def test_device_console_is_migrated_next_to_device_management(self):
-        response = self.client.post(
-            "/api/sidebar-order",
-            json={"order": ["devices", "cluster", "devices-console", "reports"]},
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response.json()["data"]["order"],
-            ["devices", "devices-console", "cluster", "reports"],
-        )
-
 
 if __name__ == "__main__":
     unittest.main()

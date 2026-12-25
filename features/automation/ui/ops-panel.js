@@ -148,7 +148,7 @@ function renderOpsEvents() {
             <td title="${esc(message)}">${esc(message)}</td>
             <td title="${esc(time)}">${esc(time)}</td>
             <td title="${event.status === 'open' ? '未确认' : esc('由 ' + (event.acknowledged_by || '-') + ' 确认')}">${status}</td>
-            <td class="ui-table-cell--compact"><div class="ui-table-actions ui-table-actions--end">${ack}</div></td>
+            <td class="ui-table-cell--compact"><div class="ui-table-actions">${ack}</div></td>
         </tr>`;
     }).join('');
     host.innerHTML = `<table class="ui-table list-table ats-ops-table ui-table--scroll-rows" role="table">

@@ -656,8 +656,7 @@ function generateCurlCommand(api, details) {
     path = path.replace(/\{[^}]+\}/g, 'VALUE');
     const url = BASE_URL + path + (query.size ? '?' + query.toString() : '');
     const stream = path.includes('/api/test/logs/stream');
-    const download = path === '/api/system/skills';
-    const lines = [`curl ${stream ? '-N' : download ? '-s -OJ' : '-sS'} -X ${method} "${url}"`, ...headers];
+    const lines = [`curl ${stream ? '-N' : '-sS'} -X ${method} "${url}"`, ...headers];
     const body = details.request_body;
     const contentType = details.content_type || (params.some(param => param.type === 'file') ? 'multipart/form-data' : 'application/json');
     const bodyParams = params.filter(param => ['body', 'form'].includes(param.in)
@@ -960,26 +959,6 @@ function copyPaircodeInstallCommand() {
     copyText(buildPaircodeInstallCommand(code), {
         successMsg: '✓ 安装命令已复制（已含本次配对码，5 分钟内有效）',
     });
-}
-
-/**
- * 下载 Skill ZIP 离线包（不执行安装和命令链接迁移）。
- */
-async function downloadSkillsZip() {
-    try {
-        const response = await window.GmsApi.requestRaw('/api/system/skills');
-        if (!response.ok) {
-            const error = await response.json().catch(() => ({}));
-            throw new Error(error.error || '下载失败');
-        }
-        const blob = await response.blob();
-        const url = window.URL.createObjectURL(blob);
-        triggerDownload(url, 'gms-remote-test-skills.zip', true);
-        showToast('离线包已下载；在线安装请使用“安装/更新命令”', 'success');
-    } catch (e) {
-        console.error('[downloadSkillsZip] Error:', e);
-        showToast('下载失败：' + e.message, 'error');
-    }
 }
 
 /**

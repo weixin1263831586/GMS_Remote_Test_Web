@@ -21,7 +21,6 @@ from uuid import uuid4
 from foundation.command_result import CommandResult, remote_work_unconfirmed
 from foundation.database import connect_readonly, connect_sqlite
 from foundation.error_model import ApiError
-from foundation.sqlite_store import ensure_columns
 from foundation.timestamps import utc_iso
 
 
@@ -301,28 +300,15 @@ def _ensure_journal(path: Path) -> None:
                 updated_at TEXT NOT NULL
             )"""
         )
-        user_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
-        if user_version < 2:
-            ensure_columns(
-                conn,
-                "remote_executions",
-                {
-                    "claim_id": "TEXT NOT NULL DEFAULT ''",
-                    "claim_generation": "INTEGER",
-                    "task_id": "TEXT NOT NULL DEFAULT ''",
-                    "task_generation": "INTEGER",
-                    "source_id": "TEXT NOT NULL DEFAULT ''",
-                },
-            )
-            conn.execute(
-                """CREATE INDEX IF NOT EXISTS idx_remote_exec_source
-                   ON remote_executions(source_id, exit_confirmed)"""
-            )
-            conn.execute(
-                """CREATE INDEX IF NOT EXISTS idx_remote_exec_task
-                   ON remote_executions(task_id, exit_confirmed)"""
-            )
-            conn.execute("PRAGMA user_version = 2")
+        conn.execute(
+            """CREATE INDEX IF NOT EXISTS idx_remote_exec_source
+               ON remote_executions(source_id, exit_confirmed)"""
+        )
+        conn.execute(
+            """CREATE INDEX IF NOT EXISTS idx_remote_exec_task
+               ON remote_executions(task_id, exit_confirmed)"""
+        )
+        conn.execute("PRAGMA user_version = 2")
 
 
 def _persist(execution: RemoteExecution) -> None:

@@ -72,7 +72,7 @@
             </section>
             <section class="vpn-proxy-panel-section" aria-label="客户端列表">
                 <div class="vpn-proxy-panel-heading"><strong>客户端列表</strong><span class="vpn-proxy-hint" id="vpn-proxy-client-note">等待统计服务…</span></div>
-                <div class="vpn-proxy-table-wrap"><table aria-label="客户端与授权网段"><thead><tr><th>客户端 IP / 网段</th><th>TCP 连接</th><th>匹配网段</th><th>访问状态</th><th>下载 Mbps</th><th>上传 Mbps</th><th>采样占比</th><th>请求数</th><th>近期流量</th><th>错误</th><th>最后活跃</th><th>操作</th></tr></thead><tbody id="vpn-proxy-clients"><tr><td colspan="12">检测中…</td></tr></tbody></table></div>
+                <div class="vpn-proxy-table-wrap"><table class="ui-table" aria-label="客户端与授权网段"><thead><tr><th>客户端 IP / 网段</th><th class="ui-col-num">TCP 连接</th><th>匹配网段</th><th>访问状态</th><th class="ui-col-num">下载 Mbps</th><th class="ui-col-num">上传 Mbps</th><th class="ui-col-num">采样占比</th><th class="ui-col-num">请求数</th><th class="ui-col-num">近期流量</th><th class="ui-col-num">错误</th><th>最后活跃</th><th>操作</th></tr></thead><tbody id="vpn-proxy-clients"><tr><td colspan="12">检测中…</td></tr></tbody></table></div>
                 <div id="vpn-proxy-client-limit" hidden>
                     <div class="vpn-proxy-panel-heading"><strong>客户端限速：<span id="vpn-proxy-limit-target"></span></strong></div>
                     <div class="vpn-proxy-policy-grid">
@@ -98,7 +98,7 @@
                         <button type="button" class="btn-xxs" id="vpn-proxy-identities-refresh" data-click="refreshVpnProxyIdentities" data-busy-size="plain">加载 / 刷新列表</button>
                     </div>
                     <div class="vpn-proxy-table-wrap">
-                        <table aria-label="客户端身份指纹审核">
+                        <table class="ui-table" aria-label="客户端身份指纹审核">
                             <thead><tr><th>客户端指纹（SHA-256，完整）</th><th>状态</th><th>来源 IP（参考）</th><th>最后活跃</th><th>当前版本回执</th><th>操作</th></tr></thead>
                             <tbody id="vpn-proxy-identities"><tr><td colspan="6">展开后点击“加载 / 刷新列表”手动获取</td></tr></tbody>
                         </table>

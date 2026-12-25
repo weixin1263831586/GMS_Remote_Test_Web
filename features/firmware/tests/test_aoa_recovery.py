@@ -13,7 +13,7 @@ class FirmwareAoaRouteTests(unittest.TestCase):
     setUp = _BurnFixture.setUp
     tearDown = _BurnFixture.tearDown
 
-    def burn(self, *, flash_ok=True, recovery_ok=True, preflight_error=None, declared_sha=""):
+    def burn(self, *, flash_ok=True, recovery_ok=True, reconcile_required=False, preflight_error=None, declared_sha=""):
         calls = []
         prepared = {"device_id": "local:D1", "snapshot": {
             "firmware_compatibility": {"sha256": declared_sha} if declared_sha else None}}
@@ -24,7 +24,8 @@ class FirmwareAoaRouteTests(unittest.TestCase):
 
         async def recover(*args):
             calls.append("aoa")
-            return {"success": recovery_ok, "error": "ADB unauthorized"}
+            return {"success": recovery_ok, "error": "ADB unauthorized",
+                    "reconcile_required": reconcile_required}
 
         async def release(*args, **kwargs):
             calls.append("release")
@@ -58,8 +59,14 @@ class FirmwareAoaRouteTests(unittest.TestCase):
         assert response.status_code == 502, response.text
         assert calls == ["flash", "release"]
 
-    def test_aoa_failure_returns_flash_success_without_retrying_flash(self):
-        response, calls = self.burn(recovery_ok=False)
+    def test_aoa_failure_returns_flash_success_and_releases_lock_when_confirmed(self):
+        response, calls = self.burn(recovery_ok=False, reconcile_required=False)
+        assert response.status_code == 502, response.text
+        assert response.json()["details"]["flash_success"] is True
+        assert calls == ["flash", "aoa", "release"]
+
+    def test_unconfirmed_aoa_failure_retains_lock_for_reconciliation(self):
+        response, calls = self.burn(recovery_ok=False, reconcile_required=True)
         assert response.status_code == 502, response.text
         assert response.json()["details"]["flash_success"] is True
         assert calls == ["flash", "aoa"]

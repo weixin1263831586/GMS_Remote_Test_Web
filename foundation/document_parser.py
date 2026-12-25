@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import inspect
 import json
 import logging
 import os
@@ -41,7 +42,7 @@ MAX_STRUCTURE_BYTES = 64 * 1024 * 1024
 STANDARD_CONVERSION_TIMEOUT = 600
 LONG_CONVERSION_TIMEOUT = 1800
 LONG_DOCUMENT_PAGES = 40
-PDF_PARSER_REVISION = "docling-2.154.0-rapidocr-v12"
+PDF_PARSER_REVISION = "docling-2.154.0-rapidocr-v16"
 # Reuse heavyweight models and serialize access to their mutable pipelines.
 _CONVERSION_LOCK = Lock()
 _CID = re.compile(r"\(cid:\d+\)", re.IGNORECASE)
@@ -161,8 +162,71 @@ def has_broken_text(text: str) -> bool:
     )
 
 
-@lru_cache(maxsize=2)
-def _converter(full_page: bool, timeout: int):
+def _inference_threads() -> int:
+    """Scale CPU inference threads to host cores without starving the controller."""
+    configured = os.environ.get("GMS_PDF_NUM_THREADS", "").strip()
+    if configured:
+        try:
+            value = int(configured)
+            if value >= 1:
+                return min(16, value)
+        except ValueError:
+            pass
+    cores = os.cpu_count() or 4
+    return min(8, max(4, cores // 2))
+
+
+def _is_clean_digital_pdf(path: Path, page_count: int) -> bool:
+    """Detect image-free digital PDFs with intact native text so full-page OCR can be skipped."""
+    if not path.is_file() or page_count <= 0:
+        return False
+    if os.environ.get("GMS_PDF_FORCE_OCR", "").strip().lower() in {"1", "true", "yes"}:
+        return False
+    try:
+        import pypdfium2 as pdfium
+        from pypdfium2 import raw
+    except Exception:
+        return False
+    pdf = None
+    try:
+        pdf = pdfium.PdfDocument(str(path))
+        if len(pdf) != page_count:
+            return False
+        text_pages = 0
+        for index in range(page_count):
+            page = pdf[index]
+            try:
+                if any(True for _ in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE])):
+                    return False
+                textpage = page.get_textpage()
+                try:
+                    text = textpage.get_text_range() or ""
+                finally:
+                    textpage.close()
+                if has_broken_text(text):
+                    return False
+                if text.strip():
+                    text_pages += 1
+            finally:
+                page.close()
+        return text_pages > 0 and text_pages * 5 >= page_count * 4
+    except Exception:
+        return False
+    finally:
+        if pdf is not None:
+            try:
+                pdf.close()
+            except Exception:
+                pass
+
+
+@lru_cache(maxsize=4)
+def _converter(
+    full_page: bool,
+    timeout: int,
+    do_ocr: bool = True,
+    generate_picture_images: bool = True,
+):
     if (sys.version_info < (3, 11) or sys.version_info.releaselevel != "final"
             or not hasattr(sys, "get_int_max_str_digits")):
         raise PdfRuntimeUnavailableError(
@@ -173,18 +237,27 @@ def _converter(full_page: bool, timeout: int):
     from docling.datamodel.pipeline_options import PdfPipelineOptions, RapidOcrOptions
     from docling.document_converter import DocumentConverter, PdfFormatOption
 
-    options = PdfPipelineOptions(
-        do_ocr=True,
+    pipeline_kwargs = dict(
+        do_ocr=do_ocr,
         do_table_structure=True,
-        generate_picture_images=True,
+        generate_picture_images=generate_picture_images,
         enable_remote_services=False,
         document_timeout=timeout,
-        accelerator_options=AcceleratorOptions(num_threads=4, device=AcceleratorDevice.CPU),
+        accelerator_options=AcceleratorOptions(num_threads=_inference_threads(), device=AcceleratorDevice.CPU),
         ocr_options=RapidOcrOptions(
             backend="onnxruntime", lang=["ch"], force_full_page_ocr=full_page,
             replace_broken_text_layer=True,
         ),
     )
+    try:
+        from docling.datamodel.pipeline_options import TableFormerMode, TableStructureOptions
+
+        mode_name = os.environ.get("GMS_PDF_TABLE_MODE", "fast").strip().lower()
+        table_mode = TableFormerMode.ACCURATE if mode_name == "accurate" else TableFormerMode.FAST
+        pipeline_kwargs["table_structure_options"] = TableStructureOptions(mode=table_mode)
+    except Exception:
+        pass
+    options = PdfPipelineOptions(**pipeline_kwargs)
     return DocumentConverter(
         allowed_formats=[InputFormat.PDF],
         format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)},
@@ -242,9 +315,20 @@ def _pdf_bookmarks(path: Path, page_count: int) -> list[dict]:
 
 
 def _convert(
-    path: Path, *, full_page: bool = False, page_range=None, timeout: int = STANDARD_CONVERSION_TIMEOUT,
+    path: Path,
+    *,
+    full_page: bool = False,
+    page_range=None,
+    timeout: int = STANDARD_CONVERSION_TIMEOUT,
+    do_ocr: bool = True,
+    generate_picture_images: bool = True,
 ):
-    converter = _converter(full_page, timeout)
+    converter = _converter(
+        full_page,
+        timeout,
+        do_ocr=do_ocr,
+        generate_picture_images=generate_picture_images,
+    )
     from docling.datamodel.base_models import ConversionStatus
 
     kwargs = {"max_num_pages": MAX_PDF_PAGES, "max_file_size": MAX_PDF_BYTES}
@@ -256,16 +340,109 @@ def _convert(
     return result.document
 
 
+def _convert_accepts_fast_flags() -> bool:
+    try:
+        params = inspect.signature(_convert).parameters
+    except (TypeError, ValueError):
+        return False
+    return (
+        "do_ocr" in params and "generate_picture_images" in params
+    ) or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
 _MARKDOWN_FENCE = re.compile(r"^( {0,3})(\x60{3,}|~{3,})([^\r\n]*)(\r?\n|$)")
+_INLINE_CODE_SPAN = re.compile(r"(\x60+[^\x60\r\n]*?\x60+)")
+_MD_LINK_RE = re.compile(r"\[([^\]\r\n]+)\]\(((?:https?://|mailto:)[^\s)\r\n]+)\)")
+_SPLIT_SCHEME_LINK_RE = re.compile(r"(https?://)\[([^\]\r\n]+)\]\((https?://[^\s)\r\n]+)\)")
+_TABLE_WRAPPED_URL_CELL_RE = re.compile(
+    r"(\|\s*)(https?://[^\s|]+(?:[ \t]+[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+)+)(\s*(?=\|))"
+)
+_UNDERSCORE_SPACE_RE = re.compile(r"(?<=[A-Za-z0-9])(?:[ \t]+_[ \t]*|[ \t]*_[ \t]+)(?=[A-Za-z0-9])")
+_DOCLING_IMAGE_PLACEHOLDER_RE = re.compile(r"^\s*<!--\s*🖼️❌\s*Image not available\b.*?-->\s*$")
+_ORPHAN_VARIATION_LINE_RE = re.compile(r"^[ \t]*[\ufe0e\ufe0f\u200b\u200c\u200d\ufeff]+[ \t]*\r?\n?$")
+_CJK_INTER_SPACE = re.compile(r"(?<=[\u4e00-\u9fff])[ \t]+(?=[\u4e00-\u9fff])")
+_CJK_BEFORE_CLOSE = re.compile(r"[ \t]+(?=[”’）】》」』、，。；：！？])")
+_CJK_AFTER_OPEN = re.compile(r"(?<=[“‘（【《「『])[ \t]+")
+_PROJECTABLE_FENCE_LANGUAGES = frozenset({"diff", "shell", "makefile", "xml"})
 
 
-def _pdf_code_fence_languages(markdown):
-    """Project a proven diff type when Docling cannot represent it as an enum.
+_HEADING_SHIFT_RE = re.compile(r"^(#{2,6})([ \t]+)")
 
-    Only the opening fence language changes. The original code body, line
-    endings, indentation, signs, closing fence and prose remain byte-identical.
-    Both native and image-aware PDF exports use this same projection.
-    """
+
+def _trim_overexpanded_link(match: re.Match[str]) -> str:
+    label, url = match.group(1), match.group(2)
+    candidates: list[str] = []
+    if url.startswith("mailto:"):
+        candidate = url[len("mailto:"):].strip()
+        if candidate:
+            candidates.append(candidate)
+    else:
+        stripped = re.sub(r"^https?://", "", url).rstrip("/")
+        for candidate in (url, url.rstrip("/"), stripped):
+            if candidate:
+                candidates.append(candidate)
+    for candidate in candidates:
+        if label.strip() == candidate:
+            return match.group(0)
+    for candidate in candidates:
+        if candidate in label and label.strip() != candidate:
+            idx = label.find(candidate)
+            prefix = label[:idx]
+            suffix = label[idx + len(candidate):]
+            if prefix.strip() or suffix.strip():
+                return f"{prefix}[{candidate}]({url}){suffix}"
+    # Fallback for line-wrapped URLs where Docling inserted a space inside the URL
+    # (e.g. "[下载网址：https://example.com/rel ease-notes](https://example.com/release-notes)").
+    scheme_match = re.search(r"https?://", label)
+    if scheme_match and not url.startswith("mailto:"):
+        prefix = label[:scheme_match.start()]
+        raw_tail = label[scheme_match.start():]
+        # Separate any trailing Chinese/closing punctuation after the URL
+        tail_punct = re.search(r"([，。；：、）】》」』.,;:!?\s]+)$", raw_tail)
+        suffix = tail_punct.group(1) if tail_punct else ""
+        url_body = raw_tail[: len(raw_tail) - len(suffix)] if suffix else raw_tail
+        compact_body = re.sub(r"\s+", "", url_body)
+        if compact_body.rstrip("/") == url.rstrip("/") and (prefix.strip() or suffix.strip() or compact_body != url_body):
+            return f"{prefix}[{compact_body}]({url}){suffix}"
+    return match.group(0)
+
+
+def _merge_split_scheme_link(match: re.Match[str]) -> str:
+    scheme, label, url = match.group(1), match.group(2), match.group(3)
+    combined = scheme + label
+    if combined.rstrip("/") == url.rstrip("/"):
+        return f"[{combined}]({url})"
+    return match.group(0)
+
+
+def _compact_table_url_cell(match: re.Match[str]) -> str:
+    prefix, raw_url, suffix = match.group(1), match.group(2), match.group(3)
+    return prefix + re.sub(r"[ \t]+", "", raw_url) + suffix
+
+
+def _clean_prose_segment(segment: str) -> str:
+    segment = _SPLIT_SCHEME_LINK_RE.sub(_merge_split_scheme_link, segment)
+    segment = _MD_LINK_RE.sub(_trim_overexpanded_link, segment)
+    segment = _TABLE_WRAPPED_URL_CELL_RE.sub(_compact_table_url_cell, segment)
+    segment = _UNDERSCORE_SPACE_RE.sub("_", segment)
+    segment = segment.replace("&amp;", "&")
+    segment = _CJK_INTER_SPACE.sub("", segment)
+    segment = _CJK_BEFORE_CLOSE.sub("", segment)
+    segment = _CJK_AFTER_OPEN.sub("", segment)
+    return segment
+
+
+def _clean_prose_line(line: str, *, shift_headings: bool = False) -> str:
+    if shift_headings:
+        line = _HEADING_SHIFT_RE.sub(lambda m: m.group(1)[1:] + m.group(2), line, count=1)
+    parts = _INLINE_CODE_SPAN.split(line)
+    for idx in range(0, len(parts), 2):
+        parts[idx] = _clean_prose_segment(parts[idx])
+    return "".join(parts)
+
+
+def _postprocess_pdf_markdown(markdown: str, *, shift_headings: bool = False) -> str:
+    """Project verified fence languages and repair CJK spacing / over-expanded links outside code."""
     from foundation.pdf_native_fidelity import _boxed_code_kind
 
     lines = markdown.splitlines(keepends=True)
@@ -275,6 +452,10 @@ def _pdf_code_fence_languages(markdown):
         if opening is None:
             if match:
                 opening = (index, match)
+            elif _DOCLING_IMAGE_PLACEHOLDER_RE.fullmatch(line) or _ORPHAN_VARIATION_LINE_RE.fullmatch(line):
+                lines[index] = ""
+            else:
+                lines[index] = _clean_prose_line(line, shift_headings=shift_headings)
             continue
         start, first = opening
         if not (match and match[2][0] == first[2][0]
@@ -285,16 +466,26 @@ def _pdf_code_fence_languages(markdown):
         if info not in {"", "text", "unknown", "none", "plain", "plaintext"}:
             continue
         body = "".join(lines[start+1:index])
-        if _boxed_code_kind(body) == "diff":
-            lines[start] = first[1] + first[2] + "diff" + first[4]
-    return "".join(lines)
+        kind = _boxed_code_kind(body)
+        if kind in _PROJECTABLE_FENCE_LANGUAGES:
+            lines[start] = first[1] + first[2] + kind + first[4]
+    rendered = "".join(lines)
+    return re.sub(r"\n{3,}", "\n\n", rendered)
 
 
-def _markdown(document, number: int) -> str:
+def _pdf_code_fence_languages(markdown):
+    """Backward-compatible alias retained for callers and tests."""
+    return _postprocess_pdf_markdown(markdown)
+
+
+def _markdown(document, number: int, *, shift_headings: bool = False) -> str:
     # Preserve original identifiers, e.g. PRODUCT_SHIPPING_API_LEVEL.
-    return _pdf_code_fence_languages(document.export_to_markdown(
-        page_no=number, escape_underscores=False, traverse_pictures=True,
-    )).strip()
+    return _postprocess_pdf_markdown(
+        document.export_to_markdown(
+            page_no=number, escape_underscores=False, traverse_pictures=True,
+        ),
+        shift_headings=shift_headings,
+    ).strip()
 
 
 _EMBEDDED_PICTURE = re.compile(
@@ -302,7 +493,7 @@ _EMBEDDED_PICTURE = re.compile(
 )
 
 
-def _picture_markdown(document, number, assets):
+def _picture_markdown(document, number, assets, *, shift_headings: bool = False):
     """Retain Docling's caption/order but replace inline data with immutable assets."""
     from docling_core.types.doc import ImageRefMode
 
@@ -319,7 +510,7 @@ def _picture_markdown(document, number, assets):
         assets[name] = encoded
         return f"![{alt}]({name})"
 
-    return _pdf_code_fence_languages(_EMBEDDED_PICTURE.sub(replace, markdown))
+    return _postprocess_pdf_markdown(_EMBEDDED_PICTURE.sub(replace, markdown), shift_headings=shift_headings)
 
 
 def _document_dict(document):
@@ -451,19 +642,24 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
     try:
         emit_document_progress("preflight")
         count = _page_count(path)
+        fast_digital = _is_clean_digital_pdf(path, count)
         emit_document_progress("waiting_decoder")
         with _conversion_slot():
             emit_document_progress("converting", total=count)
             timeout = LONG_CONVERSION_TIMEOUT if count > LONG_DOCUMENT_PAGES else STANDARD_CONVERSION_TIMEOUT
-            document = _convert(path, timeout=timeout)
+            if fast_digital and _convert_accepts_fast_flags():
+                document = _convert(path, timeout=timeout, do_ocr=False, generate_picture_images=False)
+            else:
+                document = _convert(path, timeout=timeout)
             check_document_cancelled()
             if set(document.pages) != set(range(1, count + 1)):
                 raise PdfParseError("PDF 解析页码不完整")
             from foundation.pdf_native_fidelity import NativeCodeFidelityError, reconcile_native_document
 
+            bookmarks = _pdf_bookmarks(path, count)
             emit_document_progress("reconciling", completed=0, total=count)
             try:
-                reconcile_native_document(path, document)
+                reconcile_native_document(path, document, bookmarks=bookmarks)
             except NativeCodeFidelityError as exc:
                 # A visibly complete native technical block must not become a
                 # successful import with missing parameters or false headings.
@@ -478,10 +674,11 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
             overrides = {}
             assets = {}
             total = 0
+            shift_headings = bool(bookmarks)
             emit_document_progress("exporting", completed=0, total=count)
             for number in range(1, count + 1):
                 check_document_cancelled()
-                markdown = _markdown(document, number)
+                markdown = _markdown(document, number, shift_headings=shift_headings)
                 selected = "native"
                 selected_document = document
                 broken = has_broken_text(markdown)
@@ -490,7 +687,7 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
                     recovered = _convert(path, full_page=True, page_range=(number, number))
                     if set(recovered.pages) != {number}:
                         raise PdfParseError(f"PDF 第 {number} 页 OCR 页码不匹配")
-                    markdown = _markdown(recovered, number)
+                    markdown = _markdown(recovered, number, shift_headings=shift_headings)
                     selected = "ocr"
                     selected_document = recovered
                     if include_structure:
@@ -501,7 +698,7 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
                     raise PdfParseError(f"PDF 第 {number} 页 OCR 后仍存在乱码")
                 has_text = _has_text(markdown)
                 if include_structure and getattr(selected_document, "pictures", None):
-                    markdown = _picture_markdown(selected_document, number, assets)
+                    markdown = _picture_markdown(selected_document, number, assets, shift_headings=shift_headings)
                     if has_broken_text(markdown):
                         raise PdfParseError(f"PDF 第 {number} 页图文导出后存在乱码")
                 if not has_text and not re.search(r"!\[[^\]]*\]\(pdf-images/", markdown):
@@ -522,7 +719,7 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
                 raise PdfParseError("PDF OCR 后仍无可检索文本")
             structure = {"parser_revision": PDF_PARSER_REVISION, "page_count": count,
                          "pages": page_map, "native": native, "ocr_overrides": overrides, "assets": assets,
-                         "bookmarks": _pdf_bookmarks(path, count) if include_structure else []}
+                         "bookmarks": bookmarks if include_structure else []}
             if include_structure and len(json.dumps(structure, ensure_ascii=False).encode("utf-8")) > MAX_STRUCTURE_BYTES:
                 raise DocumentTooLargeError("PDF 结构化解析产物超过大小限制")
             return ParsedPdf("\n\n".join(parts), structure if include_structure else {})

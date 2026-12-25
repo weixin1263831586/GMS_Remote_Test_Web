@@ -265,11 +265,11 @@ function createSuiteFileRow(item) {
         : item.is_apk ? 'apk' : item.is_jar ? 'jar' : 'file';
 
     const size = document.createElement('span');
-    size.className = 'suite-file-size';
+    size.className = 'suite-file-size ui-col-num';
     size.textContent = item.type === 'directory' ? '—' : formatBytes(item.size || 0, true);
 
     const actions = document.createElement('div');
-    actions.className = 'suite-file-actions ui-table-actions ui-table-actions--end';
+    actions.className = 'suite-file-actions ui-table-actions';
 
     if (item.type === 'directory') {
         // 下载 + 互跳 只对真正的运行文件夹 results/<ts>、logs/<ts> 显示（按 item 自身

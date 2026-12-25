@@ -21,7 +21,6 @@ small{color:var(--text-secondary)}
 .radar-section{margin:var(--ui-spacing-md) 0;overflow:auto}
 .radar-subtitle{margin:18px 0 9px}
 .radar-section table{font-variant-numeric:tabular-nums}
-.radar-num{text-align:right}
 .radar-added{color:var(--success-color)!important}
 .radar-modified{color:var(--warning-color)!important}
 .radar-removed{color:var(--danger-color)!important}
@@ -32,7 +31,6 @@ small{color:var(--text-secondary)}
 .radar-record-title{white-space:normal;overflow-wrap:anywhere}
 .radar-note{margin:10px 0;color:var(--text-secondary)}
 #email-preview-html{display:block;width:100%;height:620px;border:1px solid var(--border-color);border-radius:var(--ui-radius-control);background:var(--text-on-accent);margin:12px 0}
-#counts thead th:not(:first-child, :last-child){text-align:right}
 details{border:1px solid var(--border-color);border-radius:var(--ui-radius-control);margin-top:8px;padding:10px}
 summary{cursor:pointer;overflow-wrap:anywhere}
 .diff{display:grid;grid-template-columns:1fr 1fr;gap:var(--ui-spacing-md)}

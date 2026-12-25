@@ -199,10 +199,12 @@ def release_recorded_terminal_claim(
 
 def _terminal_exit_confirmed(channel: Any) -> bool:
     # Only read an already observed process status, never block waiting for
-    # a broken SSH connection. A close without status (Paramiko -1) is not proof.
+    # a broken SSH connection. A close without status (Paramiko -1) is not proof,
+    # whereas any non-negative exit status (including 1 or Ctrl+C 130) confirms
+    # the remote shell process has exited.
     try:
         return bool(channel and channel.exit_status_ready() is True
-                    and type(code := channel.recv_exit_status()) is int and code == 0)
+                    and type(code := channel.recv_exit_status()) is int and code >= 0)
     except Exception:
         return False
 

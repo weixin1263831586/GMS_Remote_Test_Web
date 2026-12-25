@@ -98,7 +98,7 @@ SKIP_PATTERNS = [
     for pattern in [
         r'\.click\(\)',
         r'window\.open',
-        r'download|downloadTestLog|downloadSkillsZip|downloadApkSource|downloadTestSuite',
+        r'download|downloadTestLog|downloadApkSource|downloadTestSuite',
         r'真实 API Tick',
         r'连接VPN|connectVpn',
         r'部署脚本|copyDeployCommand',

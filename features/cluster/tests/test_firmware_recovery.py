@@ -319,7 +319,7 @@ class FirmwareRecoveryTests(ClusterApiHardeningFixture, unittest.TestCase):
         prepared = self.prepare_local()
         with patch("worker.device_actions.execute_device_action", return_value={"success": True, "adb_recovered": False}):
             result = asyncio.run(run_local_firmware_recovery(prepared))
-        assert result["success"] is False and result["reconcile_required"] is True
+        assert result["success"] is False and result["reconcile_required"] is False
 
     def test_connected_adb_with_unconfirmed_native_usb_reports_usb_failure(self):
         prepared = self.prepare_local()
@@ -327,7 +327,7 @@ class FirmwareRecoveryTests(ClusterApiHardeningFixture, unittest.TestCase):
                    "native_mode_restored": False, "commands_executed": 1, "commands_total": 1}
         with patch("worker.device_actions.execute_device_action", return_value=receipt):
             result = asyncio.run(run_local_firmware_recovery(prepared))
-        assert result["success"] is False
+        assert result["success"] is False and result["reconcile_required"] is True
         assert "ADB 已连接" in result["error"] and "USB" in result["error"]
         assert "尚未恢复或尚未授权" not in result["error"]
 

@@ -246,9 +246,7 @@ class SecurityAuditLogger:
         if configured:
             path = Path(configured)
         else:
-            canonical = settings.project_root / 'configs/secrets/audit_hmac.key'
-            legacy = settings.data_root / 'secrets/audit_hmac.key'
-            path = legacy if not canonical.exists() and legacy.exists() else canonical
+            path = settings.project_root / 'configs/secrets/audit_hmac.key'
         return _cached_audit_key(
             f'file:{path}',
             lambda: _audit_key_fingerprint(path),
@@ -615,7 +613,7 @@ class SecurityAuditLogger:
             self.flush(timeout=2.0)
         with self._lock, self._cross_process_lock(False):
             if not os.path.exists(self.log_path):
-                return {'valid': True, 'signed_records': 0, 'legacy_records': 0}
+                return {'valid': True, 'signed_records': 0}
             with open(self.log_path, 'rb') as handle:
                 return self._verify_records(handle)
 
@@ -643,7 +641,6 @@ class SecurityAuditLogger:
         return {
             'valid': True,
             'signed_records': signed_records,
-            'legacy_records': 0,
             'head_hash': previous,
         }
 

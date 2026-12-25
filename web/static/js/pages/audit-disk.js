@@ -199,8 +199,8 @@ function filterDiskArtifacts() {
             label + '">' + escapeHtml(item.priority) + '</span> ' + escapeHtml(item.name) + '</td>' +
             '<td title="' + escapeJsAttr(item.location) +
             '" class="audit-disk-location">' + escapeHtml(item.location) + '</td>' +
-            '<td class="audit-disk-number">' + escapeHtml(formatDiskArtifactBytes(item.bytes)) + '</td>' +
-            '<td class="audit-disk-number">' +
+            '<td class="audit-disk-number ui-col-num">' + escapeHtml(formatDiskArtifactBytes(item.bytes)) + '</td>' +
+            '<td class="audit-disk-number ui-col-num">' +
             Number(item.files || 0).toLocaleString('zh-CN') + '</td>' +
             '<td title="' + escapeJsAttr(item.description || '') + '">' +
             escapeHtml(item.cleanup) + '</td>' +

@@ -9,7 +9,7 @@ import re
 import uuid
 from typing import Any
 
-from features.assistant import kkagent_bridge
+from features.assistant import kkagent_bridge, native_runtime
 from features.assistant import planning_recovery as recovery
 from features.assistant.executor import executor
 from features.assistant.knowledge_answer import (
@@ -56,7 +56,18 @@ from foundation.runtime_env import env_get
 from foundation.tasks import cancel_keyed_task, finish_keyed_task, start_keyed_task
 
 
-MAX_ROUNDS = 8
+def _configured_int(env_key: str, default: int, *, low: int, high: int) -> int:
+    try:
+        value = int(str(env_get(env_key, str(default)) or default).strip())
+    except ValueError:
+        value = default
+    return max(low, min(high, value))
+
+
+MAX_ROUNDS = _configured_int("GMS_ASSISTANT_MAX_ROUNDS", 16, low=4, high=32)
+CONTEXT_BUDGET_BYTES = _configured_int(
+    "GMS_ASSISTANT_CONTEXT_BUDGET_BYTES", 120_000, low=40_000, high=240_000
+)
 logger = logging.getLogger(__name__)
 _project_tasks: dict[str, asyncio.Task] = {}
 _PROTOCOL = FULL_PROTOCOL
@@ -158,7 +169,7 @@ def _context(session: dict, observations: list, *, message: str = "") -> str:
         payload["owner_preferences"] = owner_prefs
     payload = redact_sensitive_data(payload)
     encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    while len(encoded.encode("utf-8")) > 80000:
+    while len(encoded.encode("utf-8")) > CONTEXT_BUDGET_BYTES:
         if len(payload["observations"]) > 1:
             payload["observations"].pop(0)
         elif payload["history"]:
@@ -180,9 +191,13 @@ async def start_project_turn(session: dict, request, req) -> bool:
     if env_get("GMS_ASSISTANT_KKAGENT_ENABLED", "1").lower() in {"0", "false", "off"}:
         session["agent_backend"] = {"mode": "rules", "state": "disabled", "detail": "kkagent 已禁用，使用规则路由"}
         return False
-    if not kkagent_bridge.availability()["available"]:
+    kkagent_ready = bool(kkagent_bridge.availability()["available"])
+    native_ready = not kkagent_ready and native_runtime.native_available()
+    if not kkagent_ready and not native_ready:
         session["agent_backend"] = {"mode": "rules", "state": "unavailable", "detail": "kkagent 未安装"}
         return False
+    backend_mode = "native_ai" if native_ready else "kkagent"
+    infer_fn = native_runtime.run_native_turn if native_ready else kkagent_bridge.run_turn
     sid = session["session_id"]
     previous = _project_tasks.get(sid)
     if previous and not previous.done():
@@ -194,7 +209,7 @@ async def start_project_turn(session: dict, request, req) -> bool:
     shim = AgentRequestShim(request)
     prior_status = session.get("status")
     session["status"] = "thinking"
-    session["agent_backend"] = {"mode": "kkagent", "state": "connecting"}
+    session["agent_backend"] = {"mode": backend_mode, "state": "connecting"}
 
     started = False
 
@@ -210,11 +225,11 @@ async def start_project_turn(session: dict, request, req) -> bool:
         try:
             message = req.message or ""
             handled = not (is_partner_policy_question(message) or is_policy_comparison(message)) and await run_knowledge_turn(
-                session, shim, req, execute=executor.execute, infer=kkagent_bridge.run_turn)
+                session, shim, req, execute=executor.execute, infer=infer_fn)
             if not handled and session.get("status") != "cancelled":
                 handled = await handle_project_turn(session, shim, req)
             if not handled and session.get("status") != "cancelled":
-                session["agent_backend"] = {"mode": "kkagent", "state": "failed", "detail": "模型暂不可用"}
+                session["agent_backend"] = {"mode": backend_mode, "state": "failed", "detail": "模型暂不可用"}
                 _append_message(session, "assistant", "模型暂不可用，请稍后重试。")
         except asyncio.CancelledError:
             raise
@@ -314,7 +329,7 @@ async def handle_project_turn(session: dict, request, req) -> bool:
     """Use rules only when disabled/uninstalled, never after a runtime failure."""
     if env_get("GMS_ASSISTANT_KKAGENT_ENABLED", "1").lower() in {"0", "false", "off"}:
         return False
-    if not kkagent_bridge.availability()["available"]:
+    if not kkagent_bridge.availability()["available"] and not native_runtime.native_available():
         session["agent_backend"] = {"mode": "rules", "state": "unavailable", "detail": "kkagent 未安装"}
         return False
     if session.get("agent_thinking"):

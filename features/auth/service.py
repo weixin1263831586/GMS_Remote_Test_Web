@@ -6,6 +6,7 @@ import ipaddress
 import secrets
 import sqlite3
 import threading
+import time
 from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
@@ -78,6 +79,9 @@ SESSION_IDLE_HOURS = _positive_env_int("GMS_SESSION_IDLE_HOURS", 12)
 # 管理员二次认证（提权）使用固定时长，不做滑动续期：普通会话的轮询
 # 会不断刷新 idle 超时，若提权跟随会话生命周期，会在整个工作日内保持。
 ELEVATION_MINUTES = _positive_env_int("GMS_ADMIN_ELEVATION_MINUTES", 30)
+MAX_SESSIONS_PER_USER = _positive_env_int("GMS_AUTH_MAX_SESSIONS_PER_USER", 20)
+SESSION_CACHE_TTL_SECONDS = _positive_env_int("GMS_AUTH_SESSION_CACHE_TTL_SECONDS", 5)
+SESSION_CACHE_MAX_ENTRIES = 1024
 # 二次认证状态绑定当前会话，并随会话失效或重新登录清除。
 
 
@@ -99,6 +103,26 @@ class AuthService(
         self._lock = threading.RLock()
         self._initialized = False
         self._store: _AuthSqliteStore | None = None
+        self._session_cache: dict[str, tuple[CurrentUser, float, tuple, str]] = {}
+        self._session_cache_lock = threading.Lock()
+
+    def _auth_db_stamp(self) -> tuple:
+        stamps = []
+        for candidate in (self.db_path, Path(f"{self.db_path}-wal")):
+            try:
+                st = candidate.stat()
+                stamps.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                stamps.append((0, 0))
+        return (str(self.db_path), tuple(stamps))
+
+    def _invalidate_session_cache(self, token_hashes: tuple[str, ...] | list[str] | None = None) -> None:
+        with self._session_cache_lock:
+            if token_hashes is None:
+                self._session_cache.clear()
+                return
+            for key in token_hashes:
+                self._session_cache.pop(key, None)
 
     def _get_store(self) -> _AuthSqliteStore:
         with self._lock:
@@ -373,7 +397,31 @@ class AuthService(
                     utc_iso_stored(idle_expires_at),
                 ),
             )
+            evicted_rows = conn.execute(
+                """
+                SELECT token_hash
+                FROM platform_sessions
+                WHERE user_id = ?
+                  AND revoked_at IS NULL
+                ORDER BY created_at DESC, rowid DESC
+                LIMIT -1 OFFSET ?
+                """,
+                (user_id, MAX_SESSIONS_PER_USER),
+            ).fetchall()
+            evicted_keys = [str(row["token_hash"]) for row in evicted_rows]
+            if evicted_keys:
+                placeholders = ",".join("?" for _ in evicted_keys)
+                conn.execute(
+                    f"UPDATE platform_sessions SET revoked_at = ? WHERE token_hash IN ({placeholders})",
+                    [utc_iso_stored(now), *evicted_keys],
+                )
             conn.commit()
+        revoked_keys = list(evicted_keys)
+        if replace_token:
+            revoked_keys.append(self.hash_token(replace_token))
+        if revoked_keys:
+            self._invalidate_session_cache(revoked_keys)
+            websocket_registry.revoke_sessions(revoked_keys)
         return token
 
     def hash_token(self, token: str) -> str:
@@ -387,6 +435,7 @@ class AuthService(
                 (utc_iso_stored(utc_now()), token_hash),
             )
             conn.commit()
+        self._invalidate_session_cache((token_hash,))
         websocket_registry.revoke_sessions((token_hash,))
 
     def revoke_user_sessions(self, user_id: str) -> int:
@@ -405,6 +454,7 @@ class AuthService(
                 (utc_iso_stored(utc_now()), user_id),
             )
             conn.commit()
+        self._invalidate_session_cache(keys)
         websocket_registry.revoke_sessions(keys)
         return len(keys)
 
@@ -635,6 +685,17 @@ class AuthService(
             return None
         token_hash = self.hash_token(token)
         now = utc_now()
+        mono_now = time.monotonic()
+        db_stamp = self._auth_db_stamp()
+        with self._session_cache_lock:
+            cached = self._session_cache.get(token_hash)
+            if (
+                cached is not None
+                and cached[1] > mono_now
+                and cached[2] == db_stamp
+                and (not refresh or seen_recently(cached[3], now))
+            ):
+                return cached[0]
         try:
             with self._connect_readonly() as conn:
                 row = self._query_session_user(conn, token_hash, now)
@@ -642,7 +703,9 @@ class AuthService(
             with self._lock, closing(self._connect()) as conn:
                 row = self._query_session_user(conn, token_hash, now)
         if not row:
+            self._invalidate_session_cache((token_hash,))
             return None
+        last_seen_str = str(row["session_last_seen_at"] or "")
         if refresh and not seen_recently(row["session_last_seen_at"], now):
             # 节流：last_seen 距上次刷新不足 60s 时跳过 UPDATE。
             # 轮询类请求（/test/status、/notifications 等）每 1~2s 一次，
@@ -664,7 +727,20 @@ class AuthService(
                     ),
                 )
                 conn.commit()
-        return self._row_to_user(row)
+            last_seen_str = utc_iso_stored(now)
+            db_stamp = self._auth_db_stamp()
+        user = self._row_to_user(row)
+        if user is not None:
+            with self._session_cache_lock:
+                if len(self._session_cache) >= SESSION_CACHE_MAX_ENTRIES:
+                    self._session_cache.clear()
+                self._session_cache[token_hash] = (
+                    user,
+                    mono_now + SESSION_CACHE_TTL_SECONDS,
+                    db_stamp,
+                    last_seen_str,
+                )
+        return user
 
 
     def list_users(self) -> list[dict[str, Any]]:

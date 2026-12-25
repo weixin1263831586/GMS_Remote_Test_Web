@@ -61,15 +61,58 @@ def file_sha256(path: Path) -> str:
 PUBLIC_KNOWLEDGE_OWNER = 'public knowledge'
 PUBLIC_KNOWLEDGE_SPACE = 'public_knowledge'
 
-LEGACY_DEFAULT_SPACES = [
-    ('gms', 'GMS测试', 'book-open'),
-    ('devices', '设备接入', 'plug'),
-    ('issues', '问题沉淀', 'ticket'),
-]
-
 
 def _id(prefix: str) -> str:
     return f'{prefix}_{uuid.uuid4().hex[:12]}'
+
+
+_MAX_STORAGE_FILENAME_BYTES = 120
+_UNSAFE_FILENAME_RE = re.compile(r'[\x00-\x1f\x7f<>:"/\\|?*]+')
+_WHITESPACE_RE = re.compile(r'\s+')
+
+
+def _truncate_utf8(text: str, max_bytes: int) -> str:
+    if max_bytes <= 0:
+        return ''
+    encoded = text.encode('utf-8')
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[:max_bytes].decode('utf-8', errors='ignore').rstrip(' ._')
+
+
+def _sanitize_storage_filename(filename: str, *, fallback: str = 'document') -> str:
+    raw = str(filename or '').replace('\\', '/').split('/')[-1]
+    cleaned = _UNSAFE_FILENAME_RE.sub('_', raw)
+    cleaned = _WHITESPACE_RE.sub('_', cleaned).strip(' ._')
+    if not cleaned or cleaned in {'.', '..'}:
+        return fallback
+    path = Path(cleaned)
+    suffix = path.suffix if len(path.suffix.encode('utf-8')) <= 24 else ''
+    stem = cleaned[: -len(suffix)] if suffix else cleaned
+    stem = stem.strip(' ._')
+    if not stem:
+        return f'{fallback}{suffix}'
+    max_stem_bytes = max(16, _MAX_STORAGE_FILENAME_BYTES - len(suffix.encode('utf-8')))
+    stem = _truncate_utf8(stem, max_stem_bytes) or fallback
+    return f'{stem}{suffix}'
+
+
+def _unique_destination(directory: Path, filename: str) -> Path:
+    candidate = directory / filename
+    if not candidate.exists():
+        return candidate
+    path = Path(filename)
+    suffix = path.suffix if len(path.suffix.encode('utf-8')) <= 24 else ''
+    stem = filename[: -len(suffix)] if suffix else filename
+    index = 2
+    while True:
+        tag = f'-{index}'
+        max_stem_bytes = max(8, _MAX_STORAGE_FILENAME_BYTES - len(suffix.encode('utf-8')) - len(tag))
+        trimmed = _truncate_utf8(stem, max_stem_bytes) or 'file'
+        candidate = directory / f'{trimmed}{tag}{suffix}'
+        if not candidate.exists():
+            return candidate
+        index += 1
 
 
 def _user_default_space_id(user_id: str, base_id: str) -> str:
@@ -177,19 +220,6 @@ class KnowledgeStore(KnowledgeVersionMixin, SqliteStore):
                        VALUES (?, ?, ?, ?, 0, ?, ?)""",
                     (PUBLIC_KNOWLEDGE_SPACE, user_id, '公共知识库', 'book-open', now, now),
                 )
-            else:
-                for sid, name, icon in LEGACY_DEFAULT_SPACES:
-                    conn.execute(
-                        """DELETE FROM knowledge_spaces
-                           WHERE user_id=? AND space_id IN (?, ?) AND name=? AND icon=?
-                             AND NOT EXISTS (SELECT 1 FROM knowledge_nodes n
-                                             WHERE n.space_id=knowledge_spaces.space_id
-                                               AND n.user_id=knowledge_spaces.user_id)
-                             AND NOT EXISTS (SELECT 1 FROM knowledge_docs d
-                                             WHERE d.space_id=knowledge_spaces.space_id
-                                               AND d.user_id=knowledge_spaces.user_id)""",
-                        (user_id, sid, _user_default_space_id(user_id, sid), name, icon),
-                    )
             conn.commit()
         self._ensured_users.add(user_id)
 
@@ -423,12 +453,9 @@ class KnowledgeStore(KnowledgeVersionMixin, SqliteStore):
         parent_id = parent_id or ''
         if (user_id == PUBLIC_KNOWLEDGE_OWNER) != (space_id == PUBLIC_KNOWLEDGE_SPACE):
             raise ValueError('无效的公共知识库归属')
-        if (
-            space_id not in {item[0] for item in LEGACY_DEFAULT_SPACES}
-            and not conn.execute(
-                'SELECT 1 FROM knowledge_spaces WHERE user_id=? AND space_id=?', (user_id, space_id)
-            ).fetchone()
-        ):
+        if not conn.execute(
+            'SELECT 1 FROM knowledge_spaces WHERE user_id=? AND space_id=?', (user_id, space_id)
+        ).fetchone():
             raise ValueError('知识库不存在')
         self._validate_node_parent(conn, user_id, space_id, parent_id)
         sort_order = conn.execute(
@@ -485,10 +512,6 @@ class KnowledgeStore(KnowledgeVersionMixin, SqliteStore):
             doc['links'] = self._doc_links(conn, doc_id)
             doc['attachments'] = self._doc_attachments(conn, doc_id)
             doc['read_only'] = is_imported_document(doc)
-            if doc['read_only'] and not doc['original_attachment_id'] and doc['source_file']:
-                candidates = [a for a in doc['attachments'] if a['original_name'] == doc['source_file']]
-                if len(candidates) == 1:
-                    doc['legacy_original_attachment_id'] = candidates[0]['attachment_id']
             return doc
 
     def update_doc(self, user_id: str, doc_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
@@ -580,9 +603,33 @@ class KnowledgeStore(KnowledgeVersionMixin, SqliteStore):
             'UPDATE knowledge_docs SET attachment_revision=? WHERE user_id=? AND doc_id=?', (digest, user_id, doc_id)
         )
 
+    def doc_attachment_root(self, doc_id: str) -> Path:
+        return (self.attachment_dir / doc_id).resolve()
+
+    def is_doc_attachment_path(self, doc_id: str, path: Path) -> bool:
+        return Path(path).resolve().is_relative_to(self.doc_attachment_root(doc_id))
+
+    @staticmethod
+    def _next_version_no(conn: sqlite3.Connection, user_id: str, doc_id: str) -> int:
+        row = conn.execute(
+            'SELECT COALESCE(MAX(version_no), 0) + 1 FROM knowledge_doc_versions WHERE user_id=? AND doc_id=?',
+            (user_id, doc_id),
+        ).fetchone()
+        return int(row[0]) if row else 1
+
+    def _prune_empty_parents(self, path: Path) -> None:
+        base = self.attachment_dir.resolve()
+        current = path.parent.resolve()
+        while current != base and current.is_relative_to(base):
+            try:
+                current.rmdir()
+            except OSError:
+                break
+            current = current.parent
+
     def _insert_inline_images(self, conn, user_id, doc_id, images, created_files):
         """Write immutable, owner-scoped images inside the document transaction."""
-        directory = self.attachment_dir / user_id / doc_id
+        directory = self.attachment_dir / doc_id / 'assets'
         directory.mkdir(parents=True, exist_ok=True)
         for name, mime, payload in images:
             digest = hashlib.sha256(payload).hexdigest()
@@ -596,7 +643,8 @@ class KnowledgeStore(KnowledgeVersionMixin, SqliteStore):
                     raise ValueError('图片附件标识冲突')
                 continue
             attachment_id = _id('att')
-            destination = directory / f'{attachment_id}_{name}'
+            disk_name = _sanitize_storage_filename(name, fallback='image')
+            destination = _unique_destination(directory, disk_name)
             created_files.append(destination)
             destination.write_bytes(payload)
             conn.execute(
@@ -617,14 +665,17 @@ class KnowledgeStore(KnowledgeVersionMixin, SqliteStore):
             except Exception:
                 for path in created_files:
                     path.unlink(missing_ok=True)
+                    self._prune_empty_parents(path)
                 raise
 
     def _insert_original(self, conn, user_id, doc_id, source_path, filename, created_files):
         attachment_id = _id('att')
         safe_name = os.path.basename(filename) or 'document'
-        directory = self.attachment_dir / user_id / doc_id
+        version_no = self._next_version_no(conn, user_id, doc_id)
+        directory = self.attachment_dir / doc_id / f'v{version_no}'
         directory.mkdir(parents=True, exist_ok=True)
-        destination = directory / f'{attachment_id}_{safe_name}'
+        disk_name = _sanitize_storage_filename(safe_name, fallback='document')
+        destination = _unique_destination(directory, disk_name)
         try:
             shutil.copyfile(source_path, destination)
             digest = file_sha256(destination)
@@ -647,6 +698,7 @@ class KnowledgeStore(KnowledgeVersionMixin, SqliteStore):
             )
         except Exception:
             destination.unlink(missing_ok=True)
+            self._prune_empty_parents(destination)
             raise
         return attachment_id, digest
 
@@ -694,8 +746,7 @@ class KnowledgeStore(KnowledgeVersionMixin, SqliteStore):
                 ).fetchone()
                 if existing:
                     path = Path(existing['path']).resolve()
-                    root = (self.attachment_dir / user_id / doc_id).resolve()
-                    if path.is_relative_to(root) and path.is_file() and file_sha256(path) == digest:
+                    if self.is_doc_attachment_path(doc_id, path) and path.is_file() and file_sha256(path) == digest:
                         if current['content_md'] == text:
                             self._save_document_artifact(conn, user_id, doc_id, digest, text, parsed_structure)
                             if recorder is not None:
@@ -812,8 +863,7 @@ class KnowledgeStore(KnowledgeVersionMixin, SqliteStore):
             return False
         try:
             original = Path(attachment["path"]).resolve()
-            root = (self.attachment_dir / user_id / doc_id).resolve()
-            if not original.is_relative_to(root) or not original.is_file():
+            if not self.is_doc_attachment_path(doc_id, original) or not original.is_file():
                 return False
             return file_sha256(original) == digest
         except OSError:
@@ -1203,16 +1253,13 @@ class KnowledgeStore(KnowledgeVersionMixin, SqliteStore):
         if doc['read_only']:
             raise ImportedDocumentReadOnlyError('导入文档不能追加附件，请上传新版本')
         att_id = _id('att')
-        dest_dir = self.attachment_dir / user_id / doc_id
-        dest_dir.mkdir(parents=True, exist_ok=True)
         safe_name = os.path.basename(original_name) or 'attachment'
-        dest = dest_dir / f'{att_id}_{safe_name}'
         record = {
             'attachment_id': att_id,
             'user_id': user_id,
             'doc_id': doc_id,
             'original_name': safe_name,
-            'path': str(dest),
+            'path': '',
             'mime': mime,
             'size': 0,
             'sha256': '',
@@ -1230,6 +1277,12 @@ class KnowledgeStore(KnowledgeVersionMixin, SqliteStore):
                 raise ValueError('文档不存在')
             if is_imported_document({**dict(current), 'tags': self._doc_tags(conn, doc_id)}):
                 raise ImportedDocumentReadOnlyError('导入文档不能追加附件，请上传新版本')
+            version_no = self._next_version_no(conn, user_id, doc_id)
+            dest_dir = self.attachment_dir / doc_id / f'v{version_no}'
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            disk_name = _sanitize_storage_filename(safe_name, fallback='attachment')
+            dest = _unique_destination(dest_dir, disk_name)
+            record['path'] = str(dest)
             created_files.append(dest)
             shutil.copyfile(source_path, dest)
             record['size'] = dest.stat().st_size
@@ -1388,6 +1441,7 @@ class KnowledgeStore(KnowledgeVersionMixin, SqliteStore):
         ]
 
     def _delete_doc_files(self, user_id: str, doc_id: str) -> None:
-        target = self.attachment_dir / user_id / doc_id
+        del user_id
+        target = self.attachment_dir / doc_id
         if target.exists():
             shutil.rmtree(target, ignore_errors=True)

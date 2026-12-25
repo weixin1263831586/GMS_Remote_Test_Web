@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config_paths import sanitize_owner_id
-from foundation.sqlite_store import SqliteStore, ensure_columns
+from foundation.sqlite_store import SqliteStore
 from foundation.task_lifecycle import (
     TaskKindContract,
     TaskPhase,
@@ -202,6 +202,9 @@ class DailyBriefRepository(SqliteStore):
                 snapshot_at TEXT NOT NULL DEFAULT '',
                 snapshot_hash TEXT NOT NULL DEFAULT '',
                 source_sync_status TEXT NOT NULL DEFAULT '',
+                data_quality TEXT NOT NULL DEFAULT '',
+                last_sync_at TEXT NOT NULL DEFAULT '',
+                cancel_requested INTEGER NOT NULL DEFAULT 0,
                 issue_count INTEGER NOT NULL DEFAULT 0,
                 waiting_my_reply_count INTEGER NOT NULL DEFAULT 0,
                 no_reply_3_days_count INTEGER NOT NULL DEFAULT 0,
@@ -224,21 +227,6 @@ class DailyBriefRepository(SqliteStore):
             CREATE UNIQUE INDEX IF NOT EXISTS idx_brief_runs_identity
             ON redmine_daily_brief_runs(owner_id, brief_date, mode)
             """
-        )
-        # 协作式取消与历史列补齐（幂等迁移）：cancel_requested 属于控制面，
-        # 不进入建表语句，避免经 RUN_COLUMNS 覆写。
-        ensure_columns(
-            conn,
-            "redmine_daily_brief_runs",
-            {
-                "cancel_requested": "INTEGER NOT NULL DEFAULT 0",
-                "actor_id": "TEXT NOT NULL DEFAULT ''",
-                "source_sync_status": "TEXT NOT NULL DEFAULT ''",
-                "data_quality": "TEXT NOT NULL DEFAULT ''",
-                "last_sync_at": "TEXT NOT NULL DEFAULT ''",
-                "device_serial": "TEXT NOT NULL DEFAULT ''",
-                "analysis_hint": "TEXT NOT NULL DEFAULT ''",
-            },
         )
         conn.execute(
             """
@@ -263,12 +251,6 @@ class DailyBriefRepository(SqliteStore):
             )
             """
         )
-        # 旧库迁移：subject 列（2026-09 新增，供 UI 单行标题展示）。
-        ensure_columns(
-            conn,
-            "redmine_daily_brief_issues",
-            {"subject": "TEXT NOT NULL DEFAULT ''"},
-        )
         # 冻结快照持久化：快照 JSON 与 run 分表存储，进程崩溃后重试
         # 复用同一份输入事实（冻结快照持久化修复）。
         conn.execute(
@@ -280,19 +262,6 @@ class DailyBriefRepository(SqliteStore):
                 updated_at TEXT NOT NULL DEFAULT ''
             )
             """
-        )
-        # 历史取消只收敛了 run，遗留 issue 仍为 pending/running，UI 会
-        # 优先展示成“排队中”。一次性收敛这些不可能再执行的条目。
-        now = utc_iso()
-        conn.execute(
-            "UPDATE redmine_daily_brief_issues SET status='cancelled', "
-            "finished_at=CASE WHEN finished_at='' THEN ? ELSE finished_at END, "
-            "error='', error_type='' "
-            "WHERE status IN ('pending','running') AND EXISTS ("
-            "SELECT 1 FROM redmine_daily_brief_runs AS run "
-            "WHERE run.run_id=redmine_daily_brief_issues.run_id "
-            "AND run.status='cancelled')",
-            (now,),
         )
         conn.execute(
             """
@@ -312,13 +281,6 @@ class DailyBriefRepository(SqliteStore):
                 error TEXT NOT NULL DEFAULT ''
             )
             """
-        )
-        # 旧库迁移：lease_token 列（2026-09 加入，防旧 Worker 在租约
-        # 被新 Worker 重新获取后覆盖新状态）。
-        ensure_columns(
-            conn,
-            "redmine_daily_brief_jobs",
-            {"lease_token": "TEXT NOT NULL DEFAULT ''"},
         )
         conn.execute(
             """

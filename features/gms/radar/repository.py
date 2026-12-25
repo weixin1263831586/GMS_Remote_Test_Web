@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from foundation.database import ensure_schema
 from foundation.error_model import ApiError
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
-from foundation.sqlite_store import SqliteStore, ensure_columns
+from foundation.sqlite_store import SqliteStore
 from foundation.task_lifecycle import (
     TaskKindContract,
     TaskPhase,
@@ -128,22 +128,6 @@ class RadarStore:
     def _initialize(self, conn):
         with conn:
             conn.executescript(SCHEMA)
-            for table in ('radar_settings', 'radar_runs'):
-                added = ensure_columns(
-                    conn,
-                    table,
-                    {
-                        'actor_id': "TEXT NOT NULL DEFAULT ''",
-                        'scope': "TEXT NOT NULL DEFAULT ''",
-                    },
-                    return_added=True,
-                )
-                if 'scope' in added:
-                    # One-time upgrade of rows written before the scope was stored.
-                    conn.execute(
-                        f"UPDATE {table} SET scope=CASE WHEN owner_id='' THEN ? ELSE ? END",
-                        (SYSTEM_SCOPE, ACCOUNT_SCOPE),
-                    )
             ensure_task_outbox(conn)
             conn.execute(
                 'INSERT OR IGNORE INTO radar_settings(id,config,scope) VALUES(1,?,?)',

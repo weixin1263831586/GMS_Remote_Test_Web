@@ -6,9 +6,12 @@ button.ui-multi-select-trigger {
     min-height: var(--ui-filter-control-height, var(--ui-control-height-dense));
     line-height: var(--ui-control-line-height);
     text-align: start;
+    padding-block: 0;
+    padding-inline-start: var(--ui-select-leading-inset);
     padding-inline-end: var(--ui-control-height-icon);
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
     background: var(--darker-bg);
     color: var(--text-primary);
     border: 1px solid var(--border-color);
@@ -28,7 +31,7 @@ button.ui-multi-select-trigger {
 .ui-multi-select-trigger[aria-expanded="true"]::after { transform: translateY(-25%) rotate(225deg); }
 .ui-multi-select-panel {
     position: fixed;
-    z-index: 100;
+    z-index: var(--ui-z-elevate, 15000);
     box-sizing: border-box;
     max-height: min(320px, calc(100vh - 16px));
     overflow-x: hidden;

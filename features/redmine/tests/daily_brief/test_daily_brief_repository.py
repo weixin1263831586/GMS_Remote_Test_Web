@@ -91,101 +91,6 @@ class DailyBriefRepositoryTests(unittest.TestCase):
         self.assertIsNotNone(self.repo.latest_issue_run("hcq@172.16.14.66", 1))
         self.assertIsNotNone(self.repo.latest_issue_run("hcq_172_16_14_66", 1))
 
-    def test_v5_migration_canonicalizes_legacy_owner_ids(self):
-        """owner 规范化回填：legacy owner 改写为 canonical；与既有 canonical 行冲突
-        的孪生 run 连同子表记录删除（保留定时任务写入的权威报告）。"""
-        import sqlite3
-
-        conn = sqlite3.connect(self.repo.db_path)
-        try:
-            # 回拨版本模拟 v4 旧库：canonical 孪生 + legacy 冲突行 + 无孪生 legacy 行
-            conn.execute("PRAGMA user_version = 4")
-            conn.executemany(
-                "INSERT INTO redmine_daily_brief_runs "
-                "(run_id, owner_id, brief_date, mode, status) VALUES (?,?,?,?,?)",
-                [
-                    ("db_twin", "hcq_172_16_14_66", "2026-09-18", "nightly", "partial"),
-                    ("db_web_dup", "hcq@172.16.14.66", "2026-09-18", "nightly", "completed"),
-                    ("db_web_only", "hcq@172.16.14.66", "2026-09-17", "issue:648526", "completed"),
-                ],
-            )
-            conn.execute("INSERT INTO redmine_daily_brief_issues (run_id, issue_id) VALUES ('db_web_only', 648526)")
-            conn.commit()
-        finally:
-            conn.close()
-
-        reopened = DailyBriefRepository(Path(self._tmp.name))
-        conn = sqlite3.connect(reopened.db_path)
-        try:
-            rows = dict(conn.execute(
-                "SELECT run_id, owner_id FROM redmine_daily_brief_runs"
-            ).fetchall())
-            issue_run_ids = [r[0] for r in conn.execute(
-                "SELECT run_id FROM redmine_daily_brief_issues"
-            ).fetchall()]
-            version = conn.execute("PRAGMA user_version").fetchone()[0]
-        finally:
-            conn.close()
-
-        self.assertEqual(version, DailyBriefRepository._SCHEMA_VERSION)
-        # 孪生行被删除，其余改写为 canonical
-        self.assertEqual(rows, {
-            "db_twin": "hcq_172_16_14_66",
-            "db_web_only": "hcq_172_16_14_66",
-        })
-        self.assertEqual(issue_run_ids, ["db_web_only"])
-        self.assertIsNone(reopened.get_run("db_web_dup"))
-        # canonical 视角可读到 Web 写入的历史单号分析
-        found = reopened.find_run("hcq_172_16_14_66", "2026-09-17", "issue:648526")
-        self.assertIsNotNone(found)
-        self.assertEqual(found.run_id, "db_web_only")
-
-    def test_v6_migration_adds_actor_column_to_legacy_library(self):
-        """停留在 user_version=5 的库没有 actor_id：重开必须补列，历史 run 仍可读取。
-
-        旧版 user_version=5 的库会走版本号快路径跳过全部 DDL，而 RUN_COLUMNS
-        已包含 actor_id，读取历史分析列表会以 IndexError 变成 500，因此
-        本次表结构变更必须同步 +1 版本号。
-        """
-        legacy = Path(self._tmp.name) / "legacy_v5"
-        legacy.mkdir()
-        conn = sqlite3.connect(self.repo.db_path)
-        try:
-            ddl = conn.execute(
-                "SELECT sql FROM sqlite_master WHERE name='redmine_daily_brief_runs'"
-            ).fetchone()[0]
-        finally:
-            conn.close()
-        # 旧版（user_version=5）runs 表相比当前结构缺少 actor_id 列。
-        v5_ddl = ddl.replace("actor_id TEXT NOT NULL DEFAULT '',", "")
-        conn = sqlite3.connect(legacy / "daily_brief.sqlite3")
-        try:
-            conn.execute(v5_ddl)
-            conn.execute(
-                "INSERT INTO redmine_daily_brief_runs "
-                "(run_id, owner_id, brief_date, mode, status) VALUES (?,?,?,?,?)",
-                ("db_legacy_issue", "u1", "2026-09-18", "issue:665582:summary", "failed"),
-            )
-            conn.execute("PRAGMA user_version = 5")
-            conn.commit()
-        finally:
-            conn.close()
-
-        migrated = DailyBriefRepository(legacy)
-        runs = migrated.latest_issue_runs("u1")
-        self.assertEqual([run.run_id for run in runs], ["db_legacy_issue"])
-        self.assertEqual(runs[0].actor_id, "")
-        conn = sqlite3.connect(migrated.db_path)
-        try:
-            columns = {row[1] for row in conn.execute(
-                "PRAGMA table_info(redmine_daily_brief_runs)"
-            )}
-            version = conn.execute("PRAGMA user_version").fetchone()[0]
-        finally:
-            conn.close()
-        self.assertIn("actor_id", columns)
-        self.assertEqual(version, DailyBriefRepository._SCHEMA_VERSION)
-
     def test_latest_active_issue_run_excludes_batch_and_terminal_runs(self):
         batch = make_run(mode="manual", status="analyzing", started_at="2026-09-13T09:00:00")
         completed = make_run(mode="issue:100", status="completed", started_at="2026-09-13T10:00:00")
@@ -298,75 +203,20 @@ class DailyBriefRepositoryTests(unittest.TestCase):
         loaded = self.repo.get_run(run.run_id)
         self.assertEqual(loaded.source_sync_status, "sync_failed")
 
-    def test_legacy_database_migrates_source_sync_status_column(self):
-        """旧库（无 source_sync_status 列）打开时自动迁移，不丢既有 run。"""
-        import sqlite3
-
-        legacy = Path(self._tmp.name) / "legacy"
-        legacy.mkdir()
-        db = legacy / "daily_brief.sqlite3"
-        conn = sqlite3.connect(db)
-        conn.execute(
-            "CREATE TABLE redmine_daily_brief_runs ("
-            "run_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, brief_date TEXT NOT NULL, "
-            "mode TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', "
-            "started_at TEXT NOT NULL DEFAULT '', finished_at TEXT NOT NULL DEFAULT '', "
-            "snapshot_at TEXT NOT NULL DEFAULT '', snapshot_hash TEXT NOT NULL DEFAULT '', "
-            "issue_count INTEGER NOT NULL DEFAULT 0, waiting_my_reply_count INTEGER NOT NULL DEFAULT 0, "
-            "no_reply_3_days_count INTEGER NOT NULL DEFAULT 0, urgent_count INTEGER NOT NULL DEFAULT 0, "
-            "analysis_backend TEXT NOT NULL DEFAULT '', model_name TEXT NOT NULL DEFAULT '', "
-            "prompt_version TEXT NOT NULL DEFAULT '', report_json TEXT NOT NULL DEFAULT '{}', "
-            "report_markdown TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', "
-            "created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '')"
-        )
-        conn.execute(
-            "INSERT INTO redmine_daily_brief_runs (run_id, owner_id, brief_date, mode, status) "
-            "VALUES ('db_old', 'u1', '2026-09-13', 'nightly', 'completed')"
-        )
-        conn.commit()
-        conn.close()
-
-        migrated = DailyBriefRepository(legacy)
-        loaded = migrated.get_run("db_old")
-        self.assertEqual(loaded.status, "completed")
-        self.assertEqual(loaded.source_sync_status, "")
-
-    def test_migration_stamps_user_version_and_fast_paths(self):
-        """迁移完成后盖章 PRAGMA user_version；再次打开走快路径不重放 DDL。"""
+    def test_schema_init_stamps_user_version(self):
+        """初始化完成后盖章 PRAGMA user_version。"""
         import sqlite3
 
         conn = sqlite3.connect(self.repo.db_path)
         try:
             stamped = conn.execute("PRAGMA user_version").fetchone()[0]
-        finally:
-            conn.close()
-        self.assertEqual(stamped, DailyBriefRepository._SCHEMA_VERSION)
-
-        # 旧库升级：伪造历史版本 + 缺列，重开实例后应补齐并重新盖章。
-        legacy = Path(self._tmp.name) / "legacy_v0"
-        legacy.mkdir()
-        db = legacy / "daily_brief.sqlite3"
-        conn = sqlite3.connect(db)
-        conn.execute(
-            "CREATE TABLE redmine_daily_brief_runs ("
-            "run_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, brief_date TEXT NOT NULL, "
-            "mode TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending')"
-        )
-        conn.execute("PRAGMA user_version = 0")
-        conn.commit()
-        conn.close()
-
-        DailyBriefRepository(legacy)
-        conn = sqlite3.connect(db)
-        try:
-            version = conn.execute("PRAGMA user_version").fetchone()[0]
             cols = {row[1] for row in conn.execute(
                 "PRAGMA table_info(redmine_daily_brief_runs)"
             )}
         finally:
             conn.close()
-        self.assertEqual(version, DailyBriefRepository._SCHEMA_VERSION)
-        for column in ("source_sync_status", "data_quality", "last_sync_at"):
+        self.assertEqual(stamped, DailyBriefRepository._SCHEMA_VERSION)
+        for column in ("source_sync_status", "data_quality", "last_sync_at", "actor_id"):
             self.assertIn(column, cols)
 
     def test_user_version_rollback_is_safe_on_reopen(self):

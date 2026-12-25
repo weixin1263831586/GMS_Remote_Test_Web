@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import sqlite3
 
-from foundation.sqlite_store import ensure_columns
-
 from ..config import ClusterConfig
 
 
@@ -31,66 +29,6 @@ REQUIRED_TABLES = frozenset({
     "cluster_transfers",
     "task_status_outbox",
 })
-
-
-def ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
-    ensure_columns(conn, table, {column: definition})
-
-
-def migrate_transfers(conn: sqlite3.Connection) -> None:
-    ensure_columns(
-        conn,
-        "cluster_transfers",
-        {
-            "owner_id": "TEXT NOT NULL DEFAULT ''",
-            "metadata_json": "TEXT NOT NULL DEFAULT '{}'",
-        },
-    )
-
-
-def migrate_recovery_observability(conn: sqlite3.Connection) -> None:
-    ensure_column(conn, "cluster_device_reservations", "claim_fences_json", "TEXT NOT NULL DEFAULT '[]'")
-    ensure_column(conn, "cluster_job_attempts", "claim_anchors_json", "TEXT NOT NULL DEFAULT '[]'")
-    for column, definition in {
-        "session_id": "TEXT NOT NULL DEFAULT ''",
-        "connection_generation": "INTEGER NOT NULL DEFAULT 0",
-        "disconnected_at": "TEXT NOT NULL DEFAULT ''",
-        "last_recovered_at": "TEXT NOT NULL DEFAULT ''",
-    }.items():
-        ensure_column(conn, "cluster_workers", column, definition)
-    for column, definition in {
-        "operation_id": "TEXT NOT NULL DEFAULT ''",
-        "trace_id": "TEXT NOT NULL DEFAULT ''",
-        "terminal_notified_at": "TEXT NOT NULL DEFAULT ''",
-        "actor_id": "TEXT NOT NULL DEFAULT ''",
-    }.items():
-        ensure_column(conn, "cluster_commands", column, definition)
-    for column, definition in {
-        "trace_id": "TEXT NOT NULL DEFAULT ''",
-        "actor_id": "TEXT NOT NULL DEFAULT ''",
-        "state_version": "INTEGER NOT NULL DEFAULT 1",
-        "recovery_count": "INTEGER NOT NULL DEFAULT 0",
-        "last_transition_at": "TEXT NOT NULL DEFAULT ''",
-    }.items():
-        ensure_column(conn, "cluster_jobs", column, definition)
-    conn.execute(
-        """UPDATE cluster_jobs SET trace_id=COALESCE(
-               NULLIF(json_extract(request_json, '$.trace_id'), ''),
-               NULLIF(json_extract(request_json, '$.automation_run_id'), ''),
-               'trace-' || id)
-           WHERE trace_id=''"""
-    )
-    conn.execute(
-        "UPDATE cluster_commands SET operation_id=id WHERE operation_id=''"
-    )
-    conn.execute(
-        """UPDATE cluster_commands SET trace_id=COALESCE(
-               (SELECT NULLIF(trace_id, '') FROM cluster_jobs
-                WHERE cluster_jobs.id=cluster_commands.job_id),
-               NULLIF(json_extract(payload_json, '$.automation_run_id'), ''),
-               'trace-' || id)
-           WHERE trace_id=''"""
-    )
 
 
 def create_indexes(conn: sqlite3.Connection) -> None:
@@ -236,6 +174,7 @@ def apply_schema(conn: sqlite3.Connection) -> None:
             device_id TEXT NOT NULL, worker_id TEXT NOT NULL,
             serial TEXT NOT NULL, owner_id TEXT NOT NULL,
             source_id TEXT NOT NULL, status TEXT NOT NULL,
+            claim_fences_json TEXT NOT NULL DEFAULT '[]',
             acquired_at TEXT NOT NULL, heartbeat_at TEXT NOT NULL,
             expires_at TEXT NOT NULL, released_at TEXT NOT NULL
         );

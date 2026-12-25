@@ -532,3 +532,106 @@ def test_unconfirmed_exit_retains_lock_and_stops_the_chain(
     ), manager.commands
     assert response.status_code == 502
     assert "remote command exit could not be confirmed" in payload["error"]
+
+
+class _UserBuildLockManager(_RecordingSSHManager):
+    """Simulate a user/release-keys RK3588 device starting in ADB mode."""
+
+    def __init__(
+        self,
+        *,
+        stays_in_fastboot: bool = False,
+        post_reboot_adb_state: str = "error: device 'rk3588tablet' not found",
+        post_reboot_adb_code: int = 1,
+    ) -> None:
+        super().__init__(
+            script_result=CommandResult(code=0),
+            fastboot_listing="rk3588tablet\tfastboot\n",
+        )
+        self.stays_in_fastboot = stays_in_fastboot
+        self.post_reboot_adb_state = post_reboot_adb_state
+        self.post_reboot_adb_code = post_reboot_adb_code
+        self.in_fastboot = False
+        self.script_ran = False
+
+    def execute_command(self, _ssh, cmd, timeout=0):
+        self.commands.append(cmd)
+        if cmd == "fastboot devices":
+            if self.in_fastboot and (not self.script_ran or self.stays_in_fastboot):
+                return CommandResult(stdout=self.fastboot_listing, code=0)
+            return CommandResult(stdout="", code=0)
+        if "getprop ro.board.platform" in cmd:
+            return CommandResult(stdout="rk3588\n", code=0)
+        if "getprop ro.vendor.api_level" in cmd:
+            return CommandResult(stdout="202604\n", code=0)
+        if "getprop ro.build.type" in cmd:
+            return CommandResult(stdout="user\n", code=0)
+        if "reboot bootloader" in cmd:
+            self.in_fastboot = True
+            return CommandResult(code=0)
+        if "getvar is-userspace" in cmd:
+            return CommandResult(stdout="is-userspace: no\n", code=0)
+        if "getvar product" in cmd:
+            return CommandResult(stdout="product: rk3588_a17\n", code=0)
+        if " oem " in cmd:
+            return CommandResult(stdout="OKAY [ 0.011s]\n", code=0)
+        if cmd.startswith("bash "):
+            self.script_ran = True
+            return CommandResult(code=0)
+        if cmd.endswith("get-state"):
+            return CommandResult(
+                stdout=f"{self.post_reboot_adb_state}\n" if self.post_reboot_adb_code == 0 else "",
+                stderr="" if self.post_reboot_adb_code == 0 else self.post_reboot_adb_state,
+                code=self.post_reboot_adb_code,
+            )
+        return CommandResult(code=0)
+
+
+def test_user_build_lock_succeeds_after_leaving_fastboot_without_adb(
+    monkeypatch, tmp_path,
+) -> None:
+    """user 固件锁定擦除后关闭 USB 调试，离开 fastboot 即视为生效成功，不误报 502/保留锁。"""
+    manager = _UserBuildLockManager()
+    source = "bootloader-user-lock:fixture"
+    with _locked(source, ["rk3588tablet"]) as records:
+        response, holder = _run_lock_block(
+            manager, monkeypatch, tmp_path,
+            ["rk3588tablet"], _lease_tokens(records), source,
+        )
+    payload = json.loads(response.body)
+
+    assert response.status_code == 200, payload
+    assert payload["success"] is True
+    assert holder == {}
+    results = payload["data"]["results"]
+    assert results[0]["success"] is True
+    assert "user 固件" in results[0]["output"]
+    assert any("oem board:lock" in cmd for cmd in manager.commands)
+
+
+@pytest.mark.parametrize(
+    "kwargs, expected_fragment",
+    [
+        ({"stays_in_fastboot": True}, "Fastboot"),
+        ({"post_reboot_adb_state": "recovery", "post_reboot_adb_code": 0}, "recovery"),
+    ],
+)
+def test_user_build_lock_still_flags_pending_when_stuck_in_fastboot_or_recovery(
+    monkeypatch, tmp_path, kwargs, expected_fragment,
+) -> None:
+    """user 固件若仍停在 fastboot 或落入 recovery，仍必须按 applied_pending_boot 告警并保留锁。"""
+    manager = _UserBuildLockManager(**kwargs)
+    source = "bootloader-user-stuck:fixture"
+    with _locked(source, ["rk3588tablet"]) as records:
+        response, holder = _run_lock_block(
+            manager, monkeypatch, tmp_path,
+            ["rk3588tablet"], _lease_tokens(records), source,
+        )
+    payload = json.loads(response.body)
+    item = payload["details"]["results"][0]
+
+    assert response.status_code == 502
+    assert item["success"] is False
+    assert item["applied_pending_boot"] is True
+    assert expected_fragment in item["error"]
+    assert holder == {"retain_lock": True}

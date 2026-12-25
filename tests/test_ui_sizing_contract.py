@@ -506,7 +506,8 @@ class UiSizingContractTests(unittest.TestCase):
         file_script = (ROOT / "web/static/js/pages/test-suite-browser-files.js").read_text(encoding="utf-8")
         self.assertIn("suite-type-badge ui-status", suite_script)
         self.assertIn("suite-file-type ui-status", file_script)
-        self.assertIn("suite-file-actions ui-table-actions ui-table-actions--end", file_script)
+        self.assertIn("suite-file-actions ui-table-actions", file_script)
+        self.assertNotIn("ui-table-actions--end", file_script)
         self.assertNotIn(".suite-file-actions .btn-xs", other)
         radar = (CSS / "update-radar-settings.css").read_text(encoding="utf-8")
         for _, selector, body, line in _css_leaf_rules(radar):
@@ -1878,13 +1879,104 @@ class UiSizingContractTests(unittest.TestCase):
         sizing = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
         for name, value in (("xs", 4), ("sm", 8), ("md", 12), ("lg", 16)):
             self.assertRegex(sizing, rf"--ui-spacing-{name}:\s*{value}px;")
+        self.assertRegex(sizing, r"--ui-button-group-gap:\s*var\(--ui-spacing-xs\);")
         foundations = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
-        for role, gap in (("ui-action-group", r"var\(--ui-spacing-sm\)"),
-                          ("ui-table-actions", r"var\(--ui-spacing-xs\)"), ("ui-segmented", "0")):
+        for role, gap in (("ui-action-group", r"var\(--ui-button-group-gap\)"),
+                          ("ui-table-actions", r"var\(--ui-button-group-gap\)"), ("ui-segmented", "0")):
             self.assertRegex(foundations, rf"\.{role}\s*\{{[^}}]*\bgap:\s*{gap};")
         self.assertNotRegex((CSS / "common-page.css").read_text(encoding="utf-8"),
                             r"\.suite-browser-actions\s*\{[^}]*\bgap:")
         self.assertNotIn("--device-action-gap", (CSS / "other-workspaces.css").read_text(encoding="utf-8"))
+
+    def test_table_alignment_converges_to_left_baseline(self):
+        foundations = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        common = (CSS / "common.css").read_text(encoding="utf-8")
+        other_ws = (CSS / "other-workspaces.css").read_text(encoding="utf-8")
+        users_html = (ROOT / "web/shell/pages/users.html").read_text(encoding="utf-8")
+        self.assertRegex(
+            foundations,
+            r":is\([\s\S]*?table\.ui-table[\s\S]*?table\.users-table[\s\S]*?table:has\(> thead\)[\s\S]*?\)\s+:is\(th,\s*td\)\s*\{\s*text-align:\s*left;\s*\}",
+        )
+        self.assertRegex(
+            foundations,
+            r":is\(th,\s*td,\s*span\)\.ui-col-num\s*\{[^}]*\btext-align:\s*right;[^}]*\bfont-variant-numeric:\s*tabular-nums;",
+        )
+        self.assertRegex(
+            foundations,
+            r":is\(th,\s*td\)\.ui-col-actions\s*\{[^}]*\bwidth:\s*1%;[^}]*\bwhite-space:\s*nowrap;",
+        )
+        self.assertRegex(foundations, r"\.ui-table-actions\s*\{[^}]*\bjustify-content:\s*flex-start;")
+        self.assertIn(".ui-table-actions--quiet > button.btn-primary", foundations)
+        self.assertRegex(common, r"\.list-table\s+:is\(th,\s*td\)\s*\{[^}]*\btext-align:\s*left;")
+        self.assertRegex(users_html, r'<table\s+class="[^"]*\busers-table\b[^"]*\bui-table\b')
+        self.assertNotRegex(
+            other_ws,
+            r"--suite-table-cols:[^;]*minmax\(var\(--suite-action-width\),\s*[0-9.]+fr\)",
+            "--suite-table-cols must keep action track fixed instead of elastic fr",
+        )
+
+        # All data-table action cells must use left-aligned .ui-table-actions without --end.
+        js_roots = [ROOT / "web/static/js", *(ROOT / "features").glob("*/ui")]
+        for root in js_roots:
+            for js_file in sorted(root.rglob("*.js")):
+                rel = js_file.relative_to(ROOT).as_posix()
+                for line_no, line in enumerate(js_file.read_text(encoding="utf-8").splitlines(), start=1):
+                    if "ui-table-actions--end" in line and "worker-actions" not in line:
+                        self.fail(f"Unexpected table ui-table-actions--end in {rel}:{line_no}")
+
+        # No CSS rule on table th/td may override alignment to center/right outside structural exceptions.
+        allowed_selectors = ("inventory-select-cell", "critical-matrix-", "modal-empty-cell", "table-placeholder", "ui-col-num")
+        css_files = [*sorted(CSS.glob("*.css")), *sorted((ROOT / "features").glob("*/ui/*.css"))]
+        for css_file in css_files:
+            rel = css_file.relative_to(ROOT).as_posix()
+            for _, selector, body, line in _css_leaf_rules(css_file.read_text(encoding="utf-8")):
+                if any(token in selector for token in allowed_selectors):
+                    continue
+                if not re.search(r"(?:^|[\s,(>~+])(?:th|td)(?:$|[\s,):.\[#])|suite-file-table-head", selector):
+                    continue
+                self.assertNotRegex(
+                    body,
+                    r"\btext-align\s*:\s*(?:center|right)\b",
+                    f"Non-left table alignment override in {rel}:{line} ({selector})",
+                )
+
+    def test_global_ui_audit_consistency_guards(self):
+        controls = (CSS / "form-controls.css").read_text(encoding="utf-8")
+        compact_inset_rule = re.search(
+            r"([^{}]+)\{[^}]*--ui-field-leading-inset:\s*var\(--ui-field-inset-compact\);[^}]*\}",
+            controls,
+        )
+        self.assertIsNotNone(compact_inset_rule, "Compact field leading inset rule missing")
+        for input_type in ("[type=date]", "[type=time]", "[type=datetime-local]"):
+            self.assertIn(input_type, compact_inset_rule[1])
+
+        multi_select = (CSS / "multi-select-filter.css").read_text(encoding="utf-8")
+        self.assertRegex(
+            multi_select,
+            r"button\.ui-multi-select-trigger\s*\{[^}]*padding-inline-start:\s*var\(--ui-select-leading-inset\);",
+        )
+
+        workbench = (CSS / "gms-update-workbench.css").read_text(encoding="utf-8")
+        self.assertNotRegex(
+            workbench,
+            r"\.mainline-toolbar\s+:is\(\.filters,\.tabs\)\s+button[^{]*\{[^}]*padding-inline:\s*var\(--ui-spacing-sm\)",
+        )
+        self.assertRegex(
+            workbench,
+            r"\.mainline-toolbar\s+:is\(\.filters,\.tabs\)\s+button[^{]*\{[^}]*padding-inline:\s*var\(--ui-button-inset-compact\)",
+        )
+
+        # Every multi-button action-column width calc() referencing N * --ui-action-width-* must use
+        # --ui-button-group-gap for inter-button gaps, never hardcoding --ui-spacing-xs or --ui-spacing-sm.
+        for css_file in sorted(CSS.glob("*.css")):
+            rel = css_file.relative_to(ROOT).as_posix()
+            for line_no, line in enumerate(css_file.read_text(encoding="utf-8").splitlines(), start=1):
+                if re.search(r"\d+\s*\*\s*var\(--ui-action-width-", line) and "calc(" in line:
+                    self.assertNotRegex(
+                        line,
+                        r"var\(--ui-spacing-(?:xs|sm)\)",
+                        f"Action-column width calc() must use --ui-button-group-gap in {rel}:{line_no}",
+                    )
 
 
 if __name__ == "__main__":

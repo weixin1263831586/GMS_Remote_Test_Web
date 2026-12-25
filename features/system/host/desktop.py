@@ -32,6 +32,12 @@ from foundation.error_model import ApiError, record_internal_error
 from foundation.outbound_aiohttp import create_async_http_session
 from foundation.responses import error_response, success_response
 from foundation.runtime_env import env_get
+from foundation.tasks import run_in_bulkhead
+from foundation.websocket_registry import (
+    VNC_MAX_CONNECTIONS,
+    WebSocketLimitExceededError,
+    websocket_registry,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -699,7 +705,7 @@ async def get_desktop_vnc_status(
     if cached is not None:
         return success_response(cached)
     try:
-        result = await asyncio.to_thread(vnc_manager.get_vnc_status)
+        result = await run_in_bulkhead("vnc", vnc_manager.get_vnc_status, limit=6)
         _vnc_status_cache.set("status", result)
         return success_response(result)
     except Exception:
@@ -729,8 +735,11 @@ async def start_desktop_vnc(
         return error_response(str(exc), status_code=409)
     force_restart = bool(req and req.force_restart)
 
-    # VNC 启动包含阻塞式 SSH 调用，在线程中执行。
-    result = await asyncio.to_thread(vnc_manager.start_vnc, host, password, vnc_password, force_restart=force_restart)
+    # VNC 启动包含阻塞式 SSH 调用，放独立舱壁线程池避免占满默认 40 线程池。
+    result = await run_in_bulkhead(
+        "vnc", vnc_manager.start_vnc, host, password, vnc_password,
+        limit=6, force_restart=force_restart,
+    )
     _invalidate_vnc_status_cache()
     return _vnc_action_response(result)
 
@@ -740,7 +749,7 @@ async def stop_desktop_vnc(
     _admin: CurrentUser = Depends(require_elevated_admin),
 ):
     """停止Ubuntu主机桌面VNC"""
-    result = await asyncio.to_thread(vnc_manager.stop_vnc)
+    result = await run_in_bulkhead("vnc", vnc_manager.stop_vnc, limit=6)
     _invalidate_vnc_status_cache()
     return _vnc_action_response(result)
 
@@ -762,25 +771,29 @@ async def novnc_websockify_proxy(websocket: WebSocket):
         return
     websocket.state.requires_live_elevation = True
     subprotocol = _requested_novnc_subprotocol(websocket)
-    await websocket.accept(subprotocol=subprotocol)
     upstream_url = f"{NOVNC_UPSTREAM_WS}/websockify"
 
     try:
-        if _local_direct_rfb_enabled():
-            await _bridge_local_rfb_tcp(websocket, "127.0.0.1", VNC_PORT)
-            return
-        protocols = (subprotocol,) if subprotocol else ()
-        async with (
-            novnc_client_session(websocket) as session,
-            session.ws_connect(
-                upstream_url,
-                protocols=protocols,
-                compress=0,
-                max_msg_size=0,
-            ) as upstream,
-        ):
-            _enable_aiohttp_ws_nodelay(upstream)
-            await _relay_novnc_websockets(websocket, upstream)
+        with websocket_registry.acquire_route_slot("novnc", limit=VNC_MAX_CONNECTIONS):
+            await websocket.accept(subprotocol=subprotocol)
+            if _local_direct_rfb_enabled():
+                await _bridge_local_rfb_tcp(websocket, "127.0.0.1", VNC_PORT)
+                return
+            protocols = (subprotocol,) if subprotocol else ()
+            async with (
+                novnc_client_session(websocket) as session,
+                session.ws_connect(
+                    upstream_url,
+                    protocols=protocols,
+                    compress=0,
+                    max_msg_size=0,
+                ) as upstream,
+            ):
+                _enable_aiohttp_ws_nodelay(upstream)
+                await _relay_novnc_websockets(websocket, upstream)
+    except WebSocketLimitExceededError as exc:
+        logger.warning("[noVNC] Connection quota exceeded: %s", exc)
+        await websocket.close(code=4429, reason="Too many active noVNC connections")
     except Exception as e:
         logger.error(f"[noVNC] WebSocket proxy error: {e}")
         try:
@@ -807,30 +820,34 @@ async def cluster_novnc_websockify_proxy(websocket: WebSocket, worker_id: str):
         return
     websocket.state.requires_live_elevation = True
     subprotocol = _requested_novnc_subprotocol(websocket)
-    await websocket.accept(subprotocol=subprotocol)
     try:
-        from foundation.cluster_port import worker_tokens
+        with websocket_registry.acquire_route_slot("novnc", limit=VNC_MAX_CONNECTIONS):
+            await websocket.accept(subprotocol=subprotocol)
+            from foundation.cluster_port import worker_tokens
 
-        worker_token = worker_tokens().get(worker_id, "")
-        if not worker_token:
-            raise RuntimeError("Worker noVNC token is not configured")
-        upstream_url = (
-            upstream_http.replace("http://", "ws://", 1)
-            + "/websockify?token="
-            + quote(worker_token, safe="")
-        )
-        protocols = (subprotocol,) if subprotocol else ()
-        async with (
-            novnc_client_session(websocket) as session,
-            session.ws_connect(
-                upstream_url,
-                protocols=protocols,
-                compress=0,
-                max_msg_size=0,
-            ) as upstream,
-        ):
-            _enable_aiohttp_ws_nodelay(upstream)
-            await _relay_novnc_websockets(websocket, upstream)
+            worker_token = worker_tokens().get(worker_id, "")
+            if not worker_token:
+                raise RuntimeError("Worker noVNC token is not configured")
+            upstream_url = (
+                upstream_http.replace("http://", "ws://", 1)
+                + "/websockify?token="
+                + quote(worker_token, safe="")
+            )
+            protocols = (subprotocol,) if subprotocol else ()
+            async with (
+                novnc_client_session(websocket) as session,
+                session.ws_connect(
+                    upstream_url,
+                    protocols=protocols,
+                    compress=0,
+                    max_msg_size=0,
+                ) as upstream,
+            ):
+                _enable_aiohttp_ws_nodelay(upstream)
+                await _relay_novnc_websockets(websocket, upstream)
+    except WebSocketLimitExceededError as exc:
+        logger.warning("[noVNC] Worker %s connection quota exceeded: %s", worker_id, exc)
+        await websocket.close(code=4429, reason="Too many active noVNC connections")
     except Exception as exc:
         logger.error("[noVNC] Worker %s WebSocket proxy error: %s", worker_id, exc)
         try:

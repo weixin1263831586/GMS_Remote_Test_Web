@@ -34,7 +34,15 @@ from .adb_suppression import begin_suppression as _begin_adb_suppression
 from .aoa_calibration import resolve_frame_input
 from .aoa_diagnostics import confirm_usb_restore, record_failure
 from .aoa_session import AoaSession, device_gone, register_hids
-from .aoa_usb import bound_port, bound_serial, cleanup_diagnostics, cleanup_steps, find_bound_device, validate_binding
+from .aoa_usb import (
+    bound_port,
+    bound_serial,
+    cleanup_diagnostics,
+    cleanup_steps,
+    find_bound_device,
+    same_physical_usb_port,
+    validate_binding,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -211,7 +219,7 @@ def _wait_adb_state(serial: str, timeout_seconds: int) -> dict[str, Any]:
                 # ``usb:1-6``，本机 1.0.41 输出裸 ``1-6``。两种都认，
                 # 否则正确的物理端口被误判为 identity_mismatch。
                 bound = bound_port()
-                if bound and not any(item in {f"usb:{bound}", bound}
+                if bound and not any(same_physical_usb_port(bound, item)
                                      for item in parts[2:]):
                     last_state = "identity_mismatch"
         if matches > 1:

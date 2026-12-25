@@ -292,22 +292,25 @@ class AutomationApiTests(unittest.TestCase):
         # 以便前端自动弹出管理员提权框，而不是返回 409 Conflict。
         import json
 
-        plan = {
-            'artifact_path': '/tmp/update.img',
-            'devices': ['RK3588GMS1'],
-            'test_plan': {
-                'test_type': 'VTS',
-                'flash': {'mode': 'flash_and_verify'},
-                'aoa': {'mode': 'user_build_recovery'},
-                'gsi': {'vendor_from_build': True, 'gki': True},
-            },
-        }
         with TemporaryDirectory() as tmp:
+            system_img = Path(tmp) / 'system.img'
+            system_img.write_bytes(b'gsi-system')
+            plan = {
+                'artifact_path': '/tmp/update.img',
+                'devices': ['RK3588GMS1'],
+                'test_plan': {
+                    'test_type': 'VTS',
+                    'flash': {'mode': 'flash_and_verify'},
+                    'aoa': {'mode': 'user_build_recovery', 'commands': ['wake']},
+                    'gsi': {'system_path': str(system_img), 'gki': True},
+                },
+            }
             service = build_service(tmp)
             elevated_req = self.request_for('alice', role='client')
             elevated_req.state.is_elevated = True
             principal = elevated_req.state.current_user
-            original = service.create_run(plan, created_by='id-alice', principal=principal, elevated=True)
+            with patch('features.automation.artifacts.controller_artifact_roots', return_value=(Path(tmp).resolve(),)):
+                original = service.create_run(plan, created_by='id-alice', principal=principal, elevated=True)
             seed_run(
                 service.store,
                 original['id'],

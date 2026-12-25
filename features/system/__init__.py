@@ -5,7 +5,6 @@ from foundation.security_audit import security_audit_logger
 from .agent_package.registry import agent_install_sh
 from .api import (
     agent_ca_cert_endpoint,
-    download_skills_zip,
     get_api_docs,
     get_api_help,
 )
@@ -57,7 +56,6 @@ __all__ = [
     "check_ssh_sshd",
     "connect_vpn",
     "disconnect_vpn",
-    "download_skills_zip",
     "export_security_audit_logs",
     "get_api_docs",
     "get_api_help",

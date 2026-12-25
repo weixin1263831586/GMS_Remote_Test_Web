@@ -203,7 +203,7 @@
                     <td><span class="dcfg-type-badge">${dcfgEscapeHtml(e.resource_type)}</span></td>
                     <td><div class="dcell" title="${val}">${val.replace(/\n/g, ' ⏎ ')}</div></td>
                     <td>
-                        <div class="ui-table-actions ui-table-actions--end"><button class="btn-xxs btn-danger" data-busy-size="short" data-click="dcfgRemoveOverride" data-a0="${dcfgEscapeHtml(e.resource_name)}">删除</button></div>
+                        <div class="ui-table-actions"><button class="btn-xxs btn-danger" data-busy-size="short" data-click="dcfgRemoveOverride" data-a0="${dcfgEscapeHtml(e.resource_name)}">删除</button></div>
                     </td>
                 </tr>`;
             }).join('');
@@ -445,7 +445,7 @@
                     return `<tr>
                     <td><div class="dcell" title="${dcfgEscapeHtml(r.package)}">${dcfgEscapeHtml(r.package)}</div></td>
                     <td><div class="dcell" title="${dcfgEscapeHtml(r.path)}">${dcfgEscapeHtml(r.path)}</div></td>
-                    <td><div class="ui-table-actions ui-table-actions--end">${actBtn}</div></td>
+                    <td><div class="ui-table-actions">${actBtn}</div></td>
                 </tr>`;
                 },
             );
@@ -805,7 +805,7 @@
                 const bareName = e.name.replace(/^[a-z-]+\//, '');
                 const isAndroidPkg = (data.package || 'android') === 'android';
                 const actCell = isAndroidPkg
-                    ? `<td><div class="ui-table-actions ui-table-actions--end"><button class="btn-xxs" data-busy-size="icon" title="用此 framework 资源预填覆盖表单" data-click="dcfgPrefillOverride" data-a0="${dcfgEscapeHtml(bareName)}" data-a1="${dcfgEscapeHtml(e.type)}">⚡覆盖</button></div></td>`
+                    ? `<td><div class="ui-table-actions"><button class="btn-xxs" data-busy-size="icon" title="用此 framework 资源预填覆盖表单" data-click="dcfgPrefillOverride" data-a0="${dcfgEscapeHtml(bareName)}" data-a1="${dcfgEscapeHtml(e.type)}">⚡覆盖</button></div></td>`
                     : '<td><span class="dcfg-muted dcfg-hint" title="当前 override 功能仅支持 android/framework-res">—</span></td>';
                 return `<tr>
                     <td><div class="dcell" title="${dcfgEscapeHtml(e.name)}">${dcfgEscapeHtml(e.name)}</div></td>

@@ -47,7 +47,6 @@ MIGRATION_ALLOWLIST = {
     # admin approved. Fail-closed: unknown/used/expired code → 403.
     ("features/auth/agent_api.py", "/agent-enroll"),
     ("features/automation/api.py", "/gerrit/webhook"),
-    ("features/cluster/transfers/ingest.py", "/transfers/{transfer_id}/report-analysis"),
 }
 
 _AUTH_DEPEND_MARKERS = (
@@ -62,6 +61,7 @@ _AUTH_DEPEND_MARKERS = (
 # Handler-internal helpers that establish or check a principal.
 _AUTH_CALL_MARKERS = (
     "require_permission",
+    "require_agent_scope",
     "require_role",
     "require_elevated_admin",
     "require_authenticated_user",

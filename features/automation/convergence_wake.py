@@ -16,8 +16,12 @@ import subprocess
 import threading
 import time
 import urllib.request
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
+from foundation.config import settings
+from foundation.database import connect_sqlite
 from foundation.outbound import open_outbound, resolve_outbound_target
 from foundation.processes import start_detached_process
 from foundation.runtime_env import env_get
@@ -102,12 +106,70 @@ def _resolve_webhook_target(url: str):
 
 
 class ConvergenceWakeDispatcher:
-    """Thread-safe wake dispatcher with per-transition deduplication and cooldown."""
+    """Thread-safe wake dispatcher with durable deduplication, cooldown, and internal hook."""
 
-    def __init__(self, *, http_timeout_seconds: float = 5.0):
+    def __init__(
+        self,
+        *,
+        http_timeout_seconds: float = 5.0,
+        db_path: Path | str | None = None,
+    ):
         self._lock = threading.Lock()
         self._history: dict[str, tuple[tuple[str, int, str, str], float]] = {}
+        self._internal_handlers: dict[str, Callable[[dict[str, Any]], dict[str, Any] | bool | None]] = {}
         self._http_timeout_seconds = http_timeout_seconds
+        self._db_path: Path | None = Path(db_path) if db_path is not None else None
+        self._db_initialized = False
+        if self._db_path is not None:
+            self._load_persisted_history()
+
+    def register_internal_handler(
+        self,
+        name: str,
+        handler: Callable[[dict[str, Any]], dict[str, Any] | bool | None],
+    ) -> None:
+        key = str(name or "internal").strip() or "internal"
+        with self._lock:
+            self._internal_handlers[key] = handler
+
+    def unregister_internal_handler(self, name: str) -> None:
+        key = str(name or "internal").strip() or "internal"
+        with self._lock:
+            self._internal_handlers.pop(key, None)
+
+    def _ensure_history_table(self) -> None:
+        if self._db_path is None or self._db_initialized:
+            return
+        with connect_sqlite(self._db_path, immediate=True) as conn:
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS convergence_wake_history (
+                    session_id TEXT PRIMARY KEY,
+                    fingerprint_json TEXT NOT NULL,
+                    dispatched_at REAL NOT NULL
+                )"""
+            )
+        self._db_initialized = True
+
+    def _load_persisted_history(self) -> None:
+        if self._db_path is None:
+            return
+        try:
+            self._ensure_history_table()
+            with connect_sqlite(self._db_path) as conn:
+                rows = conn.execute(
+                    "SELECT session_id, fingerprint_json, dispatched_at FROM convergence_wake_history"
+                ).fetchall()
+            with self._lock:
+                for row in rows:
+                    try:
+                        parsed = json.loads(str(row["fingerprint_json"]))
+                        if isinstance(parsed, list) and len(parsed) == 4:
+                            fp = (str(parsed[0]), int(parsed[1]), str(parsed[2]), str(parsed[3]))
+                            self._history[str(row["session_id"])] = (fp, float(row["dispatched_at"]))
+                    except (TypeError, ValueError):
+                        continue
+        except Exception:
+            logger.debug("[ConvergenceWake] unable to load persisted wake history", exc_info=True)
 
     @staticmethod
     def _fingerprint(session: dict[str, Any]) -> tuple[str, int, str, str]:
@@ -132,7 +194,7 @@ class ConvergenceWakeDispatcher:
             return True, "forced"
         sid = str(session.get("id") or "")
         fp = self._fingerprint(session)
-        now = time.monotonic()
+        now = time.time()
         with self._lock:
             prev = self._history.get(sid)
             if prev is not None:
@@ -147,8 +209,22 @@ class ConvergenceWakeDispatcher:
         sid = str(session.get("id") or "")
         if not sid:
             return
+        fp = self._fingerprint(session)
+        now = time.time()
         with self._lock:
-            self._history[sid] = (self._fingerprint(session), time.monotonic())
+            self._history[sid] = (fp, now)
+        if self._db_path is not None:
+            try:
+                self._ensure_history_table()
+                with connect_sqlite(self._db_path, immediate=True) as conn:
+                    conn.execute(
+                        """INSERT OR REPLACE INTO convergence_wake_history
+                           (session_id, fingerprint_json, dispatched_at)
+                           VALUES (?, ?, ?)""",
+                        (sid, json.dumps(list(fp), ensure_ascii=False), now),
+                    )
+            except Exception:
+                logger.warning("[ConvergenceWake] failed to persist wake history", exc_info=True)
 
     def dispatch(
         self,
@@ -184,6 +260,11 @@ class ConvergenceWakeDispatcher:
             channels.append(self._post_webhook(webhook_url, payload))
         if wake_command:
             channels.append(self._spawn_command(wake_command, payload))
+        if policy.get("auto_wake_internal", True):
+            with self._lock:
+                handlers = list(self._internal_handlers.items())
+            for handler_name, handler in handlers:
+                channels.append(self._invoke_internal(handler_name, handler, payload))
 
         if not channels:
             return {
@@ -204,6 +285,21 @@ class ConvergenceWakeDispatcher:
             "channels": channels,
             "payload": payload,
         }
+
+    @staticmethod
+    def _invoke_internal(
+        name: str,
+        handler: Callable[[dict[str, Any]], dict[str, Any] | bool | None],
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        try:
+            outcome = handler(payload)
+            if isinstance(outcome, dict):
+                return {"channel": f"internal:{name}", "ok": bool(outcome.get("ok", True)), **outcome}
+            return {"channel": f"internal:{name}", "ok": True if outcome is None else bool(outcome)}
+        except Exception as exc:
+            logger.warning("[ConvergenceWake] internal handler %s failed: %s", name, exc)
+            return {"channel": f"internal:{name}", "ok": False, "error": str(exc)}
 
     def _post_webhook(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -245,4 +341,6 @@ class ConvergenceWakeDispatcher:
             return {"channel": "command", "ok": False, "error": str(exc)}
 
 
-default_wake_dispatcher = ConvergenceWakeDispatcher()
+default_wake_dispatcher = ConvergenceWakeDispatcher(
+    db_path=settings.data_root / "automation" / "convergence_wake.sqlite3"
+)

@@ -670,10 +670,29 @@ class TransferStore:
                 remaining -= len(block)
                 yield block
 
-    def sweep_stale(self, max_age_seconds: int = DEFAULT_TRANSFER_TTL_SECONDS) -> int:
-        """Remove expired transfer sessions and unreferenced CAS blobs."""
+    @staticmethod
+    def _dir_bytes(path: Path) -> int:
+        total = 0
+        try:
+            for item in path.rglob("*"):
+                with contextlib.suppress(OSError):
+                    if item.is_file() and not item.is_symlink():
+                        total += item.stat().st_size
+        except OSError:
+            pass
+        return total
+
+    def sweep_stale_detailed(
+        self,
+        max_age_seconds: int = DEFAULT_TRANSFER_TTL_SECONDS,
+        *,
+        dry_run: bool = False,
+    ) -> dict[str, int]:
+        """Remove (or preview removing) expired transfer sessions and unreferenced CAS blobs."""
         cutoff = time.time() - max(60, int(max_age_seconds))
-        removed = 0
+        removed_sessions = 0
+        removed_blobs = 0
+        freed_bytes = 0
         referenced_blobs: set[str] = set()
         for entry in list(self.sessions_dir.iterdir()):
             if not entry.is_dir():
@@ -689,8 +708,10 @@ class TransferStore:
                 except (OSError, ValueError, TypeError):
                     pass
             if updated_at < cutoff:
-                shutil.rmtree(entry, ignore_errors=True)
-                removed += 1
+                freed_bytes += self._dir_bytes(entry)
+                if not dry_run:
+                    shutil.rmtree(entry, ignore_errors=True)
+                removed_sessions += 1
             elif sha:
                 referenced_blobs.add(sha)
 
@@ -700,11 +721,29 @@ class TransferStore:
             for blob in list(bucket.iterdir()):
                 if not blob.is_file():
                     continue
-                if blob.name not in referenced_blobs and blob.stat().st_mtime < cutoff:
-                    with contextlib.suppress(OSError):
-                        blob.unlink(missing_ok=True)
-                        removed += 1
-        return removed
+                try:
+                    st = blob.stat()
+                except OSError:
+                    continue
+                if blob.name not in referenced_blobs and st.st_mtime < cutoff:
+                    if dry_run:
+                        freed_bytes += st.st_size
+                        removed_blobs += 1
+                    else:
+                        with contextlib.suppress(OSError):
+                            blob.unlink(missing_ok=True)
+                            freed_bytes += st.st_size
+                            removed_blobs += 1
+        return {
+            "removed": removed_sessions + removed_blobs,
+            "removed_sessions": removed_sessions,
+            "removed_blobs": removed_blobs,
+            "freed_bytes": freed_bytes,
+        }
+
+    def sweep_stale(self, max_age_seconds: int = DEFAULT_TRANSFER_TTL_SECONDS) -> int:
+        """Remove expired transfer sessions and unreferenced CAS blobs."""
+        return self.sweep_stale_detailed(max_age_seconds, dry_run=False)["removed"]
 
 
 _DEFAULT_STORE_LOCK = threading.Lock()

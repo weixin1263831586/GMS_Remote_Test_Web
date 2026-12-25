@@ -1,6 +1,7 @@
 """Post-flash boot wait and AOA snapshot validation, without retrying input."""
 from __future__ import annotations
 
+import subprocess
 import time
 
 from foundation.aoa_calibration import mapping_options
@@ -12,6 +13,8 @@ from foundation.aoa_recovery_policy import (
     require_firmware_digest,
     require_verified_recovery,
 )
+
+from .aoa_usb import same_physical_usb_port
 
 
 def recovery_options(snapshot: dict) -> dict:
@@ -152,10 +155,15 @@ def wait_for_boot_identity(device_ids: list[str], port: str, delay: int, command
         now = time.monotonic()
         attached = {item["serial"]: item for item in probe()}
         entry = attached.get(serial) or {}
-        usb_port = (entry.get("properties") or {}).get("usb")
-        if entry and usb_port != port:
-            raise RuntimeError("physical USB identity changed after flash; reconcile required")
-        device = entry if usb_port == port else {}
+        usb_port = str((entry.get("properties") or {}).get("usb") or "").strip()
+        same_port = bool(usb_port) and same_physical_usb_port(port, usb_port)
+        if entry and usb_port and not same_port:
+            raise RuntimeError(
+                f"physical USB identity changed after flash "
+                f"(expected {port}, got {usb_port}, state={entry.get('state') or 'unknown'}); "
+                f"reconcile required"
+            )
+        device = entry if same_port else {}
         state = device.get("state")
         ready = (device.get("transport") != "adb_proxy"
                  and state in _PASSABLE_STATES)
@@ -276,8 +284,33 @@ def validate_preflash(snapshot: dict, devices: list[str], validate, probe, *, fi
     serial = str(devices[0]).split(":", 1)[-1]
     device = next((item for item in probe() if item["serial"] == serial), {})
     if (not device or device.get("transport") == "adb_proxy"
-            or (device.get("properties") or {}).get("usb") != snapshot["usb_port_path"]):
+            or not same_physical_usb_port(
+                snapshot["usb_port_path"], str((device.get("properties") or {}).get("usb") or ""),
+            )):
         raise ValueError("physical USB identity changed before flash")
+
+
+def _recovery_needs_reconcile(aoa_result: dict, exc: BaseException | None = None) -> bool:
+    """Only retain device locks when remote exit or USB cleanup is unconfirmed."""
+    if exc is not None and (
+        bool(getattr(exc, "cleanup_errors", None))
+        or bool(getattr(exc, "unconfirmed", False))
+        or isinstance(exc, (TimeoutError, ConnectionError, subprocess.TimeoutExpired))
+        or (bool(getattr(exc, "cancelled", False)) and getattr(exc, "stop_confirmed", True) is False)
+    ):
+        return True
+    if not isinstance(aoa_result, dict):
+        return False
+    return bool(
+        aoa_result.get("cleanup_errors")
+        or aoa_result.get("remote_confirmation") == "unconfirmed"
+        or aoa_result.get("remote_exit_confirmed") is False
+        or aoa_result.get("retain_device_lock") is True
+        or aoa_result.get("unconfirmed")
+        or aoa_result.get("timed_out")
+        or aoa_result.get("async_pending")
+        or aoa_result.get("native_mode_restored") is False
+    )
 
 
 def recover_after_flash(flash_result: dict, snapshot: dict, devices: list[str],
@@ -303,9 +336,12 @@ def recover_after_flash(flash_result: dict, snapshot: dict, devices: list[str],
         else:
             error = (f"固件烧写已完成，AOA 恢复失败：{exc}。"
                      "请检查设备并单独调试 AOA，无需重新烧写")
+        aoa_recovery = getattr(exc, "aoa_result", None) or recovered
+        reconcile_required = _recovery_needs_reconcile(aoa_recovery, exc)
         return {**flash_result, "success": False, "flash_success": True,
-                "stage": stage, "replay_completed": replayed, "reconcile_required": True,
-                "aoa_recovery": getattr(exc, "aoa_result", None) or recovered,
+                "stage": stage, "replay_completed": replayed,
+                "reconcile_required": reconcile_required,
+                "aoa_recovery": aoa_recovery,
                 "error": error}
 
 
@@ -315,7 +351,7 @@ def _physical_serial(devices, port, probe):
     serial = str(devices[0]).split(":", 1)[-1]
     device = next((item for item in probe() if item["serial"] == serial), {})
     if (not device or device.get("transport") == "adb_proxy"
-            or (device.get("properties") or {}).get("usb") != port):
+            or not same_physical_usb_port(port, str((device.get("properties") or {}).get("usb") or ""))):
         raise ValueError("physical USB identity changed")
     return serial
 
@@ -359,7 +395,8 @@ def validate_manual_gsi_preflash(snapshot, devices, validate, probe, hashes, gki
         hashes=hashes, gki=gki, system_fingerprint=declaration["system_fingerprint"])
     validate_preflash(snapshot, devices, validate, probe, firmware_sha256=evidence["sha256"])
     serial = _physical_serial(devices, snapshot["usb_port_path"], probe)
-    if (serial != evidence["serial"] or evidence["usb_port_path"] != snapshot["usb_port_path"]
+    if (serial != evidence["serial"]
+            or not same_physical_usb_port(snapshot["usb_port_path"], evidence["usb_port_path"])
             or _read_fingerprint(serial, run, "ro.build.fingerprint") != evidence["fingerprint"]
             or not evidence["fingerprint"]):
         raise ValueError("Current base firmware fingerprint differs from the recorded full-image recovery")
@@ -395,5 +432,10 @@ def recover_manual_gsi(flash_result, snapshot, devices, validate, execute, on_ev
             raise ValueError("GSI System Fingerprint verification failed")
         return {**result, "system_fingerprint": fingerprint}
     except Exception as exc:
+        aoa_recovery = getattr(exc, "aoa_result", None) or (
+            result.get("aoa_recovery") if isinstance(result, dict) else None
+        ) or {}
+        reconcile_required = _recovery_needs_reconcile(aoa_recovery, exc)
         return {**result, "success": False, "flash_success": True, "stage": "GSI_RECOVERY_FAILED",
-                "reconcile_required": True, "error": f"GSI 镜像已烧写，恢复或最终验证失败：{exc}；无需重新烧写"}
+                "reconcile_required": reconcile_required,
+                "error": f"GSI 镜像已烧写，恢复或最终验证失败：{exc}；无需重新烧写"}

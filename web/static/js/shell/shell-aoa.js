@@ -28,9 +28,9 @@ function aoaSetScreenStatus(text) {
 
 function aoaHidMetadata() {
     const metadata = {...aoaPanelState.profileMetadata};
-    const scene = aoaEl('aoa-recovery-scene')?.value || metadata.recovery_scene || 'legacy';
+    const scene = aoaEl('aoa-recovery-scene')?.value || metadata.recovery_scene || 'firmware_wizard';
     const group = aoaEl('aoa-recovery-group')?.value.trim() || '';
-    if (scene !== 'legacy' || metadata.recovery_scene) metadata.recovery_scene = scene;
+    metadata.recovery_scene = scene;
     if (group) metadata.recovery_group = group;
     else delete metadata.recovery_group;
     return {...metadata,
@@ -42,8 +42,7 @@ function aoaHidMetadata() {
 function aoaLoadHidMetadata(metadata = {}, commandCount = null) {
     aoaValidateCommandComments(metadata, commandCount);
     const context = metadata.calibration?.context;
-    const inferred = Number.isInteger(context?.version) && context.version >= 2
-        ? context.hid_touch_mode || 'direct' : 'pointer';
+    const inferred = context?.hid_touch_mode || 'direct';
     const mode = metadata.hid_touch_mode || metadata.calibration?.hid_touch_mode || inferred;
     const settle = metadata.hid_settle_seconds ?? 2;
     const sessionMode = metadata.hid_session_mode || 'continuous';
@@ -53,7 +52,7 @@ function aoaLoadHidMetadata(metadata = {}, commandCount = null) {
         throw new Error('AOA 输入模式或稳定等待无效，请检查配置');
     }
     aoaPanelState.profileMetadata = {...metadata};
-    if (aoaEl('aoa-recovery-scene')) aoaEl('aoa-recovery-scene').value = metadata.recovery_scene || 'legacy';
+    if (aoaEl('aoa-recovery-scene')) aoaEl('aoa-recovery-scene').value = metadata.recovery_scene || 'firmware_wizard';
     if (aoaEl('aoa-recovery-group')) aoaEl('aoa-recovery-group').value = metadata.recovery_group || '';
     aoaSyncCompatibilityTools();
     aoaPanelState.commentEdit = null;
@@ -441,12 +440,12 @@ async function aoaLoadPanel() {
         aoaPanelState.recoveryScenes = data.recovery_scenes || {};
         const scene = aoaEl('aoa-recovery-scene');
         const filter = aoaEl('aoa-scene-filter');
-        const editing = scene.value || 'legacy';
+        const editing = scene.value || 'firmware_wizard';
         const filtering = filter.value;
         const entries = Object.entries(aoaPanelState.recoveryScenes);
         scene.replaceChildren(...entries.map(([id, label]) => new Option(label, id)));
         filter.replaceChildren(new Option('全部场景', ''), ...entries.map(([id, label]) => new Option(label, id)));
-        scene.value = entries.some(([id]) => id === editing) ? editing : 'legacy';
+        scene.value = entries.some(([id]) => id === editing) ? editing : 'firmware_wizard';
         filter.value = filtering;
         aoaPanelState.profiles = data.profiles || [];
         aoaPanelState.loaded = true;
@@ -465,7 +464,7 @@ function aoaRenderProfiles() {
     const previous = select?.value;
     const filter = aoaEl('aoa-scene-filter')?.value || '';
     const profiles = aoaPanelState.profiles.filter(profile =>
-        !filter || (profile.recovery_scene || 'legacy') === filter);
+        !filter || (profile.recovery_scene || 'firmware_wizard') === filter);
     aoaReplaceOptions(select, profiles.map(profile => ({
         value: profile.id,
         label: `${profile.name}（${aoaPanelState.recoveryScenes[profile.recovery_scene] || '未分类'}）`,

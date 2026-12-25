@@ -281,8 +281,7 @@ function applySelectedProfile({resetFirmwareSource = false} = {}) {
     // implicit inheritance option that can later override the user's choice.
     const savedAoa = profile.test_plan?.aoa;
     const aoaEnabled = savedAoa?.mode === 'user_build_recovery';
-    const aoaReference = aoaEnabled
-        ? savedAoa.profile_id || savedAoa.profile || '__legacy_inline_aoa__' : 'off';
+    const aoaReference = aoaEnabled ? (savedAoa.profile_id || savedAoa.profile || '') : 'off';
     selectAoaReference(qs('automation-aoa-profile'), aoaReference, '原固件 AOA 配置待验证，请重新选择');
     qs('automation-aoa-wait').value = aoaEnabled ? (savedAoa.wait_adb_seconds ?? 60) : 60;
     qs('automation-aoa-replay').value = aoaEnabled && savedAoa.run_when_adb_online ? 'always' : 'auto';
@@ -632,19 +631,12 @@ function renderSdkSourceOptions({preferredId = '', preferredWorkspace = '', rese
     const previousWorkspace = selectedBuildWorkspace();
     const previousId = selectedBuildSourceId();
     const sources = registeredSdkSources();
-    const registeredPaths = new Set(sources.map(source => source.repo_root));
     const options = sources.map(source => {
         const option = new Option(`${source.label || source.source_id}（${source.repo_root}）`, source.source_id);
         option.dataset.workspace = source.repo_root;
         option.dataset.sdkSourceId = source.source_id;
         return option;
     });
-    for (const workspace of [...new Set(discoveredBuildWorkspaces)]) {
-        if (!authorizedBuildWorkspace(workspace) || registeredPaths.has(workspace)) continue;
-        const option = new Option(`${workspace}（未登记，兼容历史构建）`, 'legacy:' + workspace);
-        option.dataset.workspace = workspace;
-        options.push(option);
-    }
     let chosen;
     if (preferredId) {
         chosen = options.find(option => option.dataset.sdkSourceId === preferredId

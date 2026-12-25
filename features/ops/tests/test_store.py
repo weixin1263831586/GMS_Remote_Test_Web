@@ -1,8 +1,6 @@
 """Unit tests for the ops foundation store (phase 1)."""
 
-import sqlite3
 import unittest
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -56,24 +54,6 @@ class OpsStoreTests(unittest.TestCase):
                 [event["id"] for event in store.pending_events(limit=1, ready_only=True)],
                 [fresh["id"]],
             )
-
-    def test_legacy_delivery_migration_is_process_safe_and_idempotent(self):
-        from features.ops.store import OpsStore
-
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "legacy.sqlite3"
-            with sqlite3.connect(path) as conn:
-                conn.execute("""CREATE TABLE ops_events (
-                    id TEXT PRIMARY KEY, created_at TEXT, status TEXT, dedup_key TEXT,
-                    notify_state TEXT, notify_attempts INTEGER
-                )""")
-                conn.execute("INSERT INTO ops_events VALUES ('old', '2000-01-01T00:00:00Z', 'open', '', 'failed', 3)")
-            with ThreadPoolExecutor(max_workers=4) as executor:
-                stores = list(executor.map(OpsStore, [path] * 4))
-            event = stores[0].get_event("old")
-            self.assertEqual(event["notify_attempted_at"], "2000-01-01T00:00:00Z")
-            self.assertEqual(event["notify_retry_at"], "2000-01-01T00:04:00Z")
-            self.assertEqual(stores[-1].get_event("old"), event)
 
     def test_flag_roundtrip_and_meta(self):
         with TemporaryDirectory() as tmp:

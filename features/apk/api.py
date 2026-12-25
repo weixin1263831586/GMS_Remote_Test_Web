@@ -115,6 +115,15 @@ async def upload_apk(
             f'File too large, max {runtime.apk_max_file_size // (1024 * 1024)}MB',
             status_code=413,
         )
+    owner_quota = _apk_owner_quota_bytes()
+    if owner_quota > 0:
+        used_bytes = await asyncio.to_thread(_owner_apk_disk_usage_bytes, owner_id)
+        incoming_bytes = int(getattr(session, 'total_size', 0) or 0)
+        if used_bytes + incoming_bytes > owner_quota:
+            return ApiResponse.error(
+                f'当前账号 APK 存储空间已达配额上限（{owner_quota // (1024 * 1024)}MB），请先清理旧分析任务',
+                status_code=413,
+            )
     raw_name = file_name or session.filename
 
     try:
@@ -694,7 +703,9 @@ async def apk_source_content_search(
                 except OSError:
                     continue
 
-    await asyncio.to_thread(scan)
+    from foundation.tasks import run_in_bulkhead
+
+    await run_in_bulkhead("apk_search", scan, limit=4)
     return {
         'success': True,
         'data': {
@@ -706,6 +717,36 @@ async def apk_source_content_search(
             'matches': matches,
         },
     }
+
+
+def _apk_owner_quota_bytes() -> int:
+    from foundation.runtime_env import env_get
+
+    default_bytes = 5 * 1024 * 1024 * 1024
+    raw = str(env_get('GMS_APK_OWNER_QUOTA_BYTES', str(default_bytes)) or str(default_bytes)).strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        return default_bytes
+    return max(0, value)
+
+
+def _owner_apk_disk_usage_bytes(owner_id: str) -> int:
+    if not owner_id:
+        return 0
+    with runtime.global_state.apk_analysis_tasks_lock:
+        apk_paths = [
+            str(task.get('apk_path') or '')
+            for task in runtime.global_state.apk_analysis_tasks.values()
+            if str(task.get('owner_id') or '') == owner_id and task.get('apk_path')
+        ]
+    total = 0
+    for path in apk_paths:
+        try:
+            total += os.path.getsize(path)
+        except OSError:
+            continue
+    return total
 
 
 def _find_column(line: str, needle: str, lowered: str) -> int:

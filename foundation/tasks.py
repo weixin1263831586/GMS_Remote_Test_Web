@@ -6,9 +6,43 @@ import threading
 from collections.abc import Awaitable, Callable, Collection
 from datetime import datetime, time, timedelta
 from enum import Enum
+from functools import partial
 from typing import Any
 
 from foundation.timestamps import as_utc, next_wall_occurrence
+
+
+_BULKHEAD_LOCK = threading.Lock()
+_BULKHEAD_LIMITERS: dict[str, Any] = {}
+
+
+def get_bulkhead_limiter(name: str, limit: int = 8) -> Any:
+    """Return a named AnyIO CapacityLimiter to isolate slow blocking operations."""
+    import anyio
+
+    key = str(name or "default").strip() or "default"
+    bounded = max(1, int(limit))
+    with _BULKHEAD_LOCK:
+        limiter = _BULKHEAD_LIMITERS.get(key)
+        if limiter is None or getattr(limiter, "total_tokens", None) != bounded:
+            limiter = anyio.CapacityLimiter(bounded)
+            _BULKHEAD_LIMITERS[key] = limiter
+        return limiter
+
+
+async def run_in_bulkhead(
+    name: str,
+    operation: Callable[..., Any],
+    *args: Any,
+    limit: int = 8,
+    **kwargs: Any,
+) -> Any:
+    """Execute a slow blocking callable in a bounded bulkhead off the default 40-thread pool."""
+    import anyio
+
+    limiter = get_bulkhead_limiter(name, limit=limit)
+    call = partial(operation, *args, **kwargs) if (args or kwargs) else operation
+    return await anyio.to_thread.run_sync(call, limiter=limiter)
 
 
 async def run_owned_thread(operation, *args, cancel_event: threading.Event | None = None, **kwargs):

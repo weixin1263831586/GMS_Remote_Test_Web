@@ -24,7 +24,7 @@ from typing import Any
 
 from foundation import aoa_profile
 from foundation.error_model import ApiError
-from foundation.sqlite_store import SqliteStore, ensure_columns
+from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import utc_iso
 
 
@@ -43,18 +43,12 @@ class AoaProfileStore(SqliteStore):
         conn.execute("""CREATE TABLE IF NOT EXISTS aoa_profiles (
                 id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL,
                 description TEXT NOT NULL DEFAULT '',
+                metadata TEXT NOT NULL DEFAULT '{}',
+                revision INTEGER NOT NULL DEFAULT 1,
                 commands TEXT NOT NULL, wait_adb_seconds INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
                 UNIQUE(owner_id, name)
             )""")
-        ensure_columns(
-            conn,
-            "aoa_profiles",
-            {
-                "metadata": "TEXT NOT NULL DEFAULT '{}'",
-                "revision": "INTEGER NOT NULL DEFAULT 1",
-            },
-        )
 
     def connect(self):
         return self._connect()

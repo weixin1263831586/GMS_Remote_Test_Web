@@ -16,7 +16,6 @@ from typing import Any
 
 from foundation.database import connect_readonly, connect_sqlite
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
-from foundation.sqlite_store import ensure_columns
 from foundation.task_lifecycle import idempotency_key, normalize_progress, task_kind
 from foundation.task_registry import (
     TaskCapacityError,
@@ -253,21 +252,8 @@ def ensure_task_outbox(conn: sqlite3.Connection) -> None:
         retry_at INTEGER NOT NULL DEFAULT 0,
         conflict_reason TEXT NOT NULL DEFAULT ''
     )""")
-    # Existing journals retain their committed receipts when the schema advances.
-    if not _outbox_has_conflict_column(conn):
-        if not conn.in_transaction:
-            conn.execute('BEGIN IMMEDIATE')
-        ensure_columns(
-            conn,
-            'task_status_outbox',
-            {'conflict_reason': "TEXT NOT NULL DEFAULT ''"},
-        )
     conn.execute("""CREATE INDEX IF NOT EXISTS task_status_outbox_identity
         ON task_status_outbox(kind, task_id, owner_id, seq)""")
-
-
-def _outbox_has_conflict_column(conn: sqlite3.Connection) -> bool:
-    return 'conflict_reason' in ensure_columns(conn, 'task_status_outbox', {})
 
 
 def stage_task_mirror(
@@ -339,11 +325,6 @@ def flush_task_outbox(path: Path, *, limit: int = 128) -> int:
                 is None
             ):
                 return 0
-            needs_upgrade = not _outbox_has_conflict_column(conn)
-        if needs_upgrade:
-            with connect_sqlite(path) as conn:
-                conn.execute('BEGIN IMMEDIATE')
-                ensure_task_outbox(conn)
         # Only a task's oldest receipt is eligible. A large backlog behind a
         # failed head must not consume the entire replay budget and starve
         # unrelated tasks. Re-select heads after each bounded delivery round.
@@ -474,10 +455,7 @@ def summarize_task_outbox(path: Path, *, limit: int = 50) -> dict[str, Any]:
                 is None
             ):
                 return empty
-            has_conflict = _outbox_has_conflict_column(conn)
             pending = int(conn.execute('SELECT COUNT(*) FROM task_status_outbox').fetchone()[0])
-            if not has_conflict:
-                return {'pending': pending, 'conflicted': 0, 'due_now': pending, 'conflicts': []}
             conflicted = int(
                 conn.execute("SELECT COUNT(*) FROM task_status_outbox WHERE conflict_reason != ''").fetchone()[0]
             )

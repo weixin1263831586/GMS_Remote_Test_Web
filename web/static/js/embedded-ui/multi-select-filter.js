@@ -73,13 +73,19 @@
                 panel.append(row);
             });
             sync();
+            panel.inert = false;
             activeId = id;
             button.setAttribute('aria-expanded', 'true');
             const rect = button.getBoundingClientRect();
-            const width = Math.min(rect.width, Math.max(0, innerWidth - 16));
+            const maxPanelWidth = Math.max(0, Math.min(320, innerWidth - 16));
+            const minPanelWidth = Math.min(rect.width, maxPanelWidth);
+            panel.style.width = 'max-content';
+            panel.style.minWidth = minPanelWidth + 'px';
+            panel.style.maxWidth = maxPanelWidth + 'px';
+            panel.hidden = false;
+            const width = Math.min(panel.offsetWidth || minPanelWidth, maxPanelWidth);
             panel.style.width = width + 'px';
             panel.style.left = Math.max(8, Math.min(rect.left, innerWidth - width - 8)) + 'px';
-            panel.hidden = false;
             const height = panel.offsetHeight;
             panel.style.top = Math.max(8, Math.min(rect.bottom + 4 + height <= innerHeight - 8 ? rect.bottom + 4 : rect.top - height - 4, innerHeight - height - 8)) + 'px';
             clear.focus();
@@ -109,8 +115,15 @@
             if (activeId && event.key === 'Escape') { event.preventDefault(); close(true); }
         }, {signal});
         owner.listen(window, 'resize', () => close(), {signal});
+        function clear(id) {
+            const state = states.get(id);
+            if (!state) return;
+            state.selected.clear();
+            if (activeId === id) close();
+            updateButton(state);
+        }
         return Object.freeze({
-            setOptions, selected, close,
+            setOptions, selected, clear, close,
             get activeId() { return activeId; },
             destroy() { close(); owner.dispose(); panel.remove(); states.clear(); },
         });

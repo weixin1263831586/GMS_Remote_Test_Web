@@ -56,6 +56,30 @@ _FORBIDDEN_ADDED_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 # Android SDK path prefixes -> minimal incremental build & flash mapping.
 _PATH_PARTITION_RULES: tuple[tuple[tuple[str, ...], str, str, str], ...] = (
     (
+        ("vendor_dlkm/", "kernel/modules/vendor_dlkm/"),
+        "vendor_dlkmimage",
+        "vendor_dlkm",
+        "vendor_dlkm",
+    ),
+    (
+        ("system_dlkm/", "kernel/modules/system_dlkm/"),
+        "system_dlkmimage",
+        "system_dlkm",
+        "system_dlkm",
+    ),
+    (
+        ("init_boot/",),
+        "init_bootimage",
+        "init_boot",
+        "init_boot",
+    ),
+    (
+        ("vendor_boot/",),
+        "vendor_bootimage",
+        "vendor_boot",
+        "vendor_boot",
+    ),
+    (
         ("kernel/", "common/", "drivers/", "arch/"),
         "bootimage",
         "boot",
@@ -79,6 +103,12 @@ _PATH_PARTITION_RULES: tuple[tuple[tuple[str, ...], str, str, str], ...] = (
         "system",
         "framework_system",
     ),
+)
+
+_GKI_KERNEL_PREFIXES: tuple[str, ...] = ("kernel/", "common/", "drivers/", "arch/")
+_GRF_VENDOR_SEPOLICY_PREFIXES: tuple[str, ...] = (
+    "device/rockchip/common/sepolicy/vendor/",
+    "vendor/rockchip/common/sepolicy/",
 )
 
 
@@ -116,7 +146,7 @@ def extract_failed_cases(report_payload: dict[str, Any] | None) -> list[dict[str
                     if not isinstance(case, dict):
                         continue
                     result = str(case.get("result") or case.get("status") or "").strip().lower()
-                    if result in {"fail", "failed", "assumption_failure", "error"}:
+                    if result in {"fail", "failed", "error"}:
                         merged = dict(case)
                         merged.setdefault("module", mod_name)
                         if abi:
@@ -449,9 +479,22 @@ def validate_patch_proposal(
     }
 
 
-def plan_incremental_strategy(touched_files: list[str] | None) -> dict[str, Any]:
-    """Map touched SDK file paths to minimal incremental build & flash targets."""
+def plan_incremental_strategy(
+    touched_files: list[str] | None,
+    *,
+    sdk_layout: str = "standard",
+) -> dict[str, Any]:
+    """Map touched SDK file paths to minimal incremental build & flash targets.
+
+    ``sdk_layout`` supports:
+    - ``"standard"``: traditional single-SDK partition mapping (default).
+    - ``"gki"``: Android GKI layout where kernel/driver edits also require
+      ``vendor_boot`` alongside ``boot``.
+    - ``"grf_ssi"`` / ``"dual_sdk"``: GRF+SSI split layout where vendor
+      sepolicy edits target ``vendorimage``/``vendor`` instead of ``system``.
+    """
     files = [str(f or "").strip().lstrip("/") for f in (touched_files or []) if str(f or "").strip()]
+    layout = str(sdk_layout or "standard").strip().lower()
     if not files:
         return {
             "clean_mode": "incremental",
@@ -459,6 +502,7 @@ def plan_incremental_strategy(touched_files: list[str] | None) -> dict[str, Any]
             "flash_partitions": ["full"],
             "strategy_label": "full_incremental",
             "full_flash_required": True,
+            "sdk_layout": layout,
             "reasoning": "No touched files declared; using full incremental build and standard flash.",
         }
 
@@ -467,18 +511,33 @@ def plan_incremental_strategy(touched_files: list[str] | None) -> dict[str, Any]
     labels: list[str] = []
     unmatched: list[str] = []
 
+    def _add(target: str, partition: str, label: str) -> None:
+        if target not in targets:
+            targets.append(target)
+        if partition not in partitions:
+            partitions.append(partition)
+        if label not in labels:
+            labels.append(label)
+
     for path in files:
         matched = False
-        for prefixes, target, partition, label in _PATH_PARTITION_RULES:
-            if any(path.startswith(prefix) for prefix in prefixes):
-                if target not in targets:
-                    targets.append(target)
-                if partition not in partitions:
-                    partitions.append(partition)
-                if label not in labels:
-                    labels.append(label)
-                matched = True
-                break
+        if layout in {"grf_ssi", "dual_sdk"} and any(
+            path.startswith(prefix) for prefix in _GRF_VENDOR_SEPOLICY_PREFIXES
+        ):
+            _add("vendorimage", "vendor", "vendor_sepolicy")
+            matched = True
+        elif layout in {"gki", "grf_ssi", "dual_sdk"} and any(
+            path.startswith(prefix) for prefix in _GKI_KERNEL_PREFIXES
+        ):
+            _add("bootimage", "boot", "kernel_boot")
+            _add("vendor_bootimage", "vendor_boot", "gki_vendor_boot")
+            matched = True
+        if not matched:
+            for prefixes, target, partition, label in _PATH_PARTITION_RULES:
+                if any(path.startswith(prefix) for prefix in prefixes):
+                    _add(target, partition, label)
+                    matched = True
+                    break
         if not matched:
             unmatched.append(path)
 
@@ -489,6 +548,7 @@ def plan_incremental_strategy(touched_files: list[str] | None) -> dict[str, Any]
             "flash_partitions": ["full"],
             "strategy_label": "full_incremental_fallback",
             "full_flash_required": True,
+            "sdk_layout": layout,
             "reasoning": (
                 f"Touched paths include unmapped areas ({', '.join(unmatched[:3])}); "
                 "falling back to full incremental build and standard flash."
@@ -501,6 +561,7 @@ def plan_incremental_strategy(touched_files: list[str] | None) -> dict[str, Any]
         "flash_partitions": partitions,
         "strategy_label": "+".join(labels),
         "full_flash_required": False,
+        "sdk_layout": layout,
         "reasoning": (
             f"Mapped {len(files)} touched file(s) to minimal incremental target(s) "
             f"{', '.join(targets)} and partition flash {', '.join(partitions)}."

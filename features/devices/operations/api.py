@@ -569,13 +569,20 @@ async def wake_screen_devices(req: DeviceActionRequest, request: Request):
                     **wake_screen_result(device_id, result.ok, (result.stdout or result.stderr or "").strip()),
                     **public_remote_execution(execution),
                 }
-            except Exception:
-                execution = reconcile_remote_execution(execution)
-                request.state.retain_device_lock = True
+            except Exception as exc:
+                unconfirmed = isinstance(exc, (TimeoutError, ConnectionError))
+                if unconfirmed:
+                    execution = reconcile_remote_execution(execution)
+                    request.state.retain_device_lock = True
+                else:
+                    execution = observe_remote_execution(
+                        execution,
+                        CommandResult(code=1, remote_exit_confirmed=True),
+                    )
                 message = record_internal_error(logger, "Device screen wake failed", "ADB wake command failed")
                 return {
                     **wake_screen_result(device_id, False, message),
-                    "retain_lock": True,
+                    **({"retain_lock": True} if unconfirmed else {}),
                     **public_remote_execution(execution),
                 }
 

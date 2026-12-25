@@ -187,6 +187,60 @@ class AnswerFeedbackRequest(BaseModel):
     reason: Literal["wrong_source", "missing_evidence", "wrong_scope", "wrong_value", "wrong_diagnosis"]
 
 
+class _AssistantTurnSlots:
+    """Bound concurrent AI assistant turns per owner and globally."""
+
+    def __init__(self) -> None:
+        import threading
+
+        self._lock = threading.Lock()
+        self._by_owner: dict[str, int] = {}
+        self._total = 0
+
+    @staticmethod
+    def _limits() -> tuple[int, int]:
+        from foundation.runtime_env import env_get
+
+        def _parse(name: str, default: int) -> int:
+            raw = str(env_get(name, str(default)) or str(default)).strip()
+            try:
+                val = int(raw)
+            except ValueError:
+                return default
+            return max(1, val)
+
+        return (
+            _parse("GMS_ASSISTANT_MAX_CONCURRENT_PER_USER", 2),
+            _parse("GMS_ASSISTANT_MAX_CONCURRENT_GLOBAL", 12),
+        )
+
+    def acquire(self, owner_id: str) -> str | None:
+        per_user, global_cap = self._limits()
+        key = owner_id or "anonymous"
+        with self._lock:
+            current = self._by_owner.get(key, 0)
+            if current >= per_user:
+                return f"当前账号同时进行中的 AI 对话已达上限（{per_user}），请等待上一轮完成"
+            if self._total >= global_cap:
+                return f"系统 AI 对话并发已达上限（{global_cap}），请稍后重试"
+            self._by_owner[key] = current + 1
+            self._total += 1
+        return None
+
+    def release(self, owner_id: str) -> None:
+        key = owner_id or "anonymous"
+        with self._lock:
+            current = self._by_owner.get(key, 0)
+            if current <= 1:
+                self._by_owner.pop(key, None)
+            else:
+                self._by_owner[key] = current - 1
+            self._total = max(0, self._total - 1)
+
+
+_assistant_turn_slots = _AssistantTurnSlots()
+
+
 @router.post("/api/agent/chat")
 async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
     """Chat with the local GMS workflow Agent."""
@@ -210,20 +264,26 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
     session = await _get_or_create_session(req.session_id, client_id, owner_id)
     if session.get("agent_image_busy"):
         return error_response("本轮图片分析尚未完成", 409)
+    quota_error = _assistant_turn_slots.acquire(owner_id)
+    if quota_error:
+        return error_response(quota_error, 429)
     from features.assistant.turn_task import release_assistant_turn, start_assistant_turn
 
-    start_assistant_turn(session, _chat_actor(request, owner_id))
     try:
-        return await _run_agent_chat(request, req, session, message)
-    except BaseException:
-        # Includes cancellation of the HTTP coroutine. A handed-off model
-        # loop retains its own execution; a request failure must not leave
-        # the request-owned task permanently running or mask the exception.
+        start_assistant_turn(session, _chat_actor(request, owner_id))
         try:
-            release_assistant_turn(session["session_id"], "failed", owner="request")
-        except Exception:
-            logger.exception("Failed to close interrupted assistant request")
-        raise
+            return await _run_agent_chat(request, req, session, message)
+        except BaseException:
+            # Includes cancellation of the HTTP coroutine. A handed-off model
+            # loop retains its own execution; a request failure must not leave
+            # the request-owned task permanently running or mask the exception.
+            try:
+                release_assistant_turn(session["session_id"], "failed", owner="request")
+            except Exception:
+                logger.exception("Failed to close interrupted assistant request")
+            raise
+    finally:
+        _assistant_turn_slots.release(owner_id)
 
 
 async def _run_agent_chat(request: Request, req: AgentChatRequest, session: dict, message: str):

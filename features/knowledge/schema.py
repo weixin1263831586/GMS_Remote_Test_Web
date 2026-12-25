@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import sqlite3
 
-from foundation.sqlite_store import ensure_columns
-
 
 KNOWLEDGE_REQUIRED_TABLES = frozenset({
     "knowledge_spaces", "knowledge_nodes", "knowledge_docs", "knowledge_tags",
@@ -151,6 +149,8 @@ def initialize_knowledge_schema(conn: sqlite3.Connection) -> None:
             ON knowledge_nodes(user_id, space_id, parent_id, sort_order);
         CREATE INDEX IF NOT EXISTS idx_knowledge_docs_user
             ON knowledge_docs(user_id, updated_at);
+        CREATE INDEX IF NOT EXISTS idx_knowledge_docs_import_hash
+            ON knowledge_docs(user_id, space_id, original_sha256);
         CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
             doc_id UNINDEXED,
             user_id UNINDEXED,
@@ -165,26 +165,3 @@ def initialize_knowledge_schema(conn: sqlite3.Connection) -> None:
         );
         """
     )
-    # executescript commits before running its statements. Take the write
-    # lock here so each process checks the columns after prior migrations.
-    conn.execute("BEGIN IMMEDIATE")
-    ensure_columns(
-        conn,
-        "knowledge_docs",
-        {
-            "original_attachment_id": "TEXT NOT NULL DEFAULT ''",
-            "original_sha256": "TEXT NOT NULL DEFAULT ''",
-            "attachment_revision": "TEXT NOT NULL DEFAULT ''",
-        },
-    )
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_knowledge_docs_import_hash ON knowledge_docs(user_id, space_id, original_sha256)")
-    ensure_columns(
-        conn,
-        "knowledge_attachments",
-        {
-            "sha256": "TEXT NOT NULL DEFAULT ''",
-            "active": "INTEGER NOT NULL DEFAULT 1",
-            "inline_image": "INTEGER NOT NULL DEFAULT 0",
-        },
-    )
-    conn.commit()

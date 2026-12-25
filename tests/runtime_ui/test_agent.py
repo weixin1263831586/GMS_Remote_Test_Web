@@ -1163,20 +1163,12 @@ class RuntimeAgentTests(RuntimeUiHarness):
                         method: 'GET',
                         path: '/api/agent/install.sh',
                     }, {});
-                    const archiveApi = generateCurlCommand({
-                        method: 'GET',
-                        path: '/api/system/skills',
-                    }, {params: []});
                     return {
                         install,
                         installApi,
-                        archiveApi,
                         guideInstall: document.getElementById('cmd-1').textContent.trim(),
                         primaryLabel: Array.from(document.querySelectorAll('button'))
                             .find(button => button.textContent.includes('安装/更新命令'))
-                            ?.textContent.trim(),
-                        offlineLabel: Array.from(document.querySelectorAll('button'))
-                            .find(button => button.textContent.includes('离线包'))
                             ?.textContent.trim(),
                     };
                 }"""
@@ -1189,10 +1181,7 @@ class RuntimeAgentTests(RuntimeUiHarness):
             self.assertEqual(result["install"], expected)
             self.assertEqual(result["installApi"]["full"], expected)
             self.assertEqual(result["guideInstall"], expected)
-            self.assertIn("-OJ", result["archiveApi"]["full"])
-            self.assertNotIn("| bash", result["archiveApi"]["full"])
             self.assertEqual(result["primaryLabel"], "安装/更新命令")
-            self.assertEqual(result["offlineLabel"], "离线包")
 
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)

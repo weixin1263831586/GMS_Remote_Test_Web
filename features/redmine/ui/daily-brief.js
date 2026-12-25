@@ -101,19 +101,19 @@ function renderDailyBriefIssueStatistics(statistics) {
   var recommendations = dailyBriefList(stats.tool_improvement_recommendations);
   var modelRows = models.map(function (model) {
     var item = dailyBriefObject(model);
-    return '<tr><td>' + esc(item.model_name || '—') + '</td><td>'
-      + esc(dailyBriefMetricNumber(item.execution_count)) + '</td><td>'
-      + esc(dailyBriefMetricNumber(item.total_tokens)) + '</td><td>'
-      + esc(dailyBriefMetricNumber(item.input_tokens)) + '</td><td>'
+    return '<tr><td>' + esc(item.model_name || '—') + '</td><td class="ui-col-num">'
+      + esc(dailyBriefMetricNumber(item.execution_count)) + '</td><td class="ui-col-num">'
+      + esc(dailyBriefMetricNumber(item.total_tokens)) + '</td><td class="ui-col-num">'
+      + esc(dailyBriefMetricNumber(item.input_tokens)) + '</td><td class="ui-col-num">'
       + esc(dailyBriefMetricNumber(item.output_tokens)) + '</td></tr>';
   }).join('');
   var toolRows = tools.map(function (tool) {
     var item = dailyBriefObject(tool);
     var failure = Number(item.failed_count || 0);
-    return '<tr><td>' + esc(item.tool_name || '—') + '</td><td>'
-      + esc(dailyBriefMetricNumber(item.call_count)) + '</td><td>'
-      + esc(dailyBriefMetricNumber(item.succeeded_count)) + '</td><td class="'
-      + (failure ? 'daily-brief-tool-failed' : '') + '">' + esc(dailyBriefMetricNumber(failure))
+    return '<tr><td>' + esc(item.tool_name || '—') + '</td><td class="ui-col-num">'
+      + esc(dailyBriefMetricNumber(item.call_count)) + '</td><td class="ui-col-num">'
+      + esc(dailyBriefMetricNumber(item.succeeded_count)) + '</td><td class="ui-col-num'
+      + (failure ? ' daily-brief-tool-failed' : '') + '">' + esc(dailyBriefMetricNumber(failure))
       + '</td></tr>';
   }).join('');
   var recommendationRows = recommendations.length
@@ -135,9 +135,9 @@ function renderDailyBriefIssueStatistics(statistics) {
     + value('总 Tokens', dailyBriefMetricNumber(tokens.total_tokens))
     + value('输入 Tokens', dailyBriefMetricNumber(tokens.input_tokens))
     + value('输出 Tokens', dailyBriefMetricNumber(tokens.output_tokens))
-    + '</div></section></div><div class="daily-brief-stat-grid"><section><h4>模型用量</h4><table class="daily-brief-stat-table"><thead><tr><th>模型</th><th>尝试</th><th>总计</th><th>输入</th><th>输出</th></tr></thead><tbody>'
+    + '</div></section></div><div class="daily-brief-stat-grid"><section><h4>模型用量</h4><table class="daily-brief-stat-table ui-table"><thead><tr><th>模型</th><th class="ui-col-num">尝试</th><th class="ui-col-num">总计</th><th class="ui-col-num">输入</th><th class="ui-col-num">输出</th></tr></thead><tbody>'
     + (modelRows || '<tr><td colspan="5" class="muted">暂无模型轨迹</td></tr>')
-    + '</tbody></table></section><section><h4>gms-remote-test 工具 <span>调用 ' + esc(dailyBriefMetricNumber(stats.gms_tool_call_count)) + ' 次</span></h4><table class="daily-brief-stat-table"><thead><tr><th>工具</th><th>调用</th><th>成功</th><th>失败</th></tr></thead><tbody>'
+    + '</tbody></table></section><section><h4>gms-remote-test 工具 <span>调用 ' + esc(dailyBriefMetricNumber(stats.gms_tool_call_count)) + ' 次</span></h4><table class="daily-brief-stat-table ui-table"><thead><tr><th>工具</th><th class="ui-col-num">调用</th><th class="ui-col-num">成功</th><th class="ui-col-num">失败</th></tr></thead><tbody>'
     + (toolRows || '<tr><td colspan="4" class="muted">本次未调用 gms-remote-test 工具</td></tr>')
     + '</tbody></table></section></div><section class="daily-brief-tool-improvements"><h4>工具改进建议 <span>基于本单号的失败率和重复调用量</span></h4>'
     + recommendationRows + '</section></div>';

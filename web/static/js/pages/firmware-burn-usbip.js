@@ -204,29 +204,6 @@ async function loadUsbipAssignments() {
             row.append(info, actions);
             container.append(row);
         });
-        if (!rows.length && !showAll && connected) {
-            const legacy = {
-                device_host: statusSource || pendingUsbipDeviceHost,
-                worker_id: workspaceLocalWorkerId(),
-            };
-            const row = document.createElement('div');
-            row.className = 'adb-proxy-assignment';
-            const info = document.createElement('div');
-            info.className = 'adb-proxy-assignment-info';
-            info.textContent = `${legacy.device_host}｜历史USB/IP接入（无端口记录）`;
-            const disconnect = document.createElement('button');
-            disconnect.type = 'button';
-            disconnect.className = 'btn-xxs btn-danger';
-            disconnect.textContent = '断开';
-            disconnect.dataset.usbipOperationKey = usbipAssignmentOperationKey(legacy);
-            disconnect.dataset.usbipIdleLabel = '断开';
-            disconnect.dataset.usbipDetaching = 'false';
-            disconnect.addEventListener('click', async () => {
-                await performUsbipDisconnect([legacy]);
-            });
-            row.append(info, disconnect);
-            container.append(row);
-        }
         if (!container.children.length) {
             container.textContent = showAll
                 ? '当前没有任何通过USB/IP接入的设备。'
@@ -405,11 +382,6 @@ async function refreshUsbipDetachedWorkers(
     expectedUsbipSerials = new Map(),
     operationGeneration = usbipOperationGeneration
 ) {
-    // Compatibility with older cached callers that passed generation second.
-    if (typeof expectedUsbipSerials === 'number') {
-        operationGeneration = expectedUsbipSerials;
-        expectedUsbipSerials = new Map();
-    }
     for (const delay of [2000, 3000, 5000, 8000, 12000, 15000]) {
         await new Promise(resolve => window.GmsResources.timeout(resolve, delay));
         if (operationGeneration !== usbipOperationGeneration) return;

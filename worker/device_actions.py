@@ -658,8 +658,33 @@ def _bootloader_lock_unlock_via_fastboot(
         return failure_item(**_unconfirmed_exit(exc.result), retain_lock=True,
                             **({"applied_pending_boot": True} if applied else {}))
 
-    def wait_android_started() -> dict[str, Any]:
-        """fastboot 消失不能证明 Android 已启动：get-state + shell 可用确认。"""
+    def wait_android_started(*, is_user_build: bool = False) -> dict[str, Any]:
+        """fastboot 消失不能证明 Android 已启动：get-state + shell 可用确认。
+
+        user 固件锁定/解锁会擦除 userdata 并默认关闭 USB 调试，开机进入
+        Setup Wizard 后不会拉起 adbd；确认设备已离开 fastboot 且未落入
+        recovery 即视为重启生效，避免 90s 超时误判。
+        """
+        if is_user_build:
+            for attempt in range(6):
+                listing = run_local_command(["fastboot", "devices"], timeout=10)
+                if (
+                    listing.ok
+                    and not remote_work_unconfirmed(listing)
+                    and not fastboot_lists_serial(listing, serial)
+                ):
+                    state = run_local_command(["adb", "-s", serial, "get-state"], timeout=5)
+                    if state.ok and state.stdout.strip().lower() == "recovery":
+                        output.append("OEM 命令已生效，但设备进入 recovery 未启动到 Android")
+                        return failure_item(applied_pending_boot=True)
+                    output.append("OEM 命令已生效，user 固件已离开 Fastboot 正在开机（首次开机 USB 调试默认关闭）")
+                    return {"device": serial, "success": True,
+                            "output": "\n".join(part for part in output if part)}
+                if attempt + 1 < 6:
+                    time.sleep(3)
+            output.append("OEM 命令已生效，但设备仍停留在 Fastboot 模式")
+            return failure_item(applied_pending_boot=True)
+
         deadline = time.monotonic() + BOOTLOADER_ANDROID_WAIT_SECONDS
         while time.monotonic() < deadline:
             state = run_local_command(["adb", "-s", serial, "get-state"], timeout=5)
@@ -695,7 +720,7 @@ def _bootloader_lock_unlock_via_fastboot(
     try:
         listing = runner(["fastboot", "devices"], 10)
         if listing.ok and not fastboot_lists_serial(listing, serial):
-            return wait_android_started()
+            return wait_android_started(is_user_build=prepared.is_user_build)
         reboot = runner(["fastboot", "-s", serial, "reboot"], 30)
     except _BootloaderFlowStoppedError as exc:
         return stopped_item(exc, applied=True)
@@ -703,7 +728,7 @@ def _bootloader_lock_unlock_via_fastboot(
     if fastboot_failure_detail(reboot) is not None:
         output.append("重启请求被设备拒绝；OEM 命令已生效，设备仍在 fastboot")
         return failure_item(applied_pending_boot=True)
-    return wait_android_started()
+    return wait_android_started(is_user_build=prepared.is_user_build)
 
 
 def execute_device_action(
@@ -787,8 +812,12 @@ def execute_device_action(
     if callable(options.get("_validate_fencing")):
         options["_validate_fencing"]()
     expected_port = str(options.get("usb_port_path") or "")
-    if expected_port and any((attached[s].get("properties") or {}).get("usb") != expected_port for s in serials):
-        raise ValueError("physical USB identity differs from the reserved device")
+    if expected_port:
+        from .aoa_usb import same_physical_usb_port
+
+        if any(not same_physical_usb_port(expected_port, str((attached[s].get("properties") or {}).get("usb") or ""))
+               for s in serials):
+            raise ValueError("physical USB identity differs from the reserved device")
     if action in _inspection_actions:
         if len(serials) != 1:
             raise ValueError(f"{action} requires exactly one device")
@@ -1278,9 +1307,11 @@ def flash_gsi(config: WorkerConfig, system_img: Path | None, vendor_img: Path | 
         from foundation.files import sha256_file
         from foundation.firmware_flash_policy import gsi_partition_targets
 
+        from .aoa_usb import same_physical_usb_port
+
         if not usb_port_path or not callable(validate_fencing):
             raise ValueError("ATS GSI requires a frozen USB port and active fencing")
-        if (attached[serial].get("properties") or {}).get("usb") != usb_port_path:
+        if not same_physical_usb_port(usb_port_path, str((attached[serial].get("properties") or {}).get("usb") or "")):
             raise ValueError("GSI device physical identity changed")
         hashes = {kind: sha256_file(image) for kind, image in
                   (("system", system_img), ("vendor", vendor_img)) if image is not None}

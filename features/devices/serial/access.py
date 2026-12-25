@@ -28,9 +28,24 @@ def _binding_identity(port: dict[str, Any]) -> tuple[str, str]:
     )
 
 
+def human_can_read_port(user: CurrentUser | None, port: dict[str, Any]) -> bool:
+    """Block cross-owner serial log reading when another user actively locks the bound device."""
+    if user is None or user.role == "admin" or user.has_permission("devices.inventory"):
+        return True
+    worker_id, device_id = _binding_identity(port)
+    if not worker_id or not device_id:
+        return True
+    claim = device_lock_manager.registry.held_claim(f"{worker_id}:{device_id}")
+    if not claim:
+        return True
+    owner_id = str(claim.get("owner_id") or "").strip()
+    return not owner_id or owner_id == user.resource_owner_id
+
+
 def agent_can_read_port(request: Request, port: dict[str, Any]) -> bool:
     if not _is_agent(request):
-        return True
+        user = getattr(getattr(request, "state", None), "current_user", None)
+        return human_can_read_port(user, port)
     worker_id, device_id = _binding_identity(port)
     if not worker_id or not device_id:
         return False
@@ -309,6 +324,7 @@ __all__ = [
     "agent_can_read_port",
     "audit_console_event",
     "device_serial_availability",
+    "human_can_read_port",
     "release_writer_claim",
     "renew_writer_claim",
     "require_visible_port",

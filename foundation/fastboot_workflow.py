@@ -114,6 +114,15 @@ class PreparedFastbootDevice:
     profile: BootloaderOemProfile = field(
         default_factory=lambda: _OEM_PROFILE_ROCKCHIP_VBOOT_LEGACY
     )
+    # ro.build.type（user / userdebug / eng），在 ADB 阶段读取；设备已在
+    # fastboot（无 ADB 阶段）时为空字符串（未知）。user 固件锁定/解锁会
+    # 触发 userdata 擦除并关闭 USB 调试，开机后进入 Setup Wizard 不会拉起
+    # adbd，因此不能把 ADB 超时误判为未开机。
+    build_type: str = ""
+
+    @property
+    def is_user_build(self) -> bool:
+        return self.build_type == "user"
 
     def oem_argument(self, action: str) -> str:
         # 解锁/上锁命令与设备当前 uboot 版本绑定，而 uboot 随 vendor 固件
@@ -351,6 +360,14 @@ class FastbootPreparer:
         except (IndexError, ValueError):
             return 0
 
+    @staticmethod
+    def _parse_build_type(output: str) -> str:
+        for line in (output or "").splitlines():
+            value = line.strip().lower()
+            if value:
+                return value if value in {"user", "userdebug", "eng"} else ""
+        return ""
+
     def fastboot_mode(self, serial: str, *, timeout: int | None = None) -> str:
         """探测设备当前 fastboot 模式；``timeout`` 是整次探测预算。"""
         call_timeout = self.bootloader_probe_timeout if timeout is None else max(1, int(timeout))
@@ -419,6 +436,7 @@ class FastbootPreparer:
         mode = self.fastboot_mode(serial)
         board = ""
         vendor_api_level = 0
+        build_type = ""
         if not mode:
             board_result = self._execute(
                 ["adb", "-s", serial, "shell", "getprop", "ro.board.platform"],
@@ -435,6 +453,12 @@ class FastbootPreparer:
                 required=False,
             )
             vendor_api_level = self._parse_api_level(vendor_result.output)
+            build_type_result = self._execute(
+                ["adb", "-s", serial, "shell", "getprop", "ro.build.type"],
+                timeout=8,
+                required=False,
+            )
+            build_type = self._parse_build_type(build_type_result.output)
             self._emit_status(f"[{serial}] 正在重启设备进入 Bootloader Fastboot...")
             self._execute(["adb", "-s", serial, "reboot", "bootloader"])
             self._notify_transport_reset(serial)
@@ -464,6 +488,7 @@ class FastbootPreparer:
             profile=resolve_bootloader_oem_profile(
                 f"{serial} {board} {product}", vendor_api_level
             ),
+            build_type=build_type,
         )
 
     def apply_oem_action(

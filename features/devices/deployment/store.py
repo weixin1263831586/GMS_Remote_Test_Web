@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from foundation.error_model import ApiError
-from foundation.sqlite_store import SqliteStore, ensure_columns
+from foundation.sqlite_store import SqliteStore
 
 
 def _presented_token_matches(stored: str, presented: str | None) -> bool:
@@ -35,24 +35,10 @@ class DeploymentStore(SqliteStore):
                 id TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
                 status TEXT NOT NULL, expires_at REAL NOT NULL,
                 payload TEXT NOT NULL, result TEXT NOT NULL DEFAULT '{}',
-                execution_token TEXT NOT NULL DEFAULT ''
+                execution_token TEXT NOT NULL DEFAULT '',
+                claim_receipt TEXT NOT NULL DEFAULT '{}',
+                remote_pending INTEGER NOT NULL DEFAULT 0
             )""")
-        added = ensure_columns(
-            conn,
-            "deployments",
-            {
-                "execution_token": "TEXT NOT NULL DEFAULT ''",
-                "claim_receipt": "TEXT NOT NULL DEFAULT '{}'",
-                "remote_pending": "INTEGER NOT NULL DEFAULT 0",
-            },
-            return_added=True,
-        )
-        if "remote_pending" in added:
-            # Legacy running rows never recorded a mutation receipt. Unknown
-            # is not equivalent to a confirmed exit after a schema upgrade.
-            conn.execute("""UPDATE deployments SET remote_pending=1
-                            WHERE status='running' OR (status='interrupted'
-                            AND COALESCE(json_extract(result,'$.execution_phase'),'running')!='queued')""")
 
     def connect(self):
         return self._connect()

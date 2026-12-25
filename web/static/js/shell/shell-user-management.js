@@ -228,32 +228,32 @@
 
                 return `
                     <tr>
-                        <td title="${escapeHtml(user.client_id || '')}" style="text-align: center;  ">
+                        <td title="${escapeHtml(user.client_id || '')}">
                             ${escapeHtml(user.role ? (user.username || user.user_id || '') : (user.client_id || ''))}
                         </td>
-                        <td title="${escapeHtml(user.ip || '')}" style="text-align: center;  ">
+                        <td title="${escapeHtml(user.ip || '')}">
                             ${escapeHtml(user.ip || '')}
                         </td>
-                        <td style="text-align: center;">
+                        <td>
                             <span class="ui-status ${sourceTone}">${escapeHtml(sourceLabel)}</span>
                         </td>
-                        <td style="text-align: center;  ${localDevicesStyle}" ${localDevicesTitle}>
+                        <td${localDevicesStyle ? ` style="${localDevicesStyle.trim()}"` : ''} ${localDevicesTitle}>
                             ${escapeHtml(localDevices)}
                         </td>
-                        <td title="${escapeHtml(devices)}" style="text-align: center;  ">
+                        <td title="${escapeHtml(devices)}">
                             ${escapeHtml(devices)}
                         </td>
-                        <td title="${escapeHtml(statusText)}" style="text-align: center;">
+                        <td title="${escapeHtml(statusText)}">
                             <span class="ui-status ${statusTone}">${escapeHtml(statusText)}</span>
                         </td>
-                        <td title="${escapeHtml(formatLocalTimestamp(user.created_at, {fallback: '-'}))}" style="text-align: center; ">
+                        <td title="${escapeHtml(formatLocalTimestamp(user.created_at, {fallback: '-'}))}">
                             ${createdAt}
                         </td>
-                        <td title="${escapeHtml(formatLocalTimestamp(user.last_seen, {fallback: '-'}))}" style="text-align: center; ">
+                        <td title="${escapeHtml(formatLocalTimestamp(user.last_seen, {fallback: '-'}))}">
                             ${lastSeen}
                         </td>
-                        <td style="text-align: center;">
-                            <div class="ui-table-actions ui-table-actions--end">
+                        <td>
+                            <div class="ui-table-actions">
                                 ${clusterCell}${removeCell}
                             </div>
                         </td>

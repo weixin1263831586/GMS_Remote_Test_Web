@@ -163,3 +163,50 @@ def test_reject_absolute_member_even_inside_target(tmp_path):
 
     with pytest.raises(ValueError):
         safe_extract_member_path(str(tmp_path), str(tmp_path / 'file'))
+
+
+def test_cluster_safe_extract_zip_rejects_symlink(tmp_path):
+    import zipfile
+
+    from features.cluster.transfers.ingest import _safe_extract_zip
+
+    archive = tmp_path / "symlink.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        info = zipfile.ZipInfo("link.txt")
+        info.create_system = 3  # Unix
+        info.external_attr = (0o120777 << 16)
+        zf.writestr(info, "/etc/passwd")
+
+    with pytest.raises(ValueError, match="unsafe link"):
+        _safe_extract_zip(archive, tmp_path / "out", max_bytes=1024 * 1024)
+
+
+def test_cluster_safe_extract_zip_rejects_traversal(tmp_path):
+    import zipfile
+
+    from features.cluster.transfers.ingest import _safe_extract_zip
+
+    archive = tmp_path / "traversal.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("../escape.txt", "boom")
+
+    with pytest.raises(ValueError, match="unsafe path"):
+        _safe_extract_zip(archive, tmp_path / "out", max_bytes=1024 * 1024)
+
+
+def test_cluster_safe_extract_zip_enforces_streaming_byte_limit(tmp_path):
+    import zipfile
+
+    from features.cluster.transfers.ingest import _safe_extract_zip
+
+    archive = tmp_path / "oversized.zip"
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("big.log", b"A" * 4096)
+
+    with pytest.raises(ValueError, match="too large"):
+        _safe_extract_zip(archive, tmp_path / "out", max_bytes=1024)
+
+    # Under the limit succeeds cleanly
+    dest = tmp_path / "ok"
+    _safe_extract_zip(archive, dest, max_bytes=8192)
+    assert (dest / "big.log").read_bytes() == b"A" * 4096

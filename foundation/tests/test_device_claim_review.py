@@ -268,43 +268,6 @@ def test_group_isolation_survives_registry_reopen(tmp_path):
                                     reviewer_id="admin", expected_group=snapshot)
 
 
-def test_legacy_firmware_alias_migration_uses_exact_parent_not_owner(tmp_path):
-    path = tmp_path / "claims.sqlite3"
-    registry = DeviceClaimRegistry(path)
-    device = _device()
-    port = {"device_key": "local:@usb:1-13", "worker_id": "local", "serial": "@usb:1-13"}
-    other = {"device_key": "local:DEF", "worker_id": "local", "serial": "DEF"}
-    ok, main = registry.acquire([device], owner_id="alice", username="alice",
-                                source_type="firmware", source_id="firmware:alice", ttl_seconds=60)
-    assert ok
-    ok, extra = registry.acquire([port], owner_id="alice", username="alice",
-                                 source_type="firmware", source_id="firmware-aoa:" + main[0]["id"],
-                                 ttl_seconds=60)
-    assert ok
-    ok, unrelated = registry.acquire([other], owner_id="alice", username="alice",
-                                      source_type="firmware", source_id="firmware:alice", ttl_seconds=60)
-    assert ok
-    # A real v2 database has no group column. Simulate the old schema in a
-    # separate connection, then run the production idempotent initializer.
-    conn = registry._connect()
-    try:
-        conn.execute("DROP INDEX idx_device_claim_group")
-        conn.execute("ALTER TABLE device_claims DROP COLUMN claim_group_id")
-        conn.execute("PRAGMA user_version = 2")
-        conn.commit()
-        registry._initialize(conn)
-    finally:
-        registry._close(conn)
-    for row in (main[0], extra[0], unrelated[0]):
-        registry.mark_review_required(row["source_id"], lease_id=row["id"],
-                                      generation=row["generation"])
-    snapshot = registry.review_group_snapshot(device["device_key"], expected_claim=main[0])
-    assert {row["id"] for row in snapshot} == {main[0]["id"], extra[0]["id"]}
-    assert registry.release_review(device["device_key"], expected_claim=main[0],
-                                   reviewer_id="admin", expected_group=snapshot)
-    assert registry.held_claim(other["device_key"])["id"] == unrelated[0]["id"]
-
-
 def test_normal_operation_release_cannot_release_another_batch_with_same_source():
     registry = DeviceClaimRegistry(None)
     device = _device()
@@ -416,44 +379,3 @@ def test_unconfirmed_original_anchor_isolates_extension_after_restart(tmp_path):
         owner_id="alice", source_id="burn", reason="lost remote response",
     ) == 2
     assert registry.held_claim(port["device_key"])["status"] == "review_required"
-
-
-def test_partial_legacy_review_keeps_usb_fence_without_inventory(tmp_path):
-    path = tmp_path / "claims.sqlite3"
-    registry = DeviceClaimRegistry(path)
-    device = _device()
-    port = {"device_key": "local:@usb:1-13", "worker_id": "local", "serial": "@usb:1-13"}
-    ok, main = registry.acquire([device], owner_id="alice", username="alice",
-                                source_type="firmware", source_id="firmware:alice", ttl_seconds=60)
-    assert ok
-    ok, extra = registry.acquire([port], owner_id="alice", username="alice",
-                                 source_type="firmware", source_id="firmware-aoa:" + main[0]["id"],
-                                 ttl_seconds=60)
-    assert ok
-    registry.mark_review_required(main[0]["source_id"], lease_id=main[0]["id"],
-                                  generation=main[0]["generation"])
-    assert registry.release_review(device["device_key"], expected_claim=main[0], reviewer_id="admin")
-    registry.mark_review_required(extra[0]["source_id"], lease_id=extra[0]["id"],
-                                  generation=extra[0]["generation"])
-    conn = registry._connect()
-    try:
-        conn.execute("DROP INDEX idx_device_claim_group")
-        conn.execute("ALTER TABLE device_claims DROP COLUMN claim_group_id")
-        conn.execute("PRAGMA user_version = 2")
-        conn.commit()
-    finally:
-        registry._close(conn)
-    reopened = DeviceClaimRegistry(path)
-    aliases = reopened.historical_isolated_claims([device["device_key"]])[device["device_key"]]
-    assert [item["id"] for item in aliases] == [extra[0]["id"]]
-    ok, conflicts = reopened.acquire([device], owner_id="bob", username="bob",
-                                     source_type="firmware", source_id="new-burn", ttl_seconds=60)
-    assert not ok and conflicts[0]["id"] == extra[0]["id"]
-    snapshot = reopened.review_group_snapshot(port["device_key"], expected_claim=aliases[0])
-    assert [item["id"] for item in snapshot] == [extra[0]["id"]]
-    assert reopened.release_review(port["device_key"], expected_claim=aliases[0],
-                                   expected_group=snapshot, reviewer_id="admin",
-                                   reason="original operation exit verified")
-    assert not reopened.historical_isolated_claims([device["device_key"]])[device["device_key"]]
-    assert reopened.acquire([device], owner_id="bob", username="bob",
-                            source_type="firmware", source_id="new-burn", ttl_seconds=60)[0]

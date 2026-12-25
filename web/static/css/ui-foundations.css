@@ -133,7 +133,7 @@ button > .ui-icon:last-child:first-child { margin-inline-end: 0; }
     inset-block-start: 100%;
     inset-inline-end: 0;
     margin-block-start: var(--ui-spacing-xs);
-    z-index: 200;
+    z-index: var(--ui-z-dropdown, 200);
     display: flex;
     flex-direction: column;
     gap: var(--ui-compact-list-line-gap);
@@ -541,6 +541,19 @@ button.ui-compact-list-copy {
     min-width: 0;
     overflow: auto;
     scrollbar-gutter: auto;
+}
+/* Canonical data-table alignment contract: left-align headers and cells by
+   default; only explicit numeric/checkbox/empty-state modifiers deviate. */
+:is(table.ui-table, table.list-table, table.users-table, table.agent-access-table, table.dept-table, table.dash-resource-table, table.firmware-share-table, table:has(> thead)):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .analysis-doc table)) :is(th, td) {
+    text-align: left;
+}
+:is(th, td, span).ui-col-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+:is(th, td).ui-col-actions {
+    width: 1%;
+    white-space: nowrap;
 }
 /* Shared fixed-header data-table role. A table stays semantic; only tbody owns
    vertical scrolling, so its scrollbar begins below the 36px heading.
@@ -1057,13 +1070,47 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
 .ui-table-actions {
     display: flex;
     align-items: center;
+    justify-content: flex-start;
     flex-wrap: nowrap;
     gap: var(--ui-button-group-gap);
     min-width: 0;
     max-width: 100%;
 }
 .ui-table-actions--end { justify-content: flex-end; }
-.ui-table-actions--wrap { flex-wrap: wrap; justify-content: center; }
+.ui-table-actions--wrap { flex-wrap: wrap; }
+/* Low-noise tinted-outline buttons for high-density multi-button table rows. */
+.ui-table-actions--quiet > button.btn-primary {
+    background: color-mix(in srgb, var(--primary-color) 14%, transparent);
+    border-color: color-mix(in srgb, var(--primary-color) 42%, var(--border-color));
+    color: var(--primary-light);
+}
+.ui-table-actions--quiet > button.btn-primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--primary-color) 24%, transparent);
+}
+.ui-table-actions--quiet > button.btn-tone-info {
+    background: color-mix(in srgb, var(--info-color) 12%, transparent);
+    border-color: color-mix(in srgb, var(--info-color) 38%, var(--border-color));
+    color: var(--info-color);
+}
+.ui-table-actions--quiet > button.btn-tone-info:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--info-color) 22%, transparent);
+}
+.ui-table-actions--quiet > button.btn-tone-warning {
+    background: color-mix(in srgb, var(--warning-color) 12%, transparent);
+    border-color: color-mix(in srgb, var(--warning-color) 38%, var(--border-color));
+    color: var(--warning-color);
+}
+.ui-table-actions--quiet > button.btn-tone-warning:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--warning-color) 22%, transparent);
+}
+.ui-table-actions--quiet > button.btn-tone-success {
+    background: color-mix(in srgb, var(--success-color) 12%, transparent);
+    border-color: color-mix(in srgb, var(--success-color) 38%, var(--border-color));
+    color: var(--success-color);
+}
+.ui-table-actions--quiet > button.btn-tone-success:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--success-color) 22%, transparent);
+}
 .ui-table-actions > button {
     flex: 0 0 auto;
     --ui-action-padding-inline: var(--ui-button-inset-compact);
@@ -1156,10 +1203,10 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
     position: fixed;
     right: 16px;
     bottom: 16px;
-    z-index: 20000;
+    z-index: var(--ui-z-toast, 20000);
     max-width: min(460px, calc(100vw - 32px));
     padding: 10px 12px;
-    border-radius: 6px;
+    border-radius: var(--ui-radius-control, 6px);
     background: var(--card-bg);
     color: var(--text-primary);
     border: 1px solid var(--border-color);
@@ -1279,7 +1326,7 @@ div.ui-detail-table .ui-detail-pair--compact > .ui-meta {
 .ui-source-line-text { flex: 1 1 auto; }
 .ui-workspace-search { position: relative; }
 .ui-workspace-search > input { flex: 1 1 auto; min-width: 0; max-width: 320px; }
-.ui-workspace-search-results { display: none; position: absolute; inset-block-start: 100%; inset-inline-end: 0; width: min(100%, 520px); max-height: 200px; overflow: auto; z-index: 1000; border: 1px solid var(--border-color); border-radius: var(--ui-radius-card); background: var(--card-bg); box-shadow: var(--shadow-md); }
+.ui-workspace-search-results { display: none; position: absolute; inset-block-start: 100%; inset-inline-end: 0; width: min(100%, 520px); max-height: 200px; overflow: auto; z-index: var(--ui-z-header, 1000); border: 1px solid var(--border-color); border-radius: var(--ui-radius-card); background: var(--card-bg); box-shadow: var(--shadow-md); }
 
 /* Shared semantic suite palette: list, selected suite and report type. */
 :is(.suite-type-badge, .suite-header-type, .reports-type-cell, .suite-type-option) {
@@ -1329,6 +1376,8 @@ div.ui-detail-table .ui-detail-pair--compact > .ui-meta {
 }
 
 /* Shared virtualized ring-buffer log viewer (window.GmsLogViewer). */
+.build-log-eviction-banner { padding: var(--ui-spacing-xs) var(--ui-spacing-sm); margin-bottom: var(--ui-spacing-xs); border-radius: var(--ui-radius-control); border: 1px dashed var(--border-color); background: color-mix(in srgb, var(--warning-color) 10%, transparent); color: var(--text-secondary); white-space: normal; }
+.build-log-eviction-banner[hidden] { display: none; }
 .build-log-virtual-spacer { position: relative; width: max-content; min-width: 100%; }
 .build-log-virtual-slice { position: absolute; top: 0; left: 0; right: 0; }
 .build-log-line,

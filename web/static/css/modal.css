@@ -15,7 +15,7 @@
        露出页面，弹框也偏离视口几何中心（E2E centered 契约）。 */
     width: 100vw;
     height: 100dvh;
-    z-index: var(--modal-z-index, 10000);
+    z-index: var(--modal-z-index, var(--ui-z-modal, 10000));
     padding: clamp(8px, 2.5vw, 20px);
     box-sizing: border-box;
     background: var(--ui-modal-backdrop);
@@ -48,7 +48,7 @@
 #test-results-modal { --modal-z-index: 10090; }
 #kb-upload-modal { --modal-z-index: 10095; }
 #report-copy-modal { --modal-z-index: 10100; }
-#confirm-modal { --modal-z-index: 10120; }
+#confirm-modal { --modal-z-index: var(--ui-z-modal-top, 10120); }
 
 /* When a shell-level modal opens on top of an embedded workspace iframe,
    match the iframe's horizontal center (shifted right by sidebar width) so
@@ -63,7 +63,7 @@
     background: var(--light-bg);
     color: var(--text-primary);
     border: 1px solid var(--border-color);
-    border-radius: 6px;
+    border-radius: var(--ui-radius-control, 6px);
     --modal-tier-width: 500px;
     --modal-viewport-width: 96vw;
     --modal-auto-cap: 88vh;

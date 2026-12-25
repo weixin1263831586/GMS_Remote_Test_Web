@@ -4,17 +4,22 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import time
 import uuid
 from copy import deepcopy
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
 
-from features.assistant import kkagent_bridge
+from features.assistant import kkagent_bridge, native_runtime
 from features.assistant.session_log import _append_message, _append_step, update_step
 from features.assistant.session_registry import _now_iso
+from foundation.config import settings
+from foundation.database import connect_sqlite
 
 
 MODEL_TIMEOUT_SECONDS = 120
+logger = logging.getLogger(__name__)
 TURN_TIMEOUT_SECONDS = 300
 CHECKPOINT_TTL_SECONDS = 900
 MAX_CHECKPOINTS = 128
@@ -45,16 +50,144 @@ class PlanningState:
     successful_retrievals: set[str] = field(default_factory=set)
 
 
-# Keep operational state out of the JSON session/history payload.
+# Keep operational state out of the JSON session/history payload, while also
+# persisting checkpoints to SQLite so retries/elevations survive process restarts.
 _checkpoints: dict[str, tuple[str, float, str, dict, PlanningState]] = {}
+
+
+def _checkpoint_db_path() -> Path:
+    return settings.data_root / "assistant" / "assistant_checkpoints.sqlite3"
+
+
+def _ensure_checkpoint_table(conn) -> None:
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS assistant_planning_checkpoints (
+            session_id TEXT PRIMARY KEY,
+            retry_id TEXT NOT NULL,
+            expires_at REAL NOT NULL,
+            owner_id TEXT NOT NULL,
+            workspace_json TEXT NOT NULL,
+            state_json TEXT NOT NULL
+        )"""
+    )
+
+
+def _serialize_state(state: PlanningState) -> str:
+    payload = asdict(state)
+    payload["successful_retrievals"] = sorted(state.successful_retrievals)
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def _deserialize_state(raw: str) -> PlanningState:
+    payload = json.loads(raw)
+    return PlanningState(
+        message=str(payload.get("message") or ""),
+        observations=list(payload.get("observations") or []),
+        completed=dict(payload.get("completed") or {}),
+        rounds=int(payload.get("rounds") or 0),
+        progress_id=str(payload.get("progress_id") or ""),
+        automatic_retry_used=bool(payload.get("automatic_retry_used", False)),
+        pending_call=payload.get("pending_call"),
+        report_actions=list(payload.get("report_actions") or []),
+        successful_retrievals=set(payload.get("successful_retrievals") or []),
+    )
+
+
+def _persist_checkpoint(
+    session_id: str,
+    retry_id: str,
+    expires_at_wall: float,
+    owner_id: str,
+    workspace_context: dict,
+    state: PlanningState,
+) -> None:
+    try:
+        with connect_sqlite(_checkpoint_db_path(), immediate=True) as conn:
+            _ensure_checkpoint_table(conn)
+            conn.execute(
+                "DELETE FROM assistant_planning_checkpoints WHERE expires_at <= ?",
+                (time.time(),),
+            )
+            conn.execute(
+                """INSERT OR REPLACE INTO assistant_planning_checkpoints
+                   (session_id, retry_id, expires_at, owner_id, workspace_json, state_json)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (
+                    session_id,
+                    retry_id,
+                    expires_at_wall,
+                    owner_id,
+                    json.dumps(workspace_context, ensure_ascii=False, sort_keys=True),
+                    _serialize_state(state),
+                ),
+            )
+    except Exception:
+        logger.warning(
+            "[AssistantRecovery] failed to persist planning checkpoint for session %s",
+            session_id,
+            exc_info=True,
+        )
+
+
+def _load_persisted_checkpoint(session_id: str) -> tuple[str, float, str, dict, PlanningState] | None:
+    path = _checkpoint_db_path()
+    if not path.exists():
+        return None
+    try:
+        with connect_sqlite(path) as conn:
+            _ensure_checkpoint_table(conn)
+            row = conn.execute(
+                """SELECT retry_id, expires_at, owner_id, workspace_json, state_json
+                   FROM assistant_planning_checkpoints WHERE session_id = ?""",
+                (session_id,),
+            ).fetchone()
+        if not row:
+            return None
+        remaining = float(row[1]) - time.time()
+        return (
+            str(row[0]),
+            time.monotonic() + remaining,
+            str(row[2]),
+            json.loads(row[3]),
+            _deserialize_state(row[4]),
+        )
+    except Exception:
+        logger.warning(
+            "[AssistantRecovery] failed to load persisted planning checkpoint for session %s",
+            session_id,
+            exc_info=True,
+        )
+        return None
+
+
+def _delete_persisted_checkpoint(session_id: str) -> None:
+    path = _checkpoint_db_path()
+    if not path.exists():
+        return
+    try:
+        with connect_sqlite(path, immediate=True) as conn:
+            _ensure_checkpoint_table(conn)
+            conn.execute(
+                "DELETE FROM assistant_planning_checkpoints WHERE session_id = ?",
+                (session_id,),
+            )
+    except Exception:
+        logger.warning(
+            "[AssistantRecovery] failed to delete persisted planning checkpoint for session %s",
+            session_id,
+            exc_info=True,
+        )
 
 
 def discard(session_id: str) -> None:
     _checkpoints.pop(session_id, None)
+    _delete_persisted_checkpoint(session_id)
 
 
 def restore(session: dict, retry_id: str) -> PlanningState:
     saved = _checkpoints.get(session["session_id"])
+    if saved is None:
+        saved = _load_persisted_checkpoint(session["session_id"])
     if (not saved or saved[0] != retry_id or saved[1] <= time.monotonic()
             or saved[2] != str(session.get("owner_id") or "")
             or saved[3] != (session.get("workspace_context") or {})):
@@ -86,14 +219,17 @@ def finish_progress(session: dict, state: PlanningState, status: str, detail: st
 
 async def infer(session: dict, state: PlanningState, context: str, parse_decision):
     bridge = session.setdefault("kkagent_bridge", {})
+    use_native = not kkagent_bridge.availability()["available"] and native_runtime.native_available()
+    backend_mode = "native_ai" if use_native else "kkagent"
     retry_code = ""
     while True:
         detail = _AUTOMATIC_RETRY_DETAILS.get(retry_code) or f"正在规划第 {state.rounds + 1} 步，等待模型响应"
         progress(session, state, "running", detail, waiting=True)
-        session["agent_backend"] = {"mode": "kkagent", "state": "retrying" if retry_code else "thinking"}
+        session["agent_backend"] = {"mode": backend_mode, "state": "retrying" if retry_code else "thinking"}
         instruction = ("\n\n上一条响应无法解析。请只输出一个符合协议的 JSON 对象，省略 Markdown 围栏和前后文字。"
                        if retry_code == "invalid_response" else "")
-        result = await kkagent_bridge.run_turn(
+        runner = native_runtime.run_native_turn if use_native else kkagent_bridge.run_turn
+        result = await runner(
             state.message + instruction, session_id=str(bridge.get("kkagent_session_id") or ""),
             context=context, timeout_seconds=MODEL_TIMEOUT_SECONDS,
             stop=lambda: session.get("status") == "cancelled",
@@ -128,9 +264,19 @@ def _checkpoint(session: dict, state: PlanningState) -> str:
     if len(_checkpoints) >= MAX_CHECKPOINTS:
         discard(next(iter(_checkpoints)))
     retry_id = uuid.uuid4().hex
+    owner_id = str(session.get("owner_id") or "")
+    workspace_context = deepcopy(session.get("workspace_context") or {})
     _checkpoints[session["session_id"]] = (
-        retry_id, now + CHECKPOINT_TTL_SECONDS, str(session.get("owner_id") or ""),
-        deepcopy(session.get("workspace_context") or {}), state,
+        retry_id, now + CHECKPOINT_TTL_SECONDS, owner_id,
+        workspace_context, state,
+    )
+    _persist_checkpoint(
+        session["session_id"],
+        retry_id,
+        time.time() + CHECKPOINT_TTL_SECONDS,
+        owner_id,
+        workspace_context,
+        state,
     )
     session["agent_retry"] = {"id": retry_id}
     return retry_id

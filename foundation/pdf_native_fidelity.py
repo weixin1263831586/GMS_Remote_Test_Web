@@ -20,15 +20,71 @@ _PROPERTY_OUTPUT = re.compile(r'^\s*\[[\w.-]+\]:\s*\[[^\]\r\n]*\](?:[ \t]+#.*)?\
 _EMAIL_WRAP = re.compile(r"([A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+)[ \t]*\n[ \t]*([A-Za-z0-9.-]+)")
 _FULL_EMAIL = re.compile(r'[^@\s]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,63}')
 _RICH_ANNOTATION_FIELDS = ('captions', 'references', 'footnotes')
-_ALLOWED_BOXED_NODE_LABELS = frozenset({'code', 'text', 'paragraph', 'section_header', 'title'})
+_ALLOWED_BOXED_NODE_LABELS = frozenset({'code', 'text', 'paragraph', 'section_header', 'title', 'list_item'})
 _PROMPT_RE = re.compile(r'(?:^|[\s:/\w.-])[$#]\s+\S')
 _DIFF_CMD_RE = re.compile(r'(?:^|[$#]\s+)(?:git\s+diff(?:\s|$)|diff\s+--git\s+)')
-_PATH_LABEL_RE = re.compile(r'^(?:[\w.-]+/)+[\w.-]+:$')
+_DIFF_HEADER_RE = re.compile(r'^(?:---\s+a/|---\s+/dev/null|\+\+\+\s+b/|@@\s+-\d+)')
+_PATH_LABEL_RE = re.compile(r'^(?:[\w.-]+/)+[\w.-]+:?$')
 _MOUNT_RECORD_RE = re.compile(r'^(?:/|UUID=|LABEL=)\S+\s+/\S*\s+[A-Za-z0-9_.-]+(?:\s|$)')
+_SHELL_CMD_RE = re.compile(
+    r'^(?:(?:sudo|env)\s+)?(?:'
+    r'source|lunch|make|mm|mma|adb|fastboot|git|repo|chmod|chown|cp|mv|rm|mkdir|cd|export|unset|'
+    r'tar|unzip|zip|curl|wget|python3?|bash|sh|grep|sed|awk|find|cat|echo|ls|ln|patch|keytool|openssl|'
+    r'apksigner|zipalign|aapt2?|avbtool|simg2img|img2simg|java|run\s+(?:cts|gts|vts|sts|tvts|retry)|'
+    r'am|pm|wm|settings|cmd|getprop|setprop|dumpsys|logcat|dmesg|lsusb|whereis|which|write_key|'
+    r'\./[\w./-]+|(?:[\w.-]+/)+[\w.-]+(?=\s+[\w./\'"-])|>\s+(?:[A-Z]\w+TestCases|run\s+|list\s+)'
+    r')(?:\s|$|=)'
+)
+_MAKE_DIRECTIVE_RE = re.compile(
+    r'^(?:ifeq|ifneq|ifdef|ifndef|else|endif|include|-include|\$\(call\s+|\$\(eval\s+)'
+)
+_XML_TAG_RE = re.compile(r'^<\??(?!details\b|summary\b)[A-Za-z_][\w:.-]*(?:[\s/>]|$)', re.I)
+_TEST_CASE_RE = re.compile(r'^[A-Za-z0-9_./-]+#[A-Za-z0-9_./-]+(?:\[[^\]]*\])?(?:\s|$)')
+_LOG_ERROR_RE = re.compile(
+    r'^(?:(?:报错信息|报错\s*log|测试报错)\d*\s*[：:]|(?:[VDIWEF]/[\w.-]+|[VDIWEF]\s+[A-Z][\w.-]+):\s|error:\s|FAILED:\s)',
+    re.I,
+)
+_EXCEPTION_RE = re.compile(
+    r'(?:java\.lang\.\w*(?:Exception|Error)|RuntimeError:|Assertion(?:Failed)?Error:|syntax error:)'
+)
+_PACKAGE_OR_FEATURE_RE = re.compile(r'^(?:package:/\S+=\S+|feature:[a-z0-9_.-]+(?:=\S+)?)$')
+_DOTTED_ANDROID_ID_RE = re.compile(r'^(?:android|com|org)\.[a-z0-9_.-]+(?:=[^\s]+)?$')
+_PATH_INLINE_ASSIGN_RE = re.compile(r'^/?(?:[\w.-]+/)+[\w.-]+:\s*[A-Za-z_][\w.-]*\s*(?::=|\?=|\+=|=)\s*\S+')
+_DEEP_OR_FILE_PATH_RE = re.compile(
+    r'^/?(?:[\w.-]+/){2,}[\w.-]+:?$'
+    r'|^/?(?:[\w.-]+/)+[\w.-]+\.(?:patch|diff|mk|xml|apk|zip|sh|prop|pem|ko|dtsi|c|h|py|json|txt|cfg|conf|rc)$'
+)
+_TREE_LINE_RE = re.compile(r'^[├└│]')
+_CALLOUT_EMOJI_PREFIX_RE = re.compile(r'^[📖💡⚠📌📝🔔]')
+_PAGE_NUMBER_ONLY_RE = re.compile(r'^[-—–·\s]*(?:第\s*)?\d+(?:\s*/\s*\d+)?(?:\s*页)?[-—–·\s]*$')
+_URL_WRAP_RE = re.compile(r'(https?://[^\s\u3400-\u9fff]+)[ \t]*\n[ \t]*([A-Za-z0-9._~:/?#\[\]@!$&\'()*+,;=%-]+)')
+_UNDERSCORE_SPACE_RE = re.compile(r'(?<=[A-Za-z0-9])(?:[ \t]+_[ \t]*|[ \t]*_[ \t]+)(?=[A-Za-z0-9])')
+_NEW_LIST_OR_ITEM_START_RE = re.compile(
+    r'^(?:（\d+）|\(\d+\)|\d+[.、)）]\s*|[•·▪■□●○✅❌📖💡⚠📌📝]|注\s*\d*\s*[：:]|方法\s*\d*\s*[：:])'
+)
+_QUOTE_DASH_TRANSLATE = str.maketrans({
+    '\u201c': '"',
+    '\u201d': '"',
+    '\u2018': "'",
+    '\u2019': "'",
+    '\u2013': '-',
+    '\u2014': '-',
+    '\uff1a': ':',
+    '\uff0c': ',',
+    '\uff1b': ';',
+    '\uff01': '!',
+    '\uff1f': '?',
+    '\uff08': '(',
+    '\uff09': ')',
+    '\ufffe': '-',
+    '\x02': '-',
+})
+_HEADING_PREFIX_RE = re.compile(r'^\s*\d+(?:[.．]\d+)*(?:[.．、\s]*|\s+)')
 _LANGUAGE_ALIASES = {
     'shell': {'shell', 'bash', 'sh'},
     'diff': {'diff', 'patch'},
     'makefile': {'makefile', 'make'},
+    'xml': {'xml'},
 }
 
 
@@ -66,7 +122,7 @@ def _nonempty_lines(source: str) -> list[str]:
 
 
 def _compact(value: str) -> str:
-    return re.sub(r'[\s_]+', '', value.replace('\ufffe', '-').replace('\x02', '-'))
+    return re.sub(r'[\s_]+', '', value.translate(_QUOTE_DASH_TRANSLATE))
 
 
 def _clean(value: str) -> bool:
@@ -321,28 +377,97 @@ def _boxed_code_kind(source: str) -> str | None:
     if not _clean(source):
         return None
     lines = _nonempty_lines(source)
-    if not 2 <= len(lines) <= 500:
+    if not 1 <= len(lines) <= 500:
         return None
-    if _DIFF_CMD_RE.search(lines[0]) and any(re.match(r'^[-+]\s*\S', line) for line in lines[1:]):
+    if _CALLOUT_EMOJI_PREFIX_RE.match(lines[0]):
+        return None
+    has_diff_cmd = any(_DIFF_CMD_RE.search(line) for line in lines[:4])
+    if len(lines) >= 2 and (
+        (has_diff_cmd or any(_DIFF_HEADER_RE.match(line) for line in lines[:4]) or _PATH_LABEL_RE.fullmatch(lines[0]))
+        and (has_diff_cmd or any(re.match(r'^[-+]\s*\S', line) for line in lines[1:]))
+    ):
         return 'diff'
-    if _PROMPT_RE.search(lines[0]) and (
+    if len(lines) >= 2 and _PROMPT_RE.search(lines[0]) and (
         any(re.match(r'^(?:\[[\w.]+]:|[\w.-]+:|\S+\s*[:?+]?=|[-+]\s*\S)', line) for line in lines[1:])
         or any(_PROMPT_RE.search(line) for line in lines[1:])
     ):
         return 'shell'
-    if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]*', lines[0]) and any(
-        re.match(r'^[A-Za-z0-9_.]+#[A-Za-z0-9_]+(?:\s|$)', line) for line in lines[1:]
-    ):
+    if _XML_TAG_RE.match(lines[0]) and lines[-1].endswith('>'):
+        return 'xml'
+    if len(lines) >= 2 and _PATH_LABEL_RE.fullmatch(lines[0]) and _XML_TAG_RE.match(lines[1]) and lines[-1].endswith('>'):
+        return 'xml'
+    if any(_TEST_CASE_RE.match(line) for line in lines):
         return 'text'
-    assignments = sum(_assignment(line) for line in lines)
-    if assignments and all(_assignment(line) or line.startswith('#') for line in lines):
+    if len(lines) >= 2 and all(_PROPERTY_OUTPUT.fullmatch(line) for line in lines):
+        return 'text'
+    if any(_LOG_ERROR_RE.match(line) for line in lines[:3]) or any(_EXCEPTION_RE.search(line) for line in lines[:4]):
+        return 'text'
+    assignments = sum(_assignment(line) or bool(_PATH_INLINE_ASSIGN_RE.match(line)) for line in lines)
+    make_directives = sum(bool(_MAKE_DIRECTIVE_RE.match(line)) for line in lines)
+    if assignments and all(
+        _assignment(line)
+        or _PATH_INLINE_ASSIGN_RE.match(line)
+        or _MAKE_DIRECTIVE_RE.match(line)
+        or line.startswith('#')
+        or _PATH_LABEL_RE.fullmatch(line)
+        or line.endswith('\\')
+        or re.fullmatch(r'[\w./:=-]+(?:\s*\\)?', line)
+        for line in lines
+    ):
+        return 'makefile'
+    if make_directives >= 1 and (
+        assignments >= 1 or any(tok in line for line in lines for tok in ('PRODUCT_', 'BOARD_', 'TARGET_', 'LOCAL_'))
+    ):
+        return 'makefile'
+    if any(_PATH_INLINE_ASSIGN_RE.match(line) for line in lines[:3]):
         return 'makefile'
     # A file-path label and multiple concrete configuration records are
     # technical evidence even when a single region mixes several file types.
     if (
-        _PATH_LABEL_RE.fullmatch(lines[0])
+        len(lines) >= 2
+        and _PATH_LABEL_RE.fullmatch(lines[0])
         and sum(bool(_assignment(line) or _MOUNT_RECORD_RE.match(line)) for line in lines[1:]) >= 2
     ):
+        return 'text'
+    if not any(ch in source for ch in '。！？') and (
+        _PROMPT_RE.search(lines[0])
+        or _SHELL_CMD_RE.match(lines[0])
+        or (len(lines) >= 2 and sum(bool(_SHELL_CMD_RE.match(line) or _PROMPT_RE.search(line)) for line in lines) >= 2)
+    ):
+        return 'shell'
+    if len(lines) >= 2 and any(_PROMPT_RE.search(line) for line in lines[1:]):
+        return 'shell'
+    if len(lines) == 1 and (
+        _DEEP_OR_FILE_PATH_RE.fullmatch(lines[0]) or _PACKAGE_OR_FEATURE_RE.fullmatch(lines[0])
+    ):
+        return 'text'
+    if len(lines) >= 2 and all(
+        _PATH_LABEL_RE.fullmatch(line)
+        or _TREE_LINE_RE.match(line)
+        or _PACKAGE_OR_FEATURE_RE.fullmatch(line)
+        or _DOTTED_ANDROID_ID_RE.fullmatch(line)
+        for line in lines
+    ) and not all(line.startswith(('http://', 'https://')) for line in lines):
+        return 'text'
+    if (
+        len(lines) >= 2
+        and any(re.match(r'^[a-zA-Z_][\w-]*\s*=\s*[^=\n]+', line) for line in lines[:2])
+        and any(ch in source for ch in '{}();')
+    ):
+        return 'text'
+    if (
+        len(lines) >= 2
+        and any(re.match(r'^(?:解决方法|报告|日志)\d*\s*[：:]', line) for line in lines[:2])
+        and any(re.search(r'(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+|\'[a-z0-9_-]+\'|--[a-z0-9-]+|:=)', line) for line in lines)
+    ):
+        return 'text'
+    if len(lines) >= 3 and sum(bool(re.match(r'^(?:测试项|提示|\d+[.、)])', line)) for line in lines) >= 3:
+        return 'text'
+    if source.count('→') >= 3:
+        return 'text'
+    if len(lines) >= 3 and sum(line.startswith(('✅', '❌')) for line in lines) >= 3:
+        return 'text'
+    if len(lines) >= 2 and re.match(r'^Module\s+Size\s+Used\s+by$', lines[0]):
         return 'text'
     return None
 
@@ -421,7 +546,7 @@ def _boxed_code_corroborated(source: str, fragments: list[str]) -> bool:
     """
     if not _boxed_code_kind(source) or not fragments or not all(_clean(part) for part in fragments):
         return False
-    tokens = source.split()
+    tokens = source.translate(_QUOTE_DASH_TRANSLATE).split()
     native = ''.join(tokens)
     boundaries: list[tuple[int, int]] = []
     offset = 0
@@ -431,8 +556,12 @@ def _boxed_code_corroborated(source: str, fragments: list[str]) -> bool:
     covered = bytearray(len(native))
 
     for part in fragments:
-        if not _claim_uncovered_span(native, covered, ''.join(part.split())):
-            if not all(_claim_uncovered_span(native, covered, token, boundaries=boundaries) for token in part.split()):
+        normalized_part = part.translate(_QUOTE_DASH_TRANSLATE)
+        if not _claim_uncovered_span(native, covered, ''.join(normalized_part.split())):
+            if not all(
+                _claim_uncovered_span(native, covered, token, boundaries=boundaries)
+                for token in normalized_part.split()
+            ):
                 return False
     complete = 0
     for start, end in boundaries:
@@ -506,13 +635,21 @@ def _collect_boxed_region_candidates(
     width: float,
     height: float,
     is_property_output: bool,
+    source: str = '',
 ) -> tuple[list[tuple[int, Any]], bool]:
     """Gather contiguous Docling leaf items covered by a proven code box."""
     items = list(document.iterate_items(page_no=number, traverse_pictures=True))
     selected: list[tuple[int, Any]] = []
     ambiguous = False
-    for index, (item, _) in enumerate(items):
+    leaf_index = -1
+    compact_source = _compact(source) if source else ''
+    for item, _ in items:
         prov = getattr(item, 'prov', [])
+        if not prov and getattr(item, 'children', None):
+            # Ignore layout container nodes (e.g. ListGroup wrapping +/- lines inside a code box)
+            # so contiguity tracks actual content leaves rather than tree wrappers.
+            continue
+        leaf_index += 1
         overlaps = []
         for p in prov:
             if p.page_no != number:
@@ -523,7 +660,8 @@ def _collect_boxed_region_candidates(
         if not overlaps:
             continue
         # Ignore only edge-touching nodes whose vertical center is outside
-        # a proven property region. Normal code regions keep strict bounds.
+        # a proven property region. Normal code regions keep strict bounds
+        # with modest padding tolerance for rounded vector code boxes.
         if is_property_output and len(overlaps) == 1 and not _property_node_bounds(box, overlaps[0]):
             if not box[1] <= (overlaps[0][1] + overlaps[0][3]) / 2 <= box[3]:
                 continue
@@ -531,7 +669,14 @@ def _collect_boxed_region_candidates(
         contained = len(overlaps) == 1 and (
             _property_node_bounds(box, overlaps[0])
             if is_property_output
-            else _contains_box(box, overlaps[0], tolerance=1)
+            else _contains_box(box, overlaps[0], tolerance=6)
+        )
+        # Allow a bare-URL hyperlink inside a code box when the URL text is
+        # already present verbatim in the native source (e.g. Gerrit links in
+        # git diff boxes), while still blocking captions/footnotes/references.
+        hyperlink = getattr(item, 'hyperlink', None)
+        blocking_annotation = any(getattr(item, key, None) for key in _RICH_ANNOTATION_FIELDS) or (
+            bool(hyperlink) and (not compact_source or _compact(str(hyperlink)) not in compact_source)
         )
         if (
             len(prov) != 1
@@ -539,11 +684,11 @@ def _collect_boxed_region_candidates(
             or label not in _ALLOWED_BOXED_NODE_LABELS
             or not isinstance(getattr(item, 'text', None), str)
             or item.children
-            or _has_rich_annotations(item)
+            or blocking_annotation
         ):
             ambiguous = True
             break
-        selected.append((index, item))
+        selected.append((leaf_index, item))
     return selected, ambiguous
 
 
@@ -574,8 +719,22 @@ def _unwrap_native(source: str) -> str:
         ),
         source,
     )
-    source = re.sub(r'(?<=[\u3400-\u9fff])[ \t]*\n[ \t]*(?=[\u3400-\u9fff])', '', source)
-    return re.sub(r'\s+', ' ', source).strip()
+    # Rejoin URLs wrapped across lines (e.g. narrow table cells) before
+    # collapsing remaining line breaks to spaces.
+    prev = None
+    while prev != source:
+        prev = source
+        source = _URL_WRAP_RE.sub(r'\1\2', source)
+    source = re.sub(
+        r'(?<=[\u3400-\u9fff\u3000-\u303f\uff00-\uffef])[ \t]*\n[ \t]*(?=[\u3400-\u9fff\u3000-\u303f\uff00-\uffef])',
+        '',
+        source,
+    )
+    source = re.sub(r'\s+', ' ', source).strip()
+    source = _UNDERSCORE_SPACE_RE.sub('_', source)
+    source = re.sub(r'[ \t]+(?=[”’）】》」』、，。；：！？])', '', source)
+    source = re.sub(r'(?<=[“‘（【《「『])[ \t]+', '', source)
+    return source
 
 
 def restore_code_lines(source: str) -> str:
@@ -631,12 +790,17 @@ def reconcile_text(current: str, source: str, *, code: bool = False) -> str:
     """Only change whitespace/underscores when the same region proves the text."""
     # PDFium uses U+FFFE in full-page text and U+0002 in bounded text
     # for some visually rendered discretionary hyphens. Accept the mapping
-    # only if the existing layout text corroborates the literal hyphen.
+    # when layout corroborates either the hyphen or a hyphen-dropped wrap.
     if '\ufffe' in source or '\x02' in source:
-        if '-' not in current or _compact(current) != _compact(source):
+        hyphenated = source.replace('\ufffe', '-').replace('\x02', '-')
+        dropped = source.replace('\ufffe', '').replace('\x02', '')
+        if (_compact(current) == _compact(hyphenated) and '-' in current) or _compact(current) == _compact(dropped):
+            source = hyphenated
+        else:
             return _restore_corroborated_continuations(current, source) if code else current
-        source = source.replace('\ufffe', '-').replace('\x02', '-')
-    if not _clean(source) or not _compact(current) or _compact(current) != _compact(source):
+    if not _clean(source) or not _compact(current):
+        return _restore_corroborated_continuations(current, source) if code else current
+    if _compact(current) != _compact(source) and _compact(current) != _compact(source.replace('-', '')):
         return _restore_corroborated_continuations(current, source) if code else current
     source = _normalize_newlines(source).strip()
     if code:
@@ -934,13 +1098,55 @@ def reconcile_wrapped_rows(
     data.num_rows = len(set(bands))
 
 
-def reconcile_table(table: Any, textpage: Any, width: float, height: float) -> None:
-    """Use each cell's own native coordinates; never move data across cells."""
+def reconcile_table(
+    table: Any,
+    textpage: Any,
+    width: float,
+    height: float,
+    paths: list[tuple[float, float, float, float]] | None = None,
+    table_box: tuple[float, float, float, float] | None = None,
+) -> None:
+    """Use each cell's own native coordinates; never move data across cells.
+
+    When native horizontal rules are available and sibling cells in the same row
+    sit cleanly inside one ruled band, clip any vertically spilling cell box to
+    that band before extracting native text so adjacent rows do not bleed in.
+    """
+    rules = _horizontal_rules(paths, table_box) if paths and table_box else []
+    row_bands: dict[int, tuple[float, float]] = {}
+    if len(rules) >= 3:
+        by_row: dict[int, list[tuple[float, float, float, float]]] = {}
+        for cell in table.data.table_cells:
+            if getattr(cell, 'row_span', 1) != 1:
+                continue
+            box = _box_bounds(getattr(cell, 'bbox', None), height)
+            if _inside(box, width, height) and (getattr(cell, 'text', '') or '').strip():
+                by_row.setdefault(cell.start_row_offset_idx, []).append(box)
+        for row_idx, boxes in by_row.items():
+            # Identify a band that strictly encloses at least one cell in this row
+            # (e.g. the narrow key column) while another cell spills downward.
+            strict_bands = []
+            for b in boxes:
+                for i in range(len(rules) - 1):
+                    if b[1] >= rules[i + 1] - 1.5 and b[3] <= rules[i] + 1.5:
+                        strict_bands.append((rules[i + 1], rules[i]))
+                        break
+            if strict_bands and len(set(strict_bands)) == 1:
+                row_bands[row_idx] = strict_bands[0]
+
     for cell in table.data.table_cells:
         current = getattr(cell, 'text', None)
         box = _box_bounds(getattr(cell, 'bbox', None), height)
         if not isinstance(current, str) or not current.strip() or not _inside(box, width, height):
             continue
+        band = row_bands.get(getattr(cell, 'start_row_offset_idx', -1))
+        if band and getattr(cell, 'row_span', 1) == 1 and (box[1] < band[0] - 2.0 or box[3] > band[1] + 2.0):
+            clipped = (box[0], max(box[1], band[0]), box[2], min(box[3], band[1]))
+            if clipped[3] > clipped[1] + 2.0:
+                clipped_src = _bounded_text(textpage, clipped)
+                if _clean(clipped_src) and _compact(clipped_src) in _compact(current):
+                    cell.text = _unwrap_native(clipped_src)
+                    continue
         source = textpage.get_text_bounded(*box)
         cell.text = reconcile_text(current, source)
 
@@ -1000,7 +1206,7 @@ def _reconcile_page_items(ctx: _PageContext) -> None:
         label = _item_label(item)
         if label in {'table', 'document_index'} and getattr(item, 'data', None):
             reconcile_wrapped_rows(item, ctx.textpage, ctx.width, ctx.height, ctx.paths, box)
-            reconcile_table(item, ctx.textpage, ctx.width, ctx.height)
+            reconcile_table(item, ctx.textpage, ctx.width, ctx.height, ctx.paths, box)
             continue
         if label == 'picture':
             continue
@@ -1032,6 +1238,22 @@ def _reconcile_page_items(ctx: _PageContext) -> None:
             _update_item_text_only(item, prov_item, corrected)
 
 
+def _single_code_box_corroborated(source: str, current: str) -> bool:
+    """Allow native multi-line recovery when a single CodeItem was flattened or lost wrap hyphens."""
+    if not _boxed_code_kind(source) or not _clean(current):
+        return False
+    a = re.sub(r'[\s_-]+', '', source.translate(_QUOTE_DASH_TRANSLATE))
+    b = re.sub(r'[\s_-]+', '', current.translate(_QUOTE_DASH_TRANSLATE))
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    if len(source.splitlines()) <= len(current.splitlines()):
+        return False
+    common = sum((Counter(a) & Counter(b)).values())
+    return common / max(len(a), len(b)) >= 0.92
+
+
 def _reconcile_boxed_code(
     document: Any,
     number: int,
@@ -1049,8 +1271,14 @@ def _reconcile_boxed_code(
         source = _bounded_text(textpage, box)
         if not source or len(source) > 20000:
             continue
+        # PDFium emits U+0002 / U+FFFE for discretionary line-wrap hyphens in
+        # bounded text. Normalize before candidate collection and matching.
+        if '\x02' in source or '\ufffe' in source:
+            source = source.replace('\ufffe', '-').replace('\x02', '-')
         property_output = bool(_property_output_lines(source))
-        selected, ambiguous = _collect_boxed_region_candidates(document, number, box, width, height, property_output)
+        selected, ambiguous = _collect_boxed_region_candidates(
+            document, number, box, width, height, property_output, source=source
+        )
         if ambiguous or not selected:
             _raise_if_property_output_unresolved(number, property_output, 'ambiguous region')
             continue
@@ -1058,22 +1286,34 @@ def _reconcile_boxed_code(
         if any(index != first_index + offset for offset, (index, _) in enumerate(selected)):
             _raise_if_property_output_unresolved(number, property_output, 'noncontiguous layout')
             continue
-        same_parent = all(item.parent == first.parent for _, item in selected)
-        fragments = [item.text for _, item in selected]
+        same_layer = all(
+            getattr(item, 'content_layer', None) == getattr(first, 'content_layer', None) for _, item in selected
+        )
+        compact_source = _compact(source)
+        fragments = []
+        for _, item in selected:
+            text = item.text
+            if _item_label(item) == 'list_item':
+                marker = (getattr(item, 'marker', None) or '').strip()
+                if marker in {'+', '-', '*'} and not text.lstrip().startswith(marker):
+                    candidate = f'{marker} {text}'
+                    if _compact(candidate) in compact_source:
+                        text = candidate
+            fragments.append(text)
         if property_output:
             # A complete existing code node can be accepted directly. For
             # sparse fragments, require the stronger literal property proof
             # even when Docling gave the leaves different parent groups.
             exact = len(selected) == 1 and re.sub(r'\s+', '', first.text) == re.sub(r'\s+', '', source)
             literal = _sparse_property_output_matches(source, selected, textpage, box, width, height)
-            same_layer = all(
-                getattr(item, 'content_layer', None) == getattr(first, 'content_layer', None) for _, item in selected
-            )
             if not same_layer or not (exact or literal):
                 _raise_if_property_output_unresolved(number, property_output, 'unverified fragments')
                 continue
-        elif not same_parent or not (
-            _boxed_code_matches(source, fragments) or _boxed_code_corroborated(source, fragments)
+        elif not same_layer or not (
+            _boxed_code_matches(source, fragments)
+            or _boxed_code_corroborated(source, fragments)
+            or (len(selected) == 1 and _item_label(first) == 'code' and _single_code_box_corroborated(source, first.text))
+            or _single_code_box_corroborated(source, '\n'.join(fragments))
         ):
             continue
         if glyph_lines is None:
@@ -1106,7 +1346,17 @@ def _reconcile_text_pictures(ctx: _PageContext) -> None:
             continue
         source = _bounded_text(ctx.textpage, box)
         kind = picture_text_kind(source, box, ctx.images)
-        if not kind or not _picture_children_match(ctx.document, item, source, kind):
+        if not kind:
+            # Delete empty decorative/vector placeholder pictures that have no
+            # raster image and no text, preventing "Image not available" noise.
+            if (
+                not any(_boxes_intersect(box, image_box) for image_box in ctx.images)
+                and not source.strip()
+                and not getattr(item, 'children', None)
+            ):
+                ctx.document.delete_items(node_items=[item])
+            continue
+        if not _picture_children_match(ctx.document, item, source, kind):
             continue
         # A matching sibling can already represent this exact region.
         duplicate = False
@@ -1139,7 +1389,337 @@ class _PageItemPipelineContext(_PageContext):
     document: Any = None
 
 
-def reconcile_native_document(path: Any, document: Any) -> None:
+def _heading_key(text: str) -> str:
+    normalized = unicodedata.normalize('NFKC', text or '')
+    normalized = _HEADING_PREFIX_RE.sub('', normalized)
+    return re.sub(r'[\s\W_]+', '', normalized).lower()
+
+
+def _demote_false_heading(document: Any, item: Any, provenance: Any, *, bold: bool = True) -> None:
+    """Demote a body-sized or colon-lead-in line misclassified as a section header."""
+    from docling_core.types.doc import DocItemLabel, TextItem
+
+    text = getattr(item, 'text', '')
+    fields: dict[str, Any] = dict(
+        self_ref='#',
+        label=DocItemLabel.TEXT,
+        text=text,
+        orig=getattr(item, 'orig', text),
+        prov=[provenance],
+        content_layer=item.content_layer,
+    )
+    if bold:
+        try:
+            from docling_core.types.doc import Formatting
+
+            fields['formatting'] = Formatting(bold=True)
+        except Exception:
+            pass
+    document.replace_item(new_item=TextItem(**fields), old_item=item)
+
+
+def _page_body_line_heights(document: Any, page_no: int, width: float, height: float) -> list[float]:
+    heights: list[float] = []
+    for item, _ in document.iterate_items(page_no=page_no, traverse_pictures=False):
+        if _item_label(item) not in {'text', 'paragraph'}:
+            continue
+        resolved = _single_page_bounds(item, page_no, width, height)
+        if resolved is None:
+            continue
+        _, box = resolved
+        text = getattr(item, 'text', '') or ''
+        line_count = max(1, len([ln for ln in text.splitlines() if ln.strip()]))
+        if line_count == 1 and 6.0 <= (box[3] - box[1]) <= 20.0:
+            heights.append(box[3] - box[1])
+    return heights
+
+
+def _header_repeat_key(text: str) -> str:
+    """Normalize a page_header text ignoring digits so running headers group together."""
+    return re.sub(r'[\d\s\W_]+', '', unicodedata.normalize('NFKC', text or '')).lower()
+
+
+def _rescue_false_page_headers(
+    ctx: _PageItemPipelineContext,
+    repeated_header_keys: set[str],
+    code_boxes: list[tuple[float, float, float, float]],
+) -> None:
+    """Promote unique top-of-page body/code items misclassified as page_header back to BODY."""
+    from docling_core.types.doc import ContentLayer, DocItemLabel, TextItem
+
+    for item, _ in list(ctx.document.iterate_items(page_no=ctx.number, traverse_pictures=False)):
+        if _item_label(item) != 'page_header':
+            continue
+        text = getattr(item, 'text', None)
+        if not isinstance(text, str) or not text.strip() or item.children or _has_rich_annotations(item):
+            continue
+        stripped = text.strip()
+        if _PAGE_NUMBER_ONLY_RE.fullmatch(stripped):
+            continue
+        key = _header_repeat_key(stripped)
+        if key and key in repeated_header_keys:
+            continue
+        resolved = _single_page_bounds(item, ctx.number, ctx.width, ctx.height)
+        if resolved is None:
+            continue
+        prov_item, box = resolved
+        in_code_box = any(_contains_box(cb, box, tolerance=6) for cb in code_boxes)
+        substantive = (
+            in_code_box
+            or len(stripped) >= 12
+            or stripped.endswith(('：', ':', '。', '，', ',', '）', ')'))
+            or bool(_boxed_code_kind(stripped))
+        )
+        if not substantive:
+            continue
+        new_item = TextItem(
+            self_ref='#',
+            label=DocItemLabel.TEXT,
+            text=text,
+            orig=getattr(item, 'orig', text),
+            prov=[prov_item],
+            content_layer=ContentLayer.BODY,
+        )
+        ctx.document.replace_item(new_item=new_item, old_item=item)
+
+
+def _demote_false_code_blocks(ctx: _PageItemPipelineContext) -> None:
+    """Demote callout notes or plain CJK prose misclassified as CodeItem back to TextItem."""
+    from docling_core.types.doc import DocItemLabel, TextItem
+
+    for item, _ in list(ctx.document.iterate_items(page_no=ctx.number, traverse_pictures=False)):
+        if _item_label(item) != 'code' or item.children or _has_rich_annotations(item):
+            continue
+        text = getattr(item, 'text', None)
+        if not isinstance(text, str) or not text.strip():
+            continue
+        stripped = text.strip()
+        is_callout = bool(_CALLOUT_EMOJI_PREFIX_RE.match(stripped))
+        is_plain_prose = (
+            _boxed_code_kind(stripped) is None
+            and len(stripped) <= 220
+            and bool(re.search(r'[\u4e00-\u9fff]', stripped))
+            and not any(tok in stripped for tok in ('$ ', 'git ', ':=', '+=', '<?', '</', '{', '}', '-->', '├──', '└──'))
+            and (stripped.endswith(('。', '！', '？', '）', ')')) or '计算公式' in stripped)
+        )
+        if not (is_callout or is_plain_prose):
+            continue
+        resolved = _single_page_bounds(item, ctx.number, ctx.width, ctx.height)
+        if resolved is None:
+            continue
+        prov_item, _ = resolved
+        unwrapped = _unwrap_native(stripped)
+        new_item = TextItem(
+            self_ref='#',
+            label=DocItemLabel.TEXT,
+            text=unwrapped,
+            orig=getattr(item, 'orig', stripped),
+            prov=[prov_item.model_copy(update={'charspan': (0, len(unwrapped))})],
+            content_layer=item.content_layer,
+        )
+        ctx.document.replace_item(new_item=new_item, old_item=item)
+
+
+def _join_fragment_text(left_text: str, right_text: str) -> str:
+    """Join two split prose/identifier fragments without corrupting CJK or identifier boundaries."""
+    a = left_text.rstrip()
+    b = right_text.lstrip()
+    if not a:
+        return b
+    if not b:
+        return a
+    if a[-1] in '-_/.（(“‘"\'' or b[0] in '-_/.）)”’"\'：:，,。；;！？':
+        return a + b
+    if '\u4e00' <= a[-1] <= '\u9fff' and '\u4e00' <= b[0] <= '\u9fff':
+        return a + b
+    return f'{a} {b}'
+
+
+def _should_merge_split_fragments(
+    left_text: str,
+    right_text: str,
+    left_box: tuple[float, float, float, float],
+    right_box: tuple[float, float, float, float],
+    body_height: float,
+    *,
+    left_label: str,
+    right_label: str,
+) -> bool:
+    """Detect intra-sentence or intra-identifier splits using PDF geometry and grammar cues."""
+    a = left_text.strip()
+    b = right_text.strip()
+    if not a or not b:
+        return False
+    if _NEW_LIST_OR_ITEM_START_RE.match(b):
+        return False
+    line_h = max(body_height, 10.0)
+    center_a = (left_box[1] + left_box[3]) / 2
+    center_b = (right_box[1] + right_box[3]) / 2
+    same_line = abs(center_a - center_b) <= max(line_h * 0.65, 6.5) and right_box[0] >= left_box[2] - 8.0
+    vertical_gap = left_box[1] - right_box[3]
+    next_line = -4.0 <= vertical_gap <= max(line_h * 1.45, 16.0)
+    if not (same_line or next_line):
+        return False
+
+    # 1. Same visual line split (e.g. "（13）testZeroTouch_" + "zeroTouchWrapperLaunched 报错：...")
+    if same_line:
+        return True
+    # 2. Identifier or path split across a line wrap (e.g. "/GMS-Test-" / "Suite/...", "Make" / "_Model_...")
+    if (a.endswith(('_', '-', '/')) and re.match(r'^[A-Za-z0-9_./:-]', b)) or (
+        re.search(r'[A-Za-z0-9]$', a) and b.startswith('_')
+    ):
+        return True
+    # 3. Unclosed parenthesis or double quote in left fragment (e.g. "使能下面三个" / "宏）：")
+    if a.count('（') > a.count('）') or a.count('(') > a.count(')') or (a.count('"') % 2 == 1):
+        return True
+    # 4. Incomplete lead-in sentence wrapped onto next line (e.g. "根据报错信息修改应用" / "android:targetSdkVersion：")
+    if (
+        left_label != 'section_header'
+        and not a.endswith(('。', '！', '？', '：', ':', ';', '；', '）', ')'))
+        and (
+            b.endswith(('：', ':', '）', ')'))
+            or (right_label == 'list_item' and len(b) <= 24 and b.endswith(('：', ':', '）', ')', '。')))
+            or (re.search(r'[\u4e00-\u9fff]$', a) and re.match(r'^[a-z0-9_.:/"\']', b))
+        )
+    ):
+        return True
+    return False
+
+
+def _merge_split_paragraphs(
+    ctx: _PageItemPipelineContext,
+    body_height: float,
+    page_bookmarks: dict[str, int],
+) -> None:
+    """Rejoin intra-sentence and intra-identifier fragments split by Docling layout segmentation."""
+    from docling_core.types.doc import DocItemLabel, TextItem
+
+    eligible_labels = {'text', 'paragraph', 'list_item', 'section_header'}
+    changed = True
+    while changed:
+        changed = False
+        items = [
+            item
+            for item, _ in ctx.document.iterate_items(page_no=ctx.number, traverse_pictures=False)
+            if _item_label(item) in eligible_labels
+            and isinstance(getattr(item, 'text', None), str)
+            and not getattr(item, 'children', None)
+        ]
+        for left, right in pairwise(items):
+            if (
+                getattr(left, 'content_layer', None) != getattr(right, 'content_layer', None)
+                or _has_rich_annotations(left)
+                or _has_rich_annotations(right)
+            ):
+                continue
+            left_label, right_label = _item_label(left), _item_label(right)
+            if left_label == 'section_header' and _heading_key(left.text) in page_bookmarks:
+                continue
+            if right_label == 'section_header':
+                continue
+            l_res = _single_page_bounds(left, ctx.number, ctx.width, ctx.height)
+            r_res = _single_page_bounds(right, ctx.number, ctx.width, ctx.height)
+            if l_res is None or r_res is None:
+                continue
+            l_prov, l_box = l_res
+            r_prov, r_box = r_res
+            if not _should_merge_split_fragments(
+                left.text,
+                right.text,
+                l_box,
+                r_box,
+                body_height,
+                left_label=left_label,
+                right_label=right_label,
+            ):
+                continue
+            merged_text = _join_fragment_text(left.text, right.text)
+            enclosing = type(l_prov.bbox).enclosing_bbox(
+                [l_prov.bbox.to_bottom_left_origin(ctx.height), r_prov.bbox.to_bottom_left_origin(ctx.height)]
+            )
+            new_prov = l_prov.model_copy(update={'bbox': enclosing, 'charspan': (0, len(merged_text))})
+            if left_label == 'section_header':
+                replacement = TextItem(
+                    self_ref='#',
+                    label=DocItemLabel.TEXT,
+                    text=merged_text,
+                    orig=merged_text,
+                    prov=[new_prov],
+                    content_layer=left.content_layer,
+                )
+                ctx.document.replace_item(new_item=replacement, old_item=left)
+            else:
+                left.text = merged_text
+                left.orig = merged_text
+                left.prov = [new_prov]
+            ctx.document.delete_items(node_items=[right])
+            changed = True
+            break
+
+
+def _reconcile_page_headings(
+    ctx: _PageItemPipelineContext,
+    page_bookmarks: dict[str, int],
+    has_document_bookmarks: bool,
+    doc_body_height: float = 0.0,
+    all_bookmark_keys: set[str] | None = None,
+) -> None:
+    """Align SectionHeaderItem levels to embedded PDF bookmarks and demote body-sized false headings."""
+    if not has_document_bookmarks:
+        return
+    items = list(ctx.document.iterate_items(page_no=ctx.number, traverse_pictures=False))
+    page_heights = _page_body_line_heights(ctx.document, ctx.number, ctx.width, ctx.height)
+    body_height = median(page_heights) if page_heights else doc_body_height
+
+    for item, _ in items:
+        label = _item_label(item)
+        if label != 'section_header':
+            continue
+        text = getattr(item, 'text', None)
+        if not isinstance(text, str) or not text.strip():
+            continue
+        stripped = text.strip()
+        key = _heading_key(stripped)
+        if key and key in page_bookmarks:
+            target_level = min(6, max(1, int(page_bookmarks[key])))
+            if hasattr(item, 'level'):
+                item.level = target_level
+            continue
+        # Not in the author's bookmark tree: demote body-sized bold lines (e.g. 免责声明/商标声明),
+        # merged multi-entry TOC lines, and colon-ending lead-in sentences (e.g. 说明：/报错：).
+        resolved = _single_page_bounds(item, ctx.number, ctx.width, ctx.height)
+        if resolved is None or item.children or _has_rich_annotations(item):
+            continue
+        prov_item, box = resolved
+        # Detect merged multi-line TOC headings (e.g. "# 豁免申请附录 A ...附录 B ...").
+        if ctx.textpage is not None and all_bookmark_keys:
+            native_lines = _nonempty_lines(_bounded_text(ctx.textpage, box))
+            if len(native_lines) >= 2 and sum(_heading_key(ln) in all_bookmark_keys for ln in native_lines) >= 2:
+                joined = '\n\n'.join(native_lines)
+                item.text = joined
+                _demote_false_heading(ctx.document, item, prov_item, bold=False)
+                continue
+        line_count = max(1, len([ln for ln in stripped.splitlines() if ln.strip()]))
+        # Estimate visual line count when a long non-bookmark sentence wraps inside one box.
+        box_width = max(1.0, box[2] - box[0])
+        if body_height and line_count == 1 and (box[3] - box[1]) > body_height * 1.6 and len(stripped) > 25:
+            est_lines = max(1, round((box[3] - box[1]) / max(body_height * 1.25, 10.0)))
+            per_line_height = (box[3] - box[1]) / est_lines
+        else:
+            per_line_height = (box[3] - box[1]) / line_count
+        is_colon_leadin = stripped.endswith(('：', ':'))
+        is_body_sized = bool(body_height) and per_line_height <= body_height * 1.25
+        if is_colon_leadin or is_body_sized or (len(stripped) > 45 and box_width > ctx.width * 0.6):
+            keep_bold = not is_colon_leadin and len(stripped) <= 35
+            _demote_false_heading(ctx.document, item, prov_item, bold=keep_bold)
+
+
+def reconcile_native_document(
+    path: Any,
+    document: Any,
+    *,
+    bookmarks: list[dict[str, Any]] | None = None,
+) -> None:
     """Use Docling's reading order and bbox; PDFium supplies native characters.
 
     Pipeline per page: raw extraction -> structure validation -> fidelity repair
@@ -1151,9 +1731,39 @@ def reconcile_native_document(path: Any, document: Any) -> None:
 
     from foundation.document_progress import emit_document_progress
 
+    bookmarks_by_page: dict[int, dict[str, int]] = {}
+    all_bookmark_keys: set[str] = set()
+    has_document_bookmarks = bool(bookmarks)
+    for entry in bookmarks or ():
+        page_no = entry.get('page')
+        title = entry.get('title')
+        level = entry.get('level', 1)
+        if isinstance(page_no, int) and isinstance(title, str):
+            key = _heading_key(title)
+            if key:
+                all_bookmark_keys.add(key)
+                bookmarks_by_page.setdefault(page_no, {}).setdefault(key, int(level) if isinstance(level, int) else 1)
+
+    header_pages: dict[str, set[int]] = {}
+    for item, _ in document.iterate_items(traverse_pictures=False):
+        if _item_label(item) != 'page_header':
+            continue
+        text = getattr(item, 'text', None)
+        prov = getattr(item, 'prov', None) or ()
+        if isinstance(text, str) and text.strip() and len(prov) == 1:
+            key = _header_repeat_key(text)
+            if key:
+                header_pages.setdefault(key, set()).add(prov[0].page_no)
+    repeated_header_keys = {key for key, pages in header_pages.items() if len(pages) >= 2}
+
     pdf = pdfium.PdfDocument(str(path))
     try:
         numbers = sorted(document.pages)
+        doc_body_heights: list[float] = []
+        for number in numbers:
+            size = document.pages[number].size
+            doc_body_heights.extend(_page_body_line_heights(document, number, size.width, size.height))
+        doc_body_height = median(doc_body_heights) if doc_body_heights else 0.0
         for completed, number in enumerate(numbers, 1):
             page = pdf[number - 1]
             try:
@@ -1171,6 +1781,8 @@ def reconcile_native_document(path: Any, document: Any) -> None:
                         paths=raw_ctx.paths,
                         document=document,
                     )
+                    code_boxes = _native_code_backgrounds(page, ctx.width, ctx.height)
+                    _rescue_false_page_headers(ctx, repeated_header_keys, code_boxes)
                     while _merge_one_split_code(document, number, textpage, ctx.width, ctx.height):
                         pass
                     _reconcile_page_items(ctx)
@@ -1182,10 +1794,19 @@ def reconcile_native_document(path: Any, document: Any) -> None:
                         textpage,
                         ctx.width,
                         ctx.height,
-                        _native_code_backgrounds(page, ctx.width, ctx.height),
+                        code_boxes,
                         ctx.images,
                     )
+                    _demote_false_code_blocks(ctx)
                     _reconcile_text_pictures(ctx)
+                    _merge_split_paragraphs(ctx, doc_body_height, bookmarks_by_page.get(number, {}))
+                    _reconcile_page_headings(
+                        ctx,
+                        bookmarks_by_page.get(number, {}),
+                        has_document_bookmarks,
+                        doc_body_height=doc_body_height,
+                        all_bookmark_keys=all_bookmark_keys,
+                    )
                 finally:
                     textpage.close()
             finally:

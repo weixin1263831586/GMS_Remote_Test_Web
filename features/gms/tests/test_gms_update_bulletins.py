@@ -2,7 +2,6 @@
 
 import json
 import sqlite3
-from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -17,9 +16,7 @@ from features.gms.parsing import matched_excerpt
 from features.gms.radar.scanning import batch_changes, inventory_counts
 from features.gms.sources import SOURCES
 from features.gms.update_records import (
-    SCHEMA_VERSION,
     bulletin_detail_coverage,
-    init_db,
     query_bulletin_patches,
     sync_source,
 )
@@ -177,30 +174,6 @@ async def test_both_page_apis_search_detail_content(index, tmp_path, monkeypatch
                                                                android_version='', limit=100, offset=0)
     assert result['meta']['total'] == 1 and result['data']['coverage_complete']
     assert query_bulletin_patches(conn, q='%')['total'] == 0
-
-
-def test_schema_migration_is_process_safe_and_preserves_legacy_records(tmp_path):
-    path = tmp_path / 'legacy.sqlite3'
-    with sqlite3.connect(path) as conn:
-        conn.execute('CREATE TABLE gms_update_bulletin_patches ('
-                     'source_key TEXT,item_key TEXT,year TEXT,patch_id TEXT,description TEXT,'
-                     'bulletin_month TEXT,deadline TEXT,content_hash TEXT,first_seen_at TEXT,last_seen_at TEXT,'
-                     'PRIMARY KEY(source_key,item_key))')
-        conn.execute("INSERT INTO gms_update_bulletin_patches VALUES ('gms_bulletins','old','2026','A-123456789',"
-                     "'Legacy fix','November','2027-03-26','hash','2026-11-14','2026-11-14')")
-        conn.execute('PRAGMA user_version=1')
-
-    def migrate(_):
-        with sqlite3.connect(path, timeout=10) as conn:
-            init_db(conn)
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(migrate, range(4)))
-    with sqlite3.connect(path) as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
-        assert conn.execute('SELECT patch_id,detail_status FROM gms_update_bulletin_patches').fetchone() == (
-            'A-123456789', 'not_scanned',
-        )
-        assert bulletin_detail_coverage(conn)['coverage_complete'] is False
 
 
 def test_month_navigation_discovers_non_overview_patches_and_preserves_deadlines(index):

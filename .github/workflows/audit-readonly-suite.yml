@@ -93,7 +93,11 @@ jobs:
         run: |
           set -euo pipefail
           ruff check .
-          python3 -m pytest --collect-only -q
+          if python3 -c "import playwright" 2>/dev/null; then
+            python3 -m pytest --collect-only -q
+          else
+            python3 -m pytest --collect-only -q --ignore=tests/e2e --ignore=tests/runtime_ui
+          fi
 
       - name: Run critical-fix-live-accuracy audit
         if: inputs.suite == 'critical-fix-live-accuracy'

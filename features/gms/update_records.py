@@ -8,8 +8,6 @@ import sqlite3
 from dataclasses import asdict, replace
 from typing import Any
 
-from foundation.sqlite_store import ensure_columns
-
 from .models import BulletinPatchRecord, FetchedDocument, ParsedSource
 from .parsers import PARSERS, bulletin_content_hash, bulletin_month_identity
 from .parsing import matched_excerpt, reference_term_matches
@@ -38,7 +36,10 @@ def init_db(conn: sqlite3.Connection, *, manage_transaction: bool = True) -> Non
             requirement_table_rows_total INTEGER NOT NULL,
             changes_total INTEGER NOT NULL,
             success INTEGER NOT NULL,
-            error TEXT NOT NULL DEFAULT ''
+            error TEXT NOT NULL DEFAULT '',
+            state TEXT NOT NULL DEFAULT 'completed',
+            parser_version TEXT NOT NULL DEFAULT '',
+            trigger TEXT NOT NULL DEFAULT 'manual'
         )
         """
     )
@@ -109,20 +110,6 @@ def init_db(conn: sqlite3.Connection, *, manage_transaction: bool = True) -> Non
             PRIMARY KEY (source_key, item_key)
         )
         """
-    )
-    # 旧库升级：bulletin 表补 v2 新列（幂等迁移）。
-    ensure_columns(
-        conn,
-        'gms_update_bulletin_patches',
-        {
-            'patch_kind': "TEXT NOT NULL DEFAULT ''",
-            'android_versions': "TEXT NOT NULL DEFAULT ''",
-            'bulletin_url': "TEXT NOT NULL DEFAULT ''",
-            'detail_text': "TEXT NOT NULL DEFAULT ''",
-            'detail_status': "TEXT NOT NULL DEFAULT 'not_scanned'",
-            'detail_fetched_at': "TEXT NOT NULL DEFAULT ''",
-            'patch_rows_json': "TEXT NOT NULL DEFAULT ''",
-        },
     )
     conn.execute(
         """
@@ -246,7 +233,8 @@ def init_db(conn: sqlite3.Connection, *, manage_transaction: bool = True) -> Non
             change_type TEXT NOT NULL,
             before_json TEXT NOT NULL,
             after_json TEXT NOT NULL,
-            detected_at TEXT NOT NULL
+            detected_at TEXT NOT NULL,
+            origin TEXT NOT NULL DEFAULT 'unclassified'
         )
         """
     )
@@ -268,11 +256,6 @@ def _ensure_bulletin_month_index(conn: sqlite3.Connection) -> None:
     conn.execute(
         'CREATE TABLE IF NOT EXISTS gms_update_bulletin_months ('
         "url TEXT PRIMARY KEY, status TEXT NOT NULL, scanned_at TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '')"
-    )
-    ensure_columns(
-        conn,
-        'gms_update_bulletin_months',
-        {'reason': "TEXT NOT NULL DEFAULT ''"},
     )
 
 

@@ -651,7 +651,7 @@
             root.querySelector('[data-click="kbReturnCurrent"]').hidden = !version;
             root.querySelector('[data-click="kbDeleteCurrent"]').hidden = !canManage || !doc || Boolean(version) || editing;
             const original = root.querySelector('[data-kb-original]');
-            const attachment = shown.original_attachment_id || (!version && shown.legacy_original_attachment_id);
+            const attachment = shown.original_attachment_id;
             original.hidden = !attachment;
             original.removeAttribute('href');
             const originalPreview = root.querySelector('[data-kb-original-preview]');

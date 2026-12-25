@@ -72,9 +72,25 @@ def test_successful_recovery_preserves_flash_result_and_fencing():
 def test_mid_sequence_disconnect_is_never_retried():
     execute = Mock(side_effect=RuntimeError("device vanished; input was not replayed"))
     result = recover_after_flash({"success": True}, snapshot(), ["w:ABC"], Mock(), execute)
-    assert result["reconcile_required"] is True
+    assert result["reconcile_required"] is False
     assert "device vanished" in result["error"]
     execute.assert_called_once()
+
+
+def test_recovery_failure_retains_reconcile_when_cleanup_or_usb_restore_failed():
+    error = RuntimeError("USB reset failed")
+    error.cleanup_errors = [{"step": "reset_usb", "error": "busy"}]
+    result = recover_after_flash({"success": True}, snapshot(), ["w:ABC"], Mock(), Mock(side_effect=error))
+    assert result["success"] is False and result["reconcile_required"] is True
+
+    recovered = {"success": False, "adb_recovered": True, "adb_state": "device", "native_mode_restored": False}
+    usb_result = recover_after_flash({"success": True}, snapshot(), ["w:ABC"], Mock(), Mock(return_value=recovered))
+    assert usb_result["success"] is False and usb_result["reconcile_required"] is True
+
+    timeout_result = recover_after_flash(
+        {"success": True}, snapshot(), ["w:ABC"], Mock(), Mock(side_effect=TimeoutError("aoa timed out")),
+    )
+    assert timeout_result["success"] is False and timeout_result["reconcile_required"] is True
 
 
 def test_interrupted_recovery_keeps_failed_step_and_authorization_state():
@@ -227,6 +243,19 @@ def test_boot_wait_intercepts_ghost_adb_entry_on_other_port():
     ghost = device(port="1-7", state="device")
     with pytest.raises(RuntimeError, match="identity changed"):
         wait_for_boot(snapshot(), ["w:ABC"], Mock(), lambda: [ghost])
+
+
+def test_boot_wait_tolerates_transitional_entry_without_usb_port():
+    """烧写后重启窗口内 offline/fastboot 条目常缺失 usb 端口字段，应继续等待而非误判端口变化。"""
+    validate = Mock()
+    probe = Mock(side_effect=[
+        [{"serial": "ABC", "transport": "local_usb", "state": "fastboot", "properties": {}}],
+        [{"serial": "ABC", "transport": "local_usb", "state": "offline", "properties": {}}],
+        [device(state="available")],
+    ])
+    with patch("worker.firmware_recovery.time.sleep"):
+        wait_for_boot(snapshot(), ["w:ABC"], validate, probe)
+    assert probe.call_count == 3
 
 
 def test_boot_wait_reports_failed_kick_dispatch():
@@ -491,3 +520,38 @@ def test_aoa_recovery_flash_logs_suppress_completed_duplicates(tmp_path):
         "AOA running 51/69 swipe 180 500 1200 180 100",
         "AOA running 52/69 sleep 1000",
     ]
+
+
+def test_same_physical_usb_port_matches_xhci_companion_peer(tmp_path):
+    from worker.aoa_usb import same_physical_usb_port
+
+    pci = tmp_path / "pci0000:00" / "0000:00:14.0"
+    usb1_port7 = pci / "usb1" / "1-0:1.0" / "usb1-port7"
+    usb2_port7 = pci / "usb2" / "2-0:1.0" / "usb2-port7"
+    usb1_port8 = pci / "usb1" / "1-0:1.0" / "usb1-port8"
+    usb1_port7.mkdir(parents=True)
+    usb2_port7.mkdir(parents=True)
+    usb1_port8.mkdir(parents=True)
+    (usb2_port7 / "peer").symlink_to(usb1_port7)
+    (usb1_port7 / "peer").symlink_to(usb2_port7)
+    sysfs = tmp_path / "sys_usb_devices"
+    sysfs.mkdir()
+    (sysfs / "usb1").symlink_to(pci / "usb1")
+    (sysfs / "usb2").symlink_to(pci / "usb2")
+
+    assert same_physical_usb_port("2-7", "1-7", sysfs_root=sysfs) is True
+    assert same_physical_usb_port("2-7", "usb:1-7", sysfs_root=sysfs) is True
+    assert same_physical_usb_port("2-7.2", "1-7.2", sysfs_root=sysfs) is True
+    assert same_physical_usb_port("2-7", "1-8", sysfs_root=sysfs) is False
+    assert same_physical_usb_port("1-6", "1-7", sysfs_root=sysfs) is False
+    assert same_physical_usb_port("2-7.2", "1-7.3", sysfs_root=sysfs) is False
+
+
+def test_boot_wait_accepts_xhci_companion_port_transition():
+    snap = snapshot()
+    snap["usb_port_path"] = "2-7"
+    probe = Mock(return_value=[device(port="1-7", state="usb_only")])
+    with patch("worker.firmware_recovery.same_physical_usb_port", return_value=True), \
+         patch("worker.firmware_recovery.time.sleep"):
+        wait_for_boot(snap, ["w:ABC"], Mock(), probe)
+    probe.assert_called_once()

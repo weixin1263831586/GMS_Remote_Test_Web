@@ -875,7 +875,6 @@ select option {
 .file-browser-meta {
     color: var(--text-muted);
     white-space: nowrap;
-    text-align: right;
 }
 .file-browser-status {
     grid-column: 1 / -1;
@@ -893,7 +892,7 @@ select option {
     padding: 18px 28px;
     background: var(--card-bg);
     border: 1px solid var(--border-color);
-    border-radius: 12px;
+    border-radius: var(--ui-radius-lg, 10px);
     box-shadow: var(--ui-modal-shadow);
     opacity: 0;
     visibility: hidden;
@@ -901,7 +900,7 @@ select option {
     transition: var(--transition-normal);
     transition-property: opacity, transform;
     /* Notifications must remain above the authentication gate (20000). */
-    z-index: 21000;
+    z-index: var(--ui-z-overlay-max, 21000);
 
 
     min-width: 320px;
@@ -958,7 +957,7 @@ select option {
     /* Elevation only on the top and sides; clip away any bottom shadow bleed. */
     box-shadow: var(--shadow-lg);
     clip-path: inset(-24px -24px 0 -24px);
-    z-index: 10020;
+    z-index: calc(var(--ui-z-modal, 10000) + 20);
     display: none;
     flex-direction: column;
     overflow: hidden;
@@ -966,7 +965,7 @@ select option {
 
 .notification-dismiss-layer {
     position: fixed;
-    z-index: 10019;
+    z-index: calc(var(--ui-z-modal, 10000) + 19);
     inset: 0;
     display: none;
     background: transparent;
@@ -1161,8 +1160,6 @@ select option {
 .model-catalog-table th:nth-child(3) { width: 110px; }
 .model-catalog-table th:nth-child(4) { width: 100px; }
 .model-catalog-table th:last-child { width: 100px; }
-.model-catalog-table :is(th,td):last-child { text-align: center; }
-.model-catalog-table :is(th,td):nth-child(4) { text-align: right; }
 .model-catalog-state[data-model-state="available"] { color: var(--success-color); }
 .model-catalog-state[data-model-state="unavailable"] { color: var(--danger-color); }
 .model-catalog-state:is([data-model-state="incomplete"],[data-model-state="credential_missing"]) { color: var(--warning-color); }

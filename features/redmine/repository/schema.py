@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.database import sqlite_transaction
-from foundation.sqlite_store import SqliteStore, ensure_columns
+from foundation.sqlite_store import SqliteStore
 from foundation.task_lifecycle import (
     TaskKindContract,
     TaskPhase,
@@ -173,7 +173,15 @@ class RepositorySchemaMixin(SqliteStore):
                     patch_direction TEXT DEFAULT '',
                     category TEXT DEFAULT '',
                     is_resolved INTEGER DEFAULT 0,
-                    scan_count INTEGER DEFAULT 1
+                    scan_count INTEGER DEFAULT 1,
+                    soc_platform TEXT DEFAULT '',
+                    android_version TEXT DEFAULT '',
+                    fixed_version TEXT DEFAULT '',
+                    component TEXT DEFAULT '',
+                    start_date TEXT DEFAULT '',
+                    due_date TEXT DEFAULT '',
+                    closed_on TEXT DEFAULT '',
+                    done_ratio INTEGER DEFAULT 0
                 )
                 """
             )
@@ -239,48 +247,12 @@ class RepositorySchemaMixin(SqliteStore):
                 # 留 warning 痕迹（本路径只在冷启动/重建时执行一次，快路径跳过）。
                 logger.warning("redmine_agent_issue_fts 创建失败，检索将退化为 LIKE: %s", exc)
 
-            # --- safe migrations for columns added after initial schema ---
-            self._migrate_columns(conn)
             self._migrate_indexes(conn)
             ensure_task_outbox(conn)
             # 全部迁移完成后盖章：后续启动走快路径，不再重复 DDL。user_version
             # 在同一写事务内设置，崩溃回滚后自然重放迁移。
             conn.execute(f"PRAGMA user_version = {self._SCHEMA_VERSION}")
             conn.commit()
-
-    @staticmethod
-    def _migrate_columns(conn: sqlite3.Connection) -> None:
-        """Add columns that may not exist in older databases (idempotent).
-
-        调用方持有 BEGIN IMMEDIATE 写锁：先读 table_info 再 ALTER，存在性检查
-        与 ALTER 在同一写事务内，跨进程无竞态。表名/列名均为本文件常量，不接
-        受外部输入。
-        """
-        new_columns = [
-            ("redmine_agent_issues", "error_info", "TEXT DEFAULT ''"),
-            ("redmine_agent_issues", "error_analysis", "TEXT DEFAULT ''"),
-            ("redmine_agent_issues", "solution", "TEXT DEFAULT ''"),
-            ("redmine_agent_issues", "patch_direction", "TEXT DEFAULT ''"),
-            ("redmine_agent_issues", "category", "TEXT DEFAULT ''"),
-            ("redmine_agent_issues", "is_resolved", "INTEGER DEFAULT 0"),
-            ("redmine_agent_issues", "scan_count", "INTEGER DEFAULT 1"),
-            ("redmine_agent_issues", "soc_platform", "TEXT DEFAULT ''"),
-            ("redmine_agent_issues", "android_version", "TEXT DEFAULT ''"),
-            ("redmine_agent_issues", "fixed_version", "TEXT DEFAULT ''"),
-            ("redmine_agent_issues", "component", "TEXT DEFAULT ''"),
-            ("redmine_agent_issues", "start_date", "TEXT DEFAULT ''"),
-            ("redmine_agent_issues", "due_date", "TEXT DEFAULT ''"),
-            ("redmine_agent_issues", "closed_on", "TEXT DEFAULT ''"),
-            ("redmine_agent_issues", "done_ratio", "INTEGER DEFAULT 0"),
-            ("redmine_agent_references", "similarity_level", "TEXT DEFAULT ''"),
-            ("redmine_agent_references", "match_details_json", "TEXT DEFAULT '{}'"),
-            ("redmine_agent_references", "source", "TEXT DEFAULT ''"),
-        ]
-        grouped: dict[str, dict[str, str]] = {}
-        for table, column, col_type in new_columns:
-            grouped.setdefault(table, {})[column] = col_type
-        for table, column_defs in grouped.items():
-            ensure_columns(conn, table, column_defs)
 
     _init_schema = init_db
 

@@ -74,16 +74,6 @@ def reap_stale(age):
                 shutil.rmtree(entry.path)
         except (OSError, BlockingIOError):
             pass
-    # Migrate leftovers made by the previous mkstemp-based implementation.
-    for entry in os.scandir(tempfile.gettempdir()):
-        if not re.fullmatch(r"suite_dl_[A-Za-z0-9_-]+\.zip", entry.name):
-            continue
-        try:
-            info = entry.stat(follow_symlinks=False)
-            if stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_mtime < cutoff:
-                os.unlink(entry.path)
-        except OSError:
-            pass
 
 def cancel_operation():
     os.makedirs(work, mode=0o700, exist_ok=True)

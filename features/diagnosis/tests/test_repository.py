@@ -24,34 +24,6 @@ def test_write_methods_reject_a_missing_generation(tmp_path):
     assert repo.get(key, "owner", "actor")["status"] == "running"
 
 
-def test_pre_final_database_is_refused_until_an_operator_rebuilds_it(tmp_path):
-    """Initialization never deletes execution records as a schema side effect."""
-    path = tmp_path / "diagnosis.sqlite3"
-    with connect_sqlite(path) as conn:
-        conn.execute("""CREATE TABLE diagnosis_runs (
-            diagnosis_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
-            actor_id TEXT NOT NULL, report_id TEXT NOT NULL, status TEXT NOT NULL,
-            created_at TEXT NOT NULL, finished_at TEXT, result_json TEXT NOT NULL DEFAULT '{}'
-        )""")
-        conn.execute("INSERT INTO diagnosis_runs VALUES ('legacy','owner','actor','report-1','completed','','','{}')")
-
-    with pytest.raises(RuntimeError) as refused:
-        DiagnosisRepository(path)
-    assert "Rebuild the diagnosis store explicitly" in str(refused.value)
-    # The historical row is still there: nothing dropped it behind our back.
-    with connect_sqlite(path) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM diagnosis_runs").fetchone()[0] == 1
-
-    repo = DiagnosisRepository.rebuild(path)
-    assert repo.get("legacy", "owner", "actor") is None
-    assert repo.get("legacy", "owner", "actor") is None
-    key = repo.begin("owner", "actor", "report-1", input_fingerprint="fp", evidence_revision="ev")
-    repo.finish(key, "owner", "actor", "completed", {"read_model": {"conclusion": {"status": "possible"}}}, generation=1)
-    reopened = DiagnosisRepository(path)
-    assert reopened.get(key, "owner", "actor")["status"] == "completed"
-    assert reopened.get(key, "owner", "other") is None
-
-
 def test_owner_actor_and_terminal_fence(tmp_path):
     path = tmp_path / "diagnosis" / "runs.sqlite3"
     repo = DiagnosisRepository(path)
@@ -330,31 +302,9 @@ def test_record_stage_persists_checkpoints_under_active_lease(tmp_path):
         repo.record_stage(key, "owner-a", "actor-b", "synthesizing", {}, generation=1)
 
 
-def test_interrupted_recovery_preserves_checkpoints_and_v1_data_survives_upgrade(tmp_path):
-    path = tmp_path / "diagnosis" / "v1.sqlite3"
-    with connect_sqlite(path) as conn:
-        conn.execute("""CREATE TABLE diagnosis_runs (
-            diagnosis_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
-            actor_id TEXT NOT NULL, report_id TEXT NOT NULL,
-            subject_type TEXT NOT NULL, subject_id TEXT NOT NULL,
-            status TEXT NOT NULL, created_at TEXT NOT NULL,
-            finished_at TEXT, input_fingerprint TEXT NOT NULL DEFAULT '',
-            evidence_revision TEXT NOT NULL DEFAULT '',
-            result_json TEXT NOT NULL DEFAULT '{}'
-        )""")
-        conn.execute("""CREATE TABLE diagnosis_leases (
-            diagnosis_id TEXT PRIMARY KEY REFERENCES diagnosis_runs(diagnosis_id) ON DELETE CASCADE,
-            expires_at INTEGER NOT NULL
-        )""")
-        conn.execute(
-            "INSERT INTO diagnosis_runs VALUES ('v1-done','owner-a','actor-a','rep-1','report','rep-1',"
-            "'completed','2026-01-01T00:00:00Z','2026-01-01T00:01:00Z','fp-1','ev-1','{\"read_model\":{}}')"
-        )
-        conn.execute("PRAGMA user_version = 1")
-
+def test_interrupted_recovery_preserves_checkpoints(tmp_path):
+    path = tmp_path / "diagnosis" / "runs.sqlite3"
     repo = DiagnosisRepository(path)
-    preserved = repo.get("v1-done", "owner-a", "actor-a")
-    assert preserved is not None and preserved["generation"] == 1
 
     running = repo.begin("owner-a", "actor-a", "rep-2", input_fingerprint="fp-2", evidence_revision="ev-2")
     repo.record_stage(running, "owner-a", "actor-a", "collecting", {"providers": ["source"]}, generation=1)

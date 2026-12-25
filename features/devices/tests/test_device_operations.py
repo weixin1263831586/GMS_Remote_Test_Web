@@ -405,6 +405,24 @@ class DeviceOperationsTests(unittest.TestCase):
             ))
         results = json.loads(response.body)["data"]["results"]
         self.assertEqual([item["success"] for item in results], [False, True])
+        self.assertTrue(results[0].get("retain_lock"))
+
+    def test_wake_screen_non_timeout_exception_releases_device_lock(self):
+        serial = "WAKE-RUNTIME-ERR"
+        device_lock_manager.force_unlock_device(serial)
+        with (
+            patch.object(operations_api, "AsyncSSHConnection") as connection,
+            patch.object(operations_api.runtime.get_runtime(), "ssh_manager") as ssh_manager,
+        ):
+            connection.return_value.__aenter__.return_value = object()
+            ssh_manager.execute_command.side_effect = RuntimeError("adb transport error")
+            response = asyncio.run(operations_api.wake_screen_devices(
+                DeviceActionRequest(devices=[serial]), self.request_for(),
+            ))
+        results = json.loads(response.body)["data"]["results"]
+        self.assertFalse(results[0]["success"])
+        self.assertFalse(results[0].get("retain_lock"))
+        self.assertIsNone(device_lock_manager.get_lock_status(serial))
 
     def test_local_mutation_holds_fenced_claim_until_side_effect_finishes(self):
         serial = "MUTATION-CLAIM-DEVICE"

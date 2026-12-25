@@ -236,7 +236,7 @@ async function loadFirmwareShares() {
                     <td class="firmware-share-number">${formatBytes(record.size || 0, true) || '-'}</td>
                     <td class="firmware-share-downloads">${Number.isFinite(Number(record.downloads)) ? Math.max(0, Math.trunc(Number(record.downloads))) : 0}</td>
                     <td class="firmware-share-actions">
-                        <div class="ui-table-actions ui-table-actions--end">
+                        <div class="ui-table-actions">
                             <button class="btn-xxs" type="button" data-action="copy-share-link" data-id="${id}">分享</button>
                             <button class="btn-xxs" type="button" data-action="download-share" data-id="${id}">下载</button>
                             <button class="btn-xxs btn-danger" type="button" data-action="delete-share" data-id="${id}">删除</button>

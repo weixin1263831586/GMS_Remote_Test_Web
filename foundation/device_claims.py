@@ -21,7 +21,6 @@ from foundation.device_claim_policy import (
 from foundation.device_claim_policy import (
     VALID_EXPIRY_RISKS as VALID_EXPIRY_RISKS,
 )
-from foundation.sqlite_store import ensure_columns
 from foundation.timestamps import utc_iso, utc_now
 
 
@@ -86,6 +85,7 @@ class DeviceClaimRegistry:
                     review_actor_id TEXT NOT NULL DEFAULT '',
                     review_reason TEXT NOT NULL DEFAULT '',
                     reviewed_at TEXT NOT NULL DEFAULT '',
+                    claim_group_id TEXT NOT NULL DEFAULT '',
                     generation INTEGER NOT NULL,
                     acquired_at TEXT NOT NULL,
                     heartbeat_at TEXT NOT NULL,
@@ -110,28 +110,6 @@ class DeviceClaimRegistry:
                 """CREATE UNIQUE INDEX IF NOT EXISTS idx_review_device_claim
                    ON device_claims(device_key) WHERE status='review_required'"""
             )
-            user_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
-            if user_version < 2:
-                added = ensure_columns(
-                    conn,
-                    "device_claims",
-                    {
-                        "expiry_risk": "TEXT NOT NULL DEFAULT 'unknown'",
-                        "task_id": "TEXT NOT NULL DEFAULT ''",
-                        "review_actor_id": "TEXT NOT NULL DEFAULT ''",
-                        "review_reason": "TEXT NOT NULL DEFAULT ''",
-                        "reviewed_at": "TEXT NOT NULL DEFAULT ''",
-                    },
-                    return_added=True,
-                )
-                if "expiry_risk" in added:
-                    for row in conn.execute(
-                        "SELECT id, source_type FROM device_claims"
-                    ).fetchall():
-                        conn.execute(
-                            "UPDATE device_claims SET expiry_risk=? WHERE id=?",
-                            (classify_claim_expiry_risk(row["source_type"]), row["id"]),
-                        )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS device_claim_reviews (
@@ -157,28 +135,6 @@ class DeviceClaimRegistry:
                 """CREATE INDEX IF NOT EXISTS idx_device_claim_reviews_device
                    ON device_claim_reviews(device_key, reviewed_at)"""
             )
-            # A group identifies one acquisition, never a reusable owner/source.
-            # Legacy firmware AOA sources embed the exact parent claim ID.
-            if ensure_columns(
-                conn,
-                "device_claims",
-                {"claim_group_id": "TEXT NOT NULL DEFAULT ''"},
-                return_added=True,
-            ):
-                conn.execute("UPDATE device_claims SET claim_group_id=id")
-                conn.execute("""
-                    UPDATE device_claims AS child SET claim_group_id=(
-                        SELECT parent.claim_group_id FROM device_claims AS parent
-                        WHERE child.source_id='firmware-aoa:' || parent.id
-                          AND parent.owner_id=child.owner_id AND parent.source_type='firmware'
-                          AND child.source_type='firmware' AND parent.id!=child.id
-                    ) WHERE EXISTS (
-                        SELECT 1 FROM device_claims AS parent
-                        WHERE child.source_id='firmware-aoa:' || parent.id
-                          AND parent.owner_id=child.owner_id AND parent.source_type='firmware'
-                          AND child.source_type='firmware' AND parent.id!=child.id
-                    )
-                """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_device_claim_group ON device_claims(claim_group_id,status)")
             conn.execute("PRAGMA user_version = 3")
         except Exception:

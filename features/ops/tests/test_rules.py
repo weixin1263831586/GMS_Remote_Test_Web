@@ -64,6 +64,20 @@ class RuleEngineTests(unittest.TestCase):
         incidents = evaluate({"worker_status": {"running": False}})
         self.assertEqual(incidents[0]["kind"], "worker_loop_stalled")
 
+    def test_unprofiled_runs_are_skipped_and_latest_run_id_dedups_forever(self):
+        unprofiled = [{"id": f"r{i}", "profile_id": "", "status": "aoa_failed"} for i in range(4)]
+        self.assertEqual(evaluate({"recent_runs": unprofiled}), [])
+
+        profiled = [
+            {"id": "run-104", "profile_id": "nightly", "status": "aoa_failed"},
+            {"id": "run-103", "profile_id": "nightly", "status": "aoa_failed"},
+            {"id": "run-102", "profile_id": "nightly", "status": "aoa_failed"},
+        ]
+        incidents = evaluate({"recent_runs": profiled})
+        self.assertEqual(len(incidents), 1)
+        self.assertEqual(incidents[0]["dedup_key"], "consecutive_failures:nightly:aoa_failed:run-104")
+        self.assertTrue(incidents[0]["dedup_forever"])
+
     def test_worker_loop_stalled_tick(self):
         incidents = evaluate({
             "worker_status": {"running": True, "interval_seconds": 10,
@@ -74,6 +88,15 @@ class RuleEngineTests(unittest.TestCase):
             "worker_status": {"running": True, "interval_seconds": 10,
                               "last_tick_seconds_ago": 20},
         }), [])
+        # 5s 轮询间隔下，16s/30s 的正常慢 tick 不得误报假死（下限 60s）。
+        self.assertEqual(evaluate({
+            "worker_status": {"running": True, "interval_seconds": 5,
+                              "last_tick_seconds_ago": 30},
+        }), [])
+        self.assertEqual(len(evaluate({
+            "worker_status": {"running": True, "interval_seconds": 5,
+                              "last_tick_seconds_ago": 61},
+        })), 1)
 
     def test_empty_snapshot_is_quiet(self):
         self.assertEqual(evaluate({}), [])

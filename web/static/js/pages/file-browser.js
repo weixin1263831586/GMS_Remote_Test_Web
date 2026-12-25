@@ -12,8 +12,7 @@ async function handleUploadFile() {
     if (!granted || isFileProgressBusy() || fileInput.files[0] !== file) return;
     setFileProgress(0, '准备上传');
     const failProgress = () => {
-        const revision = setFileProgress(0, '上传失败，请重试', 'danger');
-        window.GmsResources.timeout(() => clearFileProgress(revision), 3000);
+        setFileProgress(0, '上传失败，请重试', 'danger');
     };
 
     try {
@@ -76,18 +75,17 @@ async function handleUploadFile() {
             return;
         }
 
-        const revision = setFileProgress(100, `上传完成 (${formatBytes(file.size)})`, 'success');
+        setFileProgress(100, `上传完成 (${formatBytes(file.size)})`, 'success');
         addWorkerLog(workerId, `文件上传成功: ${response.remote_path || file.name}`, 'success');
         showToast('文件上传成功', 'success');
 
-        window.GmsResources.timeout(() => {
-            if (!clearFileProgress(revision) || fileInput.files[0] !== file) return;
+        if (fileInput.files[0] === file) {
             fileInput.value = '';
             document.getElementById('drop-zone-text').style.display = 'block';
             document.getElementById('drop-zone-filename').style.display = 'none';
             const filename = document.getElementById('drop-zone-filename');
             filename.title = filename.textContent = '';
-        }, 3000);
+        }
     } catch (error) {
         addLogEntry('文件上传失败: ' + error.message, 'error');
         failProgress();
@@ -166,8 +164,7 @@ function updateUploadProgress(percentage, filename, uploadedSize, totalSize) {
     const transferred = formatBytes(uploadedSize);
     const total = formatBytes(totalSize);
     if (percentage >= 100) {
-        const revision = setFileProgress(percentage, `✅ ${filename} 上传完成 (${total})`, 'success');
-        window.GmsResources.timeout(() => clearFileProgress(revision), 3000);
+        setFileProgress(percentage, `✅ ${filename} 上传完成 (${total})`, 'success');
     } else {
         setFileProgress(percentage, `📤 ${filename} 上传中... ${percentage.toFixed(1)}% (${transferred}/${total})`);
     }

@@ -272,7 +272,7 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 #firmware-share-modal .firmware-share-table {
   --firmware-share-size-column-width: 92px;
   --firmware-share-downloads-column-width: 84px;
-  --firmware-share-action-column-width: calc(3 * var(--ui-action-width-short) + 2 * var(--ui-spacing-xs) + 2 * var(--ui-table-cell-padding-inline) + 2px);
+  --firmware-share-action-column-width: calc(3 * var(--ui-action-width-short) + 2 * var(--ui-button-group-gap) + 2 * var(--ui-table-cell-padding-inline) + 2px);
   width: 100%; min-width: 0; max-width: 100%;
   border-collapse: separate; border-spacing: 0; table-layout: fixed;
 }
@@ -303,8 +303,7 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 @media (max-width: 999.98px) {
   #firmware-share-modal .firmware-share-table { width: 880px; min-width: 880px; max-width: none; }
 }
-#firmware-share-modal .firmware-share-table :is(.firmware-share-col-size, .firmware-share-number) { text-align: right; font-variant-numeric: tabular-nums; }
-#firmware-share-modal .firmware-share-table :is(.firmware-share-col-downloads, .firmware-share-downloads, .firmware-share-col-actions, .firmware-share-actions) { text-align: center; }
+#firmware-share-modal .firmware-share-table :is(.firmware-share-col-size, .firmware-share-number) { font-variant-numeric: tabular-nums; }
 
 @media (max-width: 700px) {
     #firmware-share-modal .firmware-share-table-scroll { min-height: 150px; }
@@ -479,7 +478,7 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 .file-browser-table { --ui-scroll-table-columns: minmax(0,3fr) minmax(90px,.75fr) minmax(140px,1.25fr); }
 .file-browser-table :is(th,td) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-browser-table .file-browser-header > th:first-child { text-align: left; }
-.file-browser-table .file-browser-header-number { text-align: right; }
+.file-browser-table .file-browser-header-number { font-variant-numeric: tabular-nums; }
 .file-browser-table .file-browser-sort {
   display: inline-flex; align-items: center; gap: var(--ui-spacing-xs);
   max-width: 100%; min-width: 0; padding: 0; border: 0;
@@ -556,8 +555,6 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 
 /* Test result table layout and state are CSS-owned; data chooses only column weights and tone. */
 #test-results-list .test-results-table thead { position: sticky; top: 0; z-index: 1; }
-#test-results-list .test-results-table th { text-align: left; }
-#test-results-list .test-results-table :is(th,td).test-results-number { text-align: right; font-variant-numeric: tabular-nums; }
 #test-results-list .test-results-row { border-bottom: 1px solid var(--border-color); cursor: pointer; }
 #test-results-list .test-results-row:hover { background: var(--ui-row-hover-bg); }
 .test-results-project { display: inline-block; padding: 2px 4px; border-radius: var(--ui-radius-control); color: var(--result-project-tone); background: color-mix(in srgb, var(--result-project-tone) 13%, transparent); overflow-wrap: anywhere; }

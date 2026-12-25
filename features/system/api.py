@@ -1,26 +1,21 @@
 """System router - WebSocket, health check, docs, help, skills download, root page."""
 
 import asyncio
-import hashlib
 import html
 import logging
 import os
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
     PlainTextResponse,
-    Response,
 )
 
 from features.auth import browser_actor_key, browser_session_page, get_authenticated_user, is_elevated
 from features.system import gms_assistant_proxy, jq_binary
 from features.system.agent_package import registry as agent_package_registry
-from features.system.agent_package.signing import (
-    sign_skill_archive,
-)
 from features.system.api_catalog import build_api_catalog, format_catalog_help
 from features.system.host.ssh import ssh_manager
 from features.system.host.terminal.service import (
@@ -43,10 +38,10 @@ from foundation.cluster_port import get_local_worker_id as _get_local_worker_id
 from foundation.config import PROJECT_ROOT, config_manager
 from foundation.device_locks import device_lock_manager
 from foundation.error_model import ApiError, record_internal_error
-from foundation.files import FileUtils
 from foundation.responses import error_response, success_response
 from foundation.ssh_connection import acquire_ssh_async
 from foundation.timestamps import utc_iso
+from foundation.websocket_registry import WebSocketLimitExceededError
 
 
 logger = logging.getLogger(__name__)
@@ -138,96 +133,6 @@ async def root(request: Request):
     )
     response.headers["Cache-Control"] = "private, no-store"
     return response
-
-
-# ==================== Skills Download ====================
-# agent/gms-remote-test is the single source root. The legacy
-# /api/system/skills* endpoints remain as compatibility wrappers over the
-# agent package source (skill content now lives in agent/.../skill/). The
-# modern install path is GET /api/agent/install (bootstrap → gms-agent).
-
-@router.get("/api/system/skills")
-async def download_skills_zip(
-    request: Request,
-    skill_name: str = Query(
-        "gms-remote-test",
-        description="技能名称（兼容参数：当前唯一技能源是 agent/gms-remote-test/skill/）",
-    ),
-):
-    """下载技能 zip（目录重构后的兼容端点包装）
-
-    旧结构 zips skills/<name>/；新结构的技能源位于
-    agent/gms-remote-test/skill/（内容即旧 skills/gms-remote-test/ 主体）。
-    这里将 skill/ 内容以 gms-remote-test/ 根打包，保持下载语义不变。
-    唯一合法的 skill_name 是 gms-remote-test。
-
-    Returns:
-        ZIP 文件下载
-    """
-    try:
-        logger.info(f"[SKILLS_DOWNLOAD] 请求下载技能包: {skill_name}")
-
-        if skill_name != "gms-remote-test":
-            return error_response(
-                f'未知技能：{skill_name}',
-                status_code=404,
-            )
-        skills_dir = os.path.realpath(
-            os.path.join(PROJECT_ROOT, "agent", "gms-remote-test", "skill")
-        )
-        if not os.path.isdir(skills_dir):
-            logger.error(f"[SKILLS_DOWNLOAD] 技能源目录不存在：{skills_dir}")
-            return error_response(
-                f'技能目录不存在：{skill_name}',
-                status_code=404,
-            )
-
-        zip_filename = f"{skill_name}-skills.zip"
-        # skill 源位于 agent/gms-remote-test/skill/，打包时以
-        # gms-remote-test/ 为 arcname 根，保持旧下载语义（解压出
-        # gms-remote-test/ 目录）不变。
-        result = await asyncio.to_thread(
-            FileUtils.create_zip_from_multiple_directories,
-            {skills_dir: skill_name},
-            zip_filename,
-        )
-
-        if result is None:
-            return error_response(
-                'ZIP 文件创建失败：目录为空',
-                status_code=503,
-            )
-
-        zip_data, _file_count = result
-
-        # 与本次响应字节严格一致的完整性哈希：安装器用它校验下载，
-        # 防止传输损坏/代理篡改（配合默认开启的 TLS 证书校验）。
-        zip_sha256 = hashlib.sha256(zip_data).hexdigest()
-        zip_signature = sign_skill_archive(zip_data)
-        headers = {
-            "Content-Disposition": f'attachment; filename="{zip_filename}"',
-            "X-GMS-SHA256": zip_sha256,
-            # Legacy compatibility wrapper: the modern install path is
-            # GET /api/agent/install (bootstrap → gms-agent). Advertise the
-            # successor so old clients/scripts migrate before removal.
-            "Deprecation": "true",
-            'Link': '</api/agent/install.sh>; rel="successor-version"',
-        }
-        if zip_signature:
-            headers.update({
-                "X-GMS-Signature": zip_signature,
-                "X-GMS-Signature-Algorithm": "ed25519",
-            })
-
-        return Response(
-            content=zip_data,
-            media_type="application/zip",
-            headers=headers,
-        )
-
-    except Exception as e:
-        logger.error(f"[SKILLS_DOWNLOAD] Error: {e}", exc_info=True)
-        return error_response("技能包下载失败", status_code=500)
 
 
 # Enterprise build servers often cannot reach
@@ -529,27 +434,50 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
     client_id, display_client_id, username = identity
     client_ip = _get_websocket_client_ip(websocket)
 
-    await websocket.accept()
-    if users_runtime.get_or_create_user_state:
-        users_runtime.get_or_create_user_state(client_id)
-    else:
-        with global_state.user_states_lock:
-            global_state.user_states.setdefault(client_id, {
-                "running": False,
-                "devices": [],
-                "created_at": utc_iso(timespec='auto'),
-                "last_seen": utc_iso(timespec='auto'),
-            })
-    with global_state.user_states_lock:
-        state = global_state.user_states.get(client_id)
-        if state is not None:
-            state["client_username"] = username
-            state["client_ip"] = client_ip
-            state["display_client_id"] = display_client_id
-    # PTY traffic is private to its dedicated socket.
+    subscribed = False
     if is_notification_socket:
-        global_state.websocket_registry.subscribe(client_id, websocket)
-    logger.info(f"WebSocket client connected: {client_id} ({display_client_id})")
+        try:
+            global_state.websocket_registry.subscribe(client_id, websocket)
+            subscribed = True
+        except WebSocketLimitExceededError as exc:
+            logger.warning("WebSocket quota exceeded for %s: %s", client_id, exc)
+            await websocket.close(code=4429, reason="Too many WebSocket connections")
+            return
+
+    conn_key = id(websocket)
+    try:
+        await websocket.accept()
+        if users_runtime.get_or_create_user_state:
+            users_runtime.get_or_create_user_state(client_id)
+        else:
+            with global_state.user_states_lock:
+                global_state.user_states.setdefault(client_id, {
+                    "running": False,
+                    "devices": [],
+                    "created_at": utc_iso(timespec='auto'),
+                    "last_seen": utc_iso(timespec='auto'),
+                })
+        with global_state.user_states_lock:
+            state = global_state.user_states.get(client_id)
+            if state is not None:
+                state["client_username"] = username
+                connections = state.setdefault("active_connections", {})
+                connections[conn_key] = {
+                    "client_ip": client_ip,
+                    "display_client_id": display_client_id,
+                    "kind": "notification" if is_notification_socket else "terminal",
+                    "connected_at": utc_iso(timespec='auto'),
+                }
+                if is_notification_socket or not state.get("client_ip"):
+                    state["client_ip"] = client_ip
+                if is_notification_socket or not state.get("display_client_id"):
+                    state["display_client_id"] = display_client_id
+        # PTY traffic is private to its dedicated socket.
+        logger.info(f"WebSocket client connected: {client_id} ({display_client_id})")
+    except Exception:
+        if subscribed:
+            global_state.websocket_registry.unsubscribe(client_id, websocket)
+        raise
 
     admin_handlers = {
         "terminal_connect": handle_terminal_connect,
@@ -605,7 +533,19 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
     except Exception as e:
         logger.error(f"WebSocket error for {client_id}: {e}")
     finally:
-        if is_notification_socket:
+        with global_state.user_states_lock:
+            state = global_state.user_states.get(client_id)
+            if state is not None:
+                connections = state.get("active_connections")
+                if isinstance(connections, dict):
+                    connections.pop(conn_key, None)
+                    if connections:
+                        latest = next(reversed(connections.values()))
+                        state["client_ip"] = latest.get("client_ip") or state.get("client_ip")
+                        state["display_client_id"] = (
+                            latest.get("display_client_id") or state.get("display_client_id")
+                        )
+        if subscribed:
             global_state.websocket_registry.unsubscribe(client_id, websocket)
 
         close_websocket_terminal(websocket)

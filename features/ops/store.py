@@ -23,7 +23,7 @@ from typing import Any, cast
 
 from foundation.database import sqlite_transaction
 from foundation.ops_port import IncidentResult, OpsEvent
-from foundation.sqlite_store import SqliteStore, ensure_columns
+from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import try_parse_utc, utc_now
 from foundation.timestamps import utc_iso as utc_now_iso
 
@@ -59,32 +59,6 @@ class OpsStore(SqliteStore):
                 notify_retry_at TEXT NOT NULL DEFAULT ''
             )
         """)
-        # Phase migrations: the delivery-state columns were added after
-        # the first release of the ledger; keep idempotent ALTERs here.
-        added_cols = ensure_columns(
-            conn,
-            "ops_events",
-            {
-                "notify_state": "TEXT NOT NULL DEFAULT 'pending'",
-                "notify_attempts": "INTEGER NOT NULL DEFAULT 0",
-                "notify_attempted_at": "TEXT NOT NULL DEFAULT ''",
-                "notify_retry_at": "TEXT NOT NULL DEFAULT ''",
-            },
-            return_added=True,
-        )
-        if "notify_retry_at" in added_cols:
-            # Older ledgers have no attempt timestamp. Preserve their
-            # previous due time once; subsequent failures use the real attempt.
-            for row in conn.execute(
-                "SELECT id, created_at, notify_attempts FROM ops_events "
-                "WHERE notify_state='failed' AND notify_attempts > 0"
-            ).fetchall():
-                attempted = try_parse_utc(row["created_at"]) or utc_now()
-                retry = attempted + timedelta(seconds=_retry_delay_seconds(row["notify_attempts"]))
-                conn.execute(
-                    "UPDATE ops_events SET notify_attempted_at=?, notify_retry_at=? WHERE id=?",
-                    (attempted.strftime("%Y-%m-%dT%H:%M:%SZ"), retry.strftime("%Y-%m-%dT%H:%M:%SZ"), row["id"]),
-                )
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_ops_events_delivery "
             "ON ops_events(notify_state, notify_retry_at, created_at)"
@@ -159,18 +133,21 @@ class OpsStore(SqliteStore):
         message: str,
         next_actions: list[dict[str, Any]] | None = None,
         suppress_minutes: int = 60,
+        dedup_forever: bool = False,
     ) -> IncidentResult:
         """Insert one incident unless an identical open one is still fresh.
 
         ``suppress_minutes <= 0`` disables suppression (kill-switch changes
-        are always recorded). The returned dict carries ``suppressed`` so the
-        caller can skip notifications for deduplicated repeats.
+        are always recorded) unless ``dedup_forever`` is True, which suppresses
+        any repeat for the same ``dedup_key`` regardless of age or ack state.
+        The returned dict carries ``suppressed`` so the caller can skip
+        notifications for deduplicated repeats.
         """
         now_text = utc_now_iso()
         event_id = "ops-" + uuid.uuid4().hex[:12]
         # 去重查询与插入必须在同一 BEGIN IMMEDIATE 事务内：分开两次连接
         # 时两个进程可能同时读到“无新鲜事件”然后各插一条。
-        if not (dedup_key and suppress_minutes > 0):
+        if not (dedup_key and (dedup_forever or suppress_minutes > 0)):
             with sqlite_transaction(self._connect()) as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute(
@@ -192,21 +169,31 @@ class OpsStore(SqliteStore):
             return {"event": self.get_event(event_id), "suppressed": False}
         with sqlite_transaction(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute(
-                """SELECT * FROM ops_events
-                   WHERE dedup_key=? AND status='open'
-                   ORDER BY created_at DESC LIMIT 1""",
-                (dedup_key,),
-            ).fetchone()
-            if row is not None:
-                created = try_parse_utc(row["created_at"])
-                age = (
-                    utc_now() - created
-                    if created is not None
-                    else None
-                )
-                if age is not None and age <= timedelta(minutes=suppress_minutes):
+            if dedup_forever:
+                row = conn.execute(
+                    """SELECT * FROM ops_events
+                       WHERE dedup_key=?
+                       ORDER BY created_at DESC LIMIT 1""",
+                    (dedup_key,),
+                ).fetchone()
+                if row is not None:
                     return {"event": cast(OpsEvent, dict(row)), "suppressed": True}
+            else:
+                row = conn.execute(
+                    """SELECT * FROM ops_events
+                       WHERE dedup_key=? AND status='open'
+                       ORDER BY created_at DESC LIMIT 1""",
+                    (dedup_key,),
+                ).fetchone()
+                if row is not None:
+                    created = try_parse_utc(row["created_at"])
+                    age = (
+                        utc_now() - created
+                        if created is not None
+                        else None
+                    )
+                    if age is not None and age <= timedelta(minutes=suppress_minutes):
+                        return {"event": cast(OpsEvent, dict(row)), "suppressed": True}
             conn.execute(
                 """INSERT INTO ops_events
                    (id, created_at, severity, kind, subject, dedup_key,

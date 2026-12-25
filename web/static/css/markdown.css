@@ -5,12 +5,12 @@
 .gms-markdown :is(ul, ol) { padding-inline-start: 1.75em; }
 .gms-markdown li + li { margin-block-start: .25em; }
 :is(.gms-markdown blockquote, .md-blockquote) { margin-inline: 0; padding: var(--ui-spacing-sm); border-inline-start: 3px solid var(--primary-color); background: var(--darker-bg); }
-:is(.gms-markdown hr, .md-hr) { border: 0; border-top: 1px solid var(--border-color); margin-block: 12px; }
+:is(.gms-markdown hr, .md-hr) { border: 0; border-top: 1px solid var(--border-color); margin-block: var(--ui-spacing-md); }
 .gms-markdown :not(pre) > code { padding: .12em .3em; background: var(--darker-bg); border-radius: var(--ui-radius-control); box-decoration-break: clone; }
 .markdown-code { min-width: 0; max-width: 100%; border: 1px solid var(--border-color); border-radius: var(--ui-radius-card); background: var(--darker-bg); overflow: hidden; margin-block: var(--ui-spacing-sm); }
-.markdown-code-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-spacing-sm); padding: 2px var(--ui-spacing-sm); border-bottom: 1px solid var(--border-color); color: var(--text-secondary); }
-.markdown-code-toolbar > [data-markdown-copy] { flex: 0 0 auto; min-inline-size: 6em; }
-.markdown-code-toolbar > .markdown-code-fold { flex: 0 0 auto; min-inline-size: 24px; padding-inline: 4px; display: inline-flex; align-items: center; justify-content: center; }
+.markdown-code-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-spacing-sm); padding: 2px; border-bottom: 1px solid var(--border-color); color: var(--text-secondary); }
+.markdown-code-toolbar > [data-markdown-copy] { flex: 0 0 auto; }
+.markdown-code-toolbar > .markdown-code-fold { flex: 0 0 auto; min-inline-size: var(--ui-control-height-dense); padding-inline: var(--ui-spacing-xs); display: inline-flex; align-items: center; justify-content: center; }
 .markdown-code-fold::before { content: ''; display: block; width: 0; height: 0; border-inline: 6px solid transparent; border-top: 8px solid currentColor; transform: rotate(0deg); }
 .markdown-code-fold[aria-expanded="false"]::before { transform: rotate(-90deg); }
 .markdown-code-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

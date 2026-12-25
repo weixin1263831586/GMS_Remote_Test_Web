@@ -58,7 +58,6 @@ _TOPIC_TERMS = (
     (re.compile(r"平台修复|platform fixes", re.I), "Android platform fixes"),
     (re.compile(r"(?:重启后恢复|重启恢复|resume on reboot|\bRoR\b)", re.I), "Resume on reboot"),
 )
-_LEGACY_ANCHORS = {"gms_approval_windows_by_release": "gms-approval-windows"}
 _TOPIC_STOPWORDS = {
     "a", "an", "and", "by", "for", "in", "of", "on", "the", "to", "with",
     "gms", "vsr", "mada", "edla", "google", "partner",
@@ -130,8 +129,6 @@ def policy_lookup_target(message: str) -> str:
             target = parsed._replace(query="").geturl()
             if len(target) <= 256:
                 if parsed.fragment:
-                    if parsed.fragment in _LEGACY_ANCHORS:
-                        target = parsed._replace(query="", fragment=_LEGACY_ANCHORS[parsed.fragment]).geturl()
                     return target
                 document_url = target
     match = CLAUSE_ID.search(message)
@@ -585,7 +582,6 @@ def lookup_requirement_sections(conn, query):
                 or parsed.path.rstrip("/") != urlsplit(SOURCE_URL).path or not parsed.fragment):
             return {"status": "anchor_required", "sections": [], "coverage_complete": False}
         anchor = unquote(parsed.fragment)
-        anchor = _LEGACY_ANCHORS.get(anchor, anchor)
         ram_scope = anchor in {"low-ram", "GMS-10.0-001"}
         keys = [key for key, value in anchors.items() if value == anchor][:MAX_ROWS]
         # Previously indexed revisions may still have exact clause URLs.

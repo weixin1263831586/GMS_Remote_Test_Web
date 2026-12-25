@@ -5,6 +5,7 @@ import os
 import re
 import time
 import uuid
+from collections import deque
 from contextlib import suppress
 from urllib.parse import unquote
 
@@ -52,6 +53,7 @@ from foundation.product import (
 )
 from foundation.responses import error_response
 from foundation.routing_introspection import bind_app_routes
+from foundation.runtime_env import env_get
 from foundation.runtime_settings import allowed_origins, runtime_environment
 from foundation.security_audit import classify_request_source, security_audit_logger
 
@@ -150,7 +152,6 @@ _PUBLIC_EXACT_PATHS = frozenset({
     '/api/system/health/ready',
 })
 _PUBLIC_GET_HEAD_PATHS = frozenset({
-    '/api/system/skills',
     # jq 安装链依赖匿名安装流程——安装脚本
     # 本身（/api/agent/install.sh）已公开，其下载的 pinned jq 却要求
     # 登录会让无会话的编译服务器装机必然失败。只读二进制、无凭据
@@ -330,6 +331,42 @@ def create_app(services: AppServices | None = None) -> FastAPI:
             return True
         return False
 
+    class _PerUserApiRateLimiter:
+        """In-memory per-user sliding-window API rate limiter protecting the 40-thread pool."""
+
+        def __init__(self, limit_per_minute: int, window_seconds: float = 60.0) -> None:
+            self.limit = max(0, int(limit_per_minute))
+            self.window = window_seconds
+            self._buckets: dict[str, deque[float]] = {}
+
+        def retry_after(self, key: str) -> int:
+            if self.limit <= 0 or not key:
+                return 0
+            now = time.monotonic()
+            cutoff = now - self.window
+            bucket = self._buckets.get(key)
+            if bucket is None:
+                if len(self._buckets) >= 2048:
+                    stale = [k for k, dq in self._buckets.items() if not dq or dq[-1] <= cutoff]
+                    for k in stale:
+                        self._buckets.pop(k, None)
+                    if len(self._buckets) >= 2048:
+                        self._buckets.clear()
+                bucket = deque()
+                self._buckets[key] = bucket
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            if len(bucket) >= self.limit:
+                return max(1, int(bucket[0] + self.window - now) + 1)
+            bucket.append(now)
+            return 0
+
+    try:
+        api_rate_limit = int(str(env_get('GMS_API_RATE_LIMIT_PER_MINUTE', '600') or '600').strip())
+    except ValueError:
+        api_rate_limit = 600
+    api_rate_limiter = _PerUserApiRateLimiter(api_rate_limit)
+
     @app.middleware('http')
     async def audit_and_security_headers(request, call_next):
         started_at = time.perf_counter()
@@ -448,8 +485,29 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                 if csrf_error:
                     response = error_response(csrf_error, status_code=403, detail=csrf_error)
                 else:
-                    with correlated_logs(request_id, trace_id):
-                        response = await call_next(request)
+                    retry_after = 0
+                    if (
+                        path.startswith('/api/')
+                        and not is_service_path
+                        and not path.startswith('/api/system/health/')
+                        and not path.startswith('/api/auth/')
+                    ):
+                        rate_key = (
+                            f"user:{current_user.resource_owner_id}"
+                            if current_user is not None
+                            else f"ip:{getattr(request.client, 'host', 'unknown') if request.client else 'unknown'}"
+                        )
+                        retry_after = api_rate_limiter.retry_after(rate_key)
+                    if retry_after > 0:
+                        response = error_response(
+                            f'请求过于频繁，请在 {retry_after} 秒后重试',
+                            status_code=429,
+                            error_code='rate_limited',
+                        )
+                        response.headers['Retry-After'] = str(retry_after)
+                    else:
+                        with correlated_logs(request_id, trace_id):
+                            response = await call_next(request)
         except Exception as exc:
             error_text = str(exc)
             raise

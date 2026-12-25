@@ -280,6 +280,7 @@
             const copy = document.createElement('button');
             copy.type = 'button';
             copy.className = 'btn-xs';
+            copy.dataset.busySize = 'short';
             copy.dataset.markdownCopy = '';
             copy.textContent = '复制';
             copy.setAttribute('aria-label', '复制代码');

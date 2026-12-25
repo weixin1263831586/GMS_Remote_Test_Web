@@ -70,8 +70,19 @@
     --ui-spacing-md: 12px;
     --ui-spacing-lg: 16px;
     --ui-button-group-gap: var(--ui-spacing-xs);
+    --ui-radius-xs: 4px;
     --ui-radius-control: 6px;
     --ui-radius-card: var(--ui-radius-control);
+    --ui-radius-lg: 10px;
+    --ui-radius-pill: 999px;
+    --ui-z-sticky: 2;
+    --ui-z-dropdown: 200;
+    --ui-z-header: 1000;
+    --ui-z-modal: 10000;
+    --ui-z-modal-top: 10120;
+    --ui-z-elevate: 15000;
+    --ui-z-toast: 20000;
+    --ui-z-overlay-max: 21000;
 }
 /* Shared control and workspace roles used by current renderers. */
 /* Native selection marks are distinct from the surrounding form-field role. */
@@ -186,8 +197,8 @@ input:is([type=checkbox],[type=radio]):focus-visible {
 .ui-toolbar-select--compact { flex: 0 0 128px; min-width: 116px; }
 .ui-toolbar-select--regular { flex: 0 1 185px; min-width: 125px; max-width: 210px; }
 .ui-toolbar-search--grow { flex: 1 1 240px; min-width: 150px; }
-.ui-workspace-toolbar--filter > button,
-.ui-workspace-toolbar--filter .ui-toolbar-actions > button { flex: 0 1 auto; white-space: nowrap; }
+.ui-workspace-toolbar--filter > button:not(.ui-toolbar-select--regular):not(.ui-toolbar-select--compact),
+.ui-workspace-toolbar--filter .ui-toolbar-actions > button:not(.ui-toolbar-select--regular):not(.ui-toolbar-select--compact) { flex: 0 1 auto; white-space: nowrap; }
 .ui-search-field { position: relative; display: flex; align-items: center; flex: 1 1 180px; min-width: 0; }
 .ui-search-field > .ui-icon { position: absolute; inset-inline-start: calc(var(--ui-field-inset) + 1px); width: var(--ui-control-icon-size); height: var(--ui-control-icon-size); color: var(--text-muted); pointer-events: none; }
 .ui-search-field > :is(input.combo-box, input.entry-field) { width: 100%; min-width: 0; padding-inline-start: calc(var(--ui-field-inset) + var(--ui-control-icon-size) + var(--ui-control-icon-gap)); }
@@ -304,6 +315,15 @@ input:is([type=checkbox],[type=radio]):focus-visible {
     height: var(--ui-table-row-height);
     padding: var(--ui-table-cell-padding-block) var(--ui-table-cell-padding-inline);
     vertical-align: middle;
+}
+/* Add a clear visual gutter when a right-aligned numeric column borders a
+   left-aligned text or action column so numerals never crowd the next column. */
+:is(th, td).ui-col-num:not(:last-child):not(:has(+ .ui-col-num)) {
+    padding-inline-end: calc(var(--ui-table-cell-padding-inline) + 3 * var(--ui-spacing-md));
+}
+span.ui-col-num:not(:last-child):not(:has(+ .ui-col-num)) {
+    box-sizing: border-box;
+    padding-inline-end: calc(3 * var(--ui-spacing-lg));
 }
 /* Scroll-row tables use grid rows, so their cells are blockified grid items.
    vertical-align applies only to native table cells. Align the block contents

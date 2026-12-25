@@ -16,7 +16,6 @@ user_version 盖章。完整 upgrade matrix（旧 Agent、旧证书）由
 from __future__ import annotations
 
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -54,62 +53,6 @@ class FreshCloneContractTests(unittest.TestCase):
             if not path.endswith('.gitkeep') and 'example' not in path
         ]
         self.assertEqual(offenders, [])
-
-
-class UpgradeMigrationSmokeTests(unittest.TestCase):
-    """旧库在新代码上的最小升级冒烟（daily_brief 为当前唯一版本化库）。"""
-
-    def test_legacy_daily_brief_db_upgrades_in_place(self):
-        import sqlite3
-        import sys
-
-        sys.path.insert(0, str(ROOT))
-        from features.redmine.daily_brief.repository import DailyBriefRepository
-
-        with tempfile.TemporaryDirectory() as tmp:
-            owner = Path(tmp)
-            db = owner / 'daily_brief.sqlite3'
-            conn = sqlite3.connect(db)
-            # 上一版完整 schema：基础列齐全，仅缺后续迁移加的列。
-            conn.execute(
-                "CREATE TABLE redmine_daily_brief_runs ("
-                "run_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, "
-                "brief_date TEXT NOT NULL, mode TEXT NOT NULL, "
-                "status TEXT NOT NULL DEFAULT 'pending', "
-                "started_at TEXT NOT NULL DEFAULT '', "
-                "finished_at TEXT NOT NULL DEFAULT '', "
-                "snapshot_at TEXT NOT NULL DEFAULT '', "
-                "snapshot_hash TEXT NOT NULL DEFAULT '', "
-                "issue_count INTEGER NOT NULL DEFAULT 0, "
-                "waiting_my_reply_count INTEGER NOT NULL DEFAULT 0, "
-                "no_reply_3_days_count INTEGER NOT NULL DEFAULT 0, "
-                "urgent_count INTEGER NOT NULL DEFAULT 0, "
-                "analysis_backend TEXT NOT NULL DEFAULT '', "
-                "model_name TEXT NOT NULL DEFAULT '', "
-                "prompt_version TEXT NOT NULL DEFAULT '', "
-                "report_json TEXT NOT NULL DEFAULT '{}', "
-                "report_markdown TEXT NOT NULL DEFAULT '', "
-                "error TEXT NOT NULL DEFAULT '', "
-                "created_at TEXT NOT NULL DEFAULT '', "
-                "updated_at TEXT NOT NULL DEFAULT '')"
-            )
-            conn.execute(
-                "INSERT INTO redmine_daily_brief_runs "
-                "(run_id, owner_id, brief_date, mode, status) "
-                "VALUES ('db_old', 'u1', '2026-09-13', 'nightly', 'completed')"
-            )
-            conn.commit()
-            conn.close()
-
-            repo = DailyBriefRepository(owner)
-            self.assertEqual(repo.get_run('db_old').status, 'completed')
-
-            conn = sqlite3.connect(db)
-            try:
-                version = conn.execute('PRAGMA user_version').fetchone()[0]
-            finally:
-                conn.close()
-            self.assertEqual(version, DailyBriefRepository._SCHEMA_VERSION)
 
 
 if __name__ == '__main__':

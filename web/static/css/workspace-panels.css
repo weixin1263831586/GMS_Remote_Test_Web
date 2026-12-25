@@ -32,7 +32,6 @@
 .agent-feedback-controls .btn-xs { flex: 0 0 auto; }
 .agent-source-row { display: flex; align-items: center; gap: var(--ui-spacing-sm); margin-top: var(--ui-spacing-sm); }
 .agent-source-row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.agent-policy-evidence .list-table :is(th, td) { text-align: center; }
 .agent-message.plan { border-color: color-mix(in srgb, var(--primary-color) 45%, var(--border-color)); }
 .agent-composer { display: flex; gap: var(--ui-spacing-sm); align-items: stretch; padding: var(--ui-spacing-sm); border-top: 1px solid var(--border-color); background: var(--card-bg); }
 /* 高度对齐右侧按钮列：textarea 的 rows 固有高度会让 flex stretch 失效，

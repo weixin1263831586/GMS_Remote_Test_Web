@@ -162,9 +162,13 @@ def _wire_cross_feature_services(runtime_settings: RuntimeSettings = settings) -
     # 依赖倒置：磁盘卫生需要"非终态 run 集合"保护暂存固件（fail-closed），
     # automation 经 foundation.automation_port 反向提供，避免 ops→automation
     # 内部模块直连闭合跨 feature 依赖。
+    from features.automation import get_automation_service
     from features.automation.repository import AutomationStore
     from foundation.automation_port import configure_active_run_ids_provider
+
     def _active_automation_run_ids() -> set[str]:
+        if runtime_settings.data_root.resolve() == settings.data_root.resolve():
+            return set(get_automation_service().active_run_ids())
         store = AutomationStore(runtime_settings.data_root / "automation/automation.sqlite3")
         # 必须全量查询非终态任务：list_runs 的 limit 上限（500）会把更早
         # 入队/在途的任务漏掉，其暂存固件会被清理语义误判为可回收。

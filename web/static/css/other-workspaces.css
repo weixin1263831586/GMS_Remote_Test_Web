@@ -143,14 +143,12 @@
 #page-notes .kb-source-table col:nth-child(4) { width: 100px; }
 #page-notes .kb-source-table col:nth-child(5) { width: 180px; }
 #page-notes .kb-source-table col:nth-child(6) {
-    width: calc(4 * var(--ui-action-width-short) + 2 * var(--ui-action-width-plain) + 5 * var(--ui-spacing-xs) + 2 * var(--ui-table-cell-padding-inline) + 2px);
+    width: calc(4 * var(--ui-action-width-short) + 2 * var(--ui-action-width-plain) + 5 * var(--ui-button-group-gap) + 2 * var(--ui-table-cell-padding-inline) + 2px);
 }
 #page-notes .kb-source-table :is(th, td) {
-    text-align: center; white-space: nowrap;
+    white-space: nowrap;
     overflow: hidden; text-overflow: ellipsis;
 }
-#page-notes .kb-source-table :is(th, td):nth-child(-n+2) { text-align: left; }
-#page-notes .kb-source-table td:last-child { text-align: right; }
 #page-notes :is(.kb-layout, [data-kb-reset], .kb-directory-heading > [hidden])[hidden] { display: none; }
 
 /* 知识空间目录和搜索结果共用单行导航。 */
@@ -244,8 +242,6 @@
     text-align: left;
 
 }
-#page-security-audit .audit-log-table :is(th:nth-child(2),th:nth-child(3),th:nth-child(6)),
-#page-security-audit .audit-log-table :is(td:nth-child(2),td:nth-child(3),td:nth-child(6)) { text-align: center; }
 #page-security-audit.page-ui-rework .audit-log-table tbody td {
     max-width: 0;
      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -325,8 +321,6 @@
     position:sticky; top:0; z-index:2;
     text-align:left;
 }
-#page-security-audit .audit-mail-table th:last-child,
-#page-security-audit .audit-mail-table td:last-child { text-align:center; }
 #page-security-audit.page-ui-rework .audit-mail-table tbody td {
     max-width:0;
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
@@ -361,10 +355,10 @@
 /* Test suite resource browser — scoped to this page, using the same shell
    surfaces, type scale and icon semantics as the other reworked workbenches. */
 #page-test-suites.page-ui-rework {
-    --suite-action-width: calc(2 * var(--ui-action-width-short) + 2 * var(--ui-action-width-plain) + 3 * var(--ui-spacing-xs));
+    --suite-action-width: calc(2 * var(--ui-action-width-short) + 2 * var(--ui-action-width-plain) + 3 * var(--ui-button-group-gap));
     --suite-row-gap: var(--ui-spacing-md);
-    --suite-table-cols: minmax(195px, 2fr) minmax(130px, 1.15fr) 100px 80px minmax(var(--suite-action-width), 1.4fr);
-    --suite-table-min-width: calc(505px + var(--suite-action-width) + 4 * var(--suite-row-gap) + 2 * var(--ui-table-cell-padding-inline));
+    --suite-table-cols: minmax(195px, 2.6fr) minmax(130px, 1.4fr) 100px 136px var(--suite-action-width);
+    --suite-table-min-width: calc(561px + var(--suite-action-width) + 4 * var(--suite-row-gap) + 2 * var(--ui-table-cell-padding-inline));
 }
 #page-test-suites .suite-download-label {
     flex: 0 0 116px; display: flex; align-items: center; gap: var(--ui-spacing-sm);
@@ -458,9 +452,7 @@
 #page-test-suites .suite-file-table-head {
     flex: 0 0 auto;
     background: var(--ui-table-header-bg); border-bottom: 1px solid var(--border-color);
-
 }
-#page-test-suites .suite-file-table-head > :last-child { text-align: center; }
 #page-test-suites .suite-file-list {
     min-height: 0; flex: 1 1 auto; overflow-y: auto; overflow-x: hidden;
     overscroll-behavior-y: contain;
@@ -502,7 +494,7 @@
 }
 @container suite-panel (max-width: 800px) {
     #page-test-suites .suite-file-table {
-        --suite-table-cols: minmax(195px, 2fr) minmax(115px,1fr) 60px minmax(var(--suite-action-width),1.5fr);
+        --suite-table-cols: minmax(195px, 2.2fr) minmax(115px, 1.1fr) 60px var(--suite-action-width);
         --suite-table-min-width: calc(370px + var(--suite-action-width) + 3 * var(--suite-row-gap) + 2 * var(--ui-table-cell-padding-inline));
     }
     #page-test-suites .suite-file-table-head > :nth-child(4),
@@ -523,7 +515,7 @@
 @media (max-width: 600px) {
 
     #page-test-suites .suite-file-table {
-        --suite-table-cols: minmax(150px,1.7fr) 54px minmax(var(--suite-action-width),1fr);
+        --suite-table-cols: minmax(150px, 1fr) 54px var(--suite-action-width);
         --suite-table-min-width: calc(204px + var(--suite-action-width) + 2 * var(--suite-row-gap) + 2 * var(--ui-table-cell-padding-inline));
     }
     #page-test-suites .suite-file-table-head > :nth-child(2),
@@ -533,14 +525,13 @@
    Horizontal scrolling belongs to the table, never the whole shell. */
 #page-users #users-list-visible-count {color:var(--text-secondary);white-space:nowrap}
 #page-users .users-table {width:100%;min-width:1320px;table-layout:fixed}
-#page-users .users-col-identity {width:155px}
+#page-users .users-col-identity {width:175px}
 #page-users .users-col-ip {width:140px}
-#page-users .users-col-source {width:95px}
-#page-users .users-table th:nth-child(4),#page-users .users-table th:nth-child(5) {width:175px}
-#page-users .users-col-status {width:145px}
-#page-users .users-col-time {width:145px}
+#page-users .users-col-source {width:88px}
+#page-users .users-col-status {width:240px}
+#page-users .users-col-time {width:108px}
 #page-users .users-col-actions {
-    width: calc(2 * var(--ui-action-width-short) + var(--ui-spacing-xs) + 2 * var(--ui-table-cell-padding-inline) + 2px);
+    width: calc(2 * var(--ui-action-width-short) + var(--ui-button-group-gap) + 2 * var(--ui-table-cell-padding-inline) + 2px);
 }
 #page-users :is(.users-table,.agent-token-table,.sdk-source-table) :is(th,td) {
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
@@ -560,7 +551,6 @@
 #page-users .agent-token-table th:nth-child(11) {
     width: calc(var(--ui-action-width-short) + 2 * var(--ui-table-cell-padding-inline) + 2px);
 }
-#page-users .agent-token-table :is(th,td):is(:nth-child(3),:nth-child(4),:nth-child(9),:nth-child(10)) {text-align:center}
 #page-users .agent-token-id,#page-users .agent-token-cell-name strong {
     display:inline-block;max-width:100%;margin:0;overflow:hidden;
     text-overflow:ellipsis;vertical-align:middle;white-space:nowrap;
@@ -595,7 +585,7 @@
    horizontally instead of wrapping buttons onto a second line. */
 #page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) {
   --device-action-min-width: 76px;
-  --device-action-width: min(100%, max(var(--device-action-min-width), calc((100% - 10 * var(--ui-spacing-sm)) / 11)));
+  --device-action-width: min(100%, max(var(--device-action-min-width), calc((100% - 10 * var(--ui-button-group-gap)) / 11)));
   flex-wrap: nowrap;
   overflow-x: auto;
   overflow-y: hidden;

@@ -113,7 +113,7 @@ def sha(value):
         fail("Invalid SDK HEAD")
     return value
 
-def inspect_project(root, multi, project, candidate, names, trusted, selected, legacy, paths):
+def inspect_project(root, multi, project, candidate, names, trusted, selected, paths):
     relative, manifest_project = candidate
     path = Path(relative)
     if path.is_absolute() or ".." in path.parts or str(path) != relative or any(ord(ch) < 32 for ch in relative):
@@ -156,9 +156,9 @@ def inspect_project(root, multi, project, candidate, names, trusted, selected, l
     if not actual or any(url not in trusted for url in actual):
         fail("SDK Git Remote identity mismatch: " + project)
     return {"project": project, "repo_path": relative,
-                     "remote_sha256": digest(json.dumps(actual[0] if legacy else actual, separators=(",", ":"))),
-                     **({} if legacy else {"manifest_project": manifest_project,
-                         "policy_sha256": digest(json.dumps([sorted(names), trusted, selected], separators=(",", ":")))}),
+                     "remote_sha256": digest(json.dumps(actual, separators=(",", ":"))),
+                     "manifest_project": manifest_project,
+                     "policy_sha256": digest(json.dumps([sorted(names), trusted, selected], separators=(",", ":"))),
                      "base_commit": sha(git(worktree, "rev-parse", "HEAD")),
                      "match_method": ("configured_path" if selected else
                                       "manifest_alias" if manifest_project != project else
@@ -205,9 +205,6 @@ def probe(root, requests):
     projects = []
     paths = set()
     for project, policy in sorted(requests.items()):
-        legacy = isinstance(policy, str)
-        if legacy:
-            policy = {"manifest_projects": [project], "remote_urls": [policy], "repo_path": ""}
         names = set(policy["manifest_projects"])
         trusted = sorted({tuple(remote_identity(url)) for url in policy["remote_urls"]})
         selected = policy["repo_path"]
@@ -228,7 +225,7 @@ def probe(root, requests):
             for candidate in candidates:
                 try:
                     verified.append(inspect_project(root, multi, project, candidate, names, trusted,
-                                                    candidate[0], False, set()))
+                                                    candidate[0], set()))
                 except (ValueError, OSError, UnicodeError):
                     continue
             if not verified:
@@ -241,7 +238,7 @@ def probe(root, requests):
                     "resolved_manifest_digest": resolved, "candidates": verified}
         if len(candidates) != 1:
             fail("Gerrit project must map to exactly one SDK project: " + project)
-        projects.append(inspect_project(root, multi, project, candidates[0], names, trusted, selected, legacy, paths))
+        projects.append(inspect_project(root, multi, project, candidates[0], names, trusted, selected, paths))
     verify_observation(root, multi, effective, resolved, projects)
     return {"schema_version": 1, "workspace_mode": "repo" if multi else "single_repo",
             "effective_manifest_digest": effective, "resolved_manifest_digest": resolved,

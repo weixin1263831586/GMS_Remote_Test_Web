@@ -13,18 +13,38 @@ from pathlib import Path
 
 
 @contextmanager
-def sqlite_transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
-    """Commit on success, roll back on error, and close the owned connection."""
+def sqlite_transaction(
+    connection: sqlite3.Connection,
+    *,
+    immediate: bool = False,
+) -> Iterator[sqlite3.Connection]:
+    """Commit on success, roll back on error, and close the owned connection.
+
+    When ``immediate=True``, explicitly acquires a SQLite write reservation via
+    ``BEGIN IMMEDIATE`` up front (when not already in a transaction) so a
+    read-then-write block respects ``busy_timeout`` instead of failing on lock
+    upgrade with ``SQLITE_BUSY``.
+    """
     with closing(connection), connection:
+        if immediate and not connection.in_transaction:
+            connection.execute("BEGIN IMMEDIATE")
         yield connection
 
 
 @contextmanager
-def connect_sqlite(path: Path | str, *, timeout: float = 30) -> Iterator[sqlite3.Connection]:
+def connect_sqlite(
+    path: Path | str,
+    *,
+    timeout: float = 30,
+    immediate: bool = False,
+) -> Iterator[sqlite3.Connection]:
     """Managed write scope with the shared journal/foreign-key policy."""
     database_path = Path(path)
     database_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite_transaction(open_write_sqlite(database_path, timeout=timeout)) as connection:
+    with sqlite_transaction(
+        open_write_sqlite(database_path, timeout=timeout),
+        immediate=immediate,
+    ) as connection:
         yield connection
 
 
@@ -196,7 +216,11 @@ def open_sqlite(
     if readonly:
         connection = sqlite3.connect(_readonly_uri(path), uri=True, timeout=timeout)
     else:
-        connection = sqlite3.connect(path, timeout=timeout)
+        # Use IMMEDIATE isolation on WAL write connections so implicit DML
+        # transactions acquire the writer lock up front (honoring busy_timeout)
+        # while still permitting explicit ``BEGIN IMMEDIATE`` before SELECTs.
+        isolation = "IMMEDIATE" if wal else ""
+        connection = sqlite3.connect(path, timeout=timeout, isolation_level=isolation)
     try:
         connection.row_factory = sqlite3.Row
         connection.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")

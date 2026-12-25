@@ -1,10 +1,83 @@
 """Physical USB topology binding for one lease-protected AOA operation."""
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from pathlib import Path
+
+
+_USB_PORT_PATH_RE = re.compile(r"^(\d+)-(\d+(?:\.\d+)*)$")
+_SYSFS_USB_DEVICES = Path("/sys/bus/usb/devices")
+
+
+def _parse_usb_port_path(raw: str) -> tuple[str, tuple[str, ...]] | None:
+    text = str(raw or "").strip()
+    if text.startswith("usb:"):
+        text = text[4:].strip()
+    match = _USB_PORT_PATH_RE.fullmatch(text)
+    if not match:
+        return None
+    return match.group(1), tuple(match.group(2).split("."))
+
+
+def _companion_root_ports(bus_a: str, port_a: str, bus_b: str, port_b: str,
+                          sysfs_root: Path) -> bool:
+    """Return True if Linux sysfs confirms two xHCI root ports share one physical receptacle."""
+    peer_a = sysfs_root / f"usb{bus_a}" / f"{bus_a}-0:1.0" / f"usb{bus_a}-port{port_a}" / "peer"
+    peer_b = sysfs_root / f"usb{bus_b}" / f"{bus_b}-0:1.0" / f"usb{bus_b}-port{port_b}" / "peer"
+    expected_b = f"usb{bus_b}-port{port_b}"
+    expected_a = f"usb{bus_a}-port{port_a}"
+    saw_peer = False
+    for peer_link, expected_name in ((peer_a, expected_b), (peer_b, expected_a)):
+        try:
+            if peer_link.exists() or peer_link.is_symlink():
+                saw_peer = True
+                if peer_link.resolve().name == expected_name:
+                    return True
+        except OSError:
+            continue
+    if saw_peer:
+        return False
+    # Older kernels or restricted sysfs without port peer symlinks: only accept
+    # identical port numbers on two root hubs sharing the exact same PCI controller.
+    if port_a != port_b:
+        return False
+    hub_a = sysfs_root / f"usb{bus_a}"
+    hub_b = sysfs_root / f"usb{bus_b}"
+    try:
+        if hub_a.exists() and hub_b.exists():
+            return hub_a.resolve().parent == hub_b.resolve().parent
+    except OSError:
+        return False
+    return False
+
+
+def same_physical_usb_port(expected_port: str, actual_port: str, *,
+                           sysfs_root: Path | None = None) -> bool:
+    """Match exact USB port paths or Linux xHCI USB 2.0/3.0 companion root-hub peers.
+
+    During Rockchip fastboot/GSI reboot or AOA re-enumeration, a single physical
+    port can switch between its SuperSpeed (e.g. ``2-7``) and High-Speed
+    companion (e.g. ``1-7``) root hub. Same-bus different ports (``1-6`` vs
+    ``1-7``) and non-companion ports are always rejected.
+    """
+    parsed_expected = _parse_usb_port_path(expected_port)
+    parsed_actual = _parse_usb_port_path(actual_port)
+    if parsed_expected is None or parsed_actual is None:
+        exp = str(expected_port or "").strip().removeprefix("usb:")
+        act = str(actual_port or "").strip().removeprefix("usb:")
+        return bool(exp) and exp == act
+    bus_a, chain_a = parsed_expected
+    bus_b, chain_b = parsed_actual
+    if bus_a == bus_b:
+        return chain_a == chain_b
+    if chain_a[1:] != chain_b[1:]:
+        return False
+    return _companion_root_ports(bus_a, chain_a[0], bus_b, chain_b[0],
+                                 sysfs_root or _SYSFS_USB_DEVICES)
 
 
 @dataclass
@@ -69,9 +142,12 @@ def find_bound_device(usb_core, serial: str, serial_finder):
         if not binding.port:
             raise RuntimeError("USB physical port is unavailable; refusing AOA input")
         return device
-    candidates = list(usb_core.find(find_all=True, custom_match=lambda d: port_path(d) == binding.port))
+    candidates = list(usb_core.find(
+        find_all=True,
+        custom_match=lambda d: same_physical_usb_port(binding.port, port_path(d)),
+    ))
     # Test doubles and older backends may ignore custom_match.
-    candidates = [d for d in candidates if port_path(d) == binding.port]
+    candidates = [d for d in candidates if same_physical_usb_port(binding.port, port_path(d))]
     if len(candidates) > 1:
         raise RuntimeError("ambiguous USB physical port; refusing AOA input")
     if not candidates:

@@ -171,25 +171,10 @@ class DiagnosisRepository:
             existing = [row["name"] for row in conn.execute("PRAGMA table_info(diagnosis_runs)")]
             if not existing:
                 self._create_tables(conn)
-            elif user_version == 0 and existing != list(_V1_RUN_COLUMNS) and existing != list(_RUN_COLUMNS):
-                # An unversioned early-development shape cannot be migrated in
-                # place. Recreating it here would delete diagnosis history,
-                # execution leases and undelivered outbox receipts as a side
-                # effect of a schema check, so initialization refuses instead
-                # and an operator runs the explicit rebuild.
+            elif existing != list(_RUN_COLUMNS):
                 raise RuntimeError(
-                    "Incompatible unversioned diagnosis_runs schema: "
-                    f"{existing}. Rebuild the diagnosis store explicitly with "
-                    "DiagnosisRepository.rebuild(path) after archiving its data."
+                    f"Incompatible diagnosis_runs schema at user_version={user_version}: {existing}"
                 )
-            else:
-                if existing == list(_V1_RUN_COLUMNS):
-                    conn.execute("ALTER TABLE diagnosis_runs ADD COLUMN generation INTEGER NOT NULL DEFAULT 1")
-                    existing = [row["name"] for row in conn.execute("PRAGMA table_info(diagnosis_runs)")]
-                if existing != list(_RUN_COLUMNS):
-                    raise RuntimeError(
-                        f"Incompatible diagnosis_runs schema at user_version={user_version}: {existing}"
-                    )
             ensure_task_outbox(conn)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 

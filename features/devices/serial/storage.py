@@ -18,8 +18,14 @@ from foundation.timestamps import utc_iso as utc_now
 logger = logging.getLogger(__name__)
 
 DEFAULT_BAUDRATE = 1_500_000
+DEFAULT_BYTESIZE = 8
+DEFAULT_PARITY = "N"
+DEFAULT_STOPBITS = 1
 PORT_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$")
 SUPPORTED_NEWLINES = {"cr": "\r", "lf": "\n", "crlf": "\r\n", "none": ""}
+SUPPORTED_BYTESIZES = frozenset({5, 6, 7, 8})
+SUPPORTED_PARITIES = frozenset({"N", "E", "O", "M", "S"})
+SUPPORTED_STOPBITS = (1, 1.5, 2)
 
 
 def load_serial_module():
@@ -54,6 +60,41 @@ def validate_newline(value: Any) -> str:
     if newline not in SUPPORTED_NEWLINES:
         raise ValueError("换行模式必须是 cr、lf、crlf 或 none")
     return newline
+
+
+def validate_bytesize(value: Any) -> int:
+    if isinstance(value, bool):
+        raise ValueError("数据位必须是 5、6、7 或 8")
+    try:
+        bits = int(DEFAULT_BYTESIZE if value is None else value)
+    except (TypeError, ValueError):
+        raise ValueError("数据位必须是 5、6、7 或 8") from None
+    if bits not in SUPPORTED_BYTESIZES:
+        raise ValueError("数据位必须是 5、6、7 或 8")
+    return bits
+
+
+def validate_parity(value: Any) -> str:
+    parity = str(DEFAULT_PARITY if value is None else value).strip().upper() or DEFAULT_PARITY
+    if parity not in SUPPORTED_PARITIES:
+        raise ValueError("校验位必须是 N、E、O、M 或 S")
+    return parity
+
+
+def validate_stopbits(value: Any) -> int | float:
+    if isinstance(value, bool):
+        raise ValueError("停止位必须是 1、1.5 或 2")
+    try:
+        raw = float(DEFAULT_STOPBITS if value is None else value)
+    except (TypeError, ValueError):
+        raise ValueError("停止位必须是 1、1.5 或 2") from None
+    if raw == 1.0:
+        return 1
+    if raw == 1.5:
+        return 1.5
+    if raw == 2.0:
+        return 2
+    raise ValueError("停止位必须是 1、1.5 或 2")
 
 
 class BindingStore:
@@ -104,6 +145,11 @@ class BindingStore:
             "worker_id", get_local_worker_id() if result["device_id"] else ""
         )
         result.setdefault("binding_version", 1)
+        result.setdefault("bytesize", DEFAULT_BYTESIZE)
+        result.setdefault("parity", DEFAULT_PARITY)
+        result.setdefault("stopbits", DEFAULT_STOPBITS)
+        result.setdefault("rtscts", False)
+        result.setdefault("xonxoff", False)
         result["identity_verified"] = bool(
             result.get("binding_version", 1) >= 2
             and explicit_device
@@ -127,6 +173,11 @@ class BindingStore:
             "worker_id": worker_id,
             "note": str(value.get("note") or "").strip()[:500],
             "baudrate": validate_baudrate(value.get("baudrate", DEFAULT_BAUDRATE)),
+            "bytesize": validate_bytesize(value.get("bytesize", DEFAULT_BYTESIZE)),
+            "parity": validate_parity(value.get("parity", DEFAULT_PARITY)),
+            "stopbits": validate_stopbits(value.get("stopbits", DEFAULT_STOPBITS)),
+            "rtscts": bool(value.get("rtscts", False)),
+            "xonxoff": bool(value.get("xonxoff", False)),
             "capture_enabled": bool(value.get("capture_enabled", False)),
             "newline": validate_newline(value.get("newline", "cr")),
             "updated_at": utc_now(),

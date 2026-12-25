@@ -542,6 +542,10 @@ class WorkerAgent:
                 result = {
                     "network_quality": probe_tcp_quality(probe_host, 3240)
                 }
+            elif kind == "serial_console":
+                from worker.serial_console import execute_serial_console_action
+
+                result = execute_serial_console_action(command.get("payload") or {})
             elif kind == "suite_action":
                 if command.get("payload", {}).get("action") in {"download_url", "extract"}:
                     self.runtime.save_command(command["id"], "running", {})
@@ -1532,8 +1536,20 @@ class WorkerAgent:
                 handle.seek(offsets[log_name])
                 # 限制长时间测试的日志转发内存占用，按行边界切分避免截断半行或多字节 UTF-8。
                 raw = handle.read(batch_bytes)
-                if len(raw) == batch_bytes and b"\n" in raw:
-                    raw = raw[:raw.rfind(b"\n") + 1]
+                if len(raw) == batch_bytes:
+                    if b"\n" in raw:
+                        raw = raw[:raw.rfind(b"\n") + 1]
+                    else:
+                        # 避免超长无换行单行在多字节 UTF-8 字符中间被硬切产生 U+FFFD
+                        tail_start = len(raw) - 1
+                        min_start = max(0, len(raw) - 4)
+                        while tail_start > min_start and (raw[tail_start] & 0xC0) == 0x80:
+                            tail_start -= 1
+                        lead = raw[tail_start]
+                        if lead >= 0xC0:
+                            expected = 2 if lead < 0xE0 else (3 if lead < 0xF0 else 4)
+                            if len(raw) - tail_start < expected and tail_start > 0:
+                                raw = raw[:tail_start]
                 new_offsets[log_name] = offsets[log_name] + len(raw)
             if not raw:
                 continue
@@ -1592,6 +1608,11 @@ class WorkerAgent:
                 continue
             if offsets == before:
                 break
+        else:
+            logger.warning(
+                "post-exit log drain reached max_batches=%d for %s; trailing logs may be truncated",
+                max_batches, row["job_id"],
+            )
         return sequence
 
     @staticmethod

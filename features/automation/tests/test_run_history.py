@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 import pytest
@@ -140,16 +139,6 @@ def test_retry_preserves_target_and_source_but_clears_previous_result(store, tmp
     assert retried['report_timestamp'] == ''
     assert json.loads(retried['test_summary_json']) == {}
     assert json.loads(retried['result_json']) == {}
-
-
-def test_schema_upgrade_is_idempotent_across_connections(store):
-    with store._connect() as connection:
-        connection.execute('ALTER TABLE automation_runs DROP COLUMN retry_of_run_id')
-        connection.execute('ALTER TABLE automation_runs DROP COLUMN test_summary_json')
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        migrated = list(pool.map(lambda _: AutomationStore(store.db_path), range(4)))
-    add_run(migrated[0], 'a')
-    assert migrated[1].list_run_page()['items'][0]['test_summary'] == {}
 
 
 def test_api_pages_are_team_visible_and_reject_invalid_cursors(store, tmp_path):

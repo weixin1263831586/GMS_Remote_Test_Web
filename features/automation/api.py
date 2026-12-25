@@ -262,7 +262,7 @@ async def dry_run_automation_profile(
             return {'success': True, 'data': {'results': results}}
         data = automation_service.dry_run_profile(profile_id, req)
     except AutomationNotFoundError as exc:
-        return error_response(str(exc), 404)
+        raise ApiError.not_found(str(exc)) from exc
     except ValueError as exc:
         raise ApiError.invalid_semantics(str(exc)) from exc
     except GerritSourceError as exc:

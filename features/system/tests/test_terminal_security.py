@@ -691,7 +691,7 @@ class TerminalSecurityTests(unittest.TestCase):
 
 
     def test_unconfirmed_terminal_close_isolates_exact_claim(self):
-        for code in (None, -1, 1):
+        for code in (None, -1):
             with self.subTest(code=code):
                 registry = DeviceClaimRegistry(None)
                 key = "worker:SERIAL"
@@ -711,6 +711,28 @@ class TerminalSecurityTests(unittest.TestCase):
                 })
                 self.assertTrue(channel.closed)
                 self.assertEqual(registry.held_claim(key)["status"], "review_required")
+
+    def test_nonzero_confirmed_terminal_exit_releases_claim(self):
+        for code in (1, 130):
+            with self.subTest(code=code):
+                registry = DeviceClaimRegistry(None)
+                key = "worker:SERIAL"
+                ok, rows = registry.acquire(
+                    [{"device_key": key, "worker_id": "worker", "serial": "SERIAL"}],
+                    owner_id="alice", username="alice", source_type="terminal",
+                    source_id="terminal:nonzero", ttl_seconds=120,
+                )
+                self.assertTrue(ok)
+                channel = _FakeChannel()
+                channel.exit_code = code
+                close_terminal_session_resources({
+                    "mode": "adb", "channel": channel, "claim_registry": registry,
+                    "claim_source_id": "terminal:nonzero", "device_key": key,
+                    "claim_id": rows[0]["id"], "claim_generation": rows[0]["generation"],
+                    "remote_pending": True,
+                })
+                self.assertTrue(channel.closed)
+                self.assertIsNone(registry.held_claim(key))
 
 
 if __name__ == "__main__":

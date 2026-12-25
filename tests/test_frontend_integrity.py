@@ -707,8 +707,7 @@ class FrontendIntegrityTests(unittest.TestCase):
 
         self.assertIn('data-click="copySkillInstallCommand"', shell)
         self.assertIn("安装/更新命令", shell)
-        self.assertIn('data-click="downloadSkillsZip"', shell)
-        self.assertIn("离线包", shell)
+        self.assertNotIn('data-click="downloadSkillsZip"', shell)
         self.assertIn("function buildSkillInstallCommand()", navigation)
         self.assertIn("function copySkillInstallCommand()", navigation)
         # 未指定 CA 时使用系统信任链；显式 CA 保留原值，下载失败向外返回。
@@ -722,7 +721,6 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn('bash -s -- --paircode-prompt', shell)
         self.assertIn('安装器随后固定 CA 并严格校验下载', shell)
         self.assertIn("path === '/api/agent/install.sh'", navigation)
-        self.assertIn("path === '/api/system/skills'", navigation)
 
     def test_architecture_page_matches_controller_worker_control_plane(self):
         architecture = read_text("web/templates/architecture.html")
@@ -1101,7 +1099,8 @@ class FrontendIntegrityTests(unittest.TestCase):
         navigation_text = read_all_frontend_js()
         css_text = read_common_css()
 
-        self.assertIn('class="ui-table-actions ui-table-actions--end"', main_text)
+        self.assertIn('class="ui-table-actions"', main_text)
+        self.assertNotIn("ui-table-actions--end", main_text)
         self.assertNotIn("user-action-placeholder", main_text)
         self.assertIn('class="btn-xxs btn-danger user-remove-button"', navigation_text)
         self.assertIn('data-remove-user=', navigation_text)
@@ -1397,6 +1396,11 @@ class WorkspaceIdentityRegressions(unittest.TestCase):
         test_control = read_text("web/static/js/pages/test-control.js")
         self.assertIn("const workerId = workspaceWorkerId();", test_control)
         self.assertIn("clearWorkerLogs(workerId);", test_control)
+
+    def test_virtual_log_viewer_splits_multiline_entries(self):
+        text = read_text("web/static/js/embedded-ui/log-viewer.js")
+        self.assertIn("const lines = normalizeChunk(item).split('\\n');", text)
+        self.assertIn("const lines = normalizeChunk(String(item.text ?? '')).split('\\n');", text)
 
     def test_modal_visibility_is_owned_exclusively_by_modal_manager(self):
         """ModalManager 是 .modal 对话框可见性的唯一真源。

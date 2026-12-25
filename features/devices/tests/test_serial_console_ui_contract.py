@@ -132,6 +132,15 @@ def test_console_distinguishes_channel_from_port_and_reconnects():
     ).read_text(encoding="utf-8", errors="ignore")
 
 
+def test_binding_accepts_controller_worker_heartbeat_inventory():
+    """Controller 本机 Worker 心跳清单（source=worker-heartbeat）必须允许绑定本机串口。"""
+    assert "const LOCAL_MANAGEMENT_SOURCES = new Set(['local', 'worker-heartbeat']);" in SCRIPT
+    assert "function isLocalManagementInventory(data)" in SCRIPT
+    assert "if (typeof data?.is_local === 'boolean') return data.is_local;" in SCRIPT
+    assert "const localInventory = isLocalManagementInventory(data);" in SCRIPT
+    assert "if (!localInventory && (data.is_local === false || data.source))" in SCRIPT
+
+
 def test_closable_tabs_use_shared_component():
     apk = Path("web/static/js/pages/apk-analysis.js").read_text(encoding="utf-8")
     styles = Path("features/devices/ui/page.css").read_text(encoding="utf-8")

@@ -161,58 +161,6 @@ class ReportRepositoryTests(unittest.TestCase):
             self.assertEqual([item["report_id"] for item in first_page], ["report-1"])
             self.assertEqual([item["report_id"] for item in second_page], ["report-0"])
 
-    def test_backfill_report_test_types_upgrades_cts_on_gsi_from_xml(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            gsi_dir = root / "gsi_result"
-            gsi_dir.mkdir()
-            (gsi_dir / "test_result.xml").write_text(
-                '<?xml version="1.0" encoding="UTF-8"?>\n'
-                '<Result suite_name="CTS" suite_plan="cts-on-gsi" suite_variant="CTS_ON_GSI">\n'
-                '  <Build build_version_release="17" />\n'
-                '  <Summary pass="10" failed="0" />\n'
-                "</Result>\n",
-                encoding="utf-8",
-            )
-            cts_dir = root / "cts_result"
-            cts_dir.mkdir()
-            (cts_dir / "test_result.xml").write_text(
-                '<?xml version="1.0" encoding="UTF-8"?>\n'
-                '<Result suite_name="CTS" suite_plan="cts" suite_variant="CTS">\n'
-                '  <Build build_version_release="17" />\n'
-                '  <Summary pass="10" failed="0" />\n'
-                "</Result>\n",
-                encoding="utf-8",
-            )
-            repository = ReportRepository(str(root / "reports.sqlite3"))
-            repository.add_report(
-                {
-                    "report_id": "report-gsi",
-                    "timestamp": "cluster-job-gsi",
-                    "owner_id": "alice",
-                    "test_type": "CTS",
-                    "result_dir": str(gsi_dir),
-                }
-            )
-            repository.add_report(
-                {
-                    "report_id": "report-cts",
-                    "timestamp": "cluster-job-cts",
-                    "owner_id": "alice",
-                    "test_type": "CTS",
-                    "result_dir": str(cts_dir),
-                }
-            )
-
-            updated = repository.backfill_report_test_types()
-
-            self.assertEqual(updated, 1)
-            gsi_items = repository.get_reports(owner_id="alice", test_type="CTS-ON-GSI")
-            cts_items = repository.get_reports(owner_id="alice", test_type="CTS")
-            self.assertEqual([item["report_id"] for item in gsi_items], ["report-gsi"])
-            self.assertEqual(gsi_items[0]["test_type"], "CTS-ON-GSI")
-            self.assertEqual([item["report_id"] for item in cts_items], ["report-cts"])
-
 
 if __name__ == "__main__":
     unittest.main()

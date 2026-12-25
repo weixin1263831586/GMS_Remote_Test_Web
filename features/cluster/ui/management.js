@@ -145,7 +145,7 @@ function render(){
   const created=job.created_at?formatLocalTimestamp(job.created_at):'-';
   const user=job.client_display_id||'-', worker=job.assigned_worker_id||'-';
   const devices=(job.leases||[]).map(item=>item.serial).join(', ');
-  return `<tr><td title="${esc(job.id)}">${esc(job.id.slice(0,16))}</td><td title="${esc(user)}">${esc(user)}</td><td title="${esc(worker)}">${esc(worker)}</td><td>${badge(job.status)}</td><td title="${esc(devices)}">${esc(devices)}</td><td title="${esc(created)}">${esc(created)}</td><td class="ui-table-cell--compact"><div class="ui-table-actions ui-table-actions--end">${action}</div></td></tr>`;
+  return `<tr><td title="${esc(job.id)}">${esc(job.id.slice(0,16))}</td><td title="${esc(user)}">${esc(user)}</td><td title="${esc(worker)}">${esc(worker)}</td><td>${badge(job.status)}</td><td title="${esc(devices)}">${esc(devices)}</td><td title="${esc(created)}">${esc(created)}</td><td class="ui-table-cell--compact"><div class="ui-table-actions">${action}</div></td></tr>`;
  }).join('')||clusterLoadFailureRow('jobs','集群任务监控',7)||'<tr><td colspan="7" class="empty table-placeholder">暂无集群任务</td></tr>';
 
  // Refresh preserves expanded worker diagnostics; update fixed popover position.

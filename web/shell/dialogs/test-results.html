@@ -10,12 +10,8 @@
             <div class="modal-body modal-workarea modal-workarea--compact">
                 <div class="test-results-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter">
                     <span id="test-results-modal-status" class="modal-muted ui-toolbar-grow">点击某一行测试结果可跳转到对应目录</span>
-                    <select id="test-results-filter-plan" class="combo-box ui-toolbar-select--regular" aria-label="按 Test Plan 筛选" data-change="onTestResultsFilterChange">
-                        <option value="">全部 Test Plan</option>
-                    </select>
-                    <select id="test-results-filter-project" class="combo-box ui-toolbar-select--regular" aria-label="按 Project 筛选" data-change="onTestResultsFilterChange">
-                        <option value="">全部 Project</option>
-                    </select>
+                    <button type="button" id="test-results-filter-plan" class="ui-toolbar-select--regular ui-multi-select-trigger" aria-label="按 Test Plan 筛选" aria-expanded="false">全部 Test Plan</button>
+                    <button type="button" id="test-results-filter-project" class="ui-toolbar-select--regular ui-multi-select-trigger" aria-label="按 Project 筛选" aria-expanded="false">全部 Project</button>
                     <button class="btn-xxs" data-busy-size="short" data-click="loadTestResults" data-a0="true">刷新</button>
                 </div>
                 <div id="test-results-list" class="ui-panel-frame ui-workspace-content ui-workspace-panel--scroll">

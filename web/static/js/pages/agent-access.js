@@ -446,7 +446,7 @@ function agentAccessRenderTokens(tokens) {
                 <td title="${agentAccessEscape(token.owner_user_id || '')}">${agentAccessEscape(token.owner_user_id || '—')}</td>
                 <td title="${agentAccessEscape(agentAccessFormatDate(token.expires_at))}">${token.expires_at ? agentAccessFormatShortDate(token.expires_at) : '长期有效'}</td>
                 <td title="${agentAccessEscape(agentAccessFormatDate(token.last_used_at))}">${token.last_used_at ? agentAccessFormatShortDate(token.last_used_at, true) : '尚未使用'}</td>
-                <td><div class="ui-table-actions ui-table-actions--end">${revokeButton}</div></td>
+                <td><div class="ui-table-actions">${revokeButton}</div></td>
             </tr>`;
     }).join('');
     container.querySelectorAll('[data-agent-token-id]').forEach(button => {

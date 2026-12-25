@@ -4,7 +4,6 @@ from contextlib import closing
 from pathlib import Path
 
 from foundation.database import open_write_sqlite
-from foundation.sqlite_store import ensure_columns
 
 from .rate_limit import initialize_auth_attempt_schema
 
@@ -32,45 +31,6 @@ def initialize_auth_schema(db_path: Path) -> None:
             )
             """
         )
-        user_table_sql = str(
-            (
-                conn.execute(
-                    "SELECT sql FROM sqlite_master WHERE type='table' AND name='platform_users'"
-                ).fetchone()
-                or ("",)
-            )[0]
-            or ""
-        )
-        if "device_operator" not in user_table_sql:
-            conn.execute("PRAGMA legacy_alter_table=ON")
-            conn.execute("ALTER TABLE platform_users RENAME TO platform_users_legacy")
-            conn.execute(
-                """
-                CREATE TABLE platform_users (
-                    id TEXT PRIMARY KEY,
-                    username TEXT NOT NULL UNIQUE,
-                    password_hash TEXT NOT NULL,
-                    role TEXT NOT NULL CHECK(role IN ('admin', 'device_operator', 'user')),
-                    display_name TEXT NOT NULL DEFAULT '',
-                    disabled INTEGER NOT NULL DEFAULT 0,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                )
-                """
-            )
-            conn.execute(
-                """
-                INSERT INTO platform_users (
-                    id, username, password_hash, role, display_name,
-                    disabled, created_at, updated_at
-                )
-                SELECT id, username, password_hash, role, display_name,
-                       disabled, created_at, updated_at
-                FROM platform_users_legacy
-                """
-            )
-            conn.execute("DROP TABLE platform_users_legacy")
-            conn.execute("PRAGMA legacy_alter_table=OFF")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS platform_sessions (
@@ -81,6 +41,8 @@ def initialize_auth_schema(db_path: Path) -> None:
                 expires_at TEXT NOT NULL,
                 idle_expires_at TEXT NOT NULL,
                 revoked_at TEXT,
+                elevated_until TEXT,
+                elevated_by_user_id TEXT,
                 FOREIGN KEY(user_id) REFERENCES platform_users(id)
             )
             """
@@ -89,14 +51,6 @@ def initialize_auth_schema(db_path: Path) -> None:
             "CREATE INDEX IF NOT EXISTS idx_platform_sessions_user ON platform_sessions(user_id)"
         )
         initialize_auth_attempt_schema(conn)
-        ensure_columns(
-            conn,
-            "platform_sessions",
-            {
-                "elevated_until": "TEXT",
-                "elevated_by_user_id": "TEXT",
-            },
-        )
         # Agent Service Token (ADR 0006): long-lived credentials
         # for build-server agents. Only SHA256(token) is stored; the raw token
         # is returned once at creation and kept in a 0600 file client-side.

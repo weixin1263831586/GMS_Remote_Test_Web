@@ -23,7 +23,9 @@ def run_plan_inputs(plan: Any) -> tuple[dict, dict]:
     return plan, build
 
 
-def has_build_config(build: dict) -> bool:
+def has_build_config(build: dict | None) -> bool:
+    if not isinstance(build, dict):
+        return False
     return bool(build.get("provider") or build.get("server_id") or build.get("template_id"))
 
 
@@ -169,11 +171,10 @@ def patchset_request(value: Any) -> dict[str, str]:
 
 
 def patchset_requests(value: Any) -> list[dict[str, str]]:
-    """Normalize legacy single-patch requests and ordered multi-patch requests."""
-    patches = [value] if isinstance(value, dict) else value
-    if not isinstance(patches, list) or not 1 <= len(patches) <= 10:
+    """Validate ordered multi-patch requests."""
+    if not isinstance(value, list) or not 1 <= len(value) <= 10:
         raise ValueError("请选择 1 至 10 个 Gerrit 补丁")
-    result = [patchset_request(patch) for patch in patches]
+    result = [patchset_request(patch) for patch in value]
     if len({patch["change_id"] for patch in result}) != len(result):
         raise ValueError("请勿重复添加同一个 Gerrit Change")
     return result

@@ -404,24 +404,6 @@ class TaskMirrorTests(unittest.TestCase):
         (record,) = self.registry.list_tasks(owner_id='owner-a')
         self.assertEqual(record.status, 'done')
 
-    def test_old_outbox_schema_is_upgraded_without_losing_receipts(self):
-        bind_task_registry(self.registry)
-        path = self.root / 'old-domain.db'
-        with connect_sqlite(path) as conn:
-            conn.execute("""CREATE TABLE task_status_outbox (
-                seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL,
-                task_id TEXT NOT NULL, owner_id TEXT NOT NULL, actor_id TEXT NOT NULL,
-                status TEXT NOT NULL, progress INTEGER, retry_at INTEGER NOT NULL DEFAULT 0
-            )""")
-            conn.execute('BEGIN IMMEDIATE')
-            stage_task_mirror(conn, 'mirror_probe', 'old', owner_id='owner-a', actor_id='actor-a', status='queued')
-        self.assertEqual(flush_task_outbox(path), 1)
-        (record,) = self.registry.list_tasks(owner_id='owner-a', kind='mirror_probe')
-        self.assertEqual(record.status, 'queued')
-        with connect_sqlite(path) as conn:
-            self.assertIn('conflict_reason', [row[1] for row in conn.execute('PRAGMA table_info(task_status_outbox)')])
-            self.assertEqual(conn.execute('SELECT COUNT(*) FROM task_status_outbox').fetchone()[0], 0)
-
     def test_unknown_status_does_not_create_a_registry_record(self):
         bind_task_registry(self.registry)
         path = self.journal()

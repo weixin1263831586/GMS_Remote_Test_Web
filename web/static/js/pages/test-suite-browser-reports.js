@@ -392,43 +392,60 @@ const _TEST_RESULTS_EMPTY_VALUE = '__empty__';
 const _testResultsView = {
     results: [],
     columns: [],
-    plan: '',
-    project: '',
+    plan: [],
+    project: [],
     cached: false,
     pickerMode: false,
     cacheKey: '',
 };
+let _testResultsMultiSelect = null;
+
+function _ensureTestResultsMultiSelect() {
+    if (_testResultsMultiSelect) return _testResultsMultiSelect;
+    if (!window.GmsMultiSelectFilters?.create) return null;
+    _testResultsMultiSelect = window.GmsMultiSelectFilters.create({
+        id: 'test-results-filter-panel',
+        multipleLabel: count => `已选 ${count} 项`,
+        onChange: (buttonId, values) => {
+            const next = Array.isArray(values) ? values : [];
+            if (buttonId === 'test-results-filter-plan') {
+                _testResultsView.plan = next;
+            } else if (buttonId === 'test-results-filter-project') {
+                _testResultsView.project = next;
+            }
+            renderTestResults(_testResultsView.results, _testResultsView.columns, { updateStatus: true });
+        },
+    });
+    return _testResultsMultiSelect;
+}
 // 选择器模式状态：由自动化向导等调用方打开「测试结果列表」弹框选择报告时启用。
 let _testResultsPicker = null;
 
 function _resetTestResultsFilters() {
-    _testResultsView.plan = '';
-    _testResultsView.project = '';
-    const planEl = $('test-results-filter-plan');
-    const projectEl = $('test-results-filter-project');
-    if (planEl) planEl.value = '';
-    if (projectEl) projectEl.value = '';
+    _testResultsView.plan = [];
+    _testResultsView.project = [];
+    _testResultsMultiSelect?.clear('test-results-filter-plan');
+    _testResultsMultiSelect?.clear('test-results-filter-project');
 }
 
-function _populateSelectOptions(selectEl, defaultLabel, countsMap, selectedValue, emptyCount = 0) {
-    if (!selectEl) return '';
+function _syncMultiSelectOptions(multiSelect, buttonId, defaultLabel, countsMap, emptyCount = 0) {
+    const buttonEl = $(buttonId);
+    if (!buttonEl || !multiSelect) return [];
     const sortedKeys = Array.from(countsMap.keys()).sort((a, b) =>
         a.localeCompare(b, undefined, { sensitivity: 'base' })
     );
-    const options = [`<option value="">${escapeHtml(defaultLabel)}</option>`];
+    const labels = new Map();
+    const values = [];
     sortedKeys.forEach(key => {
-        const count = countsMap.get(key) || 0;
-        options.push(`<option value="${escapeHtml(key)}">${escapeHtml(key)} (${count})</option>`);
+        values.push(key);
+        labels.set(key, `${key} (${countsMap.get(key) || 0})`);
     });
     if (emptyCount > 0) {
-        options.push(`<option value="${_TEST_RESULTS_EMPTY_VALUE}">未识别项目 (${emptyCount})</option>`);
+        values.push(_TEST_RESULTS_EMPTY_VALUE);
+        labels.set(_TEST_RESULTS_EMPTY_VALUE, `未识别项目 (${emptyCount})`);
     }
-    selectEl.innerHTML = options.join('');
-    const valid = selectedValue
-        && (countsMap.has(selectedValue) || (selectedValue === _TEST_RESULTS_EMPTY_VALUE && emptyCount > 0));
-    const nextValue = valid ? selectedValue : '';
-    selectEl.value = nextValue;
-    return nextValue;
+    multiSelect.setOptions(buttonEl, values, defaultLabel, value => labels.get(value) || value);
+    return multiSelect.selected(buttonEl.id);
 }
 
 function _populateTestResultsFilterOptions(results) {
@@ -445,33 +462,38 @@ function _populateTestResultsFilterOptions(results) {
             emptyProjectCount += 1;
         }
     });
-    _testResultsView.plan = _populateSelectOptions(
-        $('test-results-filter-plan'),
+    const multiSelect = _ensureTestResultsMultiSelect();
+    _testResultsView.plan = _syncMultiSelectOptions(
+        multiSelect,
+        'test-results-filter-plan',
         '全部 Test Plan',
         planCounts,
-        _testResultsView.plan,
     );
-    _testResultsView.project = _populateSelectOptions(
-        $('test-results-filter-project'),
+    _testResultsView.project = _syncMultiSelectOptions(
+        multiSelect,
+        'test-results-filter-project',
         '全部 Project',
         projectCounts,
-        _testResultsView.project,
         emptyProjectCount,
     );
 }
 
 function _filterTestResults(results) {
-    const planFilter = _testResultsView.plan;
-    const projectFilter = _testResultsView.project;
-    if (!planFilter && !projectFilter) return results;
+    const planFilters = Array.isArray(_testResultsView.plan) ? _testResultsView.plan : [];
+    const projectFilters = Array.isArray(_testResultsView.project) ? _testResultsView.project : [];
+    if (planFilters.length === 0 && projectFilters.length === 0) return results;
+    const allowEmptyProject = projectFilters.includes(_TEST_RESULTS_EMPTY_VALUE);
     return results.filter(r => {
-        if (planFilter && String(r?.test_plan ?? '').trim() !== planFilter) {
+        if (planFilters.length > 0 && !planFilters.includes(String(r?.test_plan ?? '').trim())) {
             return false;
         }
-        if (projectFilter === _TEST_RESULTS_EMPTY_VALUE) {
-            if (String(r?.project ?? '').trim()) return false;
-        } else if (projectFilter && String(r?.project ?? '').trim() !== projectFilter) {
-            return false;
+        if (projectFilters.length > 0) {
+            const project = String(r?.project ?? '').trim();
+            if (!project) {
+                if (!allowEmptyProject) return false;
+            } else if (!projectFilters.includes(project)) {
+                return false;
+            }
         }
         return true;
     });
@@ -482,17 +504,20 @@ function _updateTestResultsStatus(totalCount, filteredCount) {
     if (!statusEl) return;
     const actionHint = _testResultsView.pickerMode ? '点击某一行选择该测试报告' : '点击行跳转目录';
     const cacheTag = _testResultsView.cached ? ' · 缓存' : '';
-    const hasFilter = Boolean(_testResultsView.plan || _testResultsView.project);
+    const hasFilter = Boolean(
+        (Array.isArray(_testResultsView.plan) && _testResultsView.plan.length > 0)
+        || (Array.isArray(_testResultsView.project) && _testResultsView.project.length > 0)
+    );
     statusEl.textContent = hasFilter
         ? `已筛选 ${filteredCount} / ${totalCount} 条结果 · ${actionHint}${cacheTag}`
         : `共 ${totalCount} 条结果 · ${actionHint}${cacheTag}`;
 }
 
 window.onTestResultsFilterChange = function onTestResultsFilterChange() {
-    const planEl = $('test-results-filter-plan');
-    const projectEl = $('test-results-filter-project');
-    _testResultsView.plan = planEl ? String(planEl.value || '') : '';
-    _testResultsView.project = projectEl ? String(projectEl.value || '') : '';
+    if (_testResultsMultiSelect) {
+        _testResultsView.plan = _testResultsMultiSelect.selected('test-results-filter-plan');
+        _testResultsView.project = _testResultsMultiSelect.selected('test-results-filter-project');
+    }
     renderTestResults(_testResultsView.results, _testResultsView.columns, { updateStatus: true });
 };
 
@@ -590,11 +615,13 @@ window.openTestResultsModal = function openTestResultsModal() {
 };
 
 window.closeTestResultsModal = function closeTestResultsModal() {
+    _testResultsMultiSelect?.close();
     ModalManager.close('test-results-modal');
     _finishTestResultsPicker();
 };
 
 window.minimizeTestResultsModal = function minimizeTestResultsModal() {
+    _testResultsMultiSelect?.close();
     const suite = document.getElementById('test-results-modal-suite');
     ModalManager.minimize('test-results-modal', suite?.textContent.trim() || '');
 };
@@ -681,16 +708,16 @@ async function loadTestResults(force = false, showSpinner = true) {
 // 返回的原始表头 columns 动态渲染，列名与 tradefed 输出完全一致。
 const RESULT_COLUMN_RENDERERS = {
     'session': r => ({ text: escapeHtml(String(r.session ?? '-')) }),
-    'pass': r => ({ text: escapeHtml(String(r.pass ?? '-')), className: 'test-results-number modal-state-success' }),
+    'pass': r => ({ text: escapeHtml(String(r.pass ?? '-')), className: 'ui-col-num modal-state-success' }),
     'fail': r => {
         const failNum = Number(r.fail) || 0;
         return {
             text: escapeHtml(String(r.fail ?? '-')),
-            className: failNum > 0 ? 'test-results-number modal-state-error' : 'test-results-number',
+            className: failNum > 0 ? 'ui-col-num modal-state-error' : 'ui-col-num',
             emphasized: failNum > 0
         };
     },
-    'warning': r => ({ text: escapeHtml(String(r.warning ?? '-')), className: 'test-results-number' }),
+    'warning': r => ({ text: escapeHtml(String(r.warning ?? '-')), className: 'ui-col-num' }),
     'modules complete': r => ({
         text: (r.modules || r.modules_total)
             ? `${escapeHtml(String(r.modules ?? '-'))}${r.modules_total ? ` of ${escapeHtml(String(r.modules_total))}` : ''}`
@@ -773,11 +800,11 @@ function renderTestResults(results, columns, options = {}) {
     const numericCols = new Set(['pass', 'fail', 'warning']);
     const headerCells = cols.map(name => {
         const numeric = numericCols.has(name.toLowerCase());
-        return `<th class="${numeric ? 'test-results-number' : ''}">${escapeHtml(name)}</th>`;
+        return `<th class="${numeric ? 'ui-col-num' : ''}">${escapeHtml(name)}</th>`;
     }).join('');
 
     listEl.innerHTML = `
-        <table class="test-results-table">
+        <table class="test-results-table ui-table">
             <colgroup>${columnGroup}</colgroup>
             <thead>
                 <tr>${headerCells}</tr>

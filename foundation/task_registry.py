@@ -41,7 +41,6 @@ from typing import Any
 
 from foundation.database import connect_readonly, connect_sqlite
 from foundation.processes import process_is_alive, process_start_token
-from foundation.sqlite_store import ensure_columns
 from foundation.task_lifecycle import (
     TaskIdentity,
     TaskPhase,
@@ -309,7 +308,6 @@ class TaskRegistry:
                 'CREATE INDEX IF NOT EXISTS task_events_task_seq '
                 'ON task_events(task_id, seq)'
             )
-            ensure_columns(conn, 'tasks', dict(_OWNERSHIP_COLUMNS))
             if current < SCHEMA_VERSION:
                 conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
         new_key = self._schema_cache_key()

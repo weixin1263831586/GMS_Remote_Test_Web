@@ -95,8 +95,8 @@ WORKER_HOST_COMMAND = register_task_kind(replace(
 HOST_COMMANDS = frozenset({
     "adb_proxy", "check_vpn", "connect_vpn", "ensure_vnc", "file_browse",
     "get_config", "list_vpn_connections", "refresh_devices", "refresh_suites",
-    "restart_vnc", "suite_action", "uninstall_agent", "update_config",
-    "usbip_attach", "usbip_detach", "usbip_preflight",
+    "restart_vnc", "serial_console", "suite_action", "uninstall_agent",
+    "update_config", "usbip_attach", "usbip_detach", "usbip_preflight",
 })
 
 

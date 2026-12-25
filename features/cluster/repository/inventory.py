@@ -11,7 +11,6 @@ from foundation.events import (
     EVENT_WORKER_AVAILABILITY_CHANGED,
     event_bus,
 )
-from foundation.sqlite_store import ensure_columns
 from foundation.timestamps import utc_iso
 
 from ..config import ClusterConfig, normalize_max_jobs
@@ -19,22 +18,6 @@ from ..state_machine import InvalidJobTransitionError
 
 
 class ClusterInventoryRepositoryMixin:
-    @staticmethod
-    def _migrate_worker_metrics(conn: sqlite3.Connection) -> None:
-        ensure_columns(
-            conn,
-            "cluster_workers",
-            {
-                "memory_total_gb": "REAL NOT NULL DEFAULT 0",
-                "memory_available_gb": "REAL NOT NULL DEFAULT 0",
-                "load_1m": "REAL NOT NULL DEFAULT 0",
-                "external_jobs": "INTEGER NOT NULL DEFAULT 0",
-                "unknown_external_jobs": "INTEGER NOT NULL DEFAULT 0",
-                "disk_total_gb": "REAL NOT NULL DEFAULT 0",
-                "disk_percent": "INTEGER",
-            },
-        )
-
     def register_worker(self, data: dict[str, Any]) -> dict[str, Any]:
         now = utc_iso()
         with self._lock, self.connect() as conn:

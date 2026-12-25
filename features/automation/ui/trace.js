@@ -129,7 +129,6 @@ function renderDispatchOverview(run, data) {
             ...(buildPatches || typeof build.gerrit_keep_patch === 'boolean'
                 ? [traceField('补丁策略', build.gerrit_keep_patch === false ? '编译完成后自动移除' : '编译完成后保留在 SDK')]
                 : []),
-            traceField('Jenkins Job', build.legacy_jenkins_job),
         ] : []),
         traceField('测试类型', test.test_type || '—'),
         traceField('测试方式', testModeLabels[test.test_mode] || '正常测试'),

@@ -6,7 +6,6 @@ import uuid
 from typing import Any
 
 from foundation.database import sqlite_transaction
-from foundation.sqlite_store import ensure_columns
 from foundation.timestamps import utc_iso
 
 
@@ -42,21 +41,10 @@ class KnowledgeVersionMixin:
             );
             CREATE INDEX IF NOT EXISTS idx_knowledge_versions_doc
                 ON knowledge_doc_versions(user_id, doc_id, version_no DESC);
+            CREATE INDEX IF NOT EXISTS idx_knowledge_versions_import_hash
+                ON knowledge_doc_versions(user_id, doc_id, original_sha256);
             """
         )
-        conn.execute("BEGIN IMMEDIATE")
-        ensure_columns(
-            conn,
-            "knowledge_doc_versions",
-            {
-                "source_file": "TEXT NOT NULL DEFAULT ''",
-                "original_attachment_id": "TEXT NOT NULL DEFAULT ''",
-                "original_sha256": "TEXT NOT NULL DEFAULT ''",
-                "attachment_revision": "TEXT NOT NULL DEFAULT ''",
-                "attachments_json": "TEXT",
-            },
-        )
-        conn.execute('CREATE INDEX IF NOT EXISTS idx_knowledge_versions_import_hash ON knowledge_doc_versions(user_id, doc_id, original_sha256)')
 
     def init_version_db(self) -> None:
         with sqlite_transaction(self._open_connection()) as conn:

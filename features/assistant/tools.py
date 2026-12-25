@@ -217,7 +217,6 @@ _EXECUTOR_REF_OVERRIDES: dict[str, str] = {
     "/api/burn/gsi": "features.firmware.gsi_burn:burn_gsi",
     "/api/terminal/open": "features.system:get_ssh_terminal_info",
     "/api/terminal/push": "features.system:upload_file",
-    "/api/system/skills": "features.system:download_skills_zip",
     "/api/agent/install.sh": "features.system:agent_install_sh",
     "/api/agent/ca.crt": "features.system:agent_ca_cert_endpoint",
     "/api/system/docs": "features.system:get_api_docs",

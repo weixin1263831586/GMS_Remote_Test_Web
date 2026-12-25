@@ -78,9 +78,7 @@ relink_venv_base() {
 }
 
 bootstrap=""
-legacy=""
 active=""
-detached=""
 candidate=""
 link=""
 activated=""
@@ -90,10 +88,6 @@ cleanup() {
     if [[ -n "$candidate" && -z "$activated" && -d "$candidate" &&
           "$(readlink -- "$base" || true)" != "$candidate" ]]; then
         rm -rf -- "$candidate"
-    fi
-    if [[ -n "$detached" && -d "$detached" && "$status" != 0 && ! -e "$base" && ! -L "$base" ]]; then
-        # Switch interrupted between the two renames: put the old environment back.
-        mv -T -- "$detached" "$base"
     fi
     if [[ -n "$link" && -L "$link" ]]; then
         rm -f -- "$link"
@@ -112,12 +106,6 @@ if [[ -L "$base" ]]; then
         echo '现有 PDF 环境引用不指向本安装器管理的版本目录，请为独立虚拟环境指定新目录。' >&2
         exit 1
     fi
-elif [[ -d "$base" ]]; then
-    if [[ ! -f "$base/pyvenv.cfg" ]]; then
-        echo '现有 PDF 解释器不可用，请为独立虚拟环境指定新目录。' >&2
-        exit 1
-    fi
-    legacy="$base"
 elif [[ -e "$base" ]]; then
     echo '现有 PDF 解释器不可用，请为独立虚拟环境指定新目录。' >&2
     exit 1
@@ -125,7 +113,7 @@ fi
 
 # The active environment already satisfies the current requirements and decodes.
 requirements_sha="$(sha256sum -- "$root/requirements.txt" | cut -d' ' -f 1)"
-if [[ -n "$active" && -z "$legacy" && -f "$active/$stamp_name" &&
+if [[ -n "$active" && -f "$active/$stamp_name" &&
       "$(cat -- "$active/$stamp_name")" == "$requirements_sha" ]] &&
     usable_python "$active/bin/python" && decoder_ready "$active/bin/python" &&
     "$active/bin/python" -m pip check --disable-pip-version-check >/dev/null 2>&1; then
@@ -146,11 +134,9 @@ elif [[ -n "$python" ]]; then
         exit 1
     }
 else
-    if [[ -n "$active$legacy" ]]; then
-        python="$(readlink -f -- "${legacy:-$active}/bin/python" || true)"
-        if [[ -z "$python" || ! -x "$python" ]] ||
-            { [[ -n "$legacy" && "$python" == "$legacy/"* ]]; } ||
-            ! usable_python "$python"; then
+    if [[ -n "$active" ]]; then
+        python="$(readlink -f -- "$active/bin/python" || true)"
+        if [[ -z "$python" || ! -x "$python" ]] || ! usable_python "$python"; then
             python=""
         fi
     fi
@@ -159,13 +145,6 @@ else
         if [[ -n "$python" ]] && ! usable_python "$python"; then
             python=""
         fi
-    fi
-    if [[ -z "$python" && -d "$legacy/.managed-python" && ! -e "$managed" ]]; then
-        # The legacy layout kept its managed interpreter inside the venv; move
-        # that copy to the shared location before the venv is relocated.
-        cp -a -- "$legacy/.managed-python" "$managed"
-        python="$(managed_python "$managed" || true)"
-        [[ -z "$python" ]] || usable_python "$python" || python=""
     fi
     if [[ -z "$python" ]]; then
         for candidate_python in python3.13 python3.12 python3.11 python3; do
@@ -204,27 +183,11 @@ usable_python "$candidate/bin/python" || { echo 'PDF 虚拟环境不可用。' >
 (cd "$root" && GMS_PDF_PYTHON="$candidate/bin/python" "$candidate/bin/python" -m tools.scripts.testing.audit_pdf_decoder)
 printf '%s\n' "$requirements_sha" > "$candidate/$stamp_name"
 
-# Activate: the reference becomes a symlink with one rename. A legacy directory
-# is moved into the version store first; if its interpreter lived inside it,
-# the retained copy is re-pointed at the shared managed interpreter.
+# Activate: the reference becomes a symlink with one rename.
 link="$base.linking.$$"
 ln -s -- "$candidate" "$link"
-retained=""
-if [[ -n "$legacy" ]]; then
-    retained="$versions/v.previous.$(date +%Y%m%d%H%M%S).$$"
-    detached="$retained"
-    mv -T -- "$legacy" "$retained"
-fi
 mv -T -- "$link" "$base"
 activated=1
 link=""
-detached=""
-if [[ -n "$retained" ]]; then
-    if [[ "$(sed -n 's/^home = //p' "$retained/pyvenv.cfg" 2>/dev/null | head -n 1)" == "$legacy/"* ]]; then
-        relink_venv_base "$retained" "$managed" ||
-            printf '旧 PDF 环境已保留在 %s，但其独立解释器路径已失效，仅作参考。\n' "$retained" >&2
-    fi
-    printf '已保留旧 PDF 环境：%s\n' "$retained"
-fi
 
 printf 'PDF decoder environment ready: %s\n' "$base/bin/python"

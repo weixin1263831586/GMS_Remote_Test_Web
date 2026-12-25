@@ -218,9 +218,8 @@ async def sync_user_tools(request: Request):
             and local_timestamp
         ):
             try:
-                # Legacy server records used Controller wall time; current clients send ISO instants.
-                server_time = parse_utc(server_timestamp, naive_timezone=None)
-                local_time = parse_utc(local_timestamp, naive_timezone=None)
+                server_time = parse_utc(server_timestamp)
+                local_time = parse_utc(local_timestamp)
                 use_local = local_time >= server_time
             except (ValueError, TypeError) as e:
                 logger.warning(f"[ToolsData] Error comparing timestamps: {e}, using local data")

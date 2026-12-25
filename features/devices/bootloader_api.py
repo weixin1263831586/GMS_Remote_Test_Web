@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 import re
@@ -16,7 +15,7 @@ from features.auth import (
 from foundation.command_result import CommandResult, remote_work_unconfirmed
 from foundation.config_paths import default_suites_path
 from foundation.error_model import ApiError, record_internal_error
-from foundation.fastboot_workflow import FastbootPreparer
+from foundation.fastboot_workflow import FastbootPreparer, fastboot_lists_serial
 from foundation.remote_execution import (
     begin_remote_execution,
     observe_remote_execution,
@@ -26,7 +25,7 @@ from foundation.remote_execution import (
 from foundation.responses import error_response, success_response
 from foundation.security import sanitize_device_ids
 from foundation.ssh_connection import open_sftp_channel
-from foundation.tasks import run_owned_thread
+from foundation.tasks import run_in_bulkhead, run_owned_thread
 
 from . import runtime
 from .locks import device_lock_manager
@@ -43,6 +42,46 @@ from .support import (
 logger = logging.getLogger(__name__)
 router = APIRouter()
 _BOOTLOADER_ANDROID_WAIT_SECONDS = 120
+_BOOTLOADER_USER_FASTBOOT_EXIT_POLLS = 6
+_BOOTLOADER_USER_FASTBOOT_EXIT_INTERVAL_SECONDS = 3
+
+
+def _verify_user_build_reboot(ssh, device_id: str) -> tuple[bool, str]:
+    """Verify a ``user`` build device left Fastboot after lock/unlock reboot.
+
+    On ``user`` GMS builds, bootloader lock/unlock wipes ``userdata`` and
+    leaves USB debugging disabled at Setup Wizard, so ``adb get-state``
+    permanently reports ``device not found`` even after Android boots cleanly.
+    Confirming the serial disappears from ``fastboot devices`` (and did not
+    drop into ``recovery``) matches ``factory_reset_with_runner`` semantics
+    without holding the device lease hostage for 120s.
+    """
+    for attempt in range(_BOOTLOADER_USER_FASTBOOT_EXIT_POLLS):
+        listing = runtime.ssh_manager.execute_command(ssh, "fastboot devices")
+        if (
+            listing.ok
+            and not remote_work_unconfirmed(listing)
+            and not fastboot_lists_serial(listing, device_id)
+        ):
+            state_result = runtime.ssh_manager.execute_command(
+                ssh, f"adb -s {device_id} get-state"
+            )
+            adb_state = (state_result.stdout or "").strip().lower()
+            if state_result.ok and not remote_work_unconfirmed(state_result) and adb_state == "recovery":
+                return (
+                    False,
+                    "设备操作命令已生效，但设备进入 recovery 未启动到 Android（当前 adb 状态: recovery）",
+                )
+            return (
+                True,
+                "user 固件命令已生效并已离开 Fastboot 正在开机（首次开机 USB 调试默认关闭，可按需完成向导或通过 AOA 开启）",
+            )
+        if attempt + 1 < _BOOTLOADER_USER_FASTBOOT_EXIT_POLLS:
+            time.sleep(_BOOTLOADER_USER_FASTBOOT_EXIT_INTERVAL_SECONDS)
+    return (
+        False,
+        "设备操作命令已生效，但设备仍停留在 Fastboot 模式，未启动到 Android",
+    )
 
 
 def _api_success(data=None, message="操作成功"):
@@ -296,47 +335,55 @@ def _run_bootloader_lock_block(
                 output, error = result.stdout, result.stderr
                 boot_pending = False
                 if code == 0:
-                    deadline = time.monotonic() + _BOOTLOADER_ANDROID_WAIT_SECONDS
-                    adb_ready = False
-                    last_state = ""
-                    while time.monotonic() < deadline:
-                        check_result = runtime.ssh_manager.execute_command(
-                            ssh, f"adb -s {device_id} get-state"
-                        )
-                        last_state = (
-                            check_result.stdout or check_result.stderr or ""
-                        ).strip()
-                        if not remote_work_unconfirmed(check_result) and _adb_state_is_ready(
-                            check_result.stdout, check_result.code,
-                        ):
-                            # get-state=device 只说明 adbd 已注册；系统仍在
-                            # 初始化时 shell 通道会立即关闭。与
-                            # usbip.wait_for_adb_serial_ready 保持一致，必须
-                            # 再确认一次 shell 可用，否则会把"还在开机"误报
-                            # 成解锁/上锁已完成。
-                            shell_result = runtime.ssh_manager.execute_command(
-                                ssh, f"adb -s {device_id} shell echo ready"
+                    if prepared.is_user_build:
+                        left_fastboot, detail = _verify_user_build_reboot(ssh, device_id)
+                        if left_fastboot:
+                            output = f"{output}\n{detail}".strip() if output else detail
+                        else:
+                            boot_pending = True
+                            error = f"{error}\n{detail}" if error else detail
+                    else:
+                        deadline = time.monotonic() + _BOOTLOADER_ANDROID_WAIT_SECONDS
+                        adb_ready = False
+                        last_state = ""
+                        while time.monotonic() < deadline:
+                            check_result = runtime.ssh_manager.execute_command(
+                                ssh, f"adb -s {device_id} get-state"
                             )
-                            if (
-                                shell_result.ok and not remote_work_unconfirmed(shell_result)
-                                and shell_result.stdout.strip() == "ready"
+                            last_state = (
+                                check_result.stdout or check_result.stderr or ""
+                            ).strip()
+                            if not remote_work_unconfirmed(check_result) and _adb_state_is_ready(
+                                check_result.stdout, check_result.code,
                             ):
-                                adb_ready = True
-                                break
-                        time.sleep(1)
-                    if not adb_ready:
-                        # oem 命令与 fastboot reboot 都已成功执行，设备却没
-                        # 回到 Android。这不是命令失败：把它报成 failed 会
-                        # 诱导调用方重复执行解锁/上锁这一高风险操作，而命令
-                        # 早已生效（例如解锁后设备停在 recovery）。保留
-                        # "已生效"证据，交由响应层给出确定语义。
-                        boot_pending = True
-                        error = (
-                            f"{error}\n" if error else ""
-                        ) + (
-                            f"设备操作命令已生效，但设备未在 {_BOOTLOADER_ANDROID_WAIT_SECONDS} 秒内启动到 "
-                            f"Android（当前 adb 状态: {last_state or 'unknown'}）"
-                        )
+                                # get-state=device 只说明 adbd 已注册；系统仍在
+                                # 初始化时 shell 通道会立即关闭。与
+                                # usbip.wait_for_adb_serial_ready 保持一致，必须
+                                # 再确认一次 shell 可用，否则会把"还在开机"误报
+                                # 成解锁/上锁已完成。
+                                shell_result = runtime.ssh_manager.execute_command(
+                                    ssh, f"adb -s {device_id} shell echo ready"
+                                )
+                                if (
+                                    shell_result.ok and not remote_work_unconfirmed(shell_result)
+                                    and shell_result.stdout.strip() == "ready"
+                                ):
+                                    adb_ready = True
+                                    break
+                            time.sleep(1)
+                        if not adb_ready:
+                            # oem 命令与 fastboot reboot 都已成功执行，设备却没
+                            # 回到 Android。这不是命令失败：把它报成 failed 会
+                            # 诱导调用方重复执行解锁/上锁这一高风险操作，而命令
+                            # 早已生效（例如解锁后设备停在 recovery）。保留
+                            # "已生效"证据，交由响应层给出确定语义。
+                            boot_pending = True
+                            error = (
+                                f"{error}\n" if error else ""
+                            ) + (
+                                f"设备操作命令已生效，但设备未在 {_BOOTLOADER_ANDROID_WAIT_SECONDS} 秒内启动到 "
+                                f"Android（当前 adb 状态: {last_state or 'unknown'}）"
+                            )
                 else:
                     # 脚本失败后设备可能停在 fastboot/fastbootd，尽力把它
                     # 重启回系统，避免界面显示"无法开机"。
@@ -467,7 +514,7 @@ async def check_bootloader_status(
 
             results = []
             for device_id in devices:
-                results.append(await asyncio.to_thread(check_single_device, device_id))
+                results.append(await run_in_bulkhead("bootloader", check_single_device, device_id, limit=6))
             return _api_success({"results": results}, "Lock status check completed")
     except HTTPException:
         raise
@@ -496,7 +543,7 @@ async def get_device_info(req: DeviceActionRequest, request: Request):
         async with AsyncSSHConnection() as ssh:
             results = []
             for device_id in devices:
-                results.append(await asyncio.to_thread(read_device_info, device_id, ssh))
+                results.append(await run_in_bulkhead("bootloader", read_device_info, device_id, ssh, limit=6))
             partial = any(not item["complete"] for item in results)
             return _api_success({"results": results},
                                 "设备信息部分读取成功" if partial else "Device info retrieved")

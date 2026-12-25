@@ -41,6 +41,7 @@ class BurnRunState:
     usbip_reconnect_after_finish: bool = False
     burn_succeeded: bool = False
     aoa_recovery_confirmed: bool = False
+    aoa_reconcile_required: bool = True
     results: list[dict[str, Any]] = field(default_factory=list)
     retained_devices: set[str] = field(default_factory=set)
 
@@ -618,6 +619,7 @@ async def execute_local_usb_burn(
         if aoa_recovery:
             recovery = await api.recover_after_burn(aoa_recovery, client_id, state.results)
             state.aoa_recovery_confirmed = recovery["success"] is True
+            state.aoa_reconcile_required = bool(recovery.get("reconcile_required"))
             if not state.aoa_recovery_confirmed:
                 return ApiError.upstream_failure(
                     recovery["error"],
@@ -731,7 +733,10 @@ async def finalize_burn_cleanup(
             burn.close(state.results, succeeded=workflow_succeeded)
     retain_recovery = bool(
         aoa_recovery
-        and (state.retained_devices or (state.burn_succeeded and not state.aoa_recovery_confirmed))
+        and (
+            state.retained_devices
+            or (state.burn_succeeded and not state.aoa_recovery_confirmed and state.aoa_reconcile_required)
+        )
     )
     if retain_recovery:
         state.retained_devices.update(locked_devices)

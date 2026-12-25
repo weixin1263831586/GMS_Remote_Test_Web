@@ -282,7 +282,7 @@ function renderConvergenceDetail() {
             clustersHost.innerHTML = clusters.map(cluster => `<tr>
                 <td><code>${esc(cluster.cluster_id || '')}</code></td>
                 <td>${esc(cluster.module || '')}</td>
-                <td><strong>${esc(String(cluster.count ?? 0))}</strong></td>
+                <td class="ui-col-num"><strong>${esc(String(cluster.count ?? 0))}</strong></td>
                 <td><div>${esc(cluster.signature || '')}</div><div class="ui-meta">${esc((cluster.class_hints || []).slice(0, 3).join(', '))}</div></td>
             </tr>`).join('');
         }

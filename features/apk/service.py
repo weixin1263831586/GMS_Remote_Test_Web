@@ -142,7 +142,19 @@ def create_apk_task(task_id, apk_path, filename, owner_id: str, *, actor_id: str
         runtime.global_state.apk_analysis_tasks[task_id] = task
         if replace_task_id is not None:
             del runtime.global_state.apk_analysis_tasks[replace_task_id]
+            with runtime.global_state.apk_upload_locks_lock:
+                runtime.global_state.apk_upload_locks.pop(replace_task_id, None)
             shutil.rmtree(safe_join(runtime.apk_upload_dir, replace_task_id), ignore_errors=True)
+
+
+def update_apk_task_metadata(task_id: str, metadata: dict) -> bool:
+    """Attach source metadata to an existing APK task under the tasks lock."""
+    with runtime.global_state.apk_analysis_tasks_lock:
+        task = runtime.global_state.apk_analysis_tasks.get(task_id)
+        if task is None:
+            return False
+        task.update(metadata)
+        return True
 
 
 def can_start_apk_analysis(status: str) -> bool:
@@ -545,12 +557,19 @@ def _publish_jadx_output_locked(
         persisted = runtime.apk_task_store.get(task_id)
         if persisted and apk_execution(task_id, persisted) == execution:
             if persisted.get('status') == 'completed':
-                runtime.global_state.apk_analysis_tasks[task_id].update(persisted)
+                with runtime.global_state.apk_analysis_tasks_lock:
+                    current = runtime.global_state.apk_analysis_tasks.get(task_id)
+                    if current is not None:
+                        current.update(persisted)
                 return True
             return False
         return None  # Ownership changed: preserve artifacts for reconciliation.
 
-    owner_id = runtime.global_state.apk_analysis_tasks[task_id]['owner_id']
+    with runtime.global_state.apk_analysis_tasks_lock:
+        current_task = runtime.global_state.apk_analysis_tasks.get(task_id)
+        owner_id = str(current_task.get('owner_id') or '') if current_task else ''
+    if not owner_id:
+        return False
     return publish_directory(
         tmp_output, output_dir, commit=commit, committed=committed,
         authorize=lambda: apk_fence_current(owner_id, execution),
@@ -607,6 +626,28 @@ async def _stop_jadx_process(process: asyncio.subprocess.Process) -> None:
         await process.wait()
 
 
+_jadx_semaphores: dict[int, asyncio.Semaphore] = {}
+
+
+def _get_jadx_semaphore() -> asyncio.Semaphore:
+    from foundation.runtime_env import env_get
+
+    loop = asyncio.get_running_loop()
+    loop_id = id(loop)
+    sem = _jadx_semaphores.get(loop_id)
+    if sem is None:
+        raw = str(env_get("GMS_JADX_MAX_CONCURRENT", "2") or "2").strip()
+        try:
+            limit = max(1, int(raw))
+        except ValueError:
+            limit = 2
+        if len(_jadx_semaphores) >= 16:
+            _jadx_semaphores.clear()
+        sem = asyncio.Semaphore(limit)
+        _jadx_semaphores[loop_id] = sem
+    return sem
+
+
 async def run_jadx_analysis(task_id: str, apk_path: str, output_dir: str, *, execution: TaskExecution):
     """后台运行 jadx 反编译（写入独立临时目录，产物检查通过后原子切换）。"""
     tmp_output = _jadx_tmp_output_dir(output_dir, execution)
@@ -654,32 +695,33 @@ async def run_jadx_analysis(task_id: str, apk_path: str, output_dir: str, *, exe
             '-Pdex-input.verify-checksum=no',
             apk_path,
         ]
-        process = await start_async_process(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=_jadx_subprocess_env(),
-        )
-        try:
-            _stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=runtime.jadx_timeout)
-        except asyncio.TimeoutError as exc:
-            await _stop_jadx_process(process)
-            raise subprocess.TimeoutExpired(
-                cmd,
-                runtime.jadx_timeout,
-            ) from exc
-        except asyncio.CancelledError:
-            await _stop_jadx_process(process)
-            shutil.rmtree(tmp_output, ignore_errors=True)
-            with runtime.global_state.apk_analysis_tasks_lock:
-                transition_apk_task_locked(
-                    task_id,
-                    'uploaded',
-                    execution=execution,
-                    progress=0,
-                    error='Analysis interrupted by Controller shutdown',
-                )
-            raise
+        async with _get_jadx_semaphore():
+            process = await start_async_process(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=_jadx_subprocess_env(),
+            )
+            try:
+                _stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=runtime.jadx_timeout)
+            except asyncio.TimeoutError as exc:
+                await _stop_jadx_process(process)
+                raise subprocess.TimeoutExpired(
+                    cmd,
+                    runtime.jadx_timeout,
+                ) from exc
+            except asyncio.CancelledError:
+                await _stop_jadx_process(process)
+                shutil.rmtree(tmp_output, ignore_errors=True)
+                with runtime.global_state.apk_analysis_tasks_lock:
+                    transition_apk_task_locked(
+                        task_id,
+                        'uploaded',
+                        execution=execution,
+                        progress=0,
+                        error='Analysis interrupted by Controller shutdown',
+                    )
+                raise
 
         code = process.returncode
         decoded_error = stderr.decode('utf-8', errors='replace') if code else ''

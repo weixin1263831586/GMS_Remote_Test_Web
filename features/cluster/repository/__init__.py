@@ -92,16 +92,7 @@ class ClusterRepository(
 
     def _apply_schema(self, conn: sqlite3.Connection) -> None:
         schema.apply_schema(conn)
-        # Process-safe schema migration: hold the SQLite write lock
-        # across the schema read + ALTER TABLE steps so Web/Worker/CLI
-        # startup passes cannot interleave migrations (see the SQLite
-        # migration rule in AGENTS.md). BEGIN IMMEDIATE must follow
-        # apply_schema(), whose executescript() commits any pending
-        # transaction.
         conn.execute("BEGIN IMMEDIATE")
-        self._migrate_worker_metrics(conn)
-        schema.migrate_transfers(conn)
-        schema.migrate_recovery_observability(conn)
         schema.create_indexes(conn)
         ensure_task_outbox(conn)
 

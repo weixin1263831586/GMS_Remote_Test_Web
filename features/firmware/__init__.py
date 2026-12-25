@@ -16,9 +16,20 @@ def register_firmware_ports() -> None:
     from foundation.ops_port import configure_upload_staging_janitor
     from foundation.transfer import get_active_transfer_store
 
-    configure_upload_staging_janitor(
-        lambda max_age=24 * 60 * 60: get_active_transfer_store().sweep_stale(max_age)
-    )
+    def _janitor(*, dry_run: bool = False, max_age: int = 24 * 60 * 60) -> dict[str, int]:
+        store = get_active_transfer_store()
+        if hasattr(store, "sweep_stale_detailed"):
+            stats = store.sweep_stale_detailed(max_age, dry_run=dry_run)
+            return {
+                "removed_sessions": int(stats.get("removed", 0)),
+                "freed_bytes": int(stats.get("freed_bytes", 0)),
+            }
+        if dry_run:
+            return {"removed_sessions": 0, "freed_bytes": 0}
+        removed = int(store.sweep_stale(max_age) or 0)
+        return {"removed_sessions": removed, "freed_bytes": 0}
+
+    configure_upload_staging_janitor(_janitor)
 
 
 __all__ = [

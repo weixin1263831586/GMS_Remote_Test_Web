@@ -11,7 +11,7 @@ from foundation.ai_runtime import (
     extract_json_object,
     invoke_chat_completion,
 )
-from foundation.sqlite_store import SqliteStore, ensure_columns
+from foundation.sqlite_store import SqliteStore
 
 
 class _DemoStore(SqliteStore):
@@ -23,14 +23,10 @@ class _DemoStore(SqliteStore):
             """
             CREATE TABLE IF NOT EXISTS demo_items (
                 id TEXT PRIMARY KEY,
-                label TEXT NOT NULL DEFAULT ''
+                label TEXT NOT NULL DEFAULT '',
+                extra TEXT NOT NULL DEFAULT ''
             )
             """
-        )
-        ensure_columns(
-            conn,
-            "demo_items",
-            {"extra": "TEXT NOT NULL DEFAULT ''"},
         )
 
 

@@ -80,76 +80,47 @@ GIT_TIMEOUT_SECONDS = 15
 REINDEX_BUSY_TIMEOUT_MS = 2_000
 _SNIPPET_TOKENS = 24
 
-#: schema 版本；表结构变化时递增并在 _SCHEMA_MIGRATIONS 中登记。
+#: schema 版本。
 SCHEMA_VERSION = 4
-_SCHEMA_MIGRATIONS: dict[int, str] = {
-    1: """
-    CREATE TABLE IF NOT EXISTS wiki_pages (
-        path TEXT PRIMARY KEY,
-        title TEXT NOT NULL DEFAULT '',
-        chapter TEXT NOT NULL DEFAULT '',
-        status TEXT NOT NULL DEFAULT '',
-        content TEXT NOT NULL DEFAULT '',
-        frontmatter TEXT NOT NULL DEFAULT '{}',
-        content_hash TEXT NOT NULL DEFAULT '',
-        mtime REAL NOT NULL DEFAULT 0
-    );
-    CREATE VIRTUAL TABLE IF NOT EXISTS wiki_fts USING fts5(
-        path UNINDEXED,
-        title,
-        content,
-        tokenize = 'unicode61'
-    );
-    CREATE TABLE IF NOT EXISTS wiki_meta (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL DEFAULT ''
-    );
-    """,
-    # unicode61 将连续 CJK 字符视为单个 token，无法匹配查询侧的 2-gram。
-    # 新增 cjk 列（索引时预切重叠 2-gram）供中文查询命中；FTS5 虚表
-    # 不支持 ADD COLUMN，只能重建。迁移后 fts 行数 < pages 行数，由
-    # _ensure_schema 检测到缺口并清空 pages，触发下一轮全量重建。
-    2: """
-    DROP TABLE IF EXISTS wiki_fts;
-    CREATE VIRTUAL TABLE IF NOT EXISTS wiki_fts USING fts5(
-        path UNINDEXED,
-        title,
-        content,
-        cjk,
-        tokenize = 'unicode61'
-    );
-    """,
-    # frontmatter 投影需包含 sources→anchors、tags 等字段。
-    # 老库的 frontmatter 列是残缺标量投影，只能通过清空 pages 触发全量
-    # 重建；FTS 列结构未变，虚表无需重建。
-    3: """
-    DELETE FROM wiki_pages;
-    """,
-    # Section 级检索通过标题区段匹配 FTS，而不是整页匹配。
-    # 携带 heading + start_line/end_line，Binder/Zygote/LMKD 这类机制词
-    # 不再被上百 KB 的整页 snippet 淹没。Section 派生自 page body（增量
-    # hash 不变时 body 不变，旧 section 仍有效）；清空 pages 触发全量
-    # 重建以填充 sections。
-    4: """
-    DELETE FROM wiki_pages;
-    CREATE TABLE IF NOT EXISTS wiki_sections (
-        rowid_alias INTEGER PRIMARY KEY AUTOINCREMENT,
-        path TEXT NOT NULL,
-        heading TEXT NOT NULL DEFAULT '',
-        start_line INTEGER NOT NULL DEFAULT 0,
-        end_line INTEGER NOT NULL DEFAULT 0,
-        content_hash TEXT NOT NULL DEFAULT ''
-    );
-    CREATE INDEX IF NOT EXISTS idx_wiki_sections_path ON wiki_sections(path);
-    CREATE VIRTUAL TABLE IF NOT EXISTS wiki_sections_fts USING fts5(
-        path UNINDEXED,
-        heading,
-        content,
-        cjk,
-        tokenize = 'unicode61'
-    );
-    """,
-}
+_SCHEMA_DDL = """
+CREATE TABLE IF NOT EXISTS wiki_pages (
+    path TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    chapter TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    frontmatter TEXT NOT NULL DEFAULT '{}',
+    content_hash TEXT NOT NULL DEFAULT '',
+    mtime REAL NOT NULL DEFAULT 0
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS wiki_fts USING fts5(
+    path UNINDEXED,
+    title,
+    content,
+    cjk,
+    tokenize = 'unicode61'
+);
+CREATE TABLE IF NOT EXISTS wiki_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS wiki_sections (
+    rowid_alias INTEGER PRIMARY KEY AUTOINCREMENT,
+    path TEXT NOT NULL,
+    heading TEXT NOT NULL DEFAULT '',
+    start_line INTEGER NOT NULL DEFAULT 0,
+    end_line INTEGER NOT NULL DEFAULT 0,
+    content_hash TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_wiki_sections_path ON wiki_sections(path);
+CREATE VIRTUAL TABLE IF NOT EXISTS wiki_sections_fts USING fts5(
+    path UNINDEXED,
+    heading,
+    content,
+    cjk,
+    tokenize = 'unicode61'
+);
+"""
 
 def index_db_path() -> Path:
     return Path(settings.data_root) / "knowledge/external/android_internals.sqlite3"
@@ -818,19 +789,10 @@ class AndroidInternalsProvider:
 
     def _ensure_schema(self, conn: sqlite3.Connection) -> None:
         current = int(conn.execute("PRAGMA user_version").fetchone()[0] or 0)
-        for version in range(current + 1, SCHEMA_VERSION + 1):
-            # 逐条 execute：executescript 会隐式 COMMIT 挂起事务，破坏
-            # BEGIN IMMEDIATE 的迁移+重建原子性。迁移脚本均为无内嵌
-            # 分号的 DDL，按 ";" 拆分是安全的。
-            for statement in filter(str.strip, _SCHEMA_MIGRATIONS[version].split(";")):
+        if current != SCHEMA_VERSION:
+            for statement in filter(str.strip, _SCHEMA_DDL.split(";")):
                 conn.execute(statement)
-        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        # FTS 重建型迁移（v2 清空 wiki_fts）后行数缺口：清空 pages 让
-        # 本轮 reindex 走全量重建，增量 hash 逻辑不会误跳过已存在页。
-        pages = conn.execute("SELECT COUNT(*) FROM wiki_pages").fetchone()[0]
-        fts_rows = conn.execute("SELECT COUNT(*) FROM wiki_fts").fetchone()[0]
-        if pages != fts_rows:
-            conn.execute("DELETE FROM wiki_pages")
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     # ------------------------------------------------------------------
     # git / sqlite helpers

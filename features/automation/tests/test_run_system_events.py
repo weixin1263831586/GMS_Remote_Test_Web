@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import sqlite3
 
 import pytest
 from starlette.requests import Request
@@ -100,7 +99,7 @@ def test_system_events_are_deduplicated_filtered_and_paginated(service):
 
 def test_system_event_stream_keeps_only_the_latest_bounded_rows(service, monkeypatch):
     monkeypatch.setattr(
-        'features.automation.repository.MAX_RUN_SYSTEM_EVENTS', 3,
+        'features.automation.repository_events.MAX_RUN_SYSTEM_EVENTS', 3,
     )
     for index in range(5):
         service.record_system_event(
@@ -111,35 +110,6 @@ def test_system_event_stream_keeps_only_the_latest_bounded_rows(service, monkeyp
     page = service.list_system_events('ats_sys_events', limit=10)
     assert page['total'] == 3
     assert [item['message'] for item in page['items']] == ['entry 4', 'entry 3', 'entry 2']
-
-
-def test_secondary_system_table_backfills_key_existing_run_events(tmp_path):
-    path = tmp_path / 'automation.sqlite3'
-    store = AutomationStore(path)
-    store.create_run(_run())
-    store.append_event(
-        'ats_sys_events', 'recovery', 'warning', 'Controller reclaimed lease',
-        {'generation': 2}, event_type='run.recovered', operation_id='op-1',
-    )
-    store.append_event(
-        'ats_sys_events', 'flashing', 'info', 'Starting firmware flash',
-        {}, event_type='run.transition', operation_id='op-2',
-    )
-    store.append_event(
-        'ats_sys_events', 'flashing', 'info', 'Firmware flash is still running',
-        {}, event_type='stage.poll', operation_id='op-3',
-    )
-    with sqlite3.connect(path) as conn:
-        conn.execute('DROP TABLE automation_run_system_events')
-    reopened = AutomationStore(path)
-    items = reopened.list_system_events('ats_sys_events')['items']
-    assert [item['source'] for item in items] == ['state_machine', 'lease']
-    recovery = next(item for item in items if item['source'] == 'lease')
-    assert recovery['component'] == 'controller'
-    assert 'Controller reclaimed lease' not in recovery['message']
-    transition = next(item for item in items if item['source'] == 'state_machine')
-    assert transition['level'] == 'info'
-    assert 'Starting firmware flash' in transition['message']
 
 
 def test_stage_transitions_are_kept_while_info_polls_stay_in_the_run_log(service):
@@ -175,32 +145,6 @@ def test_recovery_event_names_the_stage_and_expired_lease(service):
     assert recovery['payload']['status'] == 'flashing'
     assert recovery['payload']['recovery_count'] == 1
     assert recovery['payload']['lease_expired_seconds'] > 0
-
-
-def test_mapping_upgrade_rebuilds_only_derived_rows(tmp_path, monkeypatch):
-    path = tmp_path / 'automation.sqlite3'
-    store = AutomationStore(path)
-    store.create_run(_run())
-    store.append_event(
-        'ats_sys_events', 'flashing', 'info', 'Starting firmware flash',
-        {}, event_type='run.transition', operation_id='op-1',
-    )
-    store.record_system_event(
-        run_id='ats_sys_events', component='cluster', stage='flash_firmware',
-        level='error', source='command_ack', message='Worker 命令 flash_firmware failed',
-        dedup_key='command:cmd-1:ack:failed',
-    )
-    monkeypatch.setattr('features.automation.repository.SYSTEM_EVENT_MAPPING_VERSION', 1)
-    store._init_schema()
-    first = store.list_system_events('ats_sys_events')['items']
-    assert sorted(item['source'] for item in first) == ['command_ack', 'state_machine']
-    monkeypatch.setattr('features.automation.repository.SYSTEM_EVENT_MAPPING_VERSION', 2)
-    store._init_schema()
-    # A repeated open at the current version keeps exactly the same rows.
-    store._init_schema()
-    second = store.list_system_events('ats_sys_events')['items']
-    assert sorted(item['source'] for item in second) == ['command_ack', 'state_machine']
-
 
 
 def test_system_event_api_enforces_run_access_level_and_redaction(service, monkeypatch):

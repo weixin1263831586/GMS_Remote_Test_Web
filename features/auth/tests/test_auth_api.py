@@ -2,10 +2,9 @@ import shutil
 import sqlite3
 import unittest
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from unittest.mock import patch
 
-from features.auth import AuthService, auth_service
+from features.auth import auth_service
 from features.auth.tests._auth_fixture import AuthApiMixin
 from foundation.config import config_manager
 
@@ -232,45 +231,6 @@ class AuthApiTests(AuthApiMixin, unittest.TestCase):
                 ).fetchall()
             }
         self.assertTrue(auth_service._REQUIRED_TABLES.issubset(tables))
-
-    def test_existing_user_schema_is_migrated_for_device_operator_role(self):
-        db_path = Path(self.tmp.name) / "legacy-auth.sqlite3"
-        now = datetime.now(timezone.utc).isoformat()
-        with sqlite3.connect(db_path) as conn:
-            conn.execute(
-                """
-                CREATE TABLE platform_users (
-                    id TEXT PRIMARY KEY,
-                    username TEXT NOT NULL UNIQUE,
-                    password_hash TEXT NOT NULL,
-                    role TEXT NOT NULL CHECK(role IN ('admin', 'user')),
-                    display_name TEXT NOT NULL DEFAULT '',
-                    disabled INTEGER NOT NULL DEFAULT 0,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                )
-                """
-            )
-            conn.execute(
-                """
-                INSERT INTO platform_users VALUES (
-                    'legacy-admin', 'legacy', 'unused', 'admin', '', 0, ?, ?
-                )
-                """,
-                (now, now),
-            )
-            conn.commit()
-
-        service = AuthService(db_path)
-        service.initialize()
-        operator = service.create_user(
-            "operator",
-            "operator-pass",
-            role="device_operator",
-        )
-
-        self.assertEqual(operator.role, "device_operator")
-        self.assertEqual(service.list_users()[0]["username"], "legacy")
 
     def test_admin_account_management_uses_role_authority_and_revokes_sessions(self):
         setup = self.client.post(

@@ -140,7 +140,7 @@ function renderLists(lists, prefix) {
     + renderChangeList('已废弃', lists.abandoned || [], idPrefix + '-abandoned');
 }
 function renderChangeList(title, rows, sectionId) {
-  return '<section class="list-section" id="' + esc(sectionId || '') + '"><h2>' + esc(title) + '</h2><div class="wrap"><table><thead><tr><th>变更</th><th>项目</th><th>分支</th><th>状态</th><th>更新时间</th></tr></thead><tbody>'
+  return '<section class="list-section" id="' + esc(sectionId || '') + '"><h2>' + esc(title) + '</h2><div class="wrap"><table class="ui-table"><thead><tr><th>变更</th><th>项目</th><th>分支</th><th>状态</th><th>更新时间</th></tr></thead><tbody>'
     + (rows || []).map(renderStatsRow).join('')
     + ((rows || []).length ? '' : '<tr><td colspan="5" class="table-placeholder">无记录</td></tr>')
     + '</tbody></table></div></section>';
@@ -163,16 +163,16 @@ function renderDepartmentUsers(users) {
     return '<tr' + clickAttr + '>'
       + '<td><strong>' + esc(name) + '</strong></td>'
       + '<td class="muted">' + esc(owner || '-') + '</td>'
-      + '<td>' + esc(s.total_count || 0) + '</td>'
-      + '<td>' + esc(s.merged_count || 0) + '</td>'
-      + '<td>' + esc(s.open_count || 0) + '</td>'
-      + '<td>' + esc(s.pending_review_count || 0) + '</td>'
-      + '<td>' + esc(extra.pending_review_of_me_count ?? '—') + '</td>'
+      + '<td class="ui-col-num">' + esc(s.total_count || 0) + '</td>'
+      + '<td class="ui-col-num">' + esc(s.merged_count || 0) + '</td>'
+      + '<td class="ui-col-num">' + esc(s.open_count || 0) + '</td>'
+      + '<td class="ui-col-num">' + esc(s.pending_review_count || 0) + '</td>'
+      + '<td class="ui-col-num">' + esc(extra.pending_review_of_me_count ?? '—') + '</td>'
       + '<td>' + esc(user.error || '') + '</td>'
-      + '<td data-click="_actStopPropagation2"><div class="ui-table-actions ui-table-actions--end"><button class="btn-danger dept-action-btn ui-control ui-control--dense" data-busy-size="short" data-click="removeDepartmentOwner" data-a0="' + esc(owner) + '" data-r1="el">移出</button></div></td>'
+      + '<td data-click="_actStopPropagation2"><div class="ui-table-actions"><button class="btn-danger dept-action-btn ui-control ui-control--dense" data-busy-size="short" data-click="removeDepartmentOwner" data-a0="' + esc(owner) + '" data-r1="el">移出</button></div></td>'
       + '</tr>';
   }).join('');
-  return '<section class="list-section"><div class="dept-section-head"><h2>成员汇总</h2><span class="muted dept-hint">点击任意成员行可在个人看板查看其详细提交。</span></div><div class="dept-table-wrap"><table class="dept-table"><thead><tr><th>姓名</th><th>邮箱</th><th>历史提交</th><th>已合并</th><th>未合并</th><th>待评审</th><th>待成员评审</th><th>错误</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
+  return '<section class="list-section"><div class="dept-section-head"><h2>成员汇总</h2><span class="muted dept-hint">点击任意成员行可在个人看板查看其详细提交。</span></div><div class="dept-table-wrap"><table class="dept-table ui-table"><thead><tr><th>姓名</th><th>邮箱</th><th class="ui-col-num">历史提交</th><th class="ui-col-num">已合并</th><th class="ui-col-num">未合并</th><th class="ui-col-num">待评审</th><th class="ui-col-num">待成员评审</th><th>错误</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
 }
 // 按部门中文数字编号排序，无编号部门置后。
 // 用码点而非 localeCompare：拼音序会把“系统二部”排到“系统一部”前面（èr<yī）。

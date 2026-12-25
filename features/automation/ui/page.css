@@ -833,12 +833,10 @@ table.ui-table.task-table > colgroup > col.task-col-actions { width: 264px; }
         calc(var(--ui-action-width-plain) + 2 * var(--ui-table-cell-padding-inline) + 2px);
 }
 .ats-ops-table :is(th, td) {
-    text-align: left;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.ats-ops-table th:last-child { text-align: right; }
 .ats-ops-table td .ui-table-actions { flex-wrap: nowrap; }
 .ats-ops-table .badge { max-width: 100%; }
 .ats-ops-table-scroll > .ui-empty-state { padding: var(--ui-spacing-sm); }
@@ -967,7 +965,7 @@ table.ui-table.task-table > colgroup > col.task-col-actions { width: 264px; }
 .muted { color: var(--muted); }
 .toast {
     position: fixed;
-    z-index: 12000;
+    z-index: var(--ui-z-toast, 20000);
     top: 16px;
     right: 16px;
     width: min(420px, calc(100vw - 32px));
@@ -975,7 +973,7 @@ table.ui-table.task-table > colgroup > col.task-col-actions { width: 264px; }
     overflow: auto;
     padding: 10px 12px;
     border: 1px solid var(--line-strong);
-    border-radius: 6px;
+    border-radius: var(--ui-radius-control, 6px);
     background: var(--panel-3);
     color: var(--text);
     box-shadow: var(--shadow-lg);

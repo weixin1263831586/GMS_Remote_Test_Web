@@ -227,7 +227,7 @@ async function loadSystemRuntimeConfig() {
             </div>
             <div class="modal-form-row">
                 <label>实时日志上限:</label>
-                <input type="number" id="config-log-max-entries" min="50" max="10000" />
+                <input type="number" id="config-log-max-entries" min="50" max="20000" />
             </div>
             <div class="settings-action-row" id="system-config-footer">
                 <small>历史日志：首次加载状态时显示的条数；实时日志：页面每个Tab最多保留的条数。保存后即时生效。</small>
@@ -298,13 +298,13 @@ async function loadSystemRuntimeConfig() {
         <!-- 客户端 SSH 凭据管理（增删独立于上方静态配置，即时生效） -->
         <div class="config-section config-section-accent-creds">
             <div class="config-section-title">客户端 SSH 凭据</div>
-            <table style="width:100%;border-collapse:collapse;">
+            <table class="ui-table" style="width:100%;border-collapse:collapse;">
                 <thead>
                     <tr style="background: var(--darker-bg);">
-                        <th style="text-align:left;">设备主机</th>
-                        <th style="text-align:left;">用户名</th>
-                        <th style="text-align:left;">密码</th>
-                        <th style="text-align:center;">操作</th>
+                        <th>设备主机</th>
+                        <th>用户名</th>
+                        <th>密码</th>
+                        <th>操作</th>
                     </tr>
                 </thead>
                 <tbody id="client-creds-table-body">
@@ -328,12 +328,12 @@ async function loadSystemRuntimeConfig() {
                     启用静态路由
                 </label>
             </div>
-            <table style="width:100%;border-collapse:collapse;">
+            <table class="ui-table" style="width:100%;border-collapse:collapse;">
                 <thead>
                     <tr style="background: var(--darker-bg);">
-                        <th style="text-align:left;">目标网段</th>
-                        <th style="text-align:left;">网关</th>
-                        <th style="text-align:center;">操作</th>
+                        <th>目标网段</th>
+                        <th>网关</th>
+                        <th>操作</th>
                     </tr>
                 </thead>
                 <tbody id="static-routes-table-body">
@@ -364,7 +364,7 @@ async function loadSystemRuntimeConfig() {
         'config-log-history-limit':
             window.gmsReadPrivateStorage('gms-log-history-limit') || 100,
         'config-log-max-entries':
-            window.gmsReadPrivateStorage('gms-log-max-entries') || 1000,
+            window.gmsReadPrivateStorage('gms-log-max-entries') || (window.GmsLogViewer?.DEFAULT_MAX_LINES || 8000),
     };
     Object.entries(configValues).forEach(([id, value]) => {
         const input = document.getElementById(id);
@@ -425,13 +425,13 @@ async function loadEmailOutbox() {
                 <td style="white-space:nowrap;">${state}</td>
             </tr>`;
         }).join('');
-        listEl.innerHTML = `<table style="width:100%;border-collapse:collapse;">
+        listEl.innerHTML = `<table class="ui-table" style="width:100%;border-collapse:collapse;">
             <thead><tr style="background:var(--darker-bg);">
-                <th style="text-align:left;">时间(UTC)</th>
-                <th style="text-align:left;">通道</th>
-                <th style="text-align:left;">收件人</th>
-                <th style="text-align:left;">主题/预览</th>
-                <th style="text-align:left;">结果</th>
+                <th>时间(UTC)</th>
+                <th>通道</th>
+                <th>收件人</th>
+                <th>主题/预览</th>
+                <th>结果</th>
             </tr></thead><tbody>${rows}</tbody></table>
             <div class="history-mail-count" style="padding:4px 6px;color:var(--text-muted);">共 ${Number(data.total) || 0} 条，显示最近 ${items.length} 条</div>`;
     } catch (error) {
@@ -603,7 +603,7 @@ async function loadClientCredentials() {
         deleteButton.textContent = '删除';
         deleteButton.addEventListener('click', () => deleteClientCredential(host));
         const actions = document.createElement('div');
-        actions.className = 'ui-table-actions ui-table-actions--end';
+        actions.className = 'ui-table-actions';
         actions.appendChild(deleteButton);
         actionCell.appendChild(actions);
 
@@ -719,8 +719,8 @@ function renderStaticRoutesTable(routes) {
         <tr data-destination="${escapeHtml(route.destination)}" data-gateway="${escapeHtml(route.gateway)}" style="border-bottom: 1px solid var(--border-color);">
             <td class="ui-mono">${escapeHtml(route.destination)}</td>
             <td class="ui-mono">${escapeHtml(route.gateway)}</td>
-            <td style="text-align:center;">
-                <div class="ui-table-actions ui-table-actions--end"><button class="btn-xxs btn-danger" data-busy-size="short" type="button" data-action="delete-static-route">删除</button></div>
+            <td>
+                <div class="ui-table-actions"><button class="btn-xxs btn-danger" data-busy-size="short" type="button" data-action="delete-static-route">删除</button></div>
             </td>
         </tr>
     `).join('');
@@ -795,7 +795,7 @@ async function saveConfig() {
     // Web 端不随 /api/config/update 提交。
     const localServer = document.getElementById('config-local-server').value;
     const historyLimit = document.getElementById('config-log-history-limit').value || '100';
-    const maxEntries = document.getElementById('config-log-max-entries').value || '1000';
+    const maxEntries = document.getElementById('config-log-max-entries').value || String(window.GmsLogViewer?.DEFAULT_MAX_LINES || 8000);
     const button = document.querySelector('#system-config-footer button');
     button.disabled = true;
     try {

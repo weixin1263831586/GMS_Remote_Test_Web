@@ -44,10 +44,7 @@ AUTH_ONLY_ALLOWLIST: set[tuple[str, str]] = {
     ("features/auth/agent_api.py", "/approval-tokens/consume"),
     ("features/auth/api.py", "/elevate"),
     ("features/auth/api.py", "/elevation/reset"),
-    # pending WIP commit in features/automation/api.py (dry-run -> require_human_principal)
-    ("features/automation/api.py", "/profiles/{profile_id}/dry-run"),
     # worker per-worker bearer token boundary (ADR 0004)
-    ("features/cluster/api.py", "/suites/results"),
     ("features/cluster/api.py", "/workers/{worker_id}/heartbeat"),
     ("features/cluster/artifacts_api.py", "/jobs/{job_id}/artifacts/uploads"),
     ("features/cluster/artifacts_api.py", "/jobs/{job_id}/artifacts/uploads/{upload_id}/chunks/{index}"),
@@ -161,6 +158,7 @@ def _module_helpers(tree: ast.Module) -> dict[str, ast.AsyncFunctionDef | ast.Fu
 class AgentScopeBoundaryTests(unittest.TestCase):
     def test_state_changing_routes_use_authorization_not_mere_authentication(self):
         offenders: list[tuple[str, str]] = []
+        graduated: list[tuple[str, str]] = []
         for path in sorted((ROOT / "features").rglob("*.py")):
             relative = path.relative_to(ROOT).as_posix()
             if "/tests/" in relative or "__pycache__" in relative:
@@ -172,8 +170,6 @@ class AgentScopeBoundaryTests(unittest.TestCase):
                 if not isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)):
                     continue
                 for router_name, route in _route_entries(node):
-                    if (relative, route) in AUTH_ONLY_ALLOWLIST:
-                        continue
                     evidence = _names_in(node) | router_deps.get(router_name, set())
                     # One level of same-module helper indirection (e.g.
                     # _request_owner) so handler-local wrappers are covered.
@@ -190,6 +186,10 @@ class AgentScopeBoundaryTests(unittest.TestCase):
                         any(n == m or n.startswith(m) for m in _STRONG_MARKERS)
                         for n in evidence
                     )
+                    if (relative, route) in AUTH_ONLY_ALLOWLIST:
+                        if has_strong:
+                            graduated.append((relative, route or "<no path>"))
+                        continue
                     if has_strong:
                         continue
                     has_auth_only = any(
@@ -198,6 +198,12 @@ class AgentScopeBoundaryTests(unittest.TestCase):
                     )
                     if has_auth_only:
                         offenders.append((relative, route or "<no path>"))
+        self.assertEqual(
+            graduated,
+            [],
+            "routes that already adopted a strong gate must be removed from "
+            f"AUTH_ONLY_ALLOWLIST: {graduated}",
+        )
         self.assertEqual(
             offenders,
             [],
@@ -227,7 +233,7 @@ class AgentScopeBoundaryTests(unittest.TestCase):
     def test_auth_only_allowlist_never_grows(self):
         self.assertLessEqual(
             len(AUTH_ONLY_ALLOWLIST),
-            19,
+            16,
             "the auth-only baseline must not grow; migrate routes to strong gates",
         )
 

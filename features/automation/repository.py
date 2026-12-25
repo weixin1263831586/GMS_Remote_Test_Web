@@ -24,7 +24,7 @@ from features.automation.run_history import (
     history_predicate,
 )
 from foundation.database import sqlite_transaction
-from foundation.sqlite_store import SqliteStore, ensure_columns
+from foundation.sqlite_store import SqliteStore
 from foundation.task_lifecycle import idempotency_key, validate_transition
 from foundation.task_mirror import (
     bound_task_registry,
@@ -96,10 +96,6 @@ class AutomationStore(AutomationSchemaMixin, AutomationEventStoreMixin, SqliteSt
             conn, "automation_run", task_id, owner_id=owner_id, actor_id=actor_id,
             status=str(run.get("status") or ""),
         )
-
-    @staticmethod
-    def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
-        ensure_columns(conn, table, {column: definition})
 
     def create_run(
         self,
@@ -174,6 +170,31 @@ class AutomationStore(AutomationSchemaMixin, AutomationEventStoreMixin, SqliteSt
         with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(
                 f"SELECT * FROM automation_runs{where_sql} "
+                "ORDER BY created_at DESC, id DESC LIMIT ?",
+                [*params, limit],
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_active_runs(
+        self,
+        statuses: tuple[str, ...] | list[str] | None = None,
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        """List non-terminal runs directly in SQL without scanning terminal history."""
+        limit = max(1, min(int(limit or 500), 2000))
+        if statuses:
+            status_list = [str(item) for item in statuses if item]
+            placeholders = ", ".join("?" for _ in status_list)
+            where_sql = f"WHERE status IN ({placeholders})"
+            params: list[Any] = status_list
+        else:
+            terminal = sorted(TERMINAL_STATUSES)
+            placeholders = ", ".join("?" for _ in terminal)
+            where_sql = f"WHERE status NOT IN ({placeholders})"
+            params = terminal
+        with sqlite_transaction(self._connect()) as conn:
+            rows = conn.execute(
+                f"SELECT * FROM automation_runs {where_sql} "
                 "ORDER BY created_at DESC, id DESC LIMIT ?",
                 [*params, limit],
             ).fetchall()

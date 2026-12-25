@@ -104,22 +104,6 @@ function renderIconImage(iconValue, altText = '图标', size = '100%') {
     return `<img src="${src}" alt="${alt}" style="width: ${size}; height: ${size}; object-fit: contain;" data-error="iconErrorToEmoji">`;
 }
 
-const LEGACY_TOOL_ICON_OVERRIDES = {
-    'Rockchip OA': '/static/icons/favicons/3a57911f43fd8a9ccfaa8e3ed6cf6cb3461308d7a37e13775ab6414b785725c9.ico',
-    'Redmine': '/static/icons/favicons/1a43fcd157ab39c1746959e9ea5f993614b296573069cd78b5163c22dcbfa00c.png',
-    'Gerrit': '/static/icons/favicons/rockchip-gerrit.svg',
-    'OpenGrok': '/static/icons/favicons/rockchip-opengrok.svg',
-    'Remote Run Server': '/static/icons/favicons/rockchip-remote-run.svg',
-    'CRM': '/static/icons/favicons/rockchip-crm.svg',
-    '路由器端口转发': '/static/icons/favicons/rockchip-router.svg'
-};
-
-const LEGACY_BROWSER_ICON_CANDIDATES = {
-    'Gerrit': '/static/icons/favicons/rockchip-gerrit.svg',
-    'OpenGrok': '/static/icons/favicons/rockchip-opengrok.svg',
-    'CRM': EXTERNAL_SERVICES.crm_icon_url || '',
-    '路由器端口转发': EXTERNAL_SERVICES.router_icon_url || ''
-};
 const hasConfiguredBranding = Object.prototype.hasOwnProperty.call(PRODUCT_BRANDING, 'company_name');
 const COMPANY_CATEGORY = String(
     PRODUCT_BRANDING.company_name || (hasConfiguredBranding ? 'Organization' : 'Rockchip'),
@@ -134,11 +118,11 @@ const COMPANY_KEYWORDS = Array.isArray(PRODUCT_BRANDING.company_keywords)
 const PRODUCT_TOOL_ICON_OVERRIDES = PRODUCT_BRANDING.tool_icon_overrides
     && typeof PRODUCT_BRANDING.tool_icon_overrides === 'object'
     ? PRODUCT_BRANDING.tool_icon_overrides
-    : (hasConfiguredBranding ? {} : LEGACY_TOOL_ICON_OVERRIDES);
+    : {};
 const PRODUCT_BROWSER_ICON_CANDIDATES = PRODUCT_BRANDING.browser_icon_candidates
     && typeof PRODUCT_BRANDING.browser_icon_candidates === 'object'
     ? PRODUCT_BRANDING.browser_icon_candidates
-    : (hasConfiguredBranding ? {} : LEGACY_BROWSER_ICON_CANDIDATES);
+    : {};
 
 function renderIconImageWithFallback(primaryIcon, fallbackIcon, altText = '图标', size = '100%') {
     const primarySrc = escapeIconAttr(unwrapIconValue(primaryIcon));

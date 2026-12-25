@@ -155,6 +155,7 @@ def test_endpoint_bypasses_live_probes_and_sanitizes_current_ownership(cluster, 
     monkeypatch.setattr(management_api, 'has_blocked_adb_process', probe)
     payload = json.loads(asyncio.run(management_api.devices_management(request)).body)
     assert payload['source'] == 'worker-heartbeat'
+    assert payload['is_local'] is True
     probe.assert_not_called()
     device = payload['devices'][0]
     assert device['model'] == 'Box' and device['android_version'] == '16'
@@ -192,6 +193,7 @@ def test_endpoint_empty_heartbeat_falls_back_to_live_probes(cluster, monkeypatch
     monkeypatch.setattr(management_api.runtime.get_runtime(), 'run_local_shell_command', run_local)
     payload = json.loads(asyncio.run(management_api.devices_management(request)).body)
     assert payload['source'] == 'local'
+    assert payload['is_local'] is True
     assert [item['device_id'] for item in payload['devices']] == ['ADB001']
 
 
@@ -222,6 +224,7 @@ def test_no_device_probe_marks_fallback_inventory_stale(monkeypatch):
     response = asyncio.run(management_api.devices_management(request))
     data = json.loads(response.body)
     assert response.status_code == 200
+    assert data["is_local"] is True
     assert data["stale"] is True
     assert data["devices"][0]["device_id"] == "old-dut"
     assert "cached" in data["warning"]

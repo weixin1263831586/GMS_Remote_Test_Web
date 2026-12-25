@@ -172,9 +172,6 @@ def normalize_sidebar_order(raw_order: Any) -> list[str]:
 
     if not order:
         raise ApiError.malformed_request("order 不能为空")
-    if 'devices' in seen and 'devices-console' in seen:
-        order.remove('devices-console')
-        order.insert(order.index('devices') + 1, 'devices-console')
     return order
 
 

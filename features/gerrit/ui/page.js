@@ -242,7 +242,7 @@ async function showGerritTrendDetail(granularity, label) {
     var data = await api('/api/gerrit-dashboard/changes-by-date?' + params.toString());
     var items = (data && data.items) || [];
     if (!items.length) { body.innerHTML = '<div class="muted">该时段无提交记录。</div>'; return; }
-    body.innerHTML = '<div class="muted" style="margin-bottom:8px">共 ' + items.length + ' 条</div><div class="wrap"><table><thead><tr><th>变更</th><th>项目</th><th>分支</th><th>状态</th><th>Owner</th><th>更新时间</th></tr></thead><tbody>'
+    body.innerHTML = '<div class="muted" style="margin-bottom:8px">共 ' + items.length + ' 条</div><div class="wrap"><table class="ui-table"><thead><tr><th>变更</th><th>项目</th><th>分支</th><th>状态</th><th>Owner</th><th>更新时间</th></tr></thead><tbody>'
       + items.slice(0, 200).map(renderRow).join('') + '</tbody></table></div>';
   } catch (e) {
     body.innerHTML = '<span class="error">' + esc(e.message) + '</span>';

@@ -14,31 +14,8 @@ MAINLINE_ISSUE_TYPES = ('MTS', 'CTS', 'GTS')
 
 
 def init_db(conn: sqlite3.Connection, *, manage_transaction: bool = True) -> None:
-    # The unified repository owns its migration transaction. Standalone callers
-    # retain the original process-safe initialization contract.
     if manage_transaction:
         conn.execute('BEGIN IMMEDIATE')
-    existing_columns = {
-        row[1] for row in conn.execute("PRAGMA table_info('mainline_known_issues')").fetchall()
-    }
-    if existing_columns and 'issue_type' not in existing_columns:
-        conn.execute('ALTER TABLE mainline_known_issues RENAME TO mainline_known_issues_old')
-    elif existing_columns:
-        indexes = conn.execute("PRAGMA index_list('mainline_known_issues')").fetchall()
-        has_global_unique = False
-        for index in indexes:
-            if not index[2]:
-                continue
-            columns = [
-                row[2]
-                for row in conn.execute(f"PRAGMA index_info('{index[1]}')").fetchall()
-            ]
-            if columns == ['product_section', 'issue_type', 'test_module', 'test_case', 'exemption_id', 'android_versions']:
-                has_global_unique = True
-                break
-        if not has_global_unique:
-            conn.execute('ALTER TABLE mainline_known_issues RENAME TO mainline_known_issues_old')
-
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS mainline_known_issues (
@@ -61,42 +38,6 @@ def init_db(conn: sqlite3.Connection, *, manage_transaction: bool = True) -> Non
         )
         """
     )
-    old_table_exists = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mainline_known_issues_old'"
-    ).fetchone()
-    if old_table_exists and existing_columns and 'issue_type' not in existing_columns:
-        conn.execute(
-            """
-            INSERT OR IGNORE INTO mainline_known_issues (
-                source_url, source_title, release_year, release_label, product_section, issue_type,
-                android_versions, category, test_module, test_case, exemption_id,
-                issue_text, first_seen_at, last_seen_at
-            )
-            SELECT
-                source_url, source_title, release_year, release_label, product_section, 'CTS',
-                android_versions, category, test_module, test_case, exemption_id,
-                issue_text, first_seen_at, last_seen_at
-            FROM mainline_known_issues_old
-            """
-        )
-        conn.execute('DROP TABLE mainline_known_issues_old')
-    elif old_table_exists:
-        conn.execute(
-            """
-            INSERT OR IGNORE INTO mainline_known_issues (
-                source_url, source_title, release_year, release_label, product_section, issue_type,
-                android_versions, category, test_module, test_case, exemption_id,
-                issue_text, first_seen_at, last_seen_at
-            )
-            SELECT
-                source_url, source_title, release_year, release_label, product_section, issue_type,
-                android_versions, category, test_module, test_case, exemption_id,
-                issue_text, first_seen_at, last_seen_at
-            FROM mainline_known_issues_old
-            ORDER BY id
-            """
-        )
-        conn.execute('DROP TABLE mainline_known_issues_old')
     conn.execute(
         """
         CREATE INDEX IF NOT EXISTS idx_mainline_known_issues_lookup

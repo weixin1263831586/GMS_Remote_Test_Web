@@ -335,20 +335,12 @@
     top: 0;
 }
 
-.users-table th {
-
-
-
-    text-align: center;
-}
-
-
 .users-col-identity { width: 200px; }
 .users-col-ip { width: 150px; }
 .users-col-source { width: 100px; }
-.users-col-status { width: 100px; }
-.users-col-time { width: 100px; }
-.users-col-actions { width: 300px; }
+.users-col-status { width: 240px; }
+.users-col-time { width: 108px; }
+.users-col-actions { width: 144px; }
 
 #agent-chat-messages {
     flex: 1;
@@ -368,20 +360,18 @@
 #kb-doc-content {
     flex: 1;
     min-height: 0;
-    padding: 12px;
+    padding: var(--ui-spacing-md);
     border: 0;
     background: transparent;
     color: var(--text-primary);
-
-
-    line-height: 1.6;
+    line-height: var(--ui-type-line-body);
     resize: none;
 }
 #kb-doc-preview {
     flex: 1;
     min-height: 0;
     min-width: 0;
-    padding: 16px;
+    padding: var(--ui-spacing-lg);
     overflow: auto;
     overflow-wrap: anywhere;
     background: var(--card-bg);
@@ -407,7 +397,7 @@
     min-width: 0;
     max-inline-size: 1200px;
     margin-inline: auto;
-    line-height: 1.75;
+    line-height: var(--ui-type-line-body);
 }
 .kb-document > :is(h1,h2,h3,h4,h5,h6) {
     margin-block: 24px var(--ui-spacing-sm);
@@ -439,10 +429,10 @@
     font-variant-numeric: tabular-nums;
 }
 .kb-document > :first-child { margin-block-start: 0; }
-.kb-document > :is(p,ul,ol,blockquote) { margin-block-end: 12px; }
-.kb-document li + li { margin-block-start: 4px; }
-.kb-document li > :is(ul,ol) { margin-block: 4px; }
-.kb-document li > p { margin-block: 0 4px; }
+.kb-document > :is(p,ul,ol,blockquote) { margin-block-end: var(--ui-spacing-md); }
+.kb-document li + li { margin-block-start: var(--ui-spacing-xs); }
+.kb-document li > :is(ul,ol) { margin-block: var(--ui-spacing-xs); }
+.kb-document li > p { margin-block: 0 var(--ui-spacing-xs); }
 .kb-document :not(pre) > code {
     color: var(--primary-light);
     border: 1px solid var(--border-color);
@@ -456,8 +446,8 @@
     border-radius: var(--ui-radius-card);
 }
 .kb-document .markdown-unresolved-link { color: var(--text-secondary); text-decoration: underline dotted; }
-.kb-document .markdown-code { margin-block: 12px; }
-.kb-document .markdown-code pre { line-height: 1.6; }
+.kb-document .markdown-code { margin-block: var(--ui-spacing-md); }
+.kb-document .markdown-code pre { line-height: var(--ui-type-line-body); }
 #kb-doc-outline { flex: 0 1 150px; width: 150px; min-width: 96px; max-width: 100%; }
 .kb-document .agent-answer-table .list-table {
     width: auto;

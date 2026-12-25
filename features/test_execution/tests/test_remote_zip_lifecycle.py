@@ -117,7 +117,7 @@ def test_controller_cleanup_stops_only_its_archive_process(tmp_path):
             process.communicate()
 
 
-def test_stale_collection_skips_live_writer_and_reaps_sigkill_and_legacy_files(tmp_path):
+def test_stale_collection_skips_live_writer_and_reaps_sigkill(tmp_path):
     root, target, env = setup_suite(tmp_path)
     token, marker = "a" * 32, tmp_path / "ready"
     process = subprocess.Popen(command(root, target, token, timeout=60, prefix=paused_payload(marker)),
@@ -127,11 +127,8 @@ def test_stale_collection_skips_live_writer_and_reaps_sigkill_and_legacy_files(t
         abandoned = operation_path(env, token)
         old = time.time() - 120
         os.utime(abandoned, (old, old))
-        legacy = Path(env["TMPDIR"]) / "suite_dl_legacy.zip"
-        legacy.write_bytes(b"abandoned zip")
-        os.utime(legacy, (old, old))
         assert run_archive(root, target, env, "b" * 32)["success"]
-        assert abandoned.exists() and not legacy.exists()
+        assert abandoned.exists()
         process.kill()
         process.communicate(timeout=5)
         assert abandoned.exists()

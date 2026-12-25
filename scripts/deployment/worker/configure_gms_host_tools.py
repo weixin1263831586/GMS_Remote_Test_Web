@@ -10,14 +10,6 @@ from pathlib import Path
 
 START = "# >>> GMS Host Tools >>>"
 END = "# <<< GMS Host Tools <<<"
-LEGACY_PATTERNS = (
-    re.compile(r"^export (JAVA_HOME|JRE_HOME|CLASSPATH)=.*$"),
-    re.compile(
-        r"^export PATH=(?:\$\{?JAVA_HOME\}?/bin|[^: ]*Software/"
-        r"(?:jdk-11/bin|android-sdk-linux/tools|platform-tools|"
-        r"sdk_tools_new/sdk_tools)):\$PATH$"
-    ),
-)
 
 
 def configure_bashrc(path: Path) -> None:
@@ -28,11 +20,7 @@ def configure_bashrc(path: Path) -> None:
         text,
         flags=re.DOTALL,
     )
-    lines = [
-        line
-        for line in text.splitlines()
-        if not any(pattern.match(line.strip()) for pattern in LEGACY_PATTERNS)
-    ]
+    lines = text.splitlines()
     block = [
         START,
         'if [ -f "$HOME/Software/GMS-Host-Tools/env.sh" ]; then',

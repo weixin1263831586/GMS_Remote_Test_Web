@@ -130,7 +130,6 @@ class SecurityBoundaryTests(SecurityBoundaryFixtureTests):
         status = self.client.get("/api/auth/status")
         health = self.client.get("/api/system/health")
         installer = self.client.get("/api/agent/install.sh")
-        skill_archive = self.client.get("/api/system/skills")
 
         self.assertEqual(client_identity.status_code, 200)
         self.assertIsNone(client_identity.json()["user"])
@@ -146,8 +145,6 @@ class SecurityBoundaryTests(SecurityBoundaryFixtureTests):
         self.assertIn("https://testserver/api/agent/install", installer.text)
         self.assertIn("SERVER='https://testserver'", installer.text)
         self.assertNotIn("__SERVER_URL__", installer.text)
-        self.assertEqual(skill_archive.status_code, 200)
-        self.assertEqual(skill_archive.headers["content-type"], "application/zip")
 
     def test_device_review_login_shells_are_public_but_request_data_and_approval_are_protected(self):
         for kind in ("deployments", "debug-sessions"):

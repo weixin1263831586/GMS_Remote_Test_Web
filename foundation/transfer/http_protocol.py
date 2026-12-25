@@ -11,10 +11,12 @@ Single 4-endpoint HTTP data-plane protocol shared by browser clients
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import re
 from collections.abc import Callable
+from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -159,6 +161,19 @@ async def grant_transfer_read(
     return JSONResponse(session.to_dict())
 
 
+def _pwrite_all(fd: int, data: bytes, offset: int, digest: Any = None) -> int:
+    if digest is not None:
+        digest.update(data)
+    view = memoryview(data)
+    pos = 0
+    while pos < len(view):
+        n = os.pwrite(fd, view[pos:], offset + pos)
+        if n <= 0:
+            raise OSError("pwrite wrote zero bytes")
+        pos += n
+    return pos
+
+
 @router.put("/{transfer_id}/parts/{offset}")
 async def upload_transfer_part(
     transfer_id: str,
@@ -169,8 +184,11 @@ async def upload_transfer_part(
     owner_id = _require_owner(request)
     store = _store()
     try:
-        fd, max_allowed = store.open_part_for_streaming(
-            transfer_id, offset, owner_id=owner_id
+        fd, max_allowed = await asyncio.to_thread(
+            store.open_part_for_streaming,
+            transfer_id,
+            offset,
+            owner_id=owner_id,
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -187,18 +205,11 @@ async def upload_transfer_part(
                 continue
             if written + len(chunk) > max_allowed:
                 raise HTTPException(status_code=413, detail="Transfer part exceeds size limit")
-            if digest is not None:
-                digest.update(chunk)
-            view = memoryview(chunk)
-            pos = 0
-            while pos < len(view):
-                n = os.pwrite(fd, view[pos:], offset + written + pos)
-                if n <= 0:
-                    raise OSError("pwrite wrote zero bytes")
-                pos += n
-            written += len(chunk)
+            written += await asyncio.to_thread(
+                _pwrite_all, fd, chunk, offset + written, digest
+            )
     finally:
-        os.close(fd)
+        await asyncio.to_thread(os.close, fd)
 
     if written <= 0:
         raise HTTPException(status_code=400, detail="Empty transfer part")
@@ -206,7 +217,9 @@ async def upload_transfer_part(
         raise HTTPException(status_code=400, detail="Part SHA-256 mismatch")
 
     try:
-        session = store.record_part_written(transfer_id, offset, written)
+        session = await asyncio.to_thread(
+            store.record_part_written, transfer_id, offset, written
+        )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -223,7 +236,10 @@ async def complete_transfer_session(
     owner_id = _require_owner(request)
     expected_sha = body.sha256 if body is not None else ""
     try:
-        session = _store().complete(
+        # 大文件（如 5GB+ 固件）的 SHA-256 校验与 CAS 落盘必须放到线程池，
+        # 避免阻塞主 asyncio 事件循环导致全集群 Worker 心跳同时超时离线。
+        session = await asyncio.to_thread(
+            _store().complete,
             transfer_id,
             owner_id=owner_id,
             expected_sha256=expected_sha,

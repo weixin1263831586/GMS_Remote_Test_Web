@@ -42,10 +42,22 @@ SERVER_HOST = settings.server_host
 DEFAULT_SERVER_URL = env_get('GMS_SERVER_URL', f'http://server:{SERVER_PORT}')
 
 
+def _parse_positive_int_env(name: str, default: int) -> int:
+    raw = str(env_get(name, str(default)) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        logger.warning("Invalid %s=%r; falling back to %d", name, raw, default)
+        return default
+    return value if value > 0 else default
+
+
 DEFAULT_FAVICON_TIMEOUT = 10
 MAX_BATCH_SIZE = 20
 MAX_LOG_ENTRIES = 1000
-CLEANUP_INTERVAL_SECONDS = 3600
+CLEANUP_INTERVAL_SECONDS = _parse_positive_int_env('GMS_CLEANUP_INTERVAL_SECONDS', 600)
 USER_STATE_MAX_AGE_HOURS = 24
 USER_STATE_STALE_RUNNING_HOURS = 8
 UPLOAD_PROGRESS_MAX_AGE_SECONDS = 600
@@ -65,18 +77,6 @@ APK_MAX_TASKS = 50  # Retained APK analysis tasks per resource-owner account.
 JADX_TIMEOUT = 600
 # 固件/工具 SCP 传输的单调时钟 deadline（秒）：卡死的传输按 504 收口，
 # 不得永挂。可用 GMS_FIRMWARE_TRANSFER_TIMEOUT 按网络情况调整。
-def _parse_positive_int_env(name: str, default: int) -> int:
-    raw = str(env_get(name, str(default)) or "").strip()
-    if not raw:
-        return default
-    try:
-        value = int(raw)
-    except ValueError:
-        logger.warning("Invalid %s=%r; falling back to %d", name, raw, default)
-        return default
-    return value if value > 0 else default
-
-
 FIRMWARE_TRANSFER_TIMEOUT = _parse_positive_int_env('GMS_FIRMWARE_TRANSFER_TIMEOUT', 3600)
 REDMINE_ISSUE_ID_CACHE_MAX_SIZE = 100
 TOOLS_DATA_FILE = str(user_tools_path(PROJECT_ROOT))

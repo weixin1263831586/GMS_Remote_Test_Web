@@ -495,9 +495,12 @@ async def devices_management(request: Request):
     """Return detailed device management data without leaking cached ownership."""
     principal = require_authenticated_user_when_auth_required(request)
 
-    def response(payload: dict[str, Any], status_code: int = 200):
+    def response(payload: dict[str, Any], status_code: int = 200, *, is_local: bool | None = None):
+        enriched = dict(payload)
+        if is_local is not None:
+            enriched.setdefault("is_local", is_local)
         return JSONResponse(
-            content=_sanitize_management_payload(payload, principal=principal),
+            content=_sanitize_management_payload(enriched, principal=principal),
             status_code=status_code,
         )
 
@@ -514,7 +517,7 @@ async def devices_management(request: Request):
                     config, client_id, _mgmt_username(request), protocols,
                 )
                 payload.update({'success': True, 'source': 'worker-heartbeat', 'observed_at': observed_at})
-                return response(payload)
+                return response(payload, is_local=True)
             adb_blocked = await asyncio.to_thread(has_blocked_adb_process)
             adb_result = CommandResult(stdout="", stderr="", code=0)
             if not adb_blocked:
@@ -548,7 +551,7 @@ async def devices_management(request: Request):
                 return response(cached or {
                     "devices": [], "success": True, "source": "local",
                     "warning": warning,
-                })
+                }, is_local=True)
             props_output = ""
             if adb_devices:
                 props_result = await asyncio.to_thread(
@@ -572,19 +575,19 @@ async def devices_management(request: Request):
                 device_protocols,
             )
             payload.update({"success": True, "source": "local"})
-            return response(payload)
+            return response(payload, is_local=True)
 
         ssh = await acquire_ssh_async(runtime.ssh_manager.get_connection, config)
         if not ssh:
             cached = _cached_management_payload(client_id)
             if cached:
                 cached.update({"stale": True, "warning": "SSH connection failed; showing cached device data"})
-                return response(cached)
+                return response(cached, is_local=False)
             return response({
                 "success": False, "devices": [], "source": "ssh",
                 "error": "SSH connection failed",
                 "warning": "设备主机 SSH 连接失败，请检查主机、账号、密码或密钥配置。",
-            })
+            }, is_local=False)
         try:
             adb_result = await asyncio.to_thread(
                 runtime.ssh_manager.execute_command,
@@ -608,7 +611,7 @@ async def devices_management(request: Request):
                         "stale": True,
                         "warning": "Remote ADB/Fastboot returned no devices; showing cached inventory",
                     })
-                return response(cached or {"devices": [], "source": "ssh"})
+                return response(cached or {"devices": [], "source": "ssh"}, is_local=False)
             props_output = ""
             if adb_devices:
                 props_result = await asyncio.to_thread(
@@ -627,7 +630,8 @@ async def devices_management(request: Request):
                 _mgmt_username(request),
                 device_protocols,
             )
-            return response(payload)
+            payload.update({"success": True, "source": "ssh"})
+            return response(payload, is_local=False)
         finally:
             await asyncio.to_thread(runtime.ssh_manager.return_connection, ssh)
     except Exception:

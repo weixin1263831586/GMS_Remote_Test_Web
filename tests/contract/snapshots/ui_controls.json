@@ -1024,7 +1024,6 @@
       "debounceFilterApkFiles",
       "deployAdbProxyUbuntuSource",
       "downloadApkSource",
-      "downloadSkillsZip",
       "downloadTestLog",
       "downloadTestSuite",
       "downloadWeeklyReport",

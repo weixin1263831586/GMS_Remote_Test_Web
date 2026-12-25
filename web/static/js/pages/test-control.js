@@ -256,6 +256,35 @@ function cleanTest() {
     addWorkerLog(workerId, '测试日志已清除', 'info');
 }
 
+async function fetchFullClusterJobModuleLog(jobId) {
+    if (!jobId) return '';
+    const encodedId = encodeURIComponent(String(jobId));
+    const lines = [];
+    let after = -1;
+    const pageLimit = 2000;
+    const maxPages = 25;
+    for (let page = 0; page < maxPages; page += 1) {
+        const res = await apiCall(
+            `/api/cluster/jobs/${encodedId}/events?after=${encodeURIComponent(String(after))}&limit=${pageLimit}`,
+            'GET',
+            null,
+            { background: true, timeoutMs: 15000, silentToast: true }
+        );
+        const events = Array.isArray(res?.events) ? res.events : [];
+        if (!events.length) break;
+        for (const event of events) {
+            if (!['stdout', 'stderr'].includes(event.source)) continue;
+            const ts = formatLocalTimestamp(event.created_at || new Date(), { precision: 'time' });
+            const msg = String(event.message ?? '').replace(/^\[\d{2}:\d{2}:\d{2}\]\s*/, '');
+            lines.push(`[${ts}] ${msg}`);
+        }
+        const lastSeq = Number(events[events.length - 1]?.sequence);
+        if (!Number.isFinite(lastSeq) || lastSeq <= after || events.length < pageLimit) break;
+        after = lastSeq;
+    }
+    return lines.join('\n');
+}
+
 async function downloadTestLog() {
     try {
         addLogEntry('正在保存日志...', 'info');
@@ -263,9 +292,18 @@ async function downloadTestLog() {
         const systemContent = typeof getLogText === 'function'
             ? getLogText('system')
             : (getLogContainer('system')?.innerText || '');
-        const moduleContent = typeof getLogText === 'function'
+        let moduleContent = typeof getLogText === 'function'
             ? getLogText('module')
             : (getLogContainer('module')?.innerText || '');
+        const evictedModuleLines = typeof getLogEvictedLines === 'function' ? getLogEvictedLines('module') : 0;
+        if (state.clusterJobId && evictedModuleLines > 0) {
+            try {
+                const fullModuleLog = await fetchFullClusterJobModuleLog(state.clusterJobId);
+                if (fullModuleLog.trim()) moduleContent = fullModuleLog;
+            } catch (_) {
+                // 回退到前端当前缓冲区内容，不阻断导出。
+            }
+        }
         const logContent = [
             systemContent.trim() ? `===== 系统日志 =====\n${systemContent.trim()}` : '',
             moduleContent.trim() ? `===== 测试日志 =====\n${moduleContent.trim()}` : '',

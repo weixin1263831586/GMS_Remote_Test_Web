@@ -149,21 +149,10 @@ class SafePathJoin(Protocol):
 
 
 def resolve_test_task_identity(automation_run_id: str = "", idempotency_key: str = "") -> tuple[str, str]:
-    """Separate ATS provenance from submission identity, accepting legacy receipts.
-
-    The old Agent prefix remains a reserved compatibility namespace. Its
-    value must never become an ATS relationship or reservation identity.
-    ATS submissions without an explicit key retain their historic receipt key.
-    """
+    """Separate ATS provenance from submission identity."""
     run_id = str(automation_run_id or "").strip()
     key = str(idempotency_key or "").strip()
-    if run_id.startswith("agent-op:"):
-        if key and key != run_id:
-            raise ValueError("Conflicting legacy Agent operation and idempotency key")
-        key, run_id = run_id, ""
     if run_id and key and key != run_id:
-        # One durable test submission per ATS Run. Keep the existing receipt
-        # value during rolling upgrades; the two fields have distinct roles.
         raise ValueError("ATS submission key must match its run identity")
     return run_id, key or run_id
 

@@ -16,6 +16,7 @@ from .service import (
     run_jadx_analysis,
     safe_join,
     schedule_jadx_analysis,
+    update_apk_task_metadata,
 )
 
 
@@ -33,4 +34,5 @@ __all__ = [
     "run_jadx_analysis",
     "safe_join",
     "schedule_jadx_analysis",
+    "update_apk_task_metadata",
 ]

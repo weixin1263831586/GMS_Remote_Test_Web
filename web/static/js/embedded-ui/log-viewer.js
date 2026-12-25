@@ -48,6 +48,10 @@
             : `${lineClassPrefix}--`;
         const classifier = typeof options.classify === 'function' ? options.classify : classifyLine;
         const renderLine = typeof options.renderLine === 'function' ? options.renderLine : null;
+        const showEvictionNotice = options.showEvictionNotice !== false;
+        const formatEvictionNotice = typeof options.formatEvictionNotice === 'function'
+            ? options.formatEvictionNotice
+            : (count) => `已自动省略最早的 ${count} 条日志以保持流畅（可在系统设置调大实时日志上限，或点击「保存日志」导出完整日志）`;
 
         // Each entry is either a plain string or { text, kind?, meta? }.
         let entries = [];
@@ -59,12 +63,14 @@
         let cachedQuery = null;
         let cachedFilter = null;
 
+        let banner = null;
         let spacer = null;
         let slice = null;
         let rowHeight = DEFAULT_ROW_HEIGHT;
         let renderedStart = -1;
         let renderedEnd = -1;
         let renderedTotal = -1;
+        let renderedEvicted = -1;
         let rafId = 0;
         let lastQuery = '';
         let lastFilter = null;
@@ -91,11 +97,13 @@
         }
 
         function resetDom() {
+            banner = null;
             spacer = null;
             slice = null;
             renderedStart = -1;
             renderedEnd = -1;
             renderedTotal = -1;
+            renderedEvicted = -1;
         }
 
         function reset() {
@@ -138,13 +146,22 @@
             for (let i = 0; i < items.length; i += 1) {
                 const item = items[i];
                 if (typeof item === 'string') {
-                    entries.push(normalizeChunk(item));
+                    // 虚拟滚动按单行固定行高定位，多行条目必须拆行，否则跨行文本会纵向重叠。
+                    const lines = normalizeChunk(item).split('\n');
+                    for (let j = 0; j < lines.length; j += 1) {
+                        entries.push(lines[j]);
+                    }
                 } else if (item && typeof item === 'object') {
-                    entries.push({
-                        text: normalizeChunk(String(item.text ?? '')),
-                        kind: item.kind || '',
-                        meta: item.meta || null,
-                    });
+                    const kind = item.kind || '';
+                    const meta = item.meta || null;
+                    const lines = normalizeChunk(String(item.text ?? '')).split('\n');
+                    for (let j = 0; j < lines.length; j += 1) {
+                        entries.push({
+                            text: lines[j],
+                            kind,
+                            meta,
+                        });
+                    }
                 }
             }
             version += 1;
@@ -162,6 +179,7 @@
             }
             if (next.length !== entries.length) {
                 entries = next;
+                if (!entries.length) evictedLines = 0;
                 version += 1;
                 cachedLines = null;
                 cachedVersion = -1;
@@ -216,19 +234,32 @@
 
         function ensureDom(el) {
             if (spacer && slice && el.contains(spacer)) return;
+            banner = document.createElement('div');
+            banner.className = 'build-log-eviction-banner';
+            banner.hidden = true;
             spacer = document.createElement('div');
             spacer.className = 'build-log-virtual-spacer';
             slice = document.createElement('div');
             slice.className = 'build-log-virtual-slice';
             spacer.appendChild(slice);
-            el.replaceChildren(spacer);
+            el.replaceChildren(banner, spacer);
             renderedStart = -1;
             renderedEnd = -1;
             renderedTotal = -1;
+            renderedEvicted = -1;
         }
 
         function paint(el, activeItems, {force = false} = {}) {
             ensureDom(el);
+            if (force || renderedEvicted !== evictedLines) {
+                renderedEvicted = evictedLines;
+                if (showEvictionNotice && evictedLines > 0) {
+                    banner.textContent = formatEvictionNotice(evictedLines);
+                    banner.hidden = false;
+                } else {
+                    banner.hidden = true;
+                }
+            }
             const total = activeItems.length;
             const h = measureRowHeight(el);
             if (force || renderedTotal !== total) {
@@ -236,7 +267,8 @@
                 renderedTotal = total;
             }
             const viewHeight = el.clientHeight || 480;
-            const scrollTop = Math.max(0, el.scrollTop);
+            const bannerHeight = (banner && !banner.hidden) ? banner.offsetHeight : 0;
+            const scrollTop = Math.max(0, el.scrollTop - bannerHeight);
             const start = Math.max(0, Math.floor(scrollTop / h) - overscan);
             const visibleCount = Math.ceil(viewHeight / h) + overscan * 2;
             const end = Math.min(total, start + visibleCount);

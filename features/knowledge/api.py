@@ -60,7 +60,6 @@ from .service import KnowledgeService
 from .sharing import private_owner, public_reader, readable_scopes, resource_owner, storage_scope, with_access
 from .storage import (
     ATTACHMENT_DIR,
-    LEGACY_DEFAULT_SPACES,
     POLICY_IMPORT_SOURCE,
     PUBLIC_KNOWLEDGE_OWNER,
     PUBLIC_KNOWLEDGE_SPACE,
@@ -193,8 +192,6 @@ def _user(request: Request) -> str:
 
 def _space_id(user_id: str, requested: str = "") -> str:
     requested = str(requested or "").strip()
-    if requested in {item[0] for item in LEGACY_DEFAULT_SPACES}:
-        return _service.store.default_space_id(user_id, requested)
     owned = {
         item["space_id"] for item in _service.store.list_spaces(user_id)
     }
@@ -364,9 +361,9 @@ async def list_docs(
 
 
 def _attachment_path(user_id: str, doc_id: str, attachment: dict) -> Path | None:
+    del user_id
     path = Path(str(attachment.get("path") or "")).resolve()
-    root = (_service.store.attachment_dir / user_id / doc_id).resolve()
-    return path if path.is_file() and path.is_relative_to(root) else None
+    return path if path.is_file() and _service.store.is_doc_attachment_path(doc_id, path) else None
 
 
 def _bundle_document(user_id: str, doc_id: str, document: dict) -> dict:

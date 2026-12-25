@@ -34,7 +34,7 @@ from foundation.processes import (
     start_async_process,
     terminate_process_tree,
 )
-from foundation.sqlite_store import SqliteStore, ensure_columns
+from foundation.sqlite_store import SqliteStore
 from foundation.task_lifecycle import (
     TaskKindContract,
     TaskPhase,
@@ -112,6 +112,8 @@ class SuiteTaskStore(SqliteStore):
                 kind TEXT NOT NULL CHECK(kind IN ('download', 'extract')),
                 status TEXT NOT NULL,
                 execution_generation INTEGER NOT NULL DEFAULT 1,
+                fence_token TEXT NOT NULL DEFAULT '',
+                recovery_executor_id TEXT NOT NULL DEFAULT '',
                 created_at REAL NOT NULL,
                 updated_at REAL NOT NULL,
                 payload_json TEXT NOT NULL
@@ -123,15 +125,6 @@ class SuiteTaskStore(SqliteStore):
             """
         )
         connection.execute("BEGIN IMMEDIATE")
-        ensure_columns(
-            connection,
-            "suite_tasks",
-            {
-                "execution_generation": "INTEGER NOT NULL DEFAULT 1",
-                "fence_token": "TEXT NOT NULL DEFAULT ''",
-                "recovery_executor_id": "TEXT NOT NULL DEFAULT ''",
-            },
-        )
         ensure_task_outbox(connection)
 
     @staticmethod

@@ -48,7 +48,7 @@
     <div class="panel ui-panel-frame">
       <div class="actions ui-toolbar"><h2>扫描历史与周期快照</h2><label>记录类型<select id="radar-history-kind"><option value="daily">每日扫描</option><option value="weekly">每周快照</option><option value="monthly">每月快照</option><option value="all">全部记录</option></select></label></div>
       <p class="muted">分别记录新增、修改和移除。数据源扫描失败时保留原数据，并在结果和邮件中说明。</p>
-      <div class="table-wrap"><table><thead><tr><th>批次</th><th>触发方式</th><th>开始时间</th><th>扫描结果</th><th>变更</th><th>邮件</th><th>操作</th></tr></thead><tbody id="runs"></tbody></table></div>
+      <div class="table-wrap"><table class="ui-table"><thead><tr><th>批次</th><th>触发方式</th><th>开始时间</th><th>扫描结果</th><th>变更</th><th>邮件</th><th>操作</th></tr></thead><tbody id="runs"></tbody></table></div>
       <div class="pagination ui-pagination"><button id="runs-prev" type="button" data-busy-size="short">上一页</button><span id="runs-page"></span><button id="runs-next" type="button" data-busy-size="short">下一页</button></div>
     </div>
     <section id="detail" class="panel ui-panel-frame" hidden>

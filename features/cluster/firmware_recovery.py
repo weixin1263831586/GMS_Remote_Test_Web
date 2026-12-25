@@ -362,6 +362,7 @@ async def run_local_firmware_recovery(
         # burn claim 归烧写请求的 finally 管，此处不释放。
         repository.ack_command(prepared["worker_id"], command["id"], {
             "status": "failed",
+            "result": {"success": False, "reconcile_required": True},
             "error": "local AOA recovery dispatch failed; firmware already flashed, "
                      "replay the AOA recovery separately (reconcile required)",
         })
@@ -370,13 +371,17 @@ async def run_local_firmware_recovery(
     success = (current.get("status") == "completed" and result.get("success") is True
                and result.get("adb_recovered") is True)
     from foundation.aoa_recovery_policy import recovery_failure_reason
+    from foundation.remote_execution import device_result_unconfirmed
 
     await asyncio.to_thread(
         refresh_post_burn_inventory, repository, prepared["worker_id"])
+    reconcile_required = (not success) and (
+        device_result_unconfirmed(result) or result.get("native_mode_restored") is False
+    )
     return {"success": success, "command_id": command["id"], "result": result,
             "error": "" if success else recovery_failure_reason(result, current.get("error") or ""),
             "replay_completed": result.get("replay_completed") is True,
-            "reconcile_required": not success}
+            "reconcile_required": reconcile_required}
 
 
 def freeze_manual_gsi_recovery(request, repository, worker_id, device_id, profile_id, boot_wait_seconds, gki):

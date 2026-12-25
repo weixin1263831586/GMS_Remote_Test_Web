@@ -89,7 +89,7 @@
                             <th scope="col"><button class="device-sort" type="button" data-click="sortDevices" data-a0="status">运行状态 <span id="sort-status">↕</span></button></th>
                             <th scope="col"><button class="device-sort" type="button" data-click="sortDevices" data-a0="source_host">主机 / Worker <span id="sort-source_host">↕</span></button></th>
                             <th scope="col"><button class="device-sort" type="button" data-click="sortDevices" data-a0="locked_by">用户 / 占用 <span id="sort-locked_by">↕</span></button></th>
-                            <th scope="col"><button class="device-sort" type="button" data-click="sortDevices" data-a0="battery_level">电量 <span id="sort-battery_level">↕</span></button></th>
+                            <th scope="col" class="ui-col-num"><button class="device-sort" type="button" data-click="sortDevices" data-a0="battery_level">电量 <span id="sort-battery_level">↕</span></button></th>
                             <th scope="col">操作</th>
                         </tr></thead>
                         <tbody id="devices-table-body"><tr><td colspan="12" class="table-placeholder">加载中...</td></tr></tbody>
@@ -211,7 +211,7 @@
                                 <label><span>恢复方案</span><input id="aoa-recovery-group" class="ui-control ui-control--dense" maxlength="120" data-aoa-edit placeholder="同设备两阶段使用相同方案名"></label>
                                 <label><span>输入模式</span><select id="aoa-hid-touch-mode" class="ui-control ui-control--dense btn-xxs" data-change="aoaHidModeChanged">
                                     <option value="direct" selected>直接触摸（标准映射优先）</option>
-                                    <option value="pointer">兼容鼠标（旧配置兼容）</option>
+                                    <option value="pointer">指针鼠标模式</option>
                                 </select></label>
                                 <label><span>稳定等待(秒)</span><input class="ui-control ui-control--dense" id="aoa-hid-settle" type="number" min="0" max="10" step="0.5" value="2" title="每条输入后等待输入法/输入设备注册稳定的秒数" data-change="aoaHidSettleChanged" data-aoa-edit></label>
                                 <label><span>回放方式</span><select id="aoa-hid-session-mode" class="ui-control ui-control--dense btn-xxs" data-change="aoaSessionModeChanged">

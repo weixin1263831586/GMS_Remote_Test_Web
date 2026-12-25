@@ -24,6 +24,7 @@ from typing import Any
 import pyudev
 
 from foundation.config import settings
+from foundation.serial_port import register_serial_tail_provider
 from foundation.tasks import start_daemon_thread
 from foundation.timestamps import local_clock
 
@@ -194,6 +195,9 @@ class _PortRuntime:
     error: str = ""
     last_output_at: str = ""
     last_retention_check: float = 0.0
+    log_stream: Any = None
+    log_path: Path | None = None
+    last_log_flush: float = 0.0
 
 
 class SerialConsoleService:
@@ -518,14 +522,28 @@ class SerialConsoleService:
                 name=f"SerialConsole-{key[:32]}",
             )
 
+    def _close_log_stream(self, runtime: _PortRuntime) -> None:
+        with runtime.log_lock:
+            stream = runtime.log_stream
+            runtime.log_stream = None
+            runtime.log_path = None
+            runtime.last_log_flush = 0.0
+            if stream is not None:
+                with contextlib.suppress(Exception):
+                    stream.flush()
+                with contextlib.suppress(Exception):
+                    stream.close()
+
     def _close_handle(self, runtime: _PortRuntime) -> None:
         with self._lock:
             handle = runtime.handle
             runtime.handle = None
             runtime.capture_active = False
+            runtime.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         if handle is not None:
             with contextlib.suppress(Exception):
                 handle.close()
+        self._close_log_stream(runtime)
 
     def _stop_worker(self, port_key: str) -> None:
         runtime = self._runtime(port_key)
@@ -543,6 +561,30 @@ class SerialConsoleService:
         runtime.wake_event.wait(delay)
         runtime.wake_event.clear()
 
+    def _open_serial_handle(self, constructor: Any, port_path: str, binding: dict[str, Any]) -> Any:
+        base_kwargs: dict[str, Any] = {
+            "port": port_path,
+            "baudrate": binding["baudrate"],
+            "timeout": 0.2,
+            "write_timeout": 1,
+        }
+        extended_kwargs: dict[str, Any] = {
+            **base_kwargs,
+            "bytesize": int(binding.get("bytesize", 8)),
+            "parity": str(binding.get("parity", "N")),
+            "stopbits": binding.get("stopbits", 1),
+            "rtscts": bool(binding.get("rtscts", False)),
+            "xonxoff": bool(binding.get("xonxoff", False)),
+            "exclusive": True,
+        }
+        try:
+            return constructor(**extended_kwargs)
+        except TypeError:
+            # Allow minimal test doubles (serial_factory) that only declare core args.
+            if self.serial_factory is None:
+                raise
+            return constructor(**base_kwargs)
+
     def _capture_loop(self, port_key: str, runtime: _PortRuntime) -> None:
         retry_delay = self.retry_interval
         try:
@@ -559,14 +601,14 @@ class SerialConsoleService:
                 handle = None
                 try:
                     constructor = self._serial_constructor()
-                    handle = constructor(
-                        port=port["by_id"] or port["devname"],
-                        baudrate=binding["baudrate"],
-                        timeout=0.2,
-                        write_timeout=1,
+                    handle = self._open_serial_handle(
+                        constructor,
+                        port["by_id"] or port["devname"],
+                        binding,
                     )
                     with self._lock:
                         runtime.handle = handle
+                        runtime.decoder = codecs.getincrementaldecoder("utf-8")("replace")
                         runtime.online = True
                         runtime.capture_active = True
                         runtime.error = ""
@@ -635,13 +677,19 @@ class SerialConsoleService:
             directory = self._port_log_dir(port_key)
             directory.mkdir(parents=True, exist_ok=True)
             path = directory / f"{local_clock().strftime('%Y%m%d')}.log"
-            with open(path, "ab") as stream:
-                stream.write(data)
+            if runtime.log_stream is None or runtime.log_path != path or runtime.log_stream.closed:
+                self._close_log_stream(runtime)
+                runtime.log_stream = open(path, "ab", buffering=8192)  # noqa: SIM115
+                runtime.log_path = path
+            runtime.log_stream.write(data)
             now = time.monotonic()
+            if now - runtime.last_log_flush >= 0.5 or len(data) >= 4096:
+                runtime.log_stream.flush()
+                runtime.last_log_flush = now
             if now - runtime.last_retention_check >= 60:
                 runtime.last_retention_check = now
                 try:
-                    self._cleanup_retention_unlocked(port_key)
+                    self._cleanup_retention_unlocked(port_key, runtime=runtime)
                 except OSError:
                     # retention 失败不影响本块数据（已落盘）与采集。
                     logger.warning("serial log retention failed for %s",
@@ -650,9 +698,11 @@ class SerialConsoleService:
     def cleanup_retention(self, port_key: str) -> None:
         runtime = self._runtime(port_key)
         with runtime.log_lock:
-            self._cleanup_retention_unlocked(port_key)
+            self._cleanup_retention_unlocked(port_key, runtime=runtime)
 
-    def _cleanup_retention_unlocked(self, port_key: str) -> None:
+    def _cleanup_retention_unlocked(
+        self, port_key: str, *, runtime: _PortRuntime | None = None,
+    ) -> None:
         directory = self._port_log_dir(port_key)
         if not directory.exists():
             return
@@ -661,6 +711,8 @@ class SerialConsoleService:
         for path in list(files):
             try:
                 if datetime.strptime(path.stem, "%Y%m%d").date() < cutoff:
+                    if runtime is not None and runtime.log_path == path:
+                        self._close_log_stream(runtime)
                     path.unlink()
                     files.remove(path)
             except (OSError, ValueError):
@@ -680,6 +732,8 @@ class SerialConsoleService:
             size = sizes.get(path)
             if size is None:
                 continue
+            if runtime is not None and runtime.log_path == path:
+                self._close_log_stream(runtime)
             if size >= total and size > self.max_log_bytes:
                 with open(path, "rb") as source:
                     source.seek(-self.max_log_bytes, os.SEEK_END)
@@ -710,6 +764,11 @@ class SerialConsoleService:
 
     def read_log(self, port_key: str, *, date: str | None = None, tail: int = 500) -> dict[str, Any]:
         limit = max(1, min(int(tail), 10_000))
+        runtime = self._runtime(port_key)
+        with runtime.log_lock:
+            if runtime.log_stream is not None and not runtime.log_stream.closed:
+                with contextlib.suppress(OSError):
+                    runtime.log_stream.flush()
         path = self.log_path(port_key, date)
         if not path.is_file():
             return {"date": path.stem, "content": "", "lines": 0, "available_dates": self.list_log_dates(port_key)}
@@ -725,9 +784,37 @@ class SerialConsoleService:
             "available_dates": self.list_log_dates(port_key),
         }
 
+    def read_device_tail_log(self, device_id: str, *, tail: int = 80) -> dict[str, Any] | None:
+        """Return recent serial console tail lines for a bound device, if any."""
+        target = str(device_id or "").strip()
+        if not target:
+            return None
+        for key, binding in self.store.list().items():
+            if str(binding.get("device_id") or "").strip() != target:
+                continue
+            try:
+                log_data = self.read_log(key, tail=tail)
+            except (OSError, ValueError):
+                log_data = {"date": "", "content": "", "lines": 0}
+            content = str(log_data.get("content") or "")
+            if not content:
+                runtime = self._runtime(key)
+                with self._lock:
+                    content = "".join(list(runtime.backlog)[-tail:])
+            if content:
+                return {
+                    "port_key": key,
+                    "device_id": target,
+                    "date": str(log_data.get("date") or ""),
+                    "content": content[-16384:],
+                    "lines": len(content.splitlines()),
+                }
+        return None
+
     def clear_logs(self, port_key: str) -> int:
         runtime = self._runtime(port_key)
         with runtime.log_lock:
+            self._close_log_stream(runtime)
             directory = self._port_log_dir(port_key)
             if not directory.exists():
                 return 0
@@ -789,6 +876,71 @@ class SerialConsoleService:
                 raise RuntimeError("串口写入租约已失效")
             try:
                 return int(handle.write(encoded))
+            except Exception as exc:
+                raise RuntimeError(friendly_serial_error(exc)) from exc
+
+    def send_break(
+        self,
+        port_key: str,
+        *,
+        duration: float = 0.25,
+        claim=None,
+    ) -> float:
+        """Send an RS-232 BREAK condition (e.g. U-Boot/SysRq) under writer lease."""
+        key = validate_port_key(port_key)
+        if not self.store.get(key):
+            raise KeyError("请先绑定串口")
+        clamped = max(0.05, min(float(duration), 2.0))
+        from .access import writer_claim_is_current
+
+        if not writer_claim_is_current(claim):
+            raise RuntimeError("串口写入租约已失效")
+        runtime = self._runtime(key)
+        with self._lock:
+            handle = runtime.handle
+        if handle is None:
+            raise RuntimeError(runtime.error or "串口尚未连接")
+        with runtime.io_lock:
+            if not writer_claim_is_current(claim):
+                raise RuntimeError("串口写入租约已失效")
+            try:
+                handle.send_break(duration=clamped)
+                return clamped
+            except Exception as exc:
+                raise RuntimeError(friendly_serial_error(exc)) from exc
+
+    def set_control_lines(
+        self,
+        port_key: str,
+        *,
+        dtr: bool | None = None,
+        rts: bool | None = None,
+        claim=None,
+    ) -> dict[str, bool | None]:
+        """Toggle DTR/RTS hardware control lines under writer lease."""
+        key = validate_port_key(port_key)
+        if not self.store.get(key):
+            raise KeyError("请先绑定串口")
+        if dtr is None and rts is None:
+            raise ValueError("至少指定 dtr 或 rts 控制信号")
+        from .access import writer_claim_is_current
+
+        if not writer_claim_is_current(claim):
+            raise RuntimeError("串口写入租约已失效")
+        runtime = self._runtime(key)
+        with self._lock:
+            handle = runtime.handle
+        if handle is None:
+            raise RuntimeError(runtime.error or "串口尚未连接")
+        with runtime.io_lock:
+            if not writer_claim_is_current(claim):
+                raise RuntimeError("串口写入租约已失效")
+            try:
+                if dtr is not None:
+                    handle.dtr = bool(dtr)
+                if rts is not None:
+                    handle.rts = bool(rts)
+                return {"dtr": dtr, "rts": rts}
             except Exception as exc:
                 raise RuntimeError(friendly_serial_error(exc)) from exc
 
@@ -867,3 +1019,6 @@ class SerialConsoleService:
 
 
 serial_console_service = SerialConsoleService(settings.data_root)
+register_serial_tail_provider(
+    lambda device_id, tail: serial_console_service.read_device_tail_log(device_id, tail=tail)
+)

@@ -88,12 +88,14 @@ def record_incident(
     dedup_key: str = '',
     next_actions: list[dict[str, Any]] | None = None,
     suppress_minutes: int = 60,
+    dedup_forever: bool = False,
 ) -> IncidentResult:
     """Record an incident without interrupting watchdog execution."""
     try:
         return get_ops_store().record_incident(
             severity=severity, kind=kind, message=message, subject=subject,
-            dedup_key=dedup_key, next_actions=next_actions, suppress_minutes=suppress_minutes,
+            dedup_key=dedup_key, next_actions=next_actions,
+            suppress_minutes=suppress_minutes, dedup_forever=dedup_forever,
         )
     except Exception:
         logger.exception("ops incident recording failed")

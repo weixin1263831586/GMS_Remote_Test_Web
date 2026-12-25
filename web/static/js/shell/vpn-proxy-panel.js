@@ -58,7 +58,10 @@ function vpnProxyRenderClients(rows, access, emptyMessage, ruleCount = 0) {
         if (!row) {
             row = document.createElement('tr');
             row.dataset.client = key;
-            for (let i = 0; i < 12; i++) row.insertCell();
+            for (let i = 0; i < 12; i++) {
+                const cell = row.insertCell();
+                if (i === 1 || (i >= 4 && i <= 9)) cell.className = 'ui-col-num';
+            }
         }
         retained.add(row);
         const fields = [key, display(item.connections), (item.networks || []).join('、') || '—',

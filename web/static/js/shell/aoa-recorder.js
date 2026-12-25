@@ -89,10 +89,6 @@ async function aoaExecuteRecorderInput(input, {refresh = true, pace = true} = {}
         payload.calibration_context = aoaPanelState.calibration.context;
         if (aoaPanelState.calibration.mapping) {
             payload.touch_mapping = aoaPanelState.calibration.mapping;
-        } else {
-            // Legacy single-point records remain supported until re-calibrated.
-            payload.scale_x = aoaPanelState.calibration.scale_x;
-            payload.scale_y = aoaPanelState.calibration.scale_y;
         }
     }
     aoaSetBusy(true, `执行 ${input.action}…`);

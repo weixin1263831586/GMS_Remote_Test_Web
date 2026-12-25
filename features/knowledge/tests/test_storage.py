@@ -6,7 +6,6 @@ import sqlite3
 import tempfile
 import threading
 import unittest
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,7 +14,6 @@ from features.knowledge.storage import (
     PUBLIC_KNOWLEDGE_OWNER,
     PUBLIC_KNOWLEDGE_SPACE,
     KnowledgeStore,
-    _user_default_space_id,
 )
 
 
@@ -49,36 +47,6 @@ class KnowledgeStoreTests(unittest.TestCase):
         self.assertEqual(self.store.get_doc("u1", original["doc_id"])["content_md"], "rk3588")
         self.assertEqual(self.store.get_document_artifact("u1", original["doc_id"])["parser_revision"], "test")
         self.assertIsNone(self.store.get_document_artifact("u2", original["doc_id"]))
-
-    def test_independent_connections_can_apply_the_same_legacy_schema_upgrade(self):
-        root = Path(self.tmp.name)
-        db = root / "legacy.sqlite3"
-        with sqlite3.connect(db) as conn:
-            conn.executescript("""
-                CREATE TABLE knowledge_docs (
-                    doc_id TEXT PRIMARY KEY, node_id TEXT, user_id TEXT, space_id TEXT,
-                    raw_content TEXT, content_md TEXT, summary TEXT, updated_at TEXT
-                );
-                CREATE TABLE knowledge_attachments (attachment_id TEXT PRIMARY KEY);
-                CREATE TABLE knowledge_doc_versions (user_id TEXT, doc_id TEXT, version_no INTEGER);
-            """)
-
-        barrier = threading.Barrier(4)
-
-        def open_store(_):
-            barrier.wait(timeout=5)
-            KnowledgeStore(db, root / "legacy-attachments")
-
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            list(pool.map(open_store, range(4)))
-
-        with sqlite3.connect(db) as conn:
-            for table, column in (
-                ("knowledge_docs", "original_sha256"),
-                ("knowledge_attachments", "inline_image"),
-                ("knowledge_doc_versions", "attachments_json"),
-            ):
-                self.assertIn(column, {row[1] for row in conn.execute(f"PRAGMA table_info({table})")})
 
     def test_user_created_space_and_tree_doc_flow(self):
         self.assertEqual(self.store.list_spaces("u1"), [])
@@ -139,24 +107,6 @@ class KnowledgeStoreTests(unittest.TestCase):
             self.assertEqual(self.store.default_space_id(owner, "issues"), space)
             self.assertEqual([(s["space_id"], s["name"]) for s in self.store.list_spaces(owner)],
                              [(space, "个人知识库")])
-
-    def test_empty_legacy_presets_removed_but_documents_folders_and_custom_spaces_preserved(self):
-        with sqlite3.connect(self.store.db_path) as conn:
-            conn.executemany(
-                "INSERT INTO knowledge_spaces (space_id,user_id,name,icon) VALUES (?,?,?,?)",
-                [("gms", "u1", "GMS测试", "book-open"),
-                 ("devices", "u1", "设备接入", "plug"),
-                 ("issues", "u1", "问题沉淀", "ticket"),
-                 (_user_default_space_id("u2", "gms"), "u2", "GMS测试", "book-open")],
-            )
-        self.store.create_folder("u1", "devices", "Keep folder")
-        doc = self.store.create_doc("u1", space_id="issues", title="Keep doc", content_md="Keep body")
-        custom = self.store.create_space("u1", "GMS测试")
-        self.assertEqual({s["space_id"] for s in self.store.list_spaces("u1")},
-                         {"devices", "issues", custom["space_id"]})
-        self.assertEqual(self.store.list_spaces("u2"), [])
-        self.assertEqual(self.store.get_doc("u1", doc["doc_id"])["content_md"], "Keep body")
-        self.assertEqual(self.store.list_spaces("u1")[0]["user_id"], "u1")
 
     def test_api_space_alias_resolves_to_each_users_owned_default(self):
         from features.knowledge.api import _space_id
@@ -396,6 +346,58 @@ class KnowledgeStoreTests(unittest.TestCase):
         self.assertEqual(successes, [True])
         self.assertEqual(len(errors), 1)
         self.assertIsInstance(errors[0], ValueError)
+
+    def test_uploaded_files_use_doc_version_layout_with_sanitized_truncated_names(self):
+        from features.knowledge.api import _attachment_path
+
+        space_id = self.store.create_space("u1", "PDF")["space_id"]
+        long_name = f"  {'瑞芯微配置指南' * 10} (draft:v1).pdf"
+        v1_source = Path(self.tmp.name) / "v1.pdf"
+        v1_source.write_bytes(b"pdf-v1-content")
+        doc = self.store.create_doc(
+            "u1",
+            space_id=space_id,
+            title="指南",
+            content_md="v1",
+            raw_content="v1",
+            source="pdf",
+            source_file=long_name,
+            original_path=str(v1_source),
+        )
+        att1 = self.store.get_attachment("u1", doc["doc_id"], doc["original_attachment_id"])
+        path1 = Path(att1["path"])
+        rel1 = path1.relative_to(self.store.attachment_dir)
+        self.assertEqual(rel1.parts[:2], (doc["doc_id"], "v1"))
+        self.assertFalse(rel1.name.startswith("att_"))
+        self.assertTrue(rel1.name.endswith(".pdf"))
+        self.assertNotIn(" ", rel1.name)
+        self.assertNotIn(":", rel1.name)
+        self.assertLessEqual(len(rel1.name.encode("utf-8")), 120)
+        self.assertEqual(att1["original_name"], long_name)
+        self.assertTrue(self.store.original_verified("u1", doc["doc_id"], doc["original_sha256"]))
+
+        v2_source = Path(self.tmp.name) / "v2.pdf"
+        v2_source.write_bytes(b"pdf-v2-content")
+        updated = self.store.replace_import(
+            "u1",
+            doc["doc_id"],
+            source_path=str(v2_source),
+            filename=long_name,
+            text="v2",
+            summary="v2",
+            source="pdf",
+        )
+        att2 = self.store.get_attachment("u1", doc["doc_id"], updated["original_attachment_id"])
+        path2 = Path(att2["path"])
+        rel2 = path2.relative_to(self.store.attachment_dir)
+        self.assertEqual(rel2.parts[:2], (doc["doc_id"], "v2"))
+        self.assertEqual(rel2.name, rel1.name)
+        self.assertTrue(path1.is_file() and path2.is_file())
+        with patch("features.knowledge.api._service", self.service):
+            self.assertEqual(_attachment_path("u1", doc["doc_id"], att2), path2.resolve())
+            self.assertIsNone(_attachment_path("u1", doc["doc_id"], {"path": str(v1_source)}))
+        self.assertTrue(self.store.delete_node("u1", doc["node_id"]))
+        self.assertFalse((self.store.attachment_dir / doc["doc_id"]).exists())
 
 
 if __name__ == "__main__":

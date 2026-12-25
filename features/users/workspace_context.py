@@ -106,11 +106,6 @@ class WorkspaceContextPatch(BaseModel):
             raise ValueError("invalid workspace identifier")
         return value
 
-    @field_validator("automation_run_id")
-    @classmethod
-    def remove_legacy_agent_key(cls, value: str | None) -> str | None:
-        return "" if str(value or "").startswith("agent-op:") else value
-
     @field_validator("device_ids")
     @classmethod
     def normalize_device_ids(cls, values: list[str] | None) -> list[str] | None:

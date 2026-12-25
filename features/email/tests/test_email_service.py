@@ -17,8 +17,13 @@ from features.email.service import send_email, split_emails
 
 def _fake_manager(email_cfg: dict):
     """构造一个内存 config manager，load_config 返回给定 email 段。"""
+    from foundation.secrets import encrypt_secret
+
+    stored = dict(email_cfg)
+    if "password" in stored and "encrypted_password" not in stored:
+        stored["encrypted_password"] = encrypt_secret(str(stored.pop("password")))
     mgr = MagicMock()
-    mgr.get_runtime_config.return_value = {"redmine_dashboard": {"email": email_cfg}}
+    mgr.get_runtime_config.return_value = {"redmine_dashboard": {"email": stored}}
     return mgr
 
 
@@ -53,10 +58,10 @@ class EmailPasswordResolutionTests(unittest.TestCase):
         cfg = {"encrypted_password": encrypt_secret("smtp-auth-code")}
         self.assertEqual(email_password(cfg), "smtp-auth-code")
 
-    def test_legacy_plaintext_is_still_read(self):
+    def test_plaintext_password_is_ignored(self):
         from features.email.config import email_password
 
-        self.assertEqual(email_password({"password": "legacy"}), "legacy")
+        self.assertEqual(email_password({"password": "legacy"}), "")
 
     def test_unreadable_ciphertext_fails_closed(self):
         from features.email.config import email_password
@@ -87,6 +92,18 @@ class SplitEmailsTests(unittest.TestCase):
 
 
 class SendEmailTests(unittest.TestCase):
+    def setUp(self):
+        from cryptography.fernet import Fernet
+
+        self._env = patch.dict(
+            "os.environ",
+            {"GMS_SECRET_KEY": Fernet.generate_key().decode("ascii")},
+        )
+        self._env.start()
+
+    def tearDown(self):
+        self._env.stop()
+
     def test_unconfigured_when_no_smtp_host(self):
         result = send_email("a@x.com", "s", "b", manager=_fake_manager({}))
         self.assertFalse(result["sent"])

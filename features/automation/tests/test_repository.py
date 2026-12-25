@@ -275,6 +275,31 @@ class AutomationStoreTests(unittest.TestCase):
                 ["run_1"],
             )
 
+    def test_list_active_runs_filters_sql_past_terminal_history(self):
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.repository import AutomationStore
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            active_run = AutomationRunCreateRequest().to_run_dict("run_active_old")
+            active_run["status"] = "jenkins_building"
+            active_run["created_at"] = "2026-01-01T00:00:00Z"
+            store.create_run(active_run)
+
+            for idx in range(25):
+                done_run = AutomationRunCreateRequest().to_run_dict(f"run_done_{idx:03d}")
+                done_run["status"] = "completed"
+                done_run["created_at"] = f"2026-02-01T00:00:{idx:02d}Z"
+                store.create_run(done_run)
+
+            # Even with a tight limit smaller than terminal history, SQL filtering returns the active run.
+            active = store.list_active_runs(limit=10)
+            self.assertEqual([item["id"] for item in active], ["run_active_old"])
+            building_only = store.list_active_runs(statuses=("jenkins_building",), limit=10)
+            self.assertEqual([item["id"] for item in building_only], ["run_active_old"])
+            flashing_only = store.list_active_runs(statuses=("flashing",), limit=10)
+            self.assertEqual(flashing_only, [])
+
 
 class AutomationProfileTests(unittest.TestCase):
     def test_profile_loader_reads_enabled_profiles(self):
