@@ -6,8 +6,8 @@ from typing import Any
 from pydantic import ValidationError
 from starlette.requests import Request
 
-from foundation.error_model import ApiError, format_validation_errors
 from foundation.ports import cluster as cluster_port
+from foundation.web.error_model import ApiError, format_validation_errors
 
 from .admission import worker_admission_state
 from .api import configure_cluster, device_action, page_router, router

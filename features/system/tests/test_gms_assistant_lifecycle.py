@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from fastapi.testclient import TestClient
 
-from foundation.outbound import ResolvedOutboundTarget
+from foundation.net.outbound import ResolvedOutboundTarget
 
 
 # Isolated data root + locked environment for every test in this file.
@@ -152,7 +152,7 @@ class GmsAssistantBootShellTests(_IsolatedEnvTestCase):
         self.assertIn("/gms-assistant/@react-refresh", preamble.text)
 
     def test_dev_proxy_routes_absent_by_default(self):
-        from foundation.routing_introspection import flatten_app_routes
+        from foundation.web.routing_introspection import flatten_app_routes
 
         app = _load_app()
         paths = {route.path for route in flatten_app_routes(app)}

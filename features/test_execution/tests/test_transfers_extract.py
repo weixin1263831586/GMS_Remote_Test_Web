@@ -25,8 +25,8 @@ from features.test_execution.transfers_api import (
     download_test_suite_from_url,
     extract_test_suite_archive,
 )
-from foundation.command_result import CommandResult
-from foundation.outbound import ResolvedOutboundTarget
+from foundation.net.outbound import ResolvedOutboundTarget
+from foundation.proc.command_result import CommandResult
 
 
 def _dev_request():

@@ -32,7 +32,7 @@ from features.sdk.preflight_index import (
 )
 from features.sdk.source_provider_contract import ProviderConfig
 from features.sdk.source_ssh_git import SSHGitProvider
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 def test_cross_process_singleflight_coalesces_1_10_50_concurrency(tmp_path, monkeypatch):
@@ -282,7 +282,7 @@ def _run_child_mode(mode: str, payload: dict):
             "loader_seen": loader_seen,
         }
     if mode == "crash_winner":
-        from foundation.process_sync import hold_sync_lock
+        from foundation.proc.sync import hold_sync_lock
 
         with hold_sync_lock(_lock_path(payload["cache_key"])):
             with open(payload["held_marker"], "w", encoding="utf-8") as handle:
@@ -670,7 +670,7 @@ def test_real_multiprocess_manifest_head_remote_patchset_changes_recompute(tmp_p
 
     # The bounded maintenance helpers behave deterministically on the shared
     # store: a directly inserted expired row is pruned, fresh rows survive.
-    from foundation.database import open_write_sqlite, sqlite_transaction
+    from foundation.storage.database import open_write_sqlite, sqlite_transaction
 
     expired_at = "2000-01-01T00:00:00+00:00"
     conn = open_write_sqlite(tmp_path / "sdk" / "preflight_index.sqlite3", timeout=30.0)

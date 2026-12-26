@@ -10,7 +10,7 @@ import json
 import sys
 from typing import Any
 
-from foundation.transport_contract import (
+from foundation.net.transport_contract import (
     TRANSPORT_SCHEMA_VERSION,
     TransportOperationError,
 )

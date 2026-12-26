@@ -41,13 +41,13 @@ from features.build import BuildExecutionError, BuildNotFoundError, get_build_se
 from features.cluster import get_cluster_service
 from features.gerrit import GerritSourceError
 from features.users import owner_id_from_request
-from foundation.browser_assets import business_asset_response
-from foundation.error_model import ApiError
+from foundation.config.runtime_env import env_get
 from foundation.ports import cluster as cluster_port
-from foundation.redaction import redact_sensitive_data
-from foundation.responses import error_response
-from foundation.runtime_env import env_get
 from foundation.security import secrets_equal
+from foundation.security.redaction import redact_sensitive_data
+from foundation.web.browser_assets import business_asset_response
+from foundation.web.error_model import ApiError
+from foundation.web.responses import error_response
 
 from .convergence_api import router as convergence_router
 from .models import AutomationReservationReleaseRequest
@@ -179,7 +179,7 @@ def automation_ui_asset(ui_asset: str):
         'patch-utils.js', 'plans.js',
         'ops-panel.js', 'convergence.js',
     }:
-        # 与 redmine/gerrit 资产路由同语义（foundation.error_model 统一
+        # 与 redmine/gerrit 资产路由同语义（foundation.web.error_model 统一
         # envelope），不用裸 HTTPException。
         raise ApiError.not_found('automation ui asset not found')
     media_type = 'text/css; charset=utf-8' if ui_asset.endswith('.css') else 'application/javascript'
@@ -406,7 +406,7 @@ def _automation_capability_error(exc: AutomationCapabilityError) -> ApiError:
 
 def _load_build_server_entry(server_id: str) -> dict[str, Any] | None:
     from foundation.config import settings
-    from foundation.config_paths import build_servers_path
+    from foundation.config.paths import build_servers_path
 
     path = build_servers_path(settings.project_root)
     try:
@@ -1051,7 +1051,7 @@ async def release_automation_run_reservation(
         if cleanup.get('code') == 'DEPENDENCY_UNAVAILABLE':
             raise ApiError.dependency_unavailable(cleanup.get('error') or '预约服务暂不可用')
         raise ApiError.conflict(cleanup.get('error') or '预约尚未释放，请稍后重试')
-    from foundation.security_audit import security_audit_logger
+    from foundation.security.audit import security_audit_logger
 
     user = reviewer or require_human_principal(request)
     security_audit_logger.log_event({

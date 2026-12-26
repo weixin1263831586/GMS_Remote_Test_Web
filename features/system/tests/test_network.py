@@ -7,7 +7,7 @@ from features.system.network import (
     has_active_vpn_connection,
     parse_vpn_connection_names,
 )
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 class NetworkTests(unittest.TestCase):

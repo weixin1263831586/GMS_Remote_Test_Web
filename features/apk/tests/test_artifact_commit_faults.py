@@ -58,8 +58,8 @@ def _setup_runtime(tmp_path, monkeypatch, *, max_tasks: int = 20):
     monkeypatch.setattr(runtime, 'jadx_timeout', 10)
     monkeypatch.setattr(runtime, 'config_manager', None)
     monkeypatch.setattr(runtime, 'jadx_path', 'jadx')
-    from foundation.task_registry import TaskRegistry
     from foundation.task_runtime import mirror as task_mirror
+    from foundation.task_runtime.registry import TaskRegistry
 
     monkeypatch.setattr(task_mirror, '_registry', TaskRegistry(tmp_path / 'task-registry.sqlite3'))
     transfer_store = TransferStore(tmp_path / 'transfers')
@@ -563,7 +563,7 @@ def test_publication_sync_failure_preserves_previous_tree(tmp_path, monkeypatch)
 
 
 def test_apk_registry_takeover_blocks_old_domain_write_before_domain_catches_up(tmp_path, monkeypatch):
-    from foundation.task_lifecycle import idempotency_key
+    from foundation.task_runtime.lifecycle import idempotency_key
     from foundation.task_runtime.mirror import bound_task_registry
 
     uploads, store, state = _setup_runtime(tmp_path, monkeypatch)

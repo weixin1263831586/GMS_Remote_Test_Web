@@ -11,7 +11,7 @@ from features.sdk.source_provider_contract import (
     SourceProviderError,
     _safe_repo_path,
 )
-from foundation.outbound import ResolvedOutboundTarget
+from foundation.net.outbound import ResolvedOutboundTarget
 
 
 @pytest.mark.parametrize("path", ["/etc/passwd", "a/..", "a/../b", "a/.git", "C:\\private", "a/.git/config"])

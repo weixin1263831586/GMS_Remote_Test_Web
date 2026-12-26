@@ -95,7 +95,7 @@ class ReportSourceApiTests(unittest.IsolatedAsyncioTestCase):
                             patch.object(source_api, "_analyze_report_file", analyze), \
                             patch.object(source_api, "MAX_REPORT_URL_DOWNLOAD_BYTES", 3 if outcome == "stream-413" else download_limit), \
                             patch.object(aiohttp, "ClientSession", FakeSession), \
-                            patch("foundation.outbound.socket.getaddrinfo", return_value=[(2, 1, 6, "", (addresses[0], 443))]):
+                            patch("foundation.net.outbound.socket.getaddrinfo", return_value=[(2, 1, 6, "", (addresses[0], 443))]):
                         if outcome == "cancelled":
                             with self.assertRaises(asyncio.CancelledError):
                                 await source_api.analyze_report_from_url(request)
@@ -216,7 +216,7 @@ class ReportSourceApiTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(
                 source_api, "_redmine_config_manager_for_request",
                 return_value=FakeConfig(),
-            ), patch("foundation.outbound.socket.getaddrinfo", return_value=[
+            ), patch("foundation.net.outbound.socket.getaddrinfo", return_value=[
                 (2, 1, 6, "", ("93.184.216.34", 443)),
             ]):
                 response = await source_api.analyze_report_from_url(FakeRequest())
@@ -311,7 +311,7 @@ class ReportDownloadRedirectTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(source_api, "_save_redmine_credentials", AsyncMock()), \
                 patch.object(source_api, "_analyze_report_file", analyze), \
                 patch.object(aiohttp, "ClientSession", fake_session), \
-                patch("foundation.outbound.socket.getaddrinfo", side_effect=resolve):
+                patch("foundation.net.outbound.socket.getaddrinfo", side_effect=resolve):
             result = await source_api.analyze_report_from_url(request)
         return result, requests, session_headers, analyze
 

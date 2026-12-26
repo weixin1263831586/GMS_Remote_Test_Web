@@ -7,9 +7,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from foundation.device_claims import DeviceClaimRegistry
-from foundation.tasks import start_daemon_thread
-from foundation.timestamps import parse_utc, utc_now
+from foundation.devices.claims import DeviceClaimRegistry
+from foundation.observability.timestamps import parse_utc, utc_now
+from foundation.task_runtime.tasks import start_daemon_thread
 
 from .admission import (
     min_disk_free_gb,
@@ -128,7 +128,7 @@ class ClusterService:
                         # 运维告警（去重由 dedup_key 承担）；端口未注册或
                         # 钩子失败都不影响 watchdog 主循环。
                         try:
-                            from foundation.ops_port import record_incident
+                            from foundation.ports.ops import record_incident
 
                             record_incident(
                                 severity="warning",

@@ -1,4 +1,4 @@
-"""Architecture rule: TTL caches come only from foundation.cache.TTLCache.
+"""Architecture rule: TTL caches come only from foundation.storage.cache.TTLCache.
 
 A module-level dict that stores ``(monotonic_timestamp, value)`` tuples, a
 ``dict[...]`` annotated with a timestamp-prefixed tuple, or a dict literal that
@@ -22,7 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCAN_DIRS = ("features", "foundation", "worker")
 # The authoritative implementation stores its own (created_at, value) tuples.
-SKIP_FILES = {"foundation/cache.py"}
+SKIP_FILES = {"foundation/storage/cache.py"}
 
 # Timestamp markers that distinguish a TTL cache from a plain lookup table.
 _TTL_KEY_MARKERS = ("cached_at_ts", "expires_at", "cached_at", "ts")
@@ -130,7 +130,7 @@ class CacheBoundaryTests(unittest.TestCase):
                     continue
                 for lineno in _handrolled_ttl_assignments(tree):
                     violations.append(
-                        f"{relative}:{lineno} hand-rolled TTL cache; use foundation.cache.TTLCache"
+                        f"{relative}:{lineno} hand-rolled TTL cache; use foundation.storage.cache.TTLCache"
                     )
                 for lineno in _unbounded_ttl_cache_calls(tree):
                     violations.append(

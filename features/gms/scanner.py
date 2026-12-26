@@ -9,8 +9,9 @@ from dataclasses import asdict
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from foundation.redaction import redact_sensitive_text
-from foundation.task_lifecycle import (
+from foundation.observability.timestamps import utc_iso_offset as utc_now
+from foundation.security.redaction import redact_sensitive_text
+from foundation.task_runtime.lifecycle import (
     TaskKindContract,
     TaskPhase,
     TaskScope,
@@ -26,7 +27,6 @@ from foundation.task_runtime.mirror import (
     stage_task_mirror,
     summarize_task_outbox,
 )
-from foundation.timestamps import utc_iso_offset as utc_now
 
 from . import mainline_records as mr
 from .fetching import BatchFetcher, PartnerSessionUnverifiedError, build_session, canonical_url, fetch_source

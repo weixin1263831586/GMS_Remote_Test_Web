@@ -10,7 +10,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
 
 
 SIGNING_KEY_ENV = "GMS_SKILL_SIGNING_KEY_FILE"

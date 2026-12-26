@@ -7,20 +7,22 @@
 后台线程刷新：读取立即返回缓存值，过期时只触发一次后台刷新，
 绝不阻塞调用方（用户列表 10 秒轮询一次）。
 
-能力通过 :mod:`foundation.devices_port` 暴露给 users 等特性，
+能力通过 :mod:`foundation.ports.devices` 暴露给 users 等特性，
 由组合根 ``bootstrap.dependencies`` 调用 ``register_devices_port`` 接线。
 """
 
 from __future__ import annotations
 
+import copy
 import logging
 import threading
+from typing import Any
 
-from foundation import devices_port
-from foundation.cache import TTLCache
-from foundation.command_result import CommandResult
-from foundation.networking import is_local_host, split_host_port
-from foundation.tasks import start_daemon_thread
+from foundation.net.networking import is_local_host, split_host_port
+from foundation.ports import devices as devices_port
+from foundation.proc.command_result import CommandResult
+from foundation.storage.cache import TTLCache
+from foundation.task_runtime.tasks import start_daemon_thread
 
 from .. import runtime
 from ..support import SSHConnection
@@ -33,6 +35,10 @@ _CACHE_TTL_SECONDS = 60.0
 _FAILURE_TTL_SECONDS = 300.0
 
 _cache = TTLCache[str, devices_port.HostInventory](_CACHE_TTL_SECONDS, max_entries=256, retain_expired=True)
+# 与 USB/IP 弹窗（/api/usbip/source-devices）共享同一份原始枚举结果，
+# 避免用户管理页刚查完直连设备、点开 USB/IP 弹窗又重新 SSH 等待。
+# 仅缓存成功结果（过期即失效），不把失败态复用到弹窗。
+_raw_source_cache = TTLCache[str, dict[str, Any]](_CACHE_TTL_SECONDS, max_entries=256, retain_expired=False)
 _inflight: set[str] = set()
 _lock = threading.Lock()
 
@@ -147,14 +153,16 @@ def _attached_usbip_serial_map() -> dict[tuple[str, str], str]:
         return {}
 
 
-def _enumerate(device_host: str) -> devices_port.HostInventory:
-    result = usbip_manager.list_source_devices(device_host)
-    if not result.get("success"):
+def _build_host_inventory(
+    device_host: str,
+    result: dict[str, Any],
+) -> devices_port.HostInventory:
+    if not isinstance(result, dict) or not result.get("success"):
         return {
             "devices": [],
             "source_os": "",
             "available": False,
-            "error": str(result.get("error") or "USB设备枚举失败"),
+            "error": str((result or {}).get("error") or "USB设备枚举失败"),
         }
     # 物理直连的设备全量展示，不排除已通过 USB/IP / ADB Proxy
     # 共享出去的设备；无序列号设备回退显示 BUSID。
@@ -195,9 +203,17 @@ def _enumerate(device_host: str) -> devices_port.HostInventory:
     }
 
 
+def _enumerate(device_host: str) -> tuple[devices_port.HostInventory, dict[str, Any] | None]:
+    result = usbip_manager.list_source_devices(device_host)
+    entry = _build_host_inventory(device_host, result)
+    raw = copy.deepcopy(result) if isinstance(result, dict) and result.get("success") else None
+    return entry, raw
+
+
 def _refresh(device_host: str) -> None:
+    raw: dict[str, Any] | None = None
     try:
-        entry = _enumerate(device_host)
+        entry, raw = _enumerate(device_host)
     except Exception as exc:
         logger.warning(
             "[HostInventory] refresh failed for %s: %s", device_host, exc,
@@ -205,7 +221,50 @@ def _refresh(device_host: str) -> None:
         entry = {"devices": [], "source_os": "", "available": False, "error": str(exc)}
     with _lock:
         _cache.set(device_host, entry, ttl_seconds=None if entry['available'] else _FAILURE_TTL_SECONDS)
+        if raw is not None:
+            _raw_source_cache.set(device_host, raw)
         _inflight.discard(device_host)
+
+
+def get_cached_usbip_source_devices(device_host: str) -> dict[str, Any] | None:
+    """Return a fresh cached ``list_source_devices`` snapshot if available."""
+    host = str(device_host or "").strip()
+    if not host:
+        return None
+    with _lock:
+        cached = _raw_source_cache.get(host)
+    if not isinstance(cached, dict) or not cached.get("success"):
+        return None
+    snapshot = copy.deepcopy(cached)
+    snapshot["cached"] = True
+    return snapshot
+
+
+def record_usbip_source_devices_snapshot(
+    device_host: str,
+    result: dict[str, Any],
+) -> None:
+    """Write a live ``list_source_devices`` result into both shared caches."""
+    host = str(device_host or "").strip()
+    if not host or not isinstance(result, dict) or not result.get("success"):
+        return
+    entry = _build_host_inventory(host, result)
+    raw = copy.deepcopy(result)
+    with _lock:
+        _raw_source_cache.set(host, raw)
+        _cache.set(host, entry)
+
+
+def invalidate_host_inventory_cache(device_host: str = "") -> None:
+    """Invalidate cached host inventory and raw USB/IP source snapshot."""
+    host = str(device_host or "").strip()
+    with _lock:
+        if host:
+            _cache.delete(host)
+            _raw_source_cache.delete(host)
+        else:
+            _cache.clear()
+            _raw_source_cache.clear()
 
 
 def host_local_device_inventory(device_host: str) -> devices_port.HostInventory | None:
@@ -244,7 +303,7 @@ def host_local_device_inventory(device_host: str) -> devices_port.HostInventory 
 
 
 def register_devices_port() -> None:
-    """Wire this feature's host inventory into ``foundation.devices_port``.
+    """Wire this feature's host inventory into ``foundation.ports.devices``.
 
     Called by the composition root at startup; importing this module alone
     does not wire the port, so single-module consumers keep the documented

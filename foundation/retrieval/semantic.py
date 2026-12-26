@@ -14,8 +14,8 @@ from functools import lru_cache
 from pathlib import Path
 
 from foundation.config import config_manager
-from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
-from foundation.sqlite_store import SqliteStore
+from foundation.proc.sync import release_sync_lock, try_acquire_sync_lock
+from foundation.storage.sqlite_store import SqliteStore
 
 
 MAX_CORPUS = 30000

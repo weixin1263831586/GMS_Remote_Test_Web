@@ -13,7 +13,7 @@ import os
 import re
 from typing import Any
 
-from foundation.test_execution_options import validate_execution_options
+from foundation.tradefed.execution_options import validate_execution_options
 
 
 SUITE_MODULE_EXTENSIONS = (".apk", ".jar", ".config", ".xml")

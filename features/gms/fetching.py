@@ -11,8 +11,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import requests
 from lxml import etree, html
 
-from foundation import partner_android as fetch_partner_android
-from foundation.outbound import create_http_session
+from foundation.net.outbound import create_http_session
+from foundation.security import partner_android as fetch_partner_android
 
 from .models import FetchedDocument, SourceConfig
 from .parsing import clean_title, stable_doc_hash

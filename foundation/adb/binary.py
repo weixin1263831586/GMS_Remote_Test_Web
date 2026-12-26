@@ -18,7 +18,7 @@ from __future__ import annotations
 import os
 import shutil
 
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
 
 
 def adb_binary() -> str:

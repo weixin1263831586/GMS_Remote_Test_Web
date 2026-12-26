@@ -15,8 +15,8 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from foundation.tasks import run_owned_thread
-from foundation.timestamps import elapsed_seconds, local_clock, utc_iso
+from foundation.observability.timestamps import elapsed_seconds, local_clock, utc_iso
+from foundation.task_runtime.tasks import run_owned_thread
 
 from ..org_chart import load_redmine_user_map_for_owner
 from ..owner_services import get_redmine_service_for_owner

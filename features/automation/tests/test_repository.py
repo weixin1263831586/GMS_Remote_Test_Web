@@ -91,7 +91,7 @@ class AutomationStoreTests(unittest.TestCase):
     def test_transition_and_timeline_entry_commit_or_roll_back_together(self):
         from features.automation.models import AutomationRunCreateRequest
         from features.automation.repository import AutomationStore
-        from foundation.database import connect_sqlite
+        from foundation.storage.database import connect_sqlite
 
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / 'automation.sqlite3'
@@ -148,7 +148,7 @@ class AutomationStoreTests(unittest.TestCase):
     def test_recovery_generation_and_receipt_commit_or_roll_back_together(self):
         from features.automation.models import AutomationRunCreateRequest
         from features.automation.repository import AutomationStore
-        from foundation.database import connect_sqlite
+        from foundation.storage.database import connect_sqlite
 
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "automation.sqlite3"

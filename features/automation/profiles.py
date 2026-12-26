@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from foundation.private_config import write_private_json
+from foundation.config.private import write_private_json
 
 
 SECRET_MASK = "***"

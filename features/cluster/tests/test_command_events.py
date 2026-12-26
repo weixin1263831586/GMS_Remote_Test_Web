@@ -12,9 +12,9 @@ from fastapi.testclient import TestClient
 from features.cluster import api as cluster_api
 from features.cluster import commands_api
 from features.cluster.repository import ClusterRepository
-from foundation.error_model import ApiError, register_api_error_handler
-from foundation.task_registry import TaskRegistry
 from foundation.task_runtime import mirror as task_mirror
+from foundation.task_runtime.registry import TaskRegistry
+from foundation.web.error_model import ApiError, register_api_error_handler
 
 
 def _repository(tmp: str) -> ClusterRepository:

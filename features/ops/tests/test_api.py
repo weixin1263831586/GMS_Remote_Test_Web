@@ -77,7 +77,7 @@ class OpsApiTests(unittest.TestCase):
         state = (ui_dir / "state.js").read_text(encoding="utf-8")
         self.assertIn("'ops'", state)
         from features.automation import automation_ui_asset
-        from foundation.error_model import ApiError
+        from foundation.web.error_model import ApiError
 
         js = automation_ui_asset("ops-panel.js")
         self.assertEqual(js.media_type, "application/javascript")

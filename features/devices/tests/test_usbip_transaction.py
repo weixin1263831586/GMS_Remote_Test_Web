@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, patch
 from features.devices.usbip import flash as usbip_flash
 from features.devices.usbip import manager as usbip
 from features.devices.usbip import transaction as usbip_transaction
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 def _manager(config: dict, ssh_manager) -> usbip.USBIPManager:

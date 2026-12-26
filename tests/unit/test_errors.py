@@ -1,7 +1,7 @@
 import asyncio
 import json
 
-from foundation.errors import handle_api_errors
+from foundation.web.errors import handle_api_errors
 
 
 def _payload(response):
@@ -45,7 +45,7 @@ def test_request_model_validation_preserves_422_envelope():
     from fastapi.testclient import TestClient
     from pydantic import BaseModel
 
-    from foundation.error_model import register_api_error_handler
+    from foundation.web.error_model import register_api_error_handler
 
     class Body(BaseModel):
         count: int
@@ -71,7 +71,7 @@ def test_internal_device_action_port_maps_validation_to_422():
     import pytest
 
     from features.cluster import _port_device_action_request
-    from foundation.error_model import ApiError
+    from foundation.web.error_model import ApiError
 
     with patch("features.cluster.device_action", new_callable=AsyncMock) as dispatch, pytest.raises(ApiError) as caught:
         asyncio.run(_port_device_action_request(SimpleNamespace(), {
@@ -84,7 +84,7 @@ def test_internal_device_action_port_maps_validation_to_422():
 
 def test_shared_error_response_carries_the_code_for_its_status():
     """Every failure envelope names its class; clients branch on code, not text."""
-    from foundation.responses import ApiResponse, error_code_for_status, error_response
+    from foundation.web.responses import ApiResponse, error_code_for_status, error_response
 
     expected = {
         400: "MALFORMED_REQUEST", 401: "UNAUTHENTICATED", 403: "FORBIDDEN",
@@ -101,7 +101,7 @@ def test_shared_error_response_carries_the_code_for_its_status():
 
 
 def test_shared_error_response_keeps_caller_supplied_code_and_detail():
-    from foundation.responses import error_response
+    from foundation.web.responses import error_response
 
     payload = _payload(error_response(
         "Device is claimed", status_code=409, detail={"holder": "w1"}, code="STATE_CONFLICT",
@@ -126,8 +126,8 @@ def test_api_error_propagates_across_context_managers_rollback_and_async():
 
     import pytest
 
-    from foundation.database import connect_sqlite
-    from foundation.error_model import ApiError
+    from foundation.storage.database import connect_sqlite
+    from foundation.web.error_model import ApiError
 
     @contextmanager
     def sync_cm():

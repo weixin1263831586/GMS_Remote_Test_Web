@@ -6,7 +6,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from features.auth import require_human_principal
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 from .plan_models import PlanSettingsRequest, TestPlanRequest
 from .plan_store import PlanConflictError

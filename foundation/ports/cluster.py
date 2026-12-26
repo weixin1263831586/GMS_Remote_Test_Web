@@ -16,7 +16,7 @@ from typing import Any
 
 from starlette.requests import Request
 
-from foundation.device_claims import DeviceClaimRegistry
+from foundation.devices.claims import DeviceClaimRegistry
 from foundation.ports.cluster_contracts import (
     AoaPlaybackControl,
     AuthenticateWorker,

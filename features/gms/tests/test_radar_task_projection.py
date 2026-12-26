@@ -5,10 +5,10 @@ from pydantic import ValidationError
 
 from features.gms.radar.models import RadarConfig
 from features.gms.radar.repository import ACCOUNT_SCOPE, SYSTEM_SCOPE, RadarStore
-from foundation.database import open_write_sqlite
-from foundation.task_registry import TaskRegistry
+from foundation.observability.timestamps import parse_utc
+from foundation.storage.database import open_write_sqlite
 from foundation.task_runtime.mirror import bind_task_registry, flush_task_outbox, stage_task_mirror
-from foundation.timestamps import parse_utc
+from foundation.task_runtime.registry import TaskRegistry
 
 
 def test_committed_radar_scan_is_projected_and_a_rollback_is_not(tmp_path):
@@ -100,7 +100,7 @@ def test_deployment_radar_is_registered_without_fabricating_an_account(tmp_path)
 
 
 def test_fresh_radar_settings_row_initializes_system_scope_and_validates_explicit_scope(tmp_path):
-    from foundation.error_model import ApiError
+    from foundation.web.error_model import ApiError
 
     registry = TaskRegistry(tmp_path / 'tasks.db')
     bind_task_registry(registry)

@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 from features.devices.usbip import flash as usbip_flash
 from features.devices.usbip import linux_source as usbip_linux_source
 from features.devices.usbip import manager as usbip
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 UDEV_OUTPUT = """@@DEV /dev/bus/usb/001/017

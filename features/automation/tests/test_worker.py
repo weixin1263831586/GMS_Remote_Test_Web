@@ -394,7 +394,7 @@ class WorkerLifecycleTests(unittest.TestCase):
             return {'id': 'run-1', 'status': 'waiting_device'}
 
         service.worker_tick.side_effect = finish_current_stage
-        with patch('foundation.automation_port.advancement_paused', return_value=False):
+        with patch('foundation.ports.automation.advancement_paused', return_value=False):
             result = worker.advance_runs_sync({'executor': 'stub'}, automation_service=service, stop_requested=requested)
             self.assertEqual(result, {'advanced_runs': 1})
             service.worker_tick.assert_called_once_with('stub')
@@ -548,7 +548,7 @@ class ControllerBuildArchiveTests(unittest.TestCase):
 
             service.orchestrator = lambda _name='stub': AutomationOrchestrator(store, MixedExecutor())
             try:
-                with patch("foundation.automation_port.advancement_paused", return_value=False):
+                with patch("foundation.ports.automation.advancement_paused", return_value=False):
                     result = worker.advance_runs_sync({"executor": "stub"}, automation_service=service)
             finally:
                 service.orchestrator = orig_orch

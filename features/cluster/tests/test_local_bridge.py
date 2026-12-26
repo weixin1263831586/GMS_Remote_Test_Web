@@ -114,7 +114,7 @@ class LocalBridgeTests(unittest.TestCase):
             "features.devices.local_proxy_secret",
             return_value=b"x" * 32,
         ), patch(
-            "foundation.files.shutil.disk_usage",
+            "foundation.storage.files.shutil.disk_usage",
             return_value=SimpleNamespace(total=100 * gib, used=69 * gib, free=20 * gib),
         ):
             bridge._heartbeat()

@@ -1,7 +1,7 @@
 import pytest
 
 from features.users.storage_paths import owner_preferences_dir, owner_storage_key
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 def test_long_owner_keys_keep_distinct_hash_suffixes():

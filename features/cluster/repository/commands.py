@@ -10,12 +10,12 @@ from datetime import timedelta
 from typing import Any, TypedDict
 
 from foundation.aoa.profile import MAX_AOA_OPERATION_SECONDS
-from foundation.error_model import ApiError
-from foundation.log_setup import request_correlation
-from foundation.remote_execution import device_result_unconfirmed
-from foundation.system_event_port import record_run_system_event
+from foundation.net.remote_execution import device_result_unconfirmed
+from foundation.observability.log_setup import request_correlation
+from foundation.observability.timestamps import utc_iso, utc_now
+from foundation.ports.system_event import record_run_system_event
 from foundation.task_runtime.mirror import stage_task_mirror
-from foundation.timestamps import utc_iso, utc_now
+from foundation.web.error_model import ApiError
 
 from ..operation_guards import release_current_operation_claim, require_same_request
 from ..state_machine import (
@@ -363,7 +363,7 @@ class ClusterCommandRepositoryMixin:
                 )
             except Exception:
                 logger.warning("failed to release claim for job %s", job_id, exc_info=True)
-        from foundation.events import EVENT_JOB_TRANSITION, event_bus
+        from foundation.observability.events import EVENT_JOB_TRANSITION, event_bus
 
         if job["owner_id"]:
             event_bus.emit(EVENT_JOB_TRANSITION, {
@@ -463,7 +463,7 @@ class ClusterCommandRepositoryMixin:
             )
             stored_payload = dict(payload)
             if stored_payload.get("action") == "wifi" and stored_payload.get("verify_wifi") and stored_payload.get("password"):
-                from foundation.secrets import encrypt_secret
+                from foundation.security.secrets import encrypt_secret
 
                 stored_payload["wifi_password_ciphertext"] = encrypt_secret(stored_payload.pop("password"))
             conn.execute("""
@@ -1089,13 +1089,13 @@ class ClusterCommandRepositoryMixin:
             exit_confirmed = _stop_exit_confirmed(result)
             exec_id = str((command.get("payload") or {}).get("remote_execution_id") or "")
             if exec_id:
-                from foundation.command_result import CommandResult
-                from foundation.remote_execution import (
+                from foundation.net.remote_execution import (
                     load_remote_execution,
                     observe_remote_execution,
                     reconcile_remote_execution,
                     request_remote_stop,
                 )
+                from foundation.proc.command_result import CommandResult
 
                 loaded = load_remote_execution(exec_id)
                 if loaded is not None:

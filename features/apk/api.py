@@ -32,17 +32,17 @@ from features.apk.service import (
 )
 from features.auth import require_agent_scope, require_authenticated_user
 from features.users import owner_id_from_request
-from foundation.cache import TTLCache
-from foundation.error_model import ApiError
-from foundation.errors import TaskCapacityError, handle_api_errors
-from foundation.files import (
+from foundation.storage.cache import TTLCache
+from foundation.storage.files import (
     EvidenceDigestMismatchError,
     EvidenceFileChangedError,
     evidence_file_version,
     verified_evidence_file_page,
 )
-from foundation.responses import ApiResponse, error_response
 from foundation.transfer import get_active_transfer_store
+from foundation.web.error_model import ApiError
+from foundation.web.errors import TaskCapacityError, handle_api_errors
+from foundation.web.responses import ApiResponse, error_response
 
 from . import runtime
 
@@ -703,7 +703,7 @@ async def apk_source_content_search(
                 except OSError:
                     continue
 
-    from foundation.tasks import run_in_bulkhead
+    from foundation.task_runtime.tasks import run_in_bulkhead
 
     await run_in_bulkhead("apk_search", scan, limit=4)
     return {
@@ -720,7 +720,7 @@ async def apk_source_content_search(
 
 
 def _apk_owner_quota_bytes() -> int:
-    from foundation.runtime_env import env_get
+    from foundation.config.runtime_env import env_get
 
     default_bytes = 5 * 1024 * 1024 * 1024
     raw = str(env_get('GMS_APK_OWNER_QUOTA_BYTES', str(default_bytes)) or str(default_bytes)).strip()

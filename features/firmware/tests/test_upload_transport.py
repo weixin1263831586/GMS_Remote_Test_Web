@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from features.firmware import runtime, upload_transport
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 class _FakeTransport:

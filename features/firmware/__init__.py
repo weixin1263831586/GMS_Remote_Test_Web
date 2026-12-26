@@ -13,7 +13,7 @@ from .shares_api import firmware_share_record_snapshot, list_firmware_shares, re
 
 def register_firmware_ports() -> None:
     """Wire unified transfer store reclamation into the ops sweeper (ADR 0030)."""
-    from foundation.ops_port import configure_upload_staging_janitor
+    from foundation.ports.ops import configure_upload_staging_janitor
     from foundation.transfer import get_active_transfer_store
 
     def _janitor(*, dry_run: bool = False, max_age: int = 24 * 60 * 60) -> dict[str, int]:

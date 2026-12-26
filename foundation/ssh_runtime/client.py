@@ -57,7 +57,7 @@ def find_device_host_password(
     )
     if not username or not hostname:
         return None
-    from foundation.secrets import decrypt_secret
+    from foundation.security.secrets import decrypt_secret
 
     for credential in config.get("client_ssh_credentials", []):
         if not isinstance(credential, dict):

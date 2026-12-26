@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from foundation.config import ConfigManager
-from foundation.config_paths import example_config_path
+from foundation.config.paths import example_config_path
 from scripts.security.sanitize_release_config import sanitize_file
 
 

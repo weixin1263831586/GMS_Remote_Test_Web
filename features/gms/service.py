@@ -5,11 +5,11 @@ import threading
 from contextlib import closing
 
 from foundation.config import settings
-from foundation.database import connect_readonly
-from foundation.error_model import ApiError
-from foundation.processes import run_local_command
-from foundation.redaction import redact_sensitive_text
-from foundation.tasks import start_daemon_thread
+from foundation.proc.processes import run_local_command
+from foundation.security.redaction import redact_sensitive_text
+from foundation.storage.database import connect_readonly
+from foundation.task_runtime.tasks import start_daemon_thread
+from foundation.web.error_model import ApiError
 
 from .repository import DB_PATH, connect
 from .scan_locks import acquire_sources, busy_sources, release_sources

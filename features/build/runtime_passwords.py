@@ -7,7 +7,7 @@ password-auth server. Keeping it only in a process-local dict meant:
   making poll/cancel impossible for password-auth servers.
 
 Storing the plaintext in SQLite was rejected. This store keeps an encrypted
-blob (Fernet via ``foundation.secrets``) on disk with a hard TTL, so one
+blob (Fernet via ``foundation.security.secrets``) on disk with a hard TTL, so one
 process can start a build and another can poll it, without ever persisting
 plaintext. Password-auth servers still cannot QUEUE (a build needs the
 password at start time), so the TTL only needs to outlive a typical job.
@@ -22,9 +22,9 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from foundation.private_config import write_private_json
-from foundation.process_sync import hold_sync_lock
-from foundation.secrets import decrypt_secret, encrypt_secret
+from foundation.config.private import write_private_json
+from foundation.proc.sync import hold_sync_lock
+from foundation.security.secrets import decrypt_secret, encrypt_secret
 
 
 logger = logging.getLogger(__name__)

@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from features.redmine.page import _ASSET_TYPES, HEADER_BOOT_SCRIPTS, PAGE_SCRIPTS, page_router
-from foundation.error_model import register_api_error_handler
+from foundation.web.error_model import register_api_error_handler
 
 
 @pytest.fixture

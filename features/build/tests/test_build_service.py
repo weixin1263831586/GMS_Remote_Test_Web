@@ -402,7 +402,7 @@ def test_cancel_does_not_ignore_a_failed_tmux_kill():
 
 def test_local_build_timeout_is_a_build_error(monkeypatch):
     from features.build.executor import LocalBuildBackend
-    from foundation.command_result import CommandResult
+    from foundation.proc.command_result import CommandResult
 
     def timed_out(*_args, **_kwargs):
         return CommandResult(stdout="", stderr="Command timed out", code=-1, timed_out=True)
@@ -874,8 +874,8 @@ def test_build_execution_fence_rejects_stale_generation_updates(tmp_path):
 
 
 def test_unfenced_status_write_cannot_complete_a_claimed_build_or_project_it(tmp_path):
-    from foundation.task_registry import TaskRegistry
     from foundation.task_runtime import mirror as task_mirror
+    from foundation.task_runtime.registry import TaskRegistry
 
     store = BuildStore(tmp_path / "build.sqlite3")
     make_job(store, {

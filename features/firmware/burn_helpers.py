@@ -15,9 +15,9 @@ import shlex
 
 from fastapi import Request
 
-from foundation.error_model import ApiError
-from foundation.files import sha256_file, sha256_stream
-from foundation.websocket_registry import has_notification_target
+from foundation.net.websocket_registry import has_notification_target
+from foundation.storage.files import sha256_file, sha256_stream
+from foundation.web.error_model import ApiError
 
 from . import runtime
 from .firmware_validation import FirmwareValidationResult

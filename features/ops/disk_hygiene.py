@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 from foundation.config import settings
-from foundation.ops_port import (
+from foundation.ports.ops import (
     DEFAULT_STAGE_MAX_AGE_DAYS,
     DEFAULT_UPLOAD_TEMP_MAX_AGE_DAYS,
     DirectorySize,
@@ -243,12 +243,12 @@ def _protected_stage_run_ids() -> set[str] | None:
 
     A staged image can still be consumed by a queued/in-flight run's replay
     or artifact step; mtime alone cannot prove that. Reads the active-run
-    provider from ``foundation.automation_port`` (ops must not import the
+    provider from ``foundation.ports.automation`` (ops must not import the
     automation feature directly). ``None`` means the lookup itself failed
     or the port is unconfigured — callers must treat every candidate as
     protected (fail closed) instead of assuming nothing is referenced.
     """
-    from foundation.automation_port import active_run_ids
+    from foundation.ports.automation import active_run_ids
 
     return active_run_ids()
 
@@ -319,7 +319,7 @@ def _stage_candidates(
 def preview_cleanup(
     *, stage_max_age_days: int = DEFAULT_STAGE_MAX_AGE_DAYS
 ) -> DiskCleanupPreview:
-    from foundation.ops_port import sweep_upload_staging
+    from foundation.ports.ops import sweep_upload_staging
 
     stage_root = settings.data_root / STAGE_SUBDIR
     staged = _stage_candidates(stage_root, stage_max_age_days=stage_max_age_days)
@@ -400,7 +400,7 @@ def run_cleanup(
     # 运行期临时目录（报告解析 workspace、suite 打包暂存、日志下载）都在
     # data/tmp 下；它们的布局是 <tmp>/<scratch>，与上传会话的
     # <root>/<group>/<session> 不同，按顶层目录的 mtime 单独回收。
-    from foundation.config_paths import runtime_tmp_root
+    from foundation.config.paths import runtime_tmp_root
 
     amount, count = _rmtree_stale_scratch_dirs(
         runtime_tmp_root(),
@@ -413,7 +413,7 @@ def run_cleanup(
     # so the sweep above cannot see merged images left behind by a failed or
     # interrupted burn. The owning feature decides what is reclaimable; this
     # pass only triggers it and books the result.
-    from foundation.ops_port import sweep_upload_staging
+    from foundation.ports.ops import sweep_upload_staging
 
     staging = sweep_upload_staging()
     freed += int(staging.get("freed_bytes", 0))

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import threading
 import time
 import uuid
 from typing import Any
@@ -11,10 +10,11 @@ from fastapi import HTTPException
 
 from foundation.adb.proxy import ADB_PROXY_VERSION
 from foundation.config import ConfigManager
-from foundation.error_model import ApiError
 from foundation.ports import cluster as cluster_port
 from foundation.ports.cluster import worker_devices, worker_record
+from foundation.web.error_model import ApiError
 
+from ..transport import store as transport_store
 from .proxy_security import create_pair_grant
 
 
@@ -32,7 +32,9 @@ class ADBProxyService:
 
     def __init__(self) -> None:
         self.config_manager: ConfigManager | None = None
-        self._lock = threading.RLock()
+        # Share the unified cross-transport lock with USB/IP so concurrent
+        # USB/IP attach and ADB Proxy connect workflows are strictly serialized.
+        self._lock = transport_store.transport_assignment_lock
         # adb-hub and the persisted assignment map are shared resources.
         # Serialize connect/add/disconnect workflows so concurrent requests
         # cannot restart the same Hub from stale snapshots or lose devices.
@@ -56,33 +58,14 @@ class ADBProxyService:
         return value
 
     def assignments(self) -> dict[str, dict[str, Any]]:
-        if self.config_manager is None:
-            return {}
-        runtime = self.config_manager.get_runtime_config() or {}
-        values = runtime.get("adb_proxy_assignments") or {}
-        return dict(values) if isinstance(values, dict) else {}
+        return transport_store.load_adb_proxy_assignments(self.config_manager)
 
     def save_assignments(self, assignments: dict[str, dict[str, Any]]) -> None:
-        if self.config_manager is None:
-            raise RuntimeError("ADB Proxy service is not configured")
-        saved = self.config_manager.update_runtime_config({
-            "adb_proxy_assignments": assignments,
-        })
-        if not saved:
-            raise RuntimeError("无法保存ADB Proxy接入状态")
+        transport_store.save_adb_proxy_assignments(self.config_manager, assignments)
 
     def usbip_assignments(self) -> dict[str, dict[str, Any]]:
-        """Read USB/IP routes from the same injected runtime config.
-
-        Keeping this lookup on the service avoids coupling ADB Proxy checks to
-        the process-global devices runtime.  It also guarantees that status
-        validation and assignment writes observe the same config backend.
-        """
-        if self.config_manager is None:
-            return {}
-        runtime = self.config_manager.get_runtime_config() or {}
-        values = runtime.get("usbip_cluster_assignments") or {}
-        return dict(values) if isinstance(values, dict) else {}
+        """Read USB/IP routes from the same injected runtime config."""
+        return transport_store.load_usbip_assignments(self.config_manager)
 
     def status(self) -> dict[str, Any]:
 
@@ -253,6 +236,14 @@ class ADBProxyService:
             return False
         return 0 <= age <= ADB_PROXY_RECONCILE_GRACE_SECONDS
 
+    def reconcile_status(self, assignment: dict[str, Any]) -> str:
+        """Implement ``TransportReconciler.reconcile_status`` for ADB Proxy."""
+        target_devices = assignment.get("target_devices")
+        return self._reconciled_status(
+            assignment,
+            target_devices if isinstance(target_devices, list) else [],
+        )
+
     async def connect(
         self,
         source_worker_id: str,
@@ -374,38 +365,11 @@ class ADBProxyService:
         if previous_assignment and not additions:
             raise ApiError.conflict("所选ADB设备已全部接入该目标主机")
         requested_devices = [*previous_devices, *additions]
-        usbip_assignments = [
-            item for item in self.usbip_assignments().values()
-            if str(item.get("worker_id") or "") == target_worker_id
-            and item.get("status") in {
-                "attaching", "attached", "unknown", "cleanup_required",
-            }
-        ]
-        usbip_statuses = {
-            str(item.get("status") or "") for item in usbip_assignments
-        }
-        if usbip_statuses & {"unknown", "cleanup_required"}:
-            raise ApiError.conflict(
-                f"{target_worker_id} 存在待确认或待清理的USB/IP分配，"
-                "请先在USB/IP当前接入中断开并清理",
-                next_actions=({"action": "Disconnect and cleanup pending USB/IP assignments on target Worker"},),
-            )
-        if "attaching" in usbip_statuses:
-            raise ApiError.conflict(
-                f"{target_worker_id} 正在接入USB/IP设备，请稍后重试ADB接入",
-            )
-        usbip_serials = {
-            str(serial or "").strip()
-            for item in usbip_assignments
-            for serial in item.get("device_serials") or []
-            if str(serial or "").strip()
-        }
-        usbip_conflicts = sorted(set(additions) & usbip_serials)
-        if usbip_conflicts:
-            raise ApiError.conflict(
-                "接入主机已有同序列号USB/IP设备，请先断开USB/IP接入: "
-                + ", ".join(usbip_conflicts),
-            )
+        transport_store.validate_adb_proxy_against_usbip(
+            self.usbip_assignments(),
+            target_worker_id=target_worker_id,
+            additions=additions,
+        )
         assigned_proxy_serials = {
             str(serial or "").strip()
             for current_key, item in self.assignments().items()
@@ -453,6 +417,13 @@ class ADBProxyService:
             local_worker_id,
         )
         with self._lock:
+            # Re-verify USB/IP conflicts under the shared cross-transport lock
+            # right before committing so a concurrent USB/IP attach cannot race.
+            transport_store.validate_adb_proxy_against_usbip(
+                self.usbip_assignments(),
+                target_worker_id=target_worker_id,
+                additions=additions,
+            )
             assignments = self.assignments()
             for current_key, current in assignments.items():
                 if current_key == key:
@@ -467,9 +438,9 @@ class ADBProxyService:
                     raise ApiError.conflict(
                         "接入主机当前正在对外提供ADB Proxy",
                     )
-            generation = max(
-                int(time.time() * 1000),
-                int(previous_assignment.get("generation") or 0) + 1,
+            generation = transport_store.next_transport_generation(
+                assignments,
+                previous_generation=int(previous_assignment.get("generation") or 0),
             )
             operation_id = f"adb-proxy-{uuid.uuid4().hex}"
             assignments[key] = {

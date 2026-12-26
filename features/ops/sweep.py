@@ -17,8 +17,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from foundation.ops_port import AlertSweepResult
 from foundation.ports.cluster import get_cluster_service
+from foundation.ports.ops import AlertSweepResult
 
 from .notify import load_ops_alerts_config, notify_incident
 from .rules import evaluate

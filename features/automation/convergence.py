@@ -20,7 +20,7 @@ from collections.abc import Callable
 from typing import Any
 
 from features.auth import CurrentUser
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
 
 from .convergence_analysis import (
     cluster_report_failures,

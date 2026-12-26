@@ -10,10 +10,10 @@ from fastapi.responses import JSONResponse
 
 from features.auth import require_permission_when_auth_required
 from foundation.adb.binary import adb_binary
-from foundation.error_model import ApiError, record_internal_error
-from foundation.novnc import novnc_url
-from foundation.responses import success_response
+from foundation.media.novnc import novnc_url
 from foundation.security import sanitize_device_ids
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.responses import success_response
 
 from . import runtime
 from .models import DeviceActionRequest
@@ -66,7 +66,7 @@ async def _deployed_scrcpy_binary(ssh, ubuntu_user: str) -> str:
 
 async def _ensure_deployed_scrcpy_binary(ssh, ubuntu_user: str) -> str:
     """Download the pinned host binary on the first screen request only."""
-    from foundation.scrcpy_runtime import (
+    from foundation.media.scrcpy_runtime import (
         SCRCPY_ARCHIVE,
         SCRCPY_DIR,
         SCRCPY_MAX_ARCHIVE_BYTES,

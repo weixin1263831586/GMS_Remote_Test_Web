@@ -27,11 +27,11 @@ from features.reports.files_api import (
     download_report,
     list_reports,
 )
-from foundation import evidence_delivery
-from foundation import files as evidence_files
-from foundation.config_paths import runtime_tmp_root
-from foundation.error_model import ApiError
-from foundation.files import FileUtils
+from foundation.config.paths import runtime_tmp_root
+from foundation.observability import evidence_delivery
+from foundation.storage import files as evidence_files
+from foundation.storage.files import FileUtils
+from foundation.web.error_model import ApiError
 from tests.support.cluster_doubles import service_double
 
 

@@ -9,8 +9,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from foundation.firmware_flash_policy import validate_staged_firmware_options
-from foundation.timestamps import as_utc, next_wall_occurrence, utc_iso
+from foundation.devices.firmware_flash_policy import validate_staged_firmware_options
+from foundation.observability.timestamps import as_utc, next_wall_occurrence, utc_iso
 
 
 def utc_text(value: datetime) -> str:
@@ -221,7 +221,7 @@ def validate_test_execution_spec(plan: dict, *, require_suite_path: bool = False
 def validate_persisted_execution_plan(plan: dict) -> RetryPolicy:
     """Use the same execution option contract for new and stored runs."""
     from features.automation.stage_retry import validate_stage_retries
-    from foundation.test_execution_options import validate_execution_options
+    from foundation.tradefed.execution_options import validate_execution_options
 
     if not isinstance(plan, dict):
         raise ValueError("test_plan must be an object")

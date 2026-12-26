@@ -10,9 +10,9 @@ from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest.mock import patch
 
-from foundation import task_lifecycle
-from foundation.task_execution import OwnedExecution
-from foundation.task_lifecycle import (
+from foundation.task_runtime import lifecycle as task_lifecycle
+from foundation.task_runtime.execution import OwnedExecution
+from foundation.task_runtime.lifecycle import (
     TaskKindContract,
     TaskPhase,
     TaskScope,
@@ -20,14 +20,14 @@ from foundation.task_lifecycle import (
     task_kind,
     unregister_task_kind,
 )
-from foundation.task_registry import (
+from foundation.task_runtime.mirror import bind_task_registry
+from foundation.task_runtime.registry import (
     TaskCapacityError,
     TaskRecord,
     TaskRegistry,
     TaskRegistryConflictError,
     TaskRegistryError,
 )
-from foundation.task_runtime.mirror import bind_task_registry
 
 
 _REGISTRY_PROBE = TaskKindContract(
@@ -377,7 +377,7 @@ class TaskRegistryTests(unittest.TestCase):
     def _detach_executor(
         self, task_id, *, process_id='999999999', process_start='1', lease='9999-01-01T00:00:00+00:00'
     ):
-        from foundation.database import connect_sqlite
+        from foundation.storage.database import connect_sqlite
 
         with connect_sqlite(self.registry.path) as conn:
             conn.execute('BEGIN IMMEDIATE')
@@ -387,7 +387,7 @@ class TaskRegistryTests(unittest.TestCase):
             )
 
     def test_inherited_executor_tokens_cannot_renew_another_pid_lease(self):
-        from foundation.database import connect_readonly
+        from foundation.storage.database import connect_readonly
 
         record = self._register(key='foreign-pid')
         lease = '2000-01-01T00:00:00+00:00'
@@ -437,7 +437,7 @@ class TaskRegistryTests(unittest.TestCase):
             self.assertEqual(same.task_id, record.task_id)
 
     def test_domain_projection_cannot_acquire_execution_or_cancel_directly(self):
-        from foundation.database import connect_readonly
+        from foundation.storage.database import connect_readonly
 
         record, created = self.registry.register(
             'registry_probe',
@@ -469,7 +469,7 @@ class TaskRegistryTests(unittest.TestCase):
         self.assertEqual(final.status, 'done')
 
     def test_expired_executor_lease_cannot_be_revived(self):
-        from foundation.database import connect_sqlite
+        from foundation.storage.database import connect_sqlite
 
         record = self._register(key='expired-executor')
         self.assertTrue(self.registry.refresh_lease(record.task_id, execution=record.execution, owner_id='owner-a'))
@@ -543,7 +543,7 @@ class TaskRegistryTests(unittest.TestCase):
         self.assertEqual((stored.status, stored.progress, stored.phase), ('running', 55, TaskPhase.RUNNING))
 
     def test_registry_path_is_built_from_the_data_root(self):
-        from foundation.task_registry import default_registry_path
+        from foundation.task_runtime.registry import default_registry_path
 
         self.assertEqual(default_registry_path('/data'), Path('/data/tasks/task_registry.db'))
 
@@ -567,7 +567,7 @@ class CancellationAndReclaimTests(unittest.TestCase):
         return record
 
     def _detach(self, task_id):
-        from foundation.database import connect_sqlite
+        from foundation.storage.database import connect_sqlite
 
         with connect_sqlite(self.registry.path) as conn:
             conn.execute('BEGIN IMMEDIATE')
@@ -841,7 +841,7 @@ class DomainFenceTests(unittest.TestCase):
     def test_projection_state_fails_closed_when_database_cannot_open(self):
         from unittest.mock import patch
 
-        with patch("foundation.task_registry.connect_readonly", side_effect=OSError("unavailable")):
+        with patch("foundation.task_runtime.registry.connect_readonly", side_effect=OSError("unavailable")):
             self.assertIsNone(self.registry.domain_projection_state("task", owner_id="owner-a"))
 
     def test_domain_fence_verification_fails_closed_on_storage_failure(self):
@@ -855,7 +855,7 @@ class DomainFenceTests(unittest.TestCase):
         self.assertFalse(self.registry.domain_fence_matches(
             record.task_id, owner_id='owner-b', **kwargs,
         ))
-        with patch("foundation.task_registry.connect_readonly", side_effect=OSError("unavailable")):
+        with patch("foundation.task_runtime.registry.connect_readonly", side_effect=OSError("unavailable")):
             self.assertFalse(self.registry.domain_fence_matches(
                 record.task_id, owner_id='owner-a', **kwargs,
             ))

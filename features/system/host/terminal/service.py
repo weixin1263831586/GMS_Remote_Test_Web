@@ -16,14 +16,14 @@ from starlette.websockets import WebSocketDisconnect
 from features.system.host.ssh import ssh_manager
 from features.system.state import global_state
 from foundation.config import config_manager
-from foundation.networking import is_local_host
+from foundation.net.networking import is_local_host
 from foundation.ports import cluster as cluster_port
 from foundation.ports.cluster import (
     remember_seen_device,
     worker_devices,
     worker_record,
 )
-from foundation.processes import run_checked_command
+from foundation.proc.processes import run_checked_command
 from foundation.ssh_runtime.connection import (
     acquire_ssh_terminal_async,
     close_ssh_terminal_result,

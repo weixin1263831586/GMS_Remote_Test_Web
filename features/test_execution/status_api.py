@@ -8,9 +8,9 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from features.auth import require_identity_context
 from features.devices import get_usb_monitor
-from foundation.error_model import ApiError, sqlite_dependency_error
-from foundation.responses import error_response
-from foundation.task_lifecycle import is_terminal
+from foundation.task_runtime.lifecycle import is_terminal
+from foundation.web.error_model import ApiError, sqlite_dependency_error
+from foundation.web.responses import error_response
 
 from . import runtime
 from .job_status import find_test_log_job, read_test_status

@@ -4,12 +4,12 @@ from threading import Barrier, Event
 
 import pytest
 
-from foundation.cache import TTLCache
+from foundation.storage.cache import TTLCache
 
 
 def test_expired_observations_respect_per_entry_ttl_and_capacity(monkeypatch):
     now = [0.0]
-    monkeypatch.setattr('foundation.cache.time.monotonic', lambda: now[0])
+    monkeypatch.setattr('foundation.storage.cache.time.monotonic', lambda: now[0])
     cache = TTLCache(30, max_entries=2, retain_expired=True)
     cache.set('default', ['device-a'], ttl_seconds=5)
     cache.set('backoff', [], ttl_seconds=60)
@@ -27,7 +27,7 @@ def test_expired_observations_respect_per_entry_ttl_and_capacity(monkeypatch):
 
 def test_per_entry_ttl_cannot_exceed_instance_ttl(monkeypatch):
     now = [0.0]
-    monkeypatch.setattr('foundation.cache.time.monotonic', lambda: now[0])
+    monkeypatch.setattr('foundation.storage.cache.time.monotonic', lambda: now[0])
     cache = TTLCache(5)
     cache.set('key', 'value', ttl_seconds=60)
     now[0] = 5
@@ -36,7 +36,7 @@ def test_per_entry_ttl_cannot_exceed_instance_ttl(monkeypatch):
 
 def test_shortened_instance_ttl_expires_existing_entries(monkeypatch):
     now = [0.0]
-    monkeypatch.setattr('foundation.cache.time.monotonic', lambda: now[0])
+    monkeypatch.setattr('foundation.storage.cache.time.monotonic', lambda: now[0])
     cache = TTLCache(900)
     cache.set('previous', 1)
     now[0] = 2
@@ -70,7 +70,7 @@ async def test_forced_refresh_bypasses_fresh_value_and_shares_one_load():
 
 def test_lru_capacity_and_expired_entries_are_pruned(monkeypatch):
     now = [100.0]
-    monkeypatch.setattr('foundation.cache.time.monotonic', lambda: now[0])
+    monkeypatch.setattr('foundation.storage.cache.time.monotonic', lambda: now[0])
     cache = TTLCache(10, max_entries=2)
     cache.set('a', 1)
     cache.set('b', 2)
@@ -217,7 +217,7 @@ def test_disabled_cache_does_not_retain_values():
 
 def test_reader_ttl_hides_entry_without_dropping_it_for_longer_ttl_readers(monkeypatch):
     now = [0.0]
-    monkeypatch.setattr('foundation.cache.time.monotonic', lambda: now[0])
+    monkeypatch.setattr('foundation.storage.cache.time.monotonic', lambda: now[0])
     cache = TTLCache(600)
     cache.set('stats', {'count': 1}, ttl_seconds=600)
     now[0] = 20

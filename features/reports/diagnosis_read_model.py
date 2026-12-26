@@ -23,7 +23,7 @@ from foundation.diagnosis.read_model import (
     build_diagnosis_read_model,
     build_failure_cluster_stub,
 )
-from foundation.failure_identity import failure_identity
+from foundation.observability.failure_identity import failure_identity
 
 
 def _code_search_reference(hit: dict[str, Any]) -> str:

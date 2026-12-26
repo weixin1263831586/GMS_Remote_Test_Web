@@ -13,7 +13,6 @@ import threading
 import uuid
 from typing import Any
 
-from foundation.error_model import ApiError
 from foundation.task_runtime.lifecycle import task_kind
 from foundation.task_runtime.mirror import bound_task_registry
 from foundation.task_runtime.registry import (
@@ -24,6 +23,7 @@ from foundation.task_runtime.registry import (
     TaskRegistryError,
 )
 from foundation.task_runtime.tasks import LeaseLostError, TaskLeaseScope
+from foundation.web.error_model import ApiError
 
 
 logger = logging.getLogger(__name__)

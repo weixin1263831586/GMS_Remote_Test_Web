@@ -6,8 +6,8 @@ import json
 import time
 from pathlib import Path
 
-from foundation.error_model import ApiError
-from foundation.sqlite_store import SqliteStore
+from foundation.storage.sqlite_store import SqliteStore
+from foundation.web.error_model import ApiError
 
 
 def _presented_token_matches(stored: str, presented: str | None) -> bool:

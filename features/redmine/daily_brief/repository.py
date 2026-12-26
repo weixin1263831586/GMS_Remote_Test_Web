@@ -20,9 +20,10 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from foundation.config_paths import sanitize_owner_id
-from foundation.sqlite_store import SqliteStore
-from foundation.task_lifecycle import (
+from foundation.config.paths import sanitize_owner_id
+from foundation.observability.timestamps import register_sqlite_time_functions, utc_iso, utc_now
+from foundation.storage.sqlite_store import SqliteStore
+from foundation.task_runtime.lifecycle import (
     TaskKindContract,
     TaskPhase,
     TaskScope,
@@ -40,7 +41,6 @@ from foundation.task_runtime.mirror import (
     stage_task_mirror,
     summarize_task_outbox,
 )
-from foundation.timestamps import register_sqlite_time_functions, utc_iso, utc_now
 
 from ..users import owner_redmine_root
 from .models import (

@@ -7,7 +7,7 @@ import logging
 from contextlib import suppress
 from typing import Any
 
-from foundation.timestamps import utc_iso
+from foundation.observability.timestamps import utc_iso
 
 from .analysis_events import finish_analysis_progress
 from .repository import TERMINAL_RUN_STATUSES

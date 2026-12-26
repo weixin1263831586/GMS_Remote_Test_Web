@@ -6,10 +6,10 @@ from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
-from foundation.dashboard_config import (
+from foundation.config.dashboard import (
     bounded_int as _bounded_int,
 )
-from foundation.timestamps import normalize_iso_date
+from foundation.observability.timestamps import normalize_iso_date
 
 
 # Upper bound of the statistics ``cache_ttl`` and of the shared stats caches.

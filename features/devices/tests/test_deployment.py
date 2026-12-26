@@ -17,8 +17,8 @@ from features.auth import AuthService, CurrentUser
 from features.cluster.repository import ClusterRepository
 from features.devices.deployment import api, execution, service
 from features.devices.deployment.store import DeploymentStore
-from foundation.command_result import CommandResult
-from foundation.error_model import ApiError, register_api_error_handler
+from foundation.proc.command_result import CommandResult
+from foundation.web.error_model import ApiError, register_api_error_handler
 from tests.support.cluster_doubles import service_double
 
 

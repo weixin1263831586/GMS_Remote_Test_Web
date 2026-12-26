@@ -7,15 +7,15 @@ import stat
 import tarfile
 import zipfile
 
-from foundation.archives import (
+from foundation.config.runtime_env import env_get
+from foundation.proc.processes import run_checked_command
+from foundation.storage.archives import (
     UPLOAD_ARCHIVE_EXTENSIONS,
     copy_archive_member,
     enforce_post_extraction_safety,
     preflight_system_archive,
     safe_extract_member_path,
 )
-from foundation.processes import run_checked_command
-from foundation.runtime_env import env_get
 
 from .host_parser import HostLogParser
 from .models import TestReport
@@ -26,12 +26,12 @@ logger = logging.getLogger(__name__)
 
 
 def default_report_temp_dir() -> str:
-    from foundation.config_paths import runtime_tmp_root
+    from foundation.config.paths import runtime_tmp_root
 
     return env_get('GMS_REPORT_TEMP_DIR') or str(runtime_tmp_root() / 'gms_report')
 
 
-# Archive security helpers moved to foundation.archives (single shared
+# Archive security helpers moved to foundation.storage.archives (single shared
 # policy); private aliases keep intra-feature call sites stable.
 _enforce_post_extraction_safety = enforce_post_extraction_safety
 _preflight_system_archive = preflight_system_archive

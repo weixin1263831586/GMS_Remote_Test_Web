@@ -78,7 +78,7 @@ class ClusterAgentScopeGateTests(unittest.TestCase):
                 )
             return await call_next(request)
 
-        from foundation.error_model import register_api_error_handler
+        from foundation.web.error_model import register_api_error_handler
 
         register_api_error_handler(app)
         app.include_router(cluster_api.router)

@@ -9,10 +9,10 @@ import threading
 from datetime import timedelta
 
 from features.auth import CurrentUser, auth_service
-from foundation.database import sqlite_transaction
-from foundation.runtime_env import env_get
-from foundation.sqlite_store import SqliteStore
-from foundation.timestamps import utc_iso, utc_now
+from foundation.config.runtime_env import env_get
+from foundation.observability.timestamps import utc_iso, utc_now
+from foundation.storage.database import sqlite_transaction
+from foundation.storage.sqlite_store import SqliteStore
 
 
 class _NoVNCGrantStore(SqliteStore):

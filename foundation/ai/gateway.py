@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from foundation.redaction import redact_sensitive_text
+from foundation.security.redaction import redact_sensitive_text
 
 from .catalog import (
     first_local_provider,

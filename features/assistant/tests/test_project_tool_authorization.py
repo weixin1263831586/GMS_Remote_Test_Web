@@ -17,7 +17,7 @@ from features.firmware import shares_api
 def assembled_routes(monkeypatch):
     from app import app
     from features.assistant import route_invocation
-    from foundation.routing_introspection import flatten_app_routes
+    from foundation.web.routing_introspection import flatten_app_routes
 
     routes = flatten_app_routes(app)
     monkeypatch.setattr(route_invocation, '_get_global_app_routes', lambda: routes)
@@ -127,7 +127,7 @@ async def test_report_diagnosis_tool_calls_public_service_with_original_principa
 @pytest.mark.asyncio
 async def test_report_diagnosis_tool_preserves_report_scope_and_dependency_errors(monkeypatch, human_request):
     import features.reports as reports
-    from foundation.error_model import ApiError
+    from foundation.web.error_model import ApiError
 
     service = AsyncMock(side_effect=[
         reports.ReportDiagnosisPermissionError("reports.read required"),

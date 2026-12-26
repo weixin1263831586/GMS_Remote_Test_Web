@@ -8,7 +8,13 @@ from unittest import mock
 from cryptography.fernet import Fernet
 
 from features.auth import CurrentUser
-from features.email.api import SmtpConfigRequest, get_smtp_config, save_smtp_config
+from features.email.api import (
+    SmtpConfigRequest,
+    _masked_email_view,
+    get_smtp_config,
+    save_smtp_config,
+    test_smtp_config,
+)
 
 
 ADMIN = CurrentUser(id="u1", username="admin", role="admin")
@@ -51,7 +57,7 @@ class SmtpApiTests(unittest.TestCase):
             ))
         self.assertTrue(result["success"])
         self.assertTrue(result["data"]["password_set"])
-        email = saved["redmine_dashboard"]["email"]
+        email = saved["smtp"]
         self.assertNotIn("password", email)  # 明文永不落盘
         self.assertIn("encrypted_password", email)
 
@@ -77,7 +83,7 @@ class SmtpApiTests(unittest.TestCase):
                 ),
                 admin=ADMIN,
             ))
-        email = saved["redmine_dashboard"]["email"]
+        email = saved["smtp"]
         self.assertTrue(email["use_ssl"])
         self.assertNotIn("use_tls", email)
 
@@ -95,7 +101,7 @@ class SmtpApiTests(unittest.TestCase):
                 ),
                 admin=ADMIN,
             ))
-        email = saved["redmine_dashboard"]["email"]
+        email = saved["smtp"]
         self.assertFalse(email["use_ssl"])
         self.assertTrue(email["use_tls"])
 
@@ -171,7 +177,7 @@ class SmtpApiTests(unittest.TestCase):
             ))
         self.assertTrue(result["success"])
         self.assertFalse(result["data"]["enabled"])
-        self.assertFalse(saved["redmine_dashboard"]["email"]["enabled"])
+        self.assertFalse(saved["smtp"]["enabled"])
 
         # None = 不修改现有值；回读走 resolve 语义（缺省视为开启）。
         with mock.patch(
@@ -185,7 +191,89 @@ class SmtpApiTests(unittest.TestCase):
                 admin=ADMIN,
             ))
         self.assertTrue(result["data"]["enabled"])
-        self.assertNotIn("enabled", saved["redmine_dashboard"]["email"])
+        self.assertNotIn("enabled", saved["smtp"])
+
+    def test_save_global_smtp_is_visible_to_background_resolve_email_config(self):
+        """端到端防回归：POST /api/email/smtp 保存后，后台 manager=None 立即生效且停发开关有效。"""
+        from features.email.config import resolve_email_config
+
+        runtime_store: dict = {}
+
+        def fake_update(updates):
+            runtime_store.update(updates)
+            return True
+
+        with mock.patch(
+            "foundation.config.config_manager.load_config",
+            side_effect=lambda: dict(runtime_store),
+        ), mock.patch(
+            "foundation.config.config_manager.update_runtime_config",
+            side_effect=fake_update,
+        ):
+            self._masked(save_smtp_config(
+                SmtpConfigRequest(
+                    smtp_host="smtp.global.test",
+                    smtp_port=465,
+                    username="ops@global.test",
+                    password="secret-code",
+                    enabled=False,
+                ),
+                admin=ADMIN,
+            ))
+            resolved = resolve_email_config(None)
+
+        self.assertEqual(resolved["smtp_host"], "smtp.global.test")
+        self.assertEqual(resolved["username"], "ops@global.test")
+        self.assertFalse(resolved["enabled"])
+        self.assertTrue(resolved.get("encrypted_password"))
+
+    def test_legacy_plaintext_password_does_not_report_password_set(self):
+        view = _masked_email_view({"smtp_host": "smtp.x.com", "password": "legacy-plain"})
+        self.assertFalse(view["password_set"])
+
+    def test_probe_smtp_endpoint_success_and_auth_failure(self):
+        import asyncio
+        import smtplib
+
+        stored = {
+            "smtp": {
+                "smtp_host": "smtp.x.com",
+                "smtp_port": 465,
+                "username": "ops@x.com",
+                "from_addr": "ops@x.com",
+                "use_ssl": True,
+            }
+        }
+        with mock.patch(
+            "foundation.config.config_manager.load_config", return_value=stored
+        ), mock.patch("features.email.transport.smtplib.SMTP_SSL") as smtp_cls:
+            smtp = smtp_cls.return_value.__enter__.return_value
+            res = self._masked(asyncio.run(test_smtp_config(None, admin=ADMIN)))
+            self.assertTrue(res["success"])
+            smtp.ehlo.assert_called_once()
+            smtp.noop.assert_called_once()
+            smtp.sendmail.assert_not_called()
+
+        with mock.patch(
+            "foundation.config.config_manager.load_config", return_value=stored
+        ), mock.patch("features.email.transport.smtplib.SMTP_SSL") as smtp_cls:
+            smtp = smtp_cls.return_value.__enter__.return_value
+            smtp.login.side_effect = smtplib.SMTPAuthenticationError(535, b"bad auth")
+            resp = asyncio.run(
+                test_smtp_config(
+                    SmtpConfigRequest(
+                        smtp_host="smtp.x.com",
+                        smtp_port=465,
+                        username="ops@x.com",
+                        password="wrong",
+                    ),
+                    admin=ADMIN,
+                )
+            )
+            self.assertEqual(resp.status_code, 503)
+            body = self._masked(resp)
+            self.assertFalse(body["success"])
+            self.assertIn("SMTP认证失败", body["error"])
 
 
 if __name__ == "__main__":

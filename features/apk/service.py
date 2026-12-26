@@ -11,11 +11,9 @@ import time
 import uuid
 from typing import Any
 
-from foundation.errors import TaskCapacityError
-from foundation.processes import start_async_process
-from foundation.responses import ApiResponse
-from foundation.runtime_env import env_get
-from foundation.task_lifecycle import (
+from foundation.config.runtime_env import env_get
+from foundation.proc.processes import start_async_process
+from foundation.task_runtime.lifecycle import (
     TaskKindContract,
     TaskPhase,
     TaskScope,
@@ -24,9 +22,9 @@ from foundation.task_lifecycle import (
     task_identity,
     validate_transition,
 )
-from foundation.task_registry import TaskExecution, TaskRegistryError
 from foundation.task_runtime.mirror import bound_task_registry
-from foundation.tasks import start_background_task
+from foundation.task_runtime.registry import TaskExecution, TaskRegistryError
+from foundation.task_runtime.tasks import start_background_task
 from foundation.transfer.artifact_commit import (
     backup_path,
     pending_path,
@@ -35,6 +33,8 @@ from foundation.transfer.artifact_commit import (
     reconcile_published_directory,
 )
 from foundation.transfer.uploads import safe_upload_target_path
+from foundation.web.errors import TaskCapacityError
+from foundation.web.responses import ApiResponse
 
 from . import runtime
 from .jadx_runtime import JadxInstallError, ensure_jadx_installed
@@ -630,7 +630,7 @@ _jadx_semaphores: dict[int, asyncio.Semaphore] = {}
 
 
 def _get_jadx_semaphore() -> asyncio.Semaphore:
-    from foundation.runtime_env import env_get
+    from foundation.config.runtime_env import env_get
 
     loop = asyncio.get_running_loop()
     loop_id = id(loop)

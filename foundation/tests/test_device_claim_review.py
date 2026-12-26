@@ -2,8 +2,8 @@
 
 import pytest
 
-from foundation.device_claims import DeviceClaimRegistry
-from foundation.device_locks import DeviceLockManager
+from foundation.devices.claims import DeviceClaimRegistry
+from foundation.devices.locks import DeviceLockManager
 
 
 def _device():

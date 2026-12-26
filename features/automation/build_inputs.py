@@ -6,7 +6,7 @@ import re
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from foundation.cache import TTLCache
+from foundation.storage.cache import TTLCache
 
 
 # Coalesce concurrent requests in one event loop; never reuse a prior mutable

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 class DeviceClaimConflictError(ValueError):

@@ -20,12 +20,12 @@ from features.auth import (
 )
 from features.reports.access import can_access_report, get_accessible_report_by_timestamp
 from foundation.config import settings
-from foundation.config_paths import runtime_tmp_root
-from foundation.error_model import ApiError, sqlite_dependency_error
-from foundation.redaction import redact_sensitive_text
-from foundation.responses import error_response, success_response
-from foundation.tasks import run_owned_thread
+from foundation.config.paths import runtime_tmp_root
+from foundation.security.redaction import redact_sensitive_text
+from foundation.task_runtime.tasks import run_owned_thread
 from foundation.transfer.uploads import extract_report_name_from_upload, safe_upload_target_path, save_upload_to_path
+from foundation.web.error_model import ApiError, sqlite_dependency_error
+from foundation.web.responses import error_response, success_response
 
 from .access import principal_has_reports_read as require_permission_reports_read
 from .ai_diagnosis import public_provider_error

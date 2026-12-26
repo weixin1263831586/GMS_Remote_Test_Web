@@ -3,7 +3,7 @@
 from fastapi import Request
 
 from features.auth import CurrentUser, get_authenticated_user, is_elevated
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 def usbip_request_user(request: Request) -> CurrentUser | None:

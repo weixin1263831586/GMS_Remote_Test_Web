@@ -16,7 +16,7 @@ import shlex
 import threading
 from typing import Any
 
-from foundation.timestamps import elapsed_seconds, utc_iso
+from foundation.observability.timestamps import elapsed_seconds, utc_iso
 
 from .provenance import artifact_evidence, sealed_digest
 
@@ -185,7 +185,7 @@ class BuildEvidenceReconciler:
         self, job_id: str, artifacts: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
         from features.build.executor import BuildExecutionError
-        from foundation.files import sha256_stream
+        from foundation.storage.files import sha256_stream
 
         sealed: list[dict[str, Any]] = []
         for item in artifacts or []:

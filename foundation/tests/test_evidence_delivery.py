@@ -11,22 +11,22 @@ from unittest.mock import patch
 
 import pytest
 
-from foundation import evidence_delivery
-from foundation import files as evidence_files
-from foundation.config_paths import runtime_tmp_root
-from foundation.error_model import ApiError
-from foundation.evidence_delivery import (
+from foundation.config.paths import runtime_tmp_root
+from foundation.observability import evidence_delivery
+from foundation.observability.evidence_delivery import (
     PinnedEvidence,
     discard_pinned_evidence,
     pin_evidence_file,
     pinned_evidence_handoff,
     pinned_evidence_response,
 )
-from foundation.files import (
+from foundation.storage import files as evidence_files
+from foundation.storage.files import (
     EvidenceDigestMismatchError,
     EvidenceFileChangedError,
     open_regular_file,
 )
+from foundation.web.error_model import ApiError
 
 
 PAYLOAD = "证据原件\n".encode() + bytes(range(0x80, 0x90)) + b"\xff\xfe\x00tail"
@@ -513,6 +513,6 @@ async def test_join_ends_when_the_copy_itself_was_cancelled():
 async def test_join_ends_when_the_copy_failed_after_cancellation(caplog):
     work = asyncio.get_running_loop().create_future()
     work.set_exception(OSError("disk full"))
-    with caplog.at_level("WARNING", logger="foundation.evidence_delivery"):
+    with caplog.at_level("WARNING", logger="foundation.observability.evidence_delivery"):
         await evidence_delivery._join_pinned_evidence(work)
     assert any("failed after cancellation" in record.getMessage() for record in caplog.records)

@@ -8,16 +8,18 @@ import time
 from collections.abc import Iterable
 from typing import Any
 
-from foundation.processes import run_checked_command
+from foundation.proc.processes import run_checked_command
 from foundation.ssh_runtime.client import find_device_host_password
-from foundation.tasks import start_daemon_thread
+from foundation.task_runtime.tasks import start_daemon_thread
 
 from . import runtime
 from .manager import device_manager, has_blocked_adb_process, local_adb_suppressed
+from .transport import store as transport_store
 from .usbip.flash import resolve_usbip_flash_routes
 from .usbip.manager import usbip_manager
 from .usbip.operations import usbip_operation_gate
 from .usbip.persistence import migrate_local_usbip_busid, update_usbip_source_records
+from .usbip.status_reconcile import usbip_reconciler
 from .usbip.support import (
     _invalidate_device_cache,
     _known_usbip_sources,
@@ -33,6 +35,10 @@ USBIP_RECONNECT_ATTEMPTS = 30
 USBIP_RECONNECT_INTERVAL_SECONDS = 5
 USBIP_RECONNECT_STABLE_CHECKS = 3
 USBIP_RECONNECT_STABLE_INTERVAL_SECONDS = 2
+# 来源主机 SSH 正常但目标 BUSID/序列号连续缺失超过正常重启重新枚举窗口时，
+# 判定为物理拔出并提前终止后台重连，避免空转 30 次或持续占锁。
+USBIP_RECONNECT_PHYSICAL_UNPLUG_CHECKS = 6
+USBIP_RECONNECT_PHYSICAL_UNPLUG_MIN_SECONDS = 35.0
 
 _tasks: dict[str, threading.Thread] = {}
 _stop_events: dict[str, threading.Event] = {}
@@ -55,9 +61,35 @@ USBIP_FIRMWARE_RECONNECT_PAUSE_SECONDS = 2 * 60 * 60
 
 
 def _runtime_usbip_sources() -> dict[str, dict[str, Any]]:
-    runtime_config = runtime.config_manager.get_runtime_config()
-    sources = runtime_config.get("usbip_devices_source", {})
-    return sources if isinstance(sources, dict) else {}
+    runtime_config = runtime.config_manager.get_runtime_config() or {}
+    legacy = runtime_config.get("usbip_devices_source", {})
+    sources = dict(legacy) if isinstance(legacy, dict) else {}
+    # Canonical usbip_cluster_assignments take precedence over legacy dual-key map.
+    canonical = transport_store.derive_local_usbip_sources(
+        transport_store.load_usbip_assignments(runtime.config_manager),
+        local_worker_id=_local_worker_id(),
+    )
+    sources.update(canonical)
+    return sources
+
+
+def _record_local_usbip_observation(
+    attached_busids: Iterable[str],
+    *,
+    usbip_port_checked: bool = True,
+) -> None:
+    """Publish local USB/IP probe state to the shared USBIPTransportReconciler."""
+    usbip_reconciler.observe_worker(
+        _local_worker_id(),
+        {
+            "attached_busids": [
+                str(item or "").strip()
+                for item in attached_busids
+                if str(item or "").strip()
+            ],
+            "usbip_port_checked": bool(usbip_port_checked),
+        },
+    )
 
 
 def usbip_source_host_for_device(device_id: str) -> str:
@@ -186,21 +218,28 @@ def _resolved_busids_for_devices(device_ids: set[str]) -> list[str]:
     return busids
 
 
-def _refresh_reenumerated_busids(
+def _probe_source_presence_and_refresh_busids(
     device_host: str,
     expected_devices: set[str],
     selected_busids: list[str],
     device_password: str,
-) -> list[str]:
-    """Replace vanished BUSIDs only when source serial identity is exact."""
+) -> tuple[list[str], bool | None]:
+    """Query source USB inventory, migrate re-enumerated BUSIDs, and report presence.
+
+    Returns ``(busids, present)`` where ``present`` is:
+    - ``True``: source SSH succeeded and at least one target BUSID is present;
+    - ``False``: source SSH succeeded and NONE of the target BUSIDs (nor an
+      exact serial match) are present on the source host;
+    - ``None``: source inventory could not be queried (SSH error/unavailable).
+    """
     if not expected_devices or not selected_busids:
-        return selected_busids
+        return selected_busids, None
     list_source_devices = getattr(usbip_manager, "list_source_devices", None)
     if not callable(list_source_devices):
-        return selected_busids
+        return selected_busids, None
     inventory = list_source_devices(device_host, device_password)
     if not isinstance(inventory, dict) or not inventory.get("success"):
-        return selected_busids
+        return selected_busids, None
     source_devices = [
         item for item in inventory.get("devices") or []
         if isinstance(item, dict) and str(item.get("busid") or "").strip()
@@ -212,12 +251,13 @@ def _refresh_reenumerated_busids(
         busid for busid in selected_busids if busid not in current_busids
     ]
     if not missing_busids:
-        return selected_busids
+        return selected_busids, True
 
     runtime_config = runtime.config_manager.get_runtime_config() or {}
     assignments = runtime_config.get("usbip_cluster_assignments") or {}
     if not isinstance(assignments, dict):
-        return selected_busids
+        present = any(busid in current_busids for busid in selected_busids)
+        return selected_busids, present
     refreshed = list(selected_busids)
     claimed_new_busids: set[str] = set()
     for old_busid in missing_busids:
@@ -260,6 +300,20 @@ def _refresh_reenumerated_busids(
             device_host, old_busid, new_busid,
             ", ".join(sorted(assigned_serials)),
         )
+    present = any(busid in current_busids for busid in refreshed)
+    return refreshed, present
+
+
+def _refresh_reenumerated_busids(
+    device_host: str,
+    expected_devices: set[str],
+    selected_busids: list[str],
+    device_password: str,
+) -> list[str]:
+    """Replace vanished BUSIDs only when source serial identity is exact."""
+    refreshed, _present = _probe_source_presence_and_refresh_busids(
+        device_host, expected_devices, selected_busids, device_password,
+    )
     return refreshed
 
 
@@ -529,6 +583,10 @@ def reconcile_observed_usbip_devices(current_devices: Iterable[str]) -> dict[str
                 },
             },
         )
+        if expected and expected.issubset(current_set):
+            # 所有期望设备已通过 vhci 恢复在线：通知后台重连线程退出，
+            # 避免线程在几秒后醒来再次执行 start_usbip() 导致重复 detach/attach 震荡。
+            stop_usbip_reconnect_for_host(device_host, timeout=0)
         restored[device_host] = observed
 
     return restored
@@ -607,6 +665,16 @@ def stop_usbip_reconnect_tasks(timeout: float = 5) -> None:
                 _transport_only_hosts.discard(host)
 
 
+def is_usbip_reconnect_running(device_host: str) -> bool:
+    """Return True when a background reconnect worker is alive for ``device_host``."""
+    device_host = str(device_host or "").strip()
+    if not device_host:
+        return False
+    with _tasks_lock:
+        task = _tasks.get(device_host)
+        return bool(task and task.is_alive())
+
+
 def stop_usbip_reconnect_for_host(device_host: str, timeout: float = 5) -> None:
     """Stop an in-flight reconnect worker for a single host."""
     device_host = str(device_host or "").strip()
@@ -637,6 +705,8 @@ def _reconnect_worker(
 ):
     stop_event = stop_event or threading.Event()
     expected_set = {str(device_id) for device_id in expected_devices or [] if str(device_id)}
+    consecutive_source_missing = 0
+    first_source_missing_at: float | None = None
     try:
         for attempt in range(1, USBIP_RECONNECT_ATTEMPTS + 1):
             if stop_event.is_set():
@@ -716,12 +786,50 @@ def _reconnect_worker(
             # 用户重新选择设备建立映射，不能拿同主机其他设备冒险兜底。
             selected_busids = _resolved_busids_for_devices(expected_set)
             if selected_busids:
-                selected_busids = _refresh_reenumerated_busids(
+                selected_busids, source_present = _probe_source_presence_and_refresh_busids(
                     device_host,
                     expected_set,
                     selected_busids,
                     device_password,
                 )
+                if source_present is True:
+                    consecutive_source_missing = 0
+                    first_source_missing_at = None
+                elif source_present is False and not accept_transport_only:
+                    consecutive_source_missing += 1
+                    now_mono = time.monotonic()
+                    if first_source_missing_at is None:
+                        first_source_missing_at = now_mono
+                    elapsed_missing = now_mono - first_source_missing_at
+                    if (
+                        consecutive_source_missing >= USBIP_RECONNECT_PHYSICAL_UNPLUG_CHECKS
+                        and elapsed_missing >= USBIP_RECONNECT_PHYSICAL_UNPLUG_MIN_SECONDS
+                    ):
+                        _mark_usbip_physically_unplugged(
+                            device_host,
+                            expected_set,
+                            selected_busids,
+                            reason=reason,
+                        )
+                        logger.warning(
+                            "[USB/IP Reconnect] device appears physically unplugged on %s "
+                            "(busids=%s absent for %d checks / %.1fs), stopping auto-reconnect",
+                            device_host,
+                            selected_busids,
+                            consecutive_source_missing,
+                            elapsed_missing,
+                        )
+                        return
+                    logger.info(
+                        "[USB/IP Reconnect] target busids %s absent on reachable source %s "
+                        "(%d/%d, %.1fs), skipping attach and waiting",
+                        selected_busids,
+                        device_host,
+                        consecutive_source_missing,
+                        USBIP_RECONNECT_PHYSICAL_UNPLUG_CHECKS,
+                        elapsed_missing,
+                    )
+                    continue
                 start_kwargs["selected_busids"] = selected_busids
             elif expected_set:
                 detail = (
@@ -739,7 +847,7 @@ def _reconnect_worker(
             # 与 HTTP API 共用同一 operation gate：后台重连也是一次
             # transport mutation，不能绕开跨线程/跨进程的 owner 判定，
             # 否则可能与用户点击 Connect 对同一 source 并发 stop/restart。
-            if not usbip_operation_gate.try_acquire(device_host):
+            if not usbip_operation_gate.try_acquire(device_host, owner="reconnect"):
                 logger.info(
                     "[USB/IP Reconnect] operation gate held for %s, retry next attempt",
                     device_host,
@@ -919,3 +1027,39 @@ def _mark_usbip_reconnecting(
             "reason": reason,
             "protocol_status": {"mode": "reconnecting"},
         }
+
+
+def _mark_usbip_physically_unplugged(
+    device_host: str,
+    expected_devices: Iterable[str],
+    missing_busids: Iterable[str] = (),
+    reason: str = "",
+) -> None:
+    now = time.time()
+    expected = list(dict.fromkeys(
+        str(device_id)
+        for device_id in expected_devices or []
+        if str(device_id)
+    ))
+    busids = list(dict.fromkeys(
+        str(busid)
+        for busid in missing_busids or []
+        if str(busid)
+    ))
+    detail = "设备在来源主机已物理拔出，已停止自动重连"
+    if reason:
+        detail = f"{detail}（{reason}）"
+    with runtime.global_state.usbip_states_lock:
+        runtime.global_state.usbip_states[device_host] = {
+            "connected": False,
+            "timestamp": now,
+            "transport_connected": False,
+            "adb_ready": False,
+            "reconnecting": False,
+            "physically_unplugged": True,
+            "expected_devices": expected,
+            "missing_busids": busids,
+            "reason": detail,
+            "protocol_status": {"mode": "physically_unplugged"},
+        }
+    _invalidate_device_cache()

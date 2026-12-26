@@ -8,7 +8,7 @@ import uuid
 from datetime import timedelta
 from typing import Any
 
-from foundation.timestamps import utc_iso, utc_now
+from foundation.observability.timestamps import utc_iso, utc_now
 
 from ..operation_guards import (
     claim_conflict_message,

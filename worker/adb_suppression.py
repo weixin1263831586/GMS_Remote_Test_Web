@@ -43,7 +43,7 @@ from pathlib import Path
 
 from foundation.adb import suppression as _shared_state
 from foundation.adb.suppression import FLAG_TTL_SECONDS  # noqa: F401  (re-export)
-from foundation.processes import run_checked_command
+from foundation.proc.processes import run_checked_command
 
 
 logger = logging.getLogger(__name__)

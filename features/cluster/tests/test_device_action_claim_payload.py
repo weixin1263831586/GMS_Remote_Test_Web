@@ -4,7 +4,7 @@ import pytest
 
 from features.cluster.device_operations.execution import device_action_claim_payload
 from features.cluster.repository import ClusterRepository
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 from worker.config import WorkerConfig
 from worker.runtime import WorkerRuntime
 

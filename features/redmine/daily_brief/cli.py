@@ -20,7 +20,7 @@ import logging
 import os
 import sys
 
-from foundation.timestamps import local_clock
+from foundation.observability.timestamps import local_clock
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

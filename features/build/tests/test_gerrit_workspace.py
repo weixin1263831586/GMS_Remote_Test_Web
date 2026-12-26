@@ -25,7 +25,7 @@ from features.build.gerrit_workspace import (
     prepare_patch_build,
 )
 from features.sdk.source_project_identity import PROJECT_PROBE, project_probe_environment
-from foundation.processes import run_local_command, run_local_shell_command
+from foundation.proc.processes import run_local_command, run_local_shell_command
 
 
 def _git(workspace, *args):

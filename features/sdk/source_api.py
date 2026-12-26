@@ -23,8 +23,8 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
 from features.auth import principal_actor_id, principal_owner_id, require_agent_scope
-from foundation.error_model import ApiError
-from foundation.errors import handle_api_errors
+from foundation.web.error_model import ApiError
+from foundation.web.errors import handle_api_errors
 
 from .source_provider import SourceProviderError, source_registry
 

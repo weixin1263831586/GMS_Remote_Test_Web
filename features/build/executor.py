@@ -13,8 +13,8 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from features.build.models import build_environment_policy, default_build_environment_schema
-from foundation.processes import run_local_shell_command
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
+from foundation.proc.processes import run_local_shell_command
 from foundation.ssh_runtime.connection import (
     open_bulk_sftp_channel,
     open_sftp_channel,
@@ -53,7 +53,7 @@ class BuildFileVersion:
     authorized path currently holds; they differ when the file is replaced
     under an open handle, which a follower must never stitch across. ``inode``,
     ``device``, ``mtime_ns`` and ``ctime_ns`` are the same fields
-    ``foundation.files`` uses for evidence versioning: locally they catch a
+    ``foundation.storage.files`` uses for evidence versioning: locally they catch a
     same-size rewrite in place, not only a size change.
 
     A zero field means the transport cannot report it and comparisons skip it.

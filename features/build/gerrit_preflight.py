@@ -7,7 +7,7 @@ from typing import Any
 
 from features.build.executor import BuildExecutionError
 from features.build.gerrit_workspace import gerrit_fetch_base
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
 
 
 def cached_patch_compatibility(

@@ -13,8 +13,8 @@ from features.devices.usbip.manager import (
     parse_fastboot_devices,
     parse_usbipd_android_busids,
 )
-from foundation.cache import TTLCache
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
+from foundation.storage.cache import TTLCache
 
 
 class UsbipFlashModeTests(unittest.TestCase):

@@ -14,8 +14,8 @@ from pydantic import BaseModel, Field
 
 from features.auth import require_authenticated_user, require_human_principal_when_auth_required
 from features.users import owner_id_from_request
-from foundation.error_model import ApiError, record_internal_error
-from foundation.responses import error_response
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.responses import error_response
 
 from ..api import get_redmine_service_for_request
 from ..cases.semantic import CaseSemantic

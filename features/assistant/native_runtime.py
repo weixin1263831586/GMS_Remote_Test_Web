@@ -16,7 +16,7 @@ from collections.abc import Callable
 
 from features.assistant.kkagent_bridge import BridgeTurnResult
 from foundation.ai import CompletionRequest, get_model_gateway, provider_catalog
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
 
 
 _NATIVE_SYSTEM_PROMPT = (

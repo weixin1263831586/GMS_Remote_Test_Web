@@ -58,6 +58,10 @@ class USBIPDisconnectRequest(BaseModel):
     source_host: str = ""
     worker_id: str = ""
     busids: list[str] = Field(default_factory=list, max_length=32)
+    force: bool = Field(
+        default=False,
+        description="管理员二次确认后强制释放冲突租约并断开",
+    )
 
     _validate_busids = field_validator("busids")(_validated_usbip_busids)
 

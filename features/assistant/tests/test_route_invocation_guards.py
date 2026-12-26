@@ -6,8 +6,8 @@ import pytest
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 
 from features.assistant.route_invocation import enforce_route_dependencies
-from foundation.error_model import ApiError
-from foundation.routing_introspection import flatten_app_routes
+from foundation.web.error_model import ApiError
+from foundation.web.routing_introspection import flatten_app_routes
 
 
 @pytest.mark.asyncio

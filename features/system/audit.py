@@ -18,9 +18,9 @@ from features.system.models import SecurityPageViewRequest
 from features.system.security_audit_utils import AUDIT_PAGE_VIEW_SKIP_PAGES
 from features.system.state import global_state
 from features.users import audit_request_identity
-from foundation.errors import handle_api_errors
-from foundation.responses import ApiResponse
-from foundation.security_audit import security_audit_logger
+from foundation.security.audit import security_audit_logger
+from foundation.web.errors import handle_api_errors
+from foundation.web.responses import ApiResponse
 
 
 logger = logging.getLogger(__name__)
@@ -172,6 +172,6 @@ async def get_runtime_artifact_disk_audit(
     Never accepts a user-supplied path or invokes any cleanup operation.
     The bounded scanner runs in a worker thread to avoid blocking the Web loop.
     """
-    from foundation.ops_port import read_disk_inventory
+    from foundation.ports.ops import read_disk_inventory
 
     return ApiResponse.success(await asyncio.to_thread(read_disk_inventory, refresh=refresh))

@@ -21,8 +21,8 @@ from features.system.agent_package.signing import (
     sign_skill_archive,
     skill_verify_key_b64,
 )
-from foundation.secrets import validate_secret_configuration
-from foundation.security_audit import SecurityAuditLogger
+from foundation.security.audit import SecurityAuditLogger
+from foundation.security.secrets import validate_secret_configuration
 
 
 def test_master_key_autogenerates_when_file_missing(tmp_path, monkeypatch):
@@ -42,7 +42,7 @@ def test_master_key_autogenerates_when_file_missing(tmp_path, monkeypatch):
 
 def test_master_key_waits_for_concurrent_creator_to_finish(tmp_path, monkeypatch):
     """Concurrent bootstrap must wait for the publisher and reuse its key."""
-    import foundation.secrets as secrets
+    import foundation.security.secrets as secrets
 
     key_path = tmp_path / "secrets" / "master.key"
     key_path.parent.mkdir(parents=True)
@@ -70,7 +70,7 @@ def test_master_key_waits_for_concurrent_creator_to_finish(tmp_path, monkeypatch
 
 
 def test_empty_master_key_is_recovered_once(tmp_path):
-    import foundation.secrets as secrets
+    import foundation.security.secrets as secrets
 
     key_path = tmp_path / "master.key"
     key_path.touch(mode=0o600)
@@ -81,7 +81,7 @@ def test_empty_master_key_is_recovered_once(tmp_path):
 
 
 def _process_master_key(path):
-    from foundation.secrets import _load_key_from_file
+    from foundation.security.secrets import _load_key_from_file
 
     return _load_key_from_file(path)
 
@@ -94,7 +94,7 @@ def test_master_key_is_shared_across_processes(tmp_path):
 
 
 def test_legacy_key_migration_preserves_key_across_concurrent_calls(tmp_path, monkeypatch):
-    import foundation.secrets as secrets
+    import foundation.security.secrets as secrets
 
     monkeypatch.setattr(secrets, "settings", SimpleNamespace(project_root=tmp_path, data_root=tmp_path / "state"))
     legacy = tmp_path / "state/secrets/master.key"

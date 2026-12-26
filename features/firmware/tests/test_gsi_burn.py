@@ -26,11 +26,11 @@ from starlette.requests import Request as StarletteRequest
 from features.auth import CurrentUser
 from features.devices import device_lock_manager
 from features.firmware import api, gsi_burn, runtime, task_contract
-from foundation.command_result import CommandResult
-from foundation.database import connect_readonly
-from foundation.error_model import ApiError
-from foundation.task_registry import TaskRegistry
+from foundation.proc.command_result import CommandResult
+from foundation.storage.database import connect_readonly
 from foundation.task_runtime.mirror import bind_task_registry
+from foundation.task_runtime.registry import TaskRegistry
+from foundation.web.error_model import ApiError
 
 
 class FakeConfigManager:

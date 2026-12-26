@@ -1,4 +1,4 @@
-"""Unit tests for foundation.ai and foundation.sqlite_store."""
+"""Unit tests for foundation.ai and foundation.storage.sqlite_store."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from foundation.ai import (
     extract_json_object,
     invoke_chat_completion,
 )
-from foundation.sqlite_store import SqliteStore
+from foundation.storage.sqlite_store import SqliteStore
 
 
 class _DemoStore(SqliteStore):

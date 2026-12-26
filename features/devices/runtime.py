@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from foundation.config import ConfigManager
-from foundation.runtime_contracts import (
+from foundation.config.runtime_contracts import (
     ApiHelpProvider,
     ClientIdManager,
     ClientIdResolver,

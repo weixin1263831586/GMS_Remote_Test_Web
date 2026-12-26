@@ -9,10 +9,10 @@ def _patch_config(trusted_proxies=None):
     """Patch the trusted-proxy config seam (now foundation-level).
 
     features.users.clients delegates get_client_ip to
-    foundation.networking, so the config source is patched there.
+    foundation.net.networking, so the config source is patched there.
     """
     return patch(
-        'foundation.networking._load_trusted_proxies_config',
+        'foundation.net.networking._load_trusted_proxies_config',
         return_value=(
             trusted_proxies if trusted_proxies is None
             else list(trusted_proxies)

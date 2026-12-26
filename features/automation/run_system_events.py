@@ -20,7 +20,7 @@ import json
 import re
 from typing import Any
 
-from foundation.redaction import is_sensitive_field, redact_sensitive_text
+from foundation.security.redaction import is_sensitive_field, redact_sensitive_text
 
 
 # Bump whenever system_event_from_run_event would derive different content so

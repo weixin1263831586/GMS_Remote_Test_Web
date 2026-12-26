@@ -13,9 +13,9 @@ import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from foundation.database import connect_readonly
 from foundation.documents.parser import parse_pdf
 from foundation.documents.progress import document_progress
+from foundation.storage.database import connect_readonly
 
 
 SOURCE_SHA256 = "77a69c13be143ed9ae1fb2309273eb00ce3c699005c160e7d0ad69b3c6babd57"

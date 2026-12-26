@@ -26,7 +26,7 @@ from features.sdk.source_user_store import (
 )
 
 
-# foundation.secrets 的密钥文件跟随部署目录；测试里 GMS secrets 可能不
+# foundation.security.secrets 的密钥文件跟随部署目录；测试里 GMS secrets 可能不
 # 存在，encrypt/decrypt 用桩替换（round-trip 语义自证）。
 
 
@@ -433,7 +433,7 @@ class RegistryMergeTests(unittest.TestCase):
             store.add(source_id="local", provider="local_git", repo_root="/sdk/one")
             store.update("local", fields={"repo_root": "/sdk/one"})
             with mock.patch.object(sp, "user_source_store", return_value=store), \
-                 mock.patch("foundation.secrets.derive_application_key", return_value=b"test"):
+                 mock.patch("foundation.security.secrets.derive_application_key", return_value=b"test"):
                 sp.initialize_source_runtime({})
                 self.assertEqual(sp.source_registry().get("local").config.repo_root, "/sdk/one")
                 before = store.path.stat()
@@ -525,7 +525,7 @@ class RegistryMergeTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             store = UserSourceStore(Path(directory) / "sources.json")
             with mock.patch.object(sp, "user_source_store", return_value=store), \
-                 mock.patch("foundation.secrets.derive_application_key", return_value=b"test"):
+                 mock.patch("foundation.security.secrets.derive_application_key", return_value=b"test"):
                 sp.initialize_source_runtime({})
                 self.assertFalse(sp.sdk_sources_available())
                 store.add(source_id="later", provider="local_git", repo_root="/sdk/later")
@@ -545,7 +545,7 @@ class RegistryMergeTests(unittest.TestCase):
                 return configs
 
             with mock.patch.object(sp, "user_source_store", return_value=store), \
-                 mock.patch("foundation.secrets.derive_application_key", return_value=b"test"):
+                 mock.patch("foundation.security.secrets.derive_application_key", return_value=b"test"):
                 with mock.patch.object(sp, "_build_registry_configs", side_effect=build_then_write):
                     sp.initialize_source_runtime({})
                 ids = {source["source_id"] for source in sp.source_registry().list_sources()}

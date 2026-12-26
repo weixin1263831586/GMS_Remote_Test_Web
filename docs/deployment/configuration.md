@@ -25,7 +25,7 @@
 
 `configs/` 的实际跟踪白名单以仓库根 `.gitignore` 为准；不要把本机文件加入白名单。
 仓库没有随代码交付的 AOA 设备命令 JSON。账号 Profile 需由工作台或 Profile API 保存，
-文件放入本机目录不会自动导入；共享要求见 [AOA 用户指南](../aoa/user-guide.md#命令配置与共享约定)。
+文件放入本机目录不会自动导入；共享要求见 [AOA 用户指南](../features/aoa/user-guide.md#命令配置与共享约定)。
 
 ## 加载与覆盖
 
@@ -101,6 +101,12 @@ cp -n configs/examples/automation_profiles.example.json configs/local/automation
 连接 Vite 开发服务器时，设置 `GMS_ASSISTANT_DEV_PROXY=1` 以启用开发模块和 React 刷新入口。正式部署使用已构建的助手静态资源。
 `POST /api/config/external-services` 将变更写入运行时配置。SSH、套件、Redmine、
 Gerrit、AI Provider 等使用相应配置段，真实凭据不写入示例。
+
+### 全局 SMTP 邮件配置
+
+- **规范键**：`configs/local/config.json` 顶层 `smtp` 对象为全平台邮件发信唯一规范配置真源（供 `manual`、`automation`、`ops`、`redmine_reminder`、`update_radar` 五个通道共用）。
+- **历史兼容**：顶层 `smtp` 未配置时，运行时只读回退至旧 `redmine_dashboard.email` 字段；管理员保存配置后统一写入顶层 `smtp`。
+- **连通性探针**：可通过 `POST /api/email/smtp/test` 验证当前 SMTP 主机、端口、TLS/SSL 与认证凭据；详见 [统一邮件系统](../features/email.md)。
 
 ### 远端测试结果目录下载
 

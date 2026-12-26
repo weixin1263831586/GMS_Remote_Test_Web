@@ -19,8 +19,8 @@ def test_systemd_worker_loads_environment_before_importing_analysis(tmp_path):
     assert command[1:] == ['-m', 'bootstrap.run_daily_brief_worker']
     for relative in (
         'bootstrap/run_daily_brief_worker.py', 'bootstrap/env_loader.py',
-        'foundation/config_paths.py', 'foundation/runtime_settings.py', 'foundation/private_config.py',
-        'foundation/runtime_env.py',
+        'foundation/config/paths.py', 'foundation/config/runtime_settings.py', 'foundation/config/private.py',
+        'foundation/config/runtime_env.py',
     ):
         target = tmp_path / relative
         target.parent.mkdir(parents=True, exist_ok=True)

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from foundation.networking import is_local_host
+from foundation.net.networking import is_local_host
+from foundation.observability.timestamps import elapsed_seconds
 from foundation.ports import cluster as cluster_port
 from foundation.ports.cluster import worker_devices, worker_record
-from foundation.timestamps import elapsed_seconds
 
 from .. import runtime
 from ..locks import devices_display_name_resolver

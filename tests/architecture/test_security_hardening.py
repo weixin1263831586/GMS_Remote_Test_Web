@@ -23,7 +23,7 @@ from features.build.executor import (
     BuildExecutionError,
     build_command_from_template,
 )
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 # ---------------------------------------------------------------------------
@@ -172,7 +172,7 @@ class TestArchivePostExtractionSafety(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch("foundation.archives.MAX_ARCHIVE_FILES", 5),
+            patch("foundation.storage.archives.MAX_ARCHIVE_FILES", 5),
         ):
             # Create more files than MAX_ARCHIVE_FILES (capped at a small
             # number for test speed)
@@ -214,7 +214,7 @@ class TestArchivePostExtractionSafety(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch(
-                "foundation.archives.run_checked_command",
+                "foundation.storage.archives.run_checked_command",
                 return_value=CommandResult(code=0, stdout=listing),
             ) as run,
             pytest.raises(ValueError, match="不安全路径"),
@@ -228,9 +228,9 @@ class TestArchivePostExtractionSafety(unittest.TestCase):
         listing = "7-Zip\n----------\nPath = result.xml\nSize = 6\n"
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch("foundation.archives.MAX_ARCHIVE_EXPANDED_BYTES", 5),
+            patch("foundation.storage.archives.MAX_ARCHIVE_EXPANDED_BYTES", 5),
             patch(
-                "foundation.archives.run_checked_command",
+                "foundation.storage.archives.run_checked_command",
                 return_value=CommandResult(code=0, stdout=listing),
             ),
             pytest.raises(ValueError, match="展开大小"),
@@ -252,7 +252,7 @@ class TestFirmwarePasswordEncryption(unittest.TestCase):
 
         key = Fernet.generate_key()
         with patch.dict(os.environ, {"GMS_SECRET_KEY": key.decode("ascii")}):
-            from foundation.secrets import encrypt_secret
+            from foundation.security.secrets import encrypt_secret
 
             encrypted = encrypt_secret("my-secret-password")
             record = {"password_encrypted": encrypted}
@@ -313,7 +313,7 @@ class TestWorkerSqliteHardening(unittest.TestCase):
                 conn.close()
 
     def test_foundation_connect_sqlite_sets_wal(self):
-        from foundation.database import connect_sqlite
+        from foundation.storage.database import connect_sqlite
 
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "test.sqlite3"
@@ -352,7 +352,7 @@ class TestDeviceClaimReleaseFencing(unittest.TestCase):
                 relative = path.relative_to(ROOT).as_posix()
                 if "/tests/" in relative or "__pycache__" in relative:
                     continue
-                if relative == "foundation/device_claims.py":
+                if relative == "foundation/devices/claims.py":
                     continue  # the registry defines both the checked and raw forms
                 for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                     if not isinstance(node, ast.Call):
@@ -379,7 +379,7 @@ class TestDeviceClaimReleaseFencing(unittest.TestCase):
         self.assertEqual(self._claim_release_calls(), [])
 
     def test_fenced_release_variants_exist(self):
-        from foundation.device_claims import DeviceClaimRegistry
+        from foundation.devices.claims import DeviceClaimRegistry
 
         for name in sorted(FENCED_RELEASE_METHODS):
             with self.subTest(name=name):

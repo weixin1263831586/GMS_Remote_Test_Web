@@ -16,10 +16,10 @@ from foundation.diagnosis import DiagnosisRepository, EvidenceBatch, RequiredEvi
 from foundation.diagnosis.evidence import build_evidence_reference, validate_evidence_reference
 from foundation.diagnosis.gate import bind_claims, causal_links_from_claims
 from foundation.diagnosis.version import report_version_context
-from foundation.error_model import ApiError
-from foundation.redaction import redact_sensitive_text
-from foundation.request_cancel import request_cancellation
-from foundation.tasks import LeaseLostError, TaskLeaseScope, run_owned_thread
+from foundation.security.redaction import redact_sensitive_text
+from foundation.task_runtime.tasks import LeaseLostError, TaskLeaseScope, run_owned_thread
+from foundation.web.error_model import ApiError
+from foundation.web.request_cancel import request_cancellation
 
 from .access import principal_has_reports_read
 from .ai_diagnosis import public_provider_error

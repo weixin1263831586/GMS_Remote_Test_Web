@@ -4,20 +4,20 @@ SSH管理器 - 同步SSH操作
 import asyncio
 import logging
 import os
-import time
 from contextlib import asynccontextmanager, contextmanager
 from contextlib import suppress as contextlib_suppress
 from typing import Any
 
 import paramiko
 
-from foundation.command_result import CommandResult
 from foundation.config import get_ubuntu_user
-from foundation.networking import split_host_port
+from foundation.net.networking import split_host_port
+from foundation.proc.command_result import CommandResult
 from foundation.ssh_runtime.client import SSHD_INSTALL_GUIDE
 from foundation.ssh_runtime.connection import acquire_ssh_async, open_ssh_connection
 from foundation.ssh_runtime.executor import ssh_executor
 from foundation.ssh_runtime.pool import SSHConnectionPool, SSHLease, close_ssh, connection_pool_key
+from foundation.task_runtime.tasks import poll_until
 
 
 logger = logging.getLogger(__name__)
@@ -163,11 +163,13 @@ class SSHManager:
             _stdin, stdout, _stderr = ssh.exec_command(probe_command, timeout=2)
             channel = stdout.channel
             channel.settimeout(2.0)
-            deadline = time.monotonic() + 3.0
-            while not channel.exit_status_ready():
-                if time.monotonic() >= deadline:
-                    return False
-                time.sleep(0.05)
+            ready, _ = poll_until(
+                lambda: (bool(channel.exit_status_ready()), None),
+                timeout=3.0,
+                interval=0.05,
+            )
+            if not ready:
+                return False
             return channel.recv_exit_status() == 0
         except Exception:
             return False

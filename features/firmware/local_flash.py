@@ -14,28 +14,29 @@ from foundation.aoa.recovery_policy import (
     format_aoa_recovery_log_line,
     format_post_burn_aoa_failure,
 )
-from foundation.command_result import remote_work_unconfirmed
-from foundation.common_utils import strip_ansi_codes
-from foundation.error_model import ApiError
-from foundation.firmware_flash_policy import (
+from foundation.devices.firmware_flash_policy import (
     confirm_upgrade_tool_stage_output,
     is_rockusb_ld_empty,
     parse_single_rockusb_location,
 )
-from foundation.networking import is_local_host
+from foundation.net.networking import is_local_host
+from foundation.net.remote_execution import (
+    begin_remote_execution,
+    observe_remote_execution,
+    public_remote_execution,
+)
+from foundation.net.websocket_registry import has_notification_target
 from foundation.ports.cluster import (
     FirmwareRecoveryResult,
     PreparedFirmwareRecovery,
     prepare_local_firmware_recovery,
     run_local_firmware_recovery,
 )
-from foundation.remote_execution import (
-    begin_remote_execution,
-    observe_remote_execution,
-    public_remote_execution,
-)
+from foundation.proc.command_result import remote_work_unconfirmed
 from foundation.ssh_runtime.executor import ssh_executor
-from foundation.websocket_registry import has_notification_target
+from foundation.task_runtime.tasks import poll_until_async
+from foundation.tradefed.common_utils import strip_ansi_codes
+from foundation.web.error_model import ApiError
 
 from . import runtime
 from .usbip_transport import (
@@ -51,17 +52,17 @@ _single_rockusb_location = parse_single_rockusb_location
 async def _wait_erase_location(ssh, tool: str, *, location: str = "",
                                modes: tuple[str, ...] = ("loader", "maskrom"),
                                timeout: float = 30) -> str | None:
-    deadline = time.monotonic() + timeout
-    while True:
+    async def _probe() -> tuple[bool, str | None]:
         probe = await asyncio.to_thread(
             runtime.ssh_manager.execute_command, ssh, f"{tool} ld", timeout=8,
         )
         row = _single_rockusb_location(probe.stdout or "") if probe.ok else None
         if row and (not location or row[0] == location) and row[1] in modes:
-            return row[0]
-        if time.monotonic() >= deadline:
-            return None
-        await asyncio.sleep(0.5)
+            return True, row[0]
+        return False, None
+
+    ready, matched = await poll_until_async(_probe, timeout=timeout, interval=0.5)
+    return matched if ready else None
 
 
 async def _wait_erase_rockusb_exit(ssh, tool: str, *, timeout: float = 180) -> tuple[bool, str]:

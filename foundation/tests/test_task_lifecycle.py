@@ -10,8 +10,8 @@ import asyncio
 import unittest
 from unittest.mock import patch
 
-from foundation import task_lifecycle
-from foundation.task_lifecycle import (
+from foundation.task_runtime import lifecycle as task_lifecycle
+from foundation.task_runtime.lifecycle import (
     TaskIdentity,
     TaskKindContract,
     TaskPhase,
@@ -23,7 +23,7 @@ from foundation.task_lifecycle import (
     register_task_kind,
     task_identity,
 )
-from foundation.tasks import LeaseLostError, TaskLeaseScope
+from foundation.task_runtime.tasks import LeaseLostError, TaskLeaseScope
 
 
 PERCENT_TASK = TaskKindContract(

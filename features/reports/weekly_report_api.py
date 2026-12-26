@@ -30,14 +30,14 @@ from features.test_execution import (
     runtime as te_runtime,
 )
 from foundation.config import config_manager
-from foundation.error_model import record_internal_error
-from foundation.outbound import UnsafeOutboundURL, resolve_outbound_target
-from foundation.outbound_aiohttp import pinned_http_session
-from foundation.request_cancel import request_cancellation
-from foundation.responses import error_response, success_response
-from foundation.runtime_env import env_get
-from foundation.tasks import run_owned_thread
-from foundation.timestamps import try_parse_utc, utc_iso
+from foundation.config.runtime_env import env_get
+from foundation.net.outbound import UnsafeOutboundURL, resolve_outbound_target
+from foundation.net.outbound_aiohttp import pinned_http_session
+from foundation.observability.timestamps import try_parse_utc, utc_iso
+from foundation.task_runtime.tasks import run_owned_thread
+from foundation.web.error_model import record_internal_error
+from foundation.web.request_cancel import request_cancellation
+from foundation.web.responses import error_response, success_response
 
 
 logger = logging.getLogger(__name__)

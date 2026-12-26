@@ -10,10 +10,10 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from features.auth import CurrentUser, require_authenticated_user_when_auth_required
-from foundation.command_result import CommandResult
-from foundation.error_model import ApiError, record_internal_error
-from foundation.networking import is_local_host
+from foundation.net.networking import is_local_host
+from foundation.proc.command_result import CommandResult
 from foundation.ssh_runtime.connection import acquire_ssh_async
+from foundation.web.error_model import ApiError, record_internal_error
 
 from . import runtime
 from .inventory.host import run_on_test_host_command as _run_on_test_host

@@ -34,7 +34,7 @@ class DiskHygieneTests(unittest.TestCase):
 
     def _register_active_runs(self, run_ids: set[str]):
         """注册非终态 run 提供者（组合根语义）；未注册时 stage 清理 fail-closed。"""
-        from foundation import automation_port
+        from foundation.ports import automation as automation_port
 
         patcher = mock.patch.object(
             automation_port, "_active_run_ids_provider", lambda: run_ids
@@ -240,7 +240,7 @@ class DiskHygieneTests(unittest.TestCase):
 
     def test_cleanup_books_firmware_staging_reclaim(self):
         """烧写残留的固件暂存不在 upload_temp_root 内，须经 port 记账回收。"""
-        from foundation import ops_port
+        from foundation.ports import ops as ops_port
 
         self.addCleanup(ops_port.configure_upload_staging_janitor, None)
         ops_port.configure_upload_staging_janitor(
@@ -252,7 +252,7 @@ class DiskHygieneTests(unittest.TestCase):
         self.assertGreaterEqual(result["freed_bytes"], 3 * 1024 ** 3)
 
     def test_preview_reports_firmware_staging_without_deleting(self):
-        from foundation import ops_port
+        from foundation.ports import ops as ops_port
 
         self.addCleanup(ops_port.configure_upload_staging_janitor, None)
         calls: list[bool] = []
@@ -270,7 +270,7 @@ class DiskHygieneTests(unittest.TestCase):
 
     def test_cleanup_without_staging_janitor_still_sweeps(self):
         """port 未配置时 fail open：不猜别的 feature 的布局，也不报错。"""
-        from foundation import ops_port
+        from foundation.ports import ops as ops_port
 
         self.addCleanup(ops_port.configure_upload_staging_janitor, None)
         ops_port.configure_upload_staging_janitor(None)

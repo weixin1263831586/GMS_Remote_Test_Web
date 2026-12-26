@@ -13,7 +13,7 @@ from features.redmine.tests.issues.test_agent_default_collection import (
     _ModelSpy,
     _ReportAnalyzer,
 )
-from foundation.timestamps import utc_iso
+from foundation.observability.timestamps import utc_iso
 
 
 @pytest.mark.asyncio

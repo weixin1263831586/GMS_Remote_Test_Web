@@ -18,8 +18,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from foundation.config import settings
-from foundation.processes import run_checked_command, run_local_shell_command
-from foundation.timestamps import utc_iso
+from foundation.observability.timestamps import utc_iso
+from foundation.proc.processes import run_checked_command, run_local_shell_command
 
 from ..adb.operations import mount_point_is_rw, reboot_with_runner, root_and_remount
 from .config_explorer import _aapt2_path, _adb_path, _pull_apk, _resolve_package_apk

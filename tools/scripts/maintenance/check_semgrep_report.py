@@ -13,7 +13,7 @@ REQUIRED_TARGETS = {
     "plugins/codesearch/scripts/mcp_server.py",
     "tools/scripts/agent/release.py",
     "features/build/executor.py",
-    "foundation/processes.py",
+    "foundation/proc/processes.py",
     "features/cluster/deployment/api.py",
     "features/system/host/terminal/output.py",
 }

@@ -4,12 +4,12 @@ from unittest.mock import patch
 
 import pytest
 
-from foundation.archives import (
+from foundation.proc.command_result import CommandResult
+from foundation.storage.archives import (
     extract_system_archive,
     preflight_system_archive,
     sniff_archive_format,
 )
-from foundation.command_result import CommandResult
 
 
 def _listing_run(stdout: str):
@@ -31,9 +31,9 @@ def _seven_zip_listing(*entries: str) -> str:
 def test_unsafe_listing_prevents_any_extraction_command(tmp_path):
     source = tmp_path / 'attachment.rar'
     source.write_bytes(b'Rar!\x1a\x07\x01')
-    with patch('foundation.archives.shutil.which', return_value='/usr/bin/7z'), patch(
-        'foundation.archives.preflight_system_archive', side_effect=ValueError('unsafe path'),
-    ), patch('foundation.archives.run_checked_command') as command, pytest.raises(ValueError):
+    with patch('foundation.storage.archives.shutil.which', return_value='/usr/bin/7z'), patch(
+        'foundation.storage.archives.preflight_system_archive', side_effect=ValueError('unsafe path'),
+    ), patch('foundation.storage.archives.run_checked_command') as command, pytest.raises(ValueError):
         extract_system_archive(str(source), str(tmp_path / 'members'))
     command.assert_not_called()
 
@@ -44,9 +44,9 @@ def test_extracted_symlink_is_rejected_before_archive_is_consumed(tmp_path):
     target = tmp_path / 'members'
     target.mkdir()
     (target / 'escape').symlink_to(tmp_path / 'outside')
-    with patch('foundation.archives.shutil.which', return_value='/usr/bin/7z'), patch(
-        'foundation.archives.preflight_system_archive', return_value=None,
-    ), patch('foundation.archives.run_local_command',
+    with patch('foundation.storage.archives.shutil.which', return_value='/usr/bin/7z'), patch(
+        'foundation.storage.archives.preflight_system_archive', return_value=None,
+    ), patch('foundation.storage.archives.run_local_command',
              return_value=CommandResult(code=0)), pytest.raises(ValueError, match='符号链接'):
         extract_system_archive(str(source), str(target))
 
@@ -71,7 +71,7 @@ def test_preflight_7z_rejects_posix_symlink_attribute_member(tmp_path, mode):
         'Attributes = A_ -rw-r--r--',
     )
     with patch(
-        'foundation.archives.run_checked_command', side_effect=_listing_run(listing)
+        'foundation.storage.archives.run_checked_command', side_effect=_listing_run(listing)
     ), pytest.raises(ValueError, match='符号链接'):
         preflight_system_archive(str(source), str(tmp_path / 'out'), '7z')
 
@@ -86,7 +86,7 @@ def test_preflight_7z_rejects_symbolic_link_field_member(tmp_path):
         'Attributes = A_',
     )
     with patch(
-        'foundation.archives.run_checked_command', side_effect=_listing_run(listing)
+        'foundation.storage.archives.run_checked_command', side_effect=_listing_run(listing)
     ), pytest.raises(ValueError, match='符号链接'):
         preflight_system_archive(str(source), str(tmp_path / 'out'), '7z')
 
@@ -103,7 +103,7 @@ def test_preflight_7z_accepts_regular_and_directory_members(tmp_path):
         'Attributes = A_ -rw-r--r--',
     )
     with patch(
-        'foundation.archives.run_checked_command', side_effect=_listing_run(listing)
+        'foundation.storage.archives.run_checked_command', side_effect=_listing_run(listing)
     ):
         preflight_system_archive(str(source), str(tmp_path / 'out'), '7z')
 
@@ -119,8 +119,8 @@ def test_preflight_rar_routes_listing_through_7z_and_rejects_symlink(tmp_path):
         'Attributes = A_ lrwxrwxrwx',
     )
     runner = _listing_run(listing)
-    with patch('foundation.archives.shutil.which', return_value='/usr/bin/7z'), patch(
-        'foundation.archives.run_checked_command', side_effect=runner
+    with patch('foundation.storage.archives.shutil.which', return_value='/usr/bin/7z'), patch(
+        'foundation.storage.archives.run_checked_command', side_effect=runner
     ), pytest.raises(ValueError, match='符号链接'):
         preflight_system_archive(str(source), str(tmp_path / 'out'), 'rar')
     assert runner.calls and runner.calls[0][0] == '7z'
@@ -130,8 +130,8 @@ def test_preflight_rar_without_7z_fails_closed(tmp_path):
     source = tmp_path / 'attachment.rar'
     source.write_bytes(b'Rar!\x1a\x07\x01')
     runner = _listing_run('ok.txt\n../escape.txt\n')
-    with patch('foundation.archives.shutil.which', return_value=None), patch(
-        'foundation.archives.run_checked_command', side_effect=runner
+    with patch('foundation.storage.archives.shutil.which', return_value=None), patch(
+        'foundation.storage.archives.run_checked_command', side_effect=runner
     ), pytest.raises(ValueError, match='需要 7z'):
         preflight_system_archive(str(source), str(tmp_path / 'out'), 'rar')
     assert runner.calls == []
@@ -144,12 +144,12 @@ def test_preflight_rar_without_7z_fails_closed(tmp_path):
     '----------\nPath = file.txt\nAttributes = A_\n',
 ])
 def test_preflight_refuses_unknown_member_size_or_listing(tmp_path, listing):
-    with patch('foundation.archives.run_checked_command', side_effect=_listing_run(listing)), pytest.raises(ValueError):
+    with patch('foundation.storage.archives.run_checked_command', side_effect=_listing_run(listing)), pytest.raises(ValueError):
         preflight_system_archive(str(tmp_path / 'file.7z'), str(tmp_path / 'out'), '7z')
 
 
 def test_common_root_does_not_flatten_mixed_root_members():
-    from foundation.archives import strip_common_archive_root
+    from foundation.storage.archives import strip_common_archive_root
 
     names = ['readme.txt', 'suite/readme.txt', 'suite/bin/file']
     assert strip_common_archive_root(names) == ('', [(name, name) for name in names])
@@ -159,7 +159,7 @@ def test_common_root_does_not_flatten_mixed_root_members():
 
 
 def test_reject_absolute_member_even_inside_target(tmp_path):
-    from foundation.archives import safe_extract_member_path
+    from foundation.storage.archives import safe_extract_member_path
 
     with pytest.raises(ValueError):
         safe_extract_member_path(str(tmp_path), str(tmp_path / 'file'))

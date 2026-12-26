@@ -12,7 +12,7 @@ from unittest.mock import patch
 from features.knowledge.external import web_sources
 from features.knowledge.external.web_sources import WebKnowledgeProvider
 from features.redmine import reference_recall
-from foundation.database import connect_readonly
+from foundation.storage.database import connect_readonly
 
 
 def audit(data_root, scratch):

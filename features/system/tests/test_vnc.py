@@ -8,8 +8,8 @@ from features.system.host.vnc import (
     novnc_url,
     vnc_password_temp_path,
 )
-from foundation.command_result import CommandResult
-from foundation.processes import command_reports_running
+from foundation.proc.command_result import CommandResult
+from foundation.proc.processes import command_reports_running
 
 
 class VNCManagerTests(unittest.TestCase):

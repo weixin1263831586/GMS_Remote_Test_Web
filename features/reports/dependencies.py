@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
-from foundation.files import FileUtils
+from foundation.storage.files import FileUtils
 
 
 if TYPE_CHECKING:

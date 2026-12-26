@@ -12,25 +12,25 @@ from features.auth import (
     require_elevated_admin_when_auth_required,
     require_permission_when_auth_required,
 )
-from foundation.command_result import CommandResult, remote_work_unconfirmed
-from foundation.config_paths import default_suites_path
-from foundation.error_model import ApiError, record_internal_error
-from foundation.fastboot_workflow import (
+from foundation.config.paths import default_suites_path
+from foundation.devices.fastboot_workflow import (
     FastbootPreparer,
     adb_state_is_ready,
     fastboot_lists_serial,
     verify_bootloader_reboot,
 )
-from foundation.remote_execution import (
+from foundation.net.remote_execution import (
     begin_remote_execution,
     observe_remote_execution,
     public_remote_execution,
     reconcile_remote_execution,
 )
-from foundation.responses import error_response, success_response
+from foundation.proc.command_result import CommandResult, remote_work_unconfirmed
 from foundation.security import sanitize_device_ids
 from foundation.ssh_runtime.connection import open_sftp_channel
-from foundation.tasks import run_in_bulkhead, run_owned_thread
+from foundation.task_runtime.tasks import run_in_bulkhead, run_owned_thread
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.responses import error_response, success_response
 
 from . import runtime
 from .locks import device_lock_manager

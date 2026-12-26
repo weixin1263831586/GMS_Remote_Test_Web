@@ -364,7 +364,7 @@
 <div id="workflow-pane-create" class="modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="workflow-pane-create-title">
   <div class="modal-content modal-xl modal-pin tech-dialog tech-dialog--ats-create">
     {{MODAL_PERIMETER}}
-    <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon"><use href="/static/icons/ui.svg#edit"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title" id="workflow-pane-create-title">新建自动化任务</h2></div><div class="tech-header-actions modal-window-header-actions" role="group" aria-label="自动化任务窗口操作"><button type="button" id="ats-create-minimize" class="modal-window-minimize" data-click="minimizeAtsCreateDialog" aria-label="缩小新建自动化任务" title="缩小新建自动化任务"><span class="modal-window-minimize-glyph" aria-hidden="true">−</span></button><button type="button" class="modal-close" data-click="closeAtsDialog" aria-label="关闭">&times;</button></div><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true"><path d="M0 15H490L506 1H740" vector-effect="non-scaling-stroke"/></svg></div>
+    <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon"><use href="/static/icons/ui.svg#edit"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title" id="workflow-pane-create-title">新建自动化任务</h2></div><div class="tech-header-actions modal-window-header-actions" role="group" aria-label="自动化任务窗口操作"><button type="button" id="ats-create-minimize" class="modal-window-minimize" data-click="minimizeAtsCreateDialog" aria-label="缩小新建自动化任务" title="缩小新建自动化任务"><span class="modal-window-minimize-glyph" aria-hidden="true">−</span></button><button type="button" class="modal-close" data-click="closeAtsDialog" aria-label="关闭">&times;</button></div>{{MODAL_HEADER_RULE_COMPACT}}</div>
     <div class="modal-body ats-modal-body modal-body--nested-scroll">
         <div class="task-wizard-toolbar">
             <nav class="ui-segmented task-wizard-steps" aria-label="任务创建步骤">
@@ -636,7 +636,8 @@
                             <button type="button" data-click="useDefaultWorkflowWifi" data-busy-size="long">使用默认 Wi-Fi</button>
                         </div>
                         <div id="automation-wifi-ssid-field">
-                            <input class="ui-control ui-control--dense" id="automation-wifi-ssid" maxlength="32" aria-label="已配置的 Wi-Fi SSID" data-input="invalidateRunPreflight" placeholder="请输入已配置的 SSID" disabled>
+                            <input class="ui-control ui-control--dense" id="automation-wifi-ssid" list="automation-wifi-ssid-options" maxlength="32" aria-label="已配置的 Wi-Fi SSID" data-input="invalidateRunPreflight" placeholder="输入或下拉选择已配置/历史 Wi-Fi SSID" autocomplete="off" disabled>
+                            <datalist id="automation-wifi-ssid-options"></datalist>
                         </div>
                         <div class="compact-stack" data-stage-retry-options="device" role="group" aria-label="Wi-Fi 连接重试">
                             <div class="compact-stack" data-stage-retry-fields="device"></div>

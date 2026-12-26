@@ -8,7 +8,7 @@ from datetime import timedelta
 from typing import Any
 
 from foundation.auth.constants import DEFAULT_AGENT_TOKEN_DAYS, CurrentUser
-from foundation.timestamps import parse_utc, utc_iso_stored, utc_now
+from foundation.observability.timestamps import parse_utc, utc_iso_stored, utc_now
 
 from .agent_tokens import coerce_expires_days
 

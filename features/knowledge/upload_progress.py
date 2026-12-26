@@ -1,7 +1,7 @@
 """Request-scoped document import lifecycle and phase-specific progress.
 
 Registration, the execution fence, lease renewal and terminal transitions all
-go through :class:`foundation.task_execution.OwnedExecution`; this module keeps
+go through :class:`foundation.task_runtime.execution.OwnedExecution`; this module keeps
 only what is specific to knowledge import: the browser progress mapping, the
 decoder subphase overlay and the cross-database import receipt.
 """
@@ -17,11 +17,10 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from threading import Event, Lock
 
-from foundation.database import connect_readonly, connect_sqlite
 from foundation.documents.progress import DocumentDecodeCancelledError, document_cancellation
-from foundation.error_model import ApiError
-from foundation.task_execution import OwnedExecution
-from foundation.task_lifecycle import (
+from foundation.storage.database import connect_readonly, connect_sqlite
+from foundation.task_runtime.execution import OwnedExecution
+from foundation.task_runtime.lifecycle import (
     TaskIdentity,
     TaskKindContract,
     TaskPhase,
@@ -31,9 +30,10 @@ from foundation.task_lifecycle import (
     idempotency_key,
     register_task_kind,
 )
-from foundation.task_registry import LEASE_TTL, TaskRegistryError
 from foundation.task_runtime.mirror import bound_task_registry
-from foundation.tasks import renew_lease_until_lost, run_owned_thread
+from foundation.task_runtime.registry import LEASE_TTL, TaskRegistryError
+from foundation.task_runtime.tasks import renew_lease_until_lost, run_owned_thread
+from foundation.web.error_model import ApiError
 
 from .storage import ImportReceiptRecorder
 

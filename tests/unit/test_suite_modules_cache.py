@@ -3,14 +3,14 @@ from threading import Barrier
 from unittest.mock import Mock
 
 from features.cluster.jobs import cluster_test_execution as workflow
-from foundation.cache import TTLCache
+from foundation.storage.cache import TTLCache
 
 
 def test_module_cache_normalizes_paths_isolates_results_and_expires(tmp_path, monkeypatch):
     cache = TTLCache(30, max_entries=32)
     monkeypatch.setattr(workflow, '_suite_modules_cache', cache)
     now = [100.0]
-    monkeypatch.setattr('foundation.cache.time.monotonic', lambda: now[0])
+    monkeypatch.setattr('foundation.storage.cache.time.monotonic', lambda: now[0])
     (tmp_path / 'First.config').touch()
     first = workflow._list_suite_modules(str(tmp_path))
     first.clear()

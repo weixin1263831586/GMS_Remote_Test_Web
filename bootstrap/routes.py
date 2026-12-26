@@ -109,8 +109,8 @@ from foundation.config import (
     PROJECT_ROOT,
     config_manager,
 )
-from foundation.files import FileUtils
-from foundation.processes import run_local_shell_command
+from foundation.proc.processes import run_local_shell_command
+from foundation.storage.files import FileUtils
 from foundation.transfer import (
     TransferStore,
     configure_transfer_protocol,
@@ -307,7 +307,7 @@ def include_routes(app: FastAPI, templates, services=None) -> None:
             ),
         )
         configure_redmine_service(services.redmine)
-        from foundation.config_paths import automation_profiles_path, build_servers_path
+        from foundation.config.paths import automation_profiles_path, build_servers_path
 
         profiles_path = automation_profiles_path(services.settings.project_root)
 

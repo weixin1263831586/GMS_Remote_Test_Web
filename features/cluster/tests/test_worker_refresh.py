@@ -74,7 +74,7 @@ class RefreshWorkerInventoryTests(unittest.TestCase):
         """等待窗耗尽仍未注册则维持 404（远端 worker 不存在场景）。"""
         with tempfile.TemporaryDirectory() as tmp:
             repo = ClusterRepository(Path(tmp) / "cluster.sqlite3")
-            from foundation.error_model import register_api_error_handler
+            from foundation.web.error_model import register_api_error_handler
 
             app = FastAPI()
             register_api_error_handler(app)

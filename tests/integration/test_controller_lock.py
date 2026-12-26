@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from foundation.process_sync import controller_process_lock
+from foundation.proc.sync import controller_process_lock
 
 
 class ControllerLockTests(unittest.TestCase):
@@ -22,7 +22,7 @@ class ControllerLockTests(unittest.TestCase):
                             "-c",
                             """
 from pathlib import Path
-from foundation.process_sync import controller_process_lock
+from foundation.proc.sync import controller_process_lock
 import sys
 try:
     with controller_process_lock(Path(sys.argv[1])):

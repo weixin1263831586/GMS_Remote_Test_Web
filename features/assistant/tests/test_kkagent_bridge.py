@@ -14,7 +14,7 @@ from aiohttp.test_utils import TestServer
 from features.assistant import kkagent_bridge as bridge
 from features.kkagent import config as gateway_config
 from features.kkagent import extract_turn_events, read_bounded, restricted_runtime, run_headless_turn
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 @pytest.fixture(autouse=True)

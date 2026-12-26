@@ -1,6 +1,6 @@
 """System-owned public feature interfaces."""
 
-from foundation.security_audit import security_audit_logger
+from foundation.security.audit import security_audit_logger
 
 from .agent_package.registry import agent_install_sh
 from .api import (

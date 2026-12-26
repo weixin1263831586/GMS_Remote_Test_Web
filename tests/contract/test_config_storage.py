@@ -6,8 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from foundation.config import ConfigManager
-from foundation.private_config import read_json_object, write_private_json
-from foundation.runtime_config_store import RuntimeConfigStore
+from foundation.config.private import read_json_object, write_private_json
+from foundation.config.runtime_store import RuntimeConfigStore
 from scripts.backup.gms_backup import _stage_sources
 
 
@@ -38,7 +38,7 @@ def test_corrupt_partition_preserves_other_reads_but_blocks_writes(tmp_path):
 
 
 def test_runtime_transaction_recovers_failed_multi_file_write(tmp_path, monkeypatch):
-    from foundation import runtime_config_store as module
+    from foundation.config import runtime_store as module
 
     store = RuntimeConfigStore(tmp_path)
     original = {"sidebar_order": ["old"], "ubuntu_user": "operator", "redmine_auth": {"encrypted_password": "fixture"}}
@@ -144,7 +144,7 @@ def test_shared_atomic_writer_preserves_json_formats_and_previous_file(tmp_path,
 
     import pytest
 
-    from foundation import private_config
+    from foundation.config import private as private_config
 
     value = {"name": "中文", "items": [1, 2]}
     target = tmp_path / "prefs.json"

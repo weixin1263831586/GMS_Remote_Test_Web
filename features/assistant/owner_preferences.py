@@ -12,10 +12,10 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from foundation.config_paths import sanitize_owner_id
-from foundation.private_config import write_atomic_text
-from foundation.redaction import redact_sensitive_text
-from foundation.timestamps import utc_now
+from foundation.config.paths import sanitize_owner_id
+from foundation.config.private import write_atomic_text
+from foundation.observability.timestamps import utc_now
+from foundation.security.redaction import redact_sensitive_text
 
 
 _LOCK = threading.Lock()

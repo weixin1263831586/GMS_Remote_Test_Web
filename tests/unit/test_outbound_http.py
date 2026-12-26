@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from foundation.outbound import ResolvedOutboundTarget, UnsafeOutboundURL, open_outbound
+from foundation.net.outbound import ResolvedOutboundTarget, UnsafeOutboundURL, open_outbound
 
 
 def test_pinned_transport_uses_validated_ip_and_preserves_host(monkeypatch):

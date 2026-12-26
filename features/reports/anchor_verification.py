@@ -41,7 +41,7 @@ import time
 from typing import Any
 
 from features.sdk import search_indexed_paths
-from foundation.redaction import redact_sensitive_text
+from foundation.security.redaction import redact_sensitive_text
 
 
 logger = logging.getLogger(__name__)

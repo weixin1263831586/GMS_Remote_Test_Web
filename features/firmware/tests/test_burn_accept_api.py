@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 
 from features.auth import CurrentUser
 from features.firmware import api, runtime, task_contract
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 from foundation.task_runtime.mirror import bound_task_registry
 
 
@@ -219,7 +219,7 @@ class AcceptedBurnTests(unittest.TestCase):
 
     def test_restart_reconciliation_closes_an_interrupted_accepted_burn(self):
         """进程消失后无人持有围栏：启动对账必须收口，否则轮询永不结束。"""
-        from foundation.task_lifecycle import startup_recovery_kinds
+        from foundation.task_runtime.lifecycle import startup_recovery_kinds
 
         # bootstrap 只对声明了启动对账的种类调用 reconcile_interrupted。
         self.assertIn(task_contract.KIND, startup_recovery_kinds())
@@ -232,7 +232,7 @@ class AcceptedBurnTests(unittest.TestCase):
         self.assertFalse(registry.get(burn.execution_id, owner_id="acct-a").terminal)
         # 模拟新 Controller 实例：原执行进程已不存在。
         with patch(
-            "foundation.task_registry._owner_is_live", return_value=False,
+            "foundation.task_runtime.registry._owner_is_live", return_value=False,
         ):
             closed = registry.reconcile_interrupted(kind=task_contract.KIND)
         self.assertIn(burn.execution_id, closed)

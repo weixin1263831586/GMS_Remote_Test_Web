@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from features.automation.artifacts import artifact_download_progress, flash_staging_progress
 from features.automation.models import TERMINAL_STATUSES
+from foundation.observability.timestamps import parse_utc, utc_now
 from foundation.ports import cluster as cluster_port
-from foundation.timestamps import parse_utc, utc_now
 
 
 # A running module whose last report is older than this is shown as stale: the

@@ -5,9 +5,10 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from foundation.database import sqlite_transaction
-from foundation.sqlite_store import SqliteStore
-from foundation.task_lifecycle import (
+from foundation.observability.timestamps import local_clock, register_sqlite_time_functions, utc_iso
+from foundation.storage.database import sqlite_transaction
+from foundation.storage.sqlite_store import SqliteStore
+from foundation.task_runtime.lifecycle import (
     TaskKindContract,
     TaskPhase,
     TaskScope,
@@ -26,7 +27,6 @@ from foundation.task_runtime.mirror import (
     stage_task_mirror,
     summarize_task_outbox,
 )
-from foundation.timestamps import local_clock, register_sqlite_time_functions, utc_iso
 
 from ..users import (
     DB_PATH,
@@ -289,7 +289,7 @@ class RepositorySchemaMixin(SqliteStore):
 
     def reset(self) -> None:
         """Delete archived data and derived journal vectors under the indexing lock."""
-        from foundation.process_sync import hold_sync_lock
+        from foundation.proc.sync import hold_sync_lock
         from foundation.retrieval import VectorIndex
 
         from ..knowledge.journal_semantic import journal_index_location

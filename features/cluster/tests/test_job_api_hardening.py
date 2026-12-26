@@ -504,7 +504,7 @@ class ClusterJobApiHardeningTests(unittest.TestCase):
         self.previous_service = cluster_api.cluster_service
         cluster_api.cluster_service = ClusterService(self.repo)
         app = FastAPI()
-        from foundation.error_model import register_api_error_handler
+        from foundation.web.error_model import register_api_error_handler
         register_api_error_handler(app)
 
         @app.middleware("http")

@@ -18,7 +18,7 @@ from features.apk import runtime
 from features.apk import service as apk
 from features.apk.runtime import ApkRuntime
 from features.auth import CurrentUser
-from foundation import files as evidence_files
+from foundation.storage import files as evidence_files
 
 
 # NUL, a malformed UTF-8 byte pair, and a multi-byte character cut in half:
@@ -43,8 +43,8 @@ def apk_env(tmp_path):
         apk_upload_locks_lock=threading.RLock(),
         background_tasks=set(),
     )
-    from foundation.task_registry import TaskRegistry
     from foundation.task_runtime import mirror as task_mirror
+    from foundation.task_runtime.registry import TaskRegistry
 
     previous = replace(runtime.get_runtime())
     previous_registry = task_mirror._registry

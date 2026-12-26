@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
-from foundation.networking import parse_host_address, split_host_port
+from foundation.net.networking import parse_host_address, split_host_port
 
 from .. import runtime
 from .linux_source import ensure_ubuntu_usbip_server

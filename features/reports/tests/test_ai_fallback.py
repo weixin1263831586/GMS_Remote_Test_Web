@@ -11,7 +11,7 @@ from features.reports.ai_diagnosis import (
 )
 from features.reports.api_helpers import AnalysisMode
 from features.reports.dependencies import ReportDependencies, configure_report_dependencies
-from foundation.files import FileUtils
+from foundation.storage.files import FileUtils
 
 
 class ReportDependencyTests(unittest.TestCase):

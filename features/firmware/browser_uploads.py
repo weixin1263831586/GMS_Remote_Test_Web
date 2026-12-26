@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 from foundation.config import settings
-from foundation.files import sha256_file
+from foundation.storage.files import sha256_file
 
 
 def _owner_key(owner_id: str) -> str:

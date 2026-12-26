@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from features.ops import disk_artifacts
-from foundation.ops_port import (
+from foundation.ports.ops import (
     ArtifactBreakdown,
     ArtifactItem,
     DiskInventoryResult,

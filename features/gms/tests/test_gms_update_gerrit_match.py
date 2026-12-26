@@ -541,7 +541,7 @@ def test_match_cache_is_bounded_and_connection_changes_invalidate(monkeypatch):
 
 def test_match_cache_removes_expired_entries(monkeypatch):
     from features.gms import gerrit_match
-    from foundation import cache as cache_module
+    from foundation.storage import cache as cache_module
 
     detail = f'https://android.googlesource.com/platform/frameworks/av/+/{SHA}'
 

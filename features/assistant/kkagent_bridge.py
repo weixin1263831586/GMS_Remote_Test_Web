@@ -60,7 +60,7 @@ _last_turn_state: dict[str, str] = {'state': 'unknown', 'detail': '', 'at': ''}
 
 
 def _record_turn_state(ok: bool, detail: str = '', error_code: str = '') -> None:
-    from foundation.timestamps import utc_iso
+    from foundation.observability.timestamps import utc_iso
 
     _last_turn_state.update(
         {

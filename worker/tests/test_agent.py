@@ -11,9 +11,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from foundation.command_result import CommandResult
-from foundation.log_setup import request_correlation
-from foundation.remote_execution import begin_remote_execution, load_remote_execution
+from foundation.net.remote_execution import begin_remote_execution, load_remote_execution
+from foundation.observability.log_setup import request_correlation
+from foundation.proc.command_result import CommandResult
 from worker.app import WorkerAgent, manage_local_vnc, restart_local_vnc
 from worker.client import ControllerClient
 from worker.config import WorkerConfig

@@ -13,7 +13,7 @@ from features.automation import api
 from features.automation.models import AutomationRunCreateRequest
 from features.automation.repository import AutomationStore
 from features.automation.service import AutomationService
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 from tests.support.cluster_doubles import service_double
 
 

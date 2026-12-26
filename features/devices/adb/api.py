@@ -12,9 +12,9 @@ from features.auth import (
     ensure_agent_worker_allowed,
     require_permission_when_auth_required,
 )
-from foundation.error_model import ApiError, record_internal_error
 from foundation.ports.cluster import authenticate_worker
-from foundation.responses import error_response
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.responses import error_response
 
 from ..models import (
     ADBForwardStartRequest,

@@ -12,7 +12,7 @@ import sqlite3
 from contextlib import closing
 from typing import Any
 
-from foundation.timestamps import utc_iso
+from foundation.observability.timestamps import utc_iso
 
 from ..utils import build_search_fts_query
 from .schema import KnowledgeSchemaMixin

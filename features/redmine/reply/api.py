@@ -13,8 +13,8 @@ from features.auth import (
 )
 from features.redmine.api import get_redmine_config_for_request
 from features.redmine.client import RedmineClient
-from foundation.error_model import ApiError, record_internal_error
-from foundation.responses import error_response, success_response
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.responses import error_response, success_response
 
 
 logger = logging.getLogger(__name__)

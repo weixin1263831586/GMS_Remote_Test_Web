@@ -12,12 +12,12 @@ import uuid
 
 import paramiko
 
-from foundation.error_model import ApiError, record_internal_error
 from foundation.ports import cluster as cluster_port
 from foundation.ports.cluster import (
     acquire_operation_claim,
     device_claims,
 )
+from foundation.web.error_model import ApiError, record_internal_error
 
 from ..deployment import execution as deployment_execution
 from ..deployment import service as deployment

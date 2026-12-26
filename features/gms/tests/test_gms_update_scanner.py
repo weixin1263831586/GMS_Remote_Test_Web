@@ -19,7 +19,7 @@ from features.gms.parsers.mainline import KnownIssue, ReleasePage
 from features.gms.repository import connect
 from features.gms.scan_locks import acquire_sources, busy_sources, release_sources
 from features.gms.sources import SOURCES, TASK_SOURCES, sources_for_tasks
-from foundation.error_model import ApiError, register_api_error_handler
+from foundation.web.error_model import ApiError, register_api_error_handler
 
 
 CTS=next(s.url for s in SOURCES if s.key=='cts_downloads')
@@ -518,7 +518,7 @@ def test_scan_finish_does_not_overwrite_an_interrupted_run(tmp_path):
 
 
 def test_failed_process_does_not_rewrite_a_completed_scan(tmp_path, monkeypatch):
-    from foundation.command_result import CommandResult
+    from foundation.proc.command_result import CommandResult
 
     path = tmp_path / 'gms_update.sqlite3'
     monkeypatch.setattr(service, 'DB_PATH', path)

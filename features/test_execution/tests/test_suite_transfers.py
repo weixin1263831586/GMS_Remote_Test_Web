@@ -10,8 +10,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from features.test_execution import suite_remote_publish, suite_transfers
-from foundation.command_result import CommandResult
-from foundation.error_model import ApiError
+from foundation.proc.command_result import CommandResult
+from foundation.web.error_model import ApiError
 
 
 class _Store:

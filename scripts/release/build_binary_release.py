@@ -31,8 +31,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from foundation.native_tools import compiled_worker_members, write_compiled_worker_manifest  # noqa: E402
-from foundation.runtime_env import env_get  # noqa: E402
+from foundation.config.runtime_env import env_get  # noqa: E402
+from foundation.media.native_tools import compiled_worker_members, write_compiled_worker_manifest  # noqa: E402
 from scripts.release.compiled_entry import REQUIRED_SOFTWARE_ASSETS  # noqa: E402
 from scripts.release.release_identity import archive_name, source_commit  # noqa: E402
 

@@ -4,7 +4,7 @@ import hashlib
 import re
 from pathlib import Path
 
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 def owner_storage_key(owner_id: str) -> str:

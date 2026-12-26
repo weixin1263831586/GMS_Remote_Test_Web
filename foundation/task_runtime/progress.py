@@ -9,9 +9,9 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
+from foundation.observability.timestamps import try_parse_utc, utc_now
 from foundation.task_runtime.lifecycle import TaskPhase
 from foundation.task_runtime.registry import TaskExecution, TaskRecord, TaskRegistry
-from foundation.timestamps import try_parse_utc, utc_now
 
 
 class TaskStageReporter:

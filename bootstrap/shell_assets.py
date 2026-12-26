@@ -15,7 +15,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import Response
 from starlette.staticfiles import NotModifiedResponse, StaticFiles
 
-from foundation.browser_assets import StaticAssetVersioner
+from foundation.web.browser_assets import StaticAssetVersioner
 
 
 _RUNTIME_SCRIPT = re.compile(

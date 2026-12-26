@@ -17,8 +17,8 @@ import json
 import logging
 from typing import Any
 
-from foundation.error_model import record_internal_error
-from foundation.tasks import start_daemon_thread
+from foundation.task_runtime.tasks import start_daemon_thread
+from foundation.web.error_model import record_internal_error
 
 
 logger = logging.getLogger(__name__)

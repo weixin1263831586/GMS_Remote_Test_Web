@@ -13,9 +13,9 @@ from features.redmine import (
     get_analysis_events_for_assistant,
     get_analysis_for_assistant,
 )
-from foundation.error_model import ApiError
-from foundation.tasks import finish_keyed_task
-from foundation.timestamps import elapsed_seconds
+from foundation.observability.timestamps import elapsed_seconds
+from foundation.task_runtime.tasks import finish_keyed_task
+from foundation.web.error_model import ApiError
 
 from .response import ToolResult
 from .route_invocation import guarded_tool_call

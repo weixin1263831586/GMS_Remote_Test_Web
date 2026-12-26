@@ -16,15 +16,15 @@ from features.auth import (
     require_identity_context,
 )
 from features.devices import ssh_connection_failed_response
-from foundation.archives import (
+from foundation.storage.archives import (
     derive_suite_dir_name_from_archive,
     is_complete_archive_file,
     sanitize_suite_dir_name,
     sanitize_suite_filename_from_url,
 )
-from foundation.error_model import ApiError, record_internal_error
-from foundation.errors import handle_api_errors
-from foundation.responses import error_response, success_response
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.errors import handle_api_errors
+from foundation.web.responses import error_response, success_response
 
 from . import runtime, suite_remote_publish, suite_transfers
 from .models import (

@@ -8,7 +8,7 @@ for which account, or whether it ever reached a terminal state — and a restart
 Controller could not tell "no burn" from "burn of unknown outcome".
 
 This module declares the kind's contract and registers the running burn in
-``foundation.task_registry``. The flasher keeps everything it already owns (the
+``foundation.task_runtime.registry``. The flasher keeps everything it already owns (the
 per-device results, locks, approval consumption); the registry owns identity,
 status and the event log, so the burn is observable from another process and
 after a restart.
@@ -26,12 +26,18 @@ import uuid
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from foundation.error_model import ApiError
-from foundation.task_execution import OwnedExecution
-from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, idempotency_key, register_task_kind
-from foundation.task_registry import TaskRegistryError
+from foundation.observability.timestamps import try_parse_utc, utc_now
+from foundation.task_runtime.execution import OwnedExecution
+from foundation.task_runtime.lifecycle import (
+    TaskKindContract,
+    TaskPhase,
+    TaskScope,
+    idempotency_key,
+    register_task_kind,
+)
 from foundation.task_runtime.mirror import bound_task_registry
-from foundation.timestamps import try_parse_utc, utc_now
+from foundation.task_runtime.registry import TaskRegistryError
+from foundation.web.error_model import ApiError
 
 
 logger = logging.getLogger(__name__)
@@ -78,7 +84,7 @@ class BurnTask:
 
     ``owner_id`` is the resource owner (the device-fencing identity) and
     ``actor_id`` the acting principal. Registration, lease heartbeat, and
-    fencing are delegated to ``foundation.task_execution.OwnedExecution``; this
+    fencing are delegated to ``foundation.task_runtime.execution.OwnedExecution``; this
     class owns only firmware batch classification and non-resumable close rules.
     """
 

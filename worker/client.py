@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from foundation.outbound import (
+from foundation.net.outbound import (
     UnsafeOutboundURL,
     open_outbound,
     resolve_outbound_target,

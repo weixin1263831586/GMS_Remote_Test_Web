@@ -12,7 +12,7 @@ from contextlib import suppress
 from anyio import fail_after
 from starlette.requests import HTTPConnection
 
-from foundation.websocket_registry import websocket_registry
+from foundation.net.websocket_registry import websocket_registry
 
 from .service import AUTH_COOKIE_NAME, auth_service
 

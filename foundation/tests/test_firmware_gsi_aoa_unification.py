@@ -10,11 +10,11 @@ from foundation.aoa.recovery_policy import (
     extract_device_aoa_context,
     format_post_burn_aoa_failure,
 )
-from foundation.fastboot_workflow import (
+from foundation.devices.fastboot_workflow import (
     build_gsi_burn_argv,
     diagnose_gsi_burn_failure,
 )
-from foundation.firmware_flash_policy import (
+from foundation.devices.firmware_flash_policy import (
     confirm_upgrade_tool_stage_output,
     format_rockusb_loader_listing_error,
     is_rockusb_ld_empty,

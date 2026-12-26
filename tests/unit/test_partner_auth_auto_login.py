@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import requests
 
-from foundation import partner_android
+from foundation.security import partner_android
 
 
 class IsAuthFailureTests(unittest.TestCase):
@@ -100,10 +100,10 @@ class LaunchLoginBrowserTests(unittest.TestCase):
         # CI Runner 没有桌面 X11 socket：显示环境探测一并 mock（生产代码
         # 的无头检查保留，由 test_skips_when_display_socket_missing 单独验证）。
         with patch.dict(os.environ, {"GMS_PARTNER_ANDROID_AUTO_LOGIN": "1"}), \
-                patch("foundation.partner_android._auto_login_display_environment",
+                patch("foundation.security.partner_android._auto_login_display_environment",
                       return_value={"DISPLAY": ":0"}), \
-                patch("foundation.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
-                patch("foundation.partner_android.open_process_group") as popen:
+                patch("foundation.security.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
+                patch("foundation.security.partner_android.open_process_group") as popen:
             launched = partner_android.launch_login_browser(
                 "https://docs.partner.android.com/x", reason="test", verbose=False)
 
@@ -118,8 +118,8 @@ class LaunchLoginBrowserTests(unittest.TestCase):
 
     def test_disabled_by_default(self):
         # 未设置环境变量时必须不弹窗：服务端不应擅自打开桌面浏览器。
-        with patch("foundation.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
-                patch("foundation.partner_android.open_process_group") as popen:
+        with patch("foundation.security.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
+                patch("foundation.security.partner_android.open_process_group") as popen:
             launched = partner_android.launch_login_browser("https://docs.partner.android.com/x")
 
         self.assertFalse(launched)
@@ -128,10 +128,10 @@ class LaunchLoginBrowserTests(unittest.TestCase):
     def test_debounces_recent_launch(self):
         Path(self.marker).write_text(f"{int(time.time())}\tbefore\n", encoding="utf-8")
         with patch.dict(os.environ, {"GMS_PARTNER_ANDROID_AUTO_LOGIN": "1"}), \
-                patch("foundation.partner_android._auto_login_display_environment",
+                patch("foundation.security.partner_android._auto_login_display_environment",
                       return_value={"DISPLAY": ":0"}), \
-                patch("foundation.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
-                patch("foundation.partner_android.open_process_group") as popen:
+                patch("foundation.security.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
+                patch("foundation.security.partner_android.open_process_group") as popen:
             launched = partner_android.launch_login_browser("https://docs.partner.android.com/x")
 
         self.assertFalse(launched)
@@ -139,8 +139,8 @@ class LaunchLoginBrowserTests(unittest.TestCase):
 
     def test_disabled_by_env(self):
         with patch.dict(os.environ, {"GMS_PARTNER_ANDROID_AUTO_LOGIN": "0"}), \
-                patch("foundation.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
-                patch("foundation.partner_android.open_process_group") as popen:
+                patch("foundation.security.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
+                patch("foundation.security.partner_android.open_process_group") as popen:
             launched = partner_android.launch_login_browser("https://docs.partner.android.com/x")
 
         self.assertFalse(launched)
@@ -149,10 +149,10 @@ class LaunchLoginBrowserTests(unittest.TestCase):
     def test_enabled_by_env_truthy_value(self):
         # 同 test_launches_firefox_on_host_display：CI 无 X11 socket，探测 mock。
         with patch.dict(os.environ, {"GMS_PARTNER_ANDROID_AUTO_LOGIN": "true"}), \
-                patch("foundation.partner_android._auto_login_display_environment",
+                patch("foundation.security.partner_android._auto_login_display_environment",
                       return_value={"DISPLAY": ":0"}), \
-                patch("foundation.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
-                patch("foundation.partner_android.open_process_group") as popen:
+                patch("foundation.security.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
+                patch("foundation.security.partner_android.open_process_group") as popen:
             launched = partner_android.launch_login_browser("https://docs.partner.android.com/x")
 
         self.assertTrue(launched)
@@ -164,8 +164,8 @@ class LaunchLoginBrowserTests(unittest.TestCase):
         with patch.dict(os.environ, {
             "GMS_PARTNER_ANDROID_AUTO_LOGIN": "1",
             "GMS_PARTNER_AUTO_LOGIN_DISPLAY": ":99",
-        }), patch("foundation.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
-                patch("foundation.partner_android.open_process_group") as popen:
+        }), patch("foundation.security.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
+                patch("foundation.security.partner_android.open_process_group") as popen:
             launched = partner_android.launch_login_browser("https://docs.partner.android.com/x")
 
         self.assertFalse(launched)
@@ -173,10 +173,10 @@ class LaunchLoginBrowserTests(unittest.TestCase):
 
     def test_skips_when_firefox_missing(self):
         with patch.dict(os.environ, {"GMS_PARTNER_ANDROID_AUTO_LOGIN": "1"}), \
-                patch("foundation.partner_android._auto_login_display_environment",
+                patch("foundation.security.partner_android._auto_login_display_environment",
                       return_value={"DISPLAY": ":0"}), \
-                patch("foundation.partner_android.shutil.which", return_value=None), \
-                patch("foundation.partner_android.open_process_group") as popen:
+                patch("foundation.security.partner_android.shutil.which", return_value=None), \
+                patch("foundation.security.partner_android.open_process_group") as popen:
             launched = partner_android.launch_login_browser("https://docs.partner.android.com/x")
 
         self.assertFalse(launched)
@@ -193,22 +193,22 @@ class LaunchLoginBrowserTests(unittest.TestCase):
             "",                                            # 空
         ):
             with self.subTest(url=url), \
-                    patch("foundation.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
-                    patch("foundation.partner_android._auto_login_display_environment",
+                    patch("foundation.security.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
+                    patch("foundation.security.partner_android._auto_login_display_environment",
                           return_value={"DISPLAY": ":0"}), \
                     patch.dict(os.environ, {"GMS_PARTNER_ANDROID_AUTO_LOGIN": "1"}), \
-                    patch("foundation.partner_android.open_process_group") as popen:
+                    patch("foundation.security.partner_android.open_process_group") as popen:
                 launched = partner_android.launch_login_browser(url, reason="test")
 
             self.assertFalse(launched)
             popen.assert_not_called()
 
     def test_accepts_trusted_android_and_google_hosts(self):
-        with patch("foundation.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
-                patch("foundation.partner_android._auto_login_display_environment",
+        with patch("foundation.security.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
+                patch("foundation.security.partner_android._auto_login_display_environment",
                       return_value={"DISPLAY": ":0"}), \
                 patch.dict(os.environ, {"GMS_PARTNER_ANDROID_AUTO_LOGIN": "1"}), \
-                patch("foundation.partner_android.open_process_group") as popen:
+                patch("foundation.security.partner_android.open_process_group") as popen:
             for url in ("https://docs.partner.android.com/mainline/release/release-notes",
                         "https://security.google.com/x"):
                 Path(self.marker).unlink(missing_ok=True)  # 绕过去抖，逐一验证主机

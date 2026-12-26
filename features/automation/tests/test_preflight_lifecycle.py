@@ -23,13 +23,13 @@ from features.build.gerrit_workspace import (
     PREFLIGHT_SSH_TIMEOUT_SECONDS,
     patch_compatibility_command,
 )
-from foundation.error_model import ApiError
-from foundation.task_registry import (
+from foundation.task_runtime.registry import (
     TaskExecution,
     TaskRegistry,
     TaskRegistryError,
     default_registry_path,
 )
+from foundation.web.error_model import ApiError
 
 
 def _human(name: str = "alice") -> CurrentUser:
@@ -276,7 +276,7 @@ def test_async_preflight_task_supports_cancellation_and_restart_reconcile(tmp_pa
         actor_id=alice.id,
     )
     registry.update(rec.task_id, status="running", owner_id=alice.resource_owner_id, execution=rec.execution)
-    with registry._read_lock if hasattr(registry, "_read_lock") else patch("foundation.task_registry.TaskRegistry"):
+    with registry._read_lock if hasattr(registry, "_read_lock") else patch("foundation.task_runtime.registry.TaskRegistry"):
         pass
     import sqlite3
 

@@ -4,7 +4,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from features.redmine.daily_brief.models import derive_data_quality
-from foundation.timestamps import elapsed_seconds, parse_utc, register_sqlite_time_functions, utc_iso
+from foundation.observability.timestamps import elapsed_seconds, parse_utc, register_sqlite_time_functions, utc_iso
 
 
 def test_equivalent_instants_and_precision():
@@ -44,7 +44,7 @@ def test_zulu_parser_accepts_python310_iso_format():
 
 
 def test_instant_time_key_and_explicit_seconds_offset():
-    from foundation.timestamps import instant_time_key, utc_iso_seconds_offset
+    from foundation.observability.timestamps import instant_time_key, utc_iso_seconds_offset
 
     assert instant_time_key("2026-11-30T16:21:11+08:00") == instant_time_key("2026-11-30T08:21:11Z")
     assert instant_time_key("invalid") is None
@@ -53,7 +53,7 @@ def test_instant_time_key_and_explicit_seconds_offset():
 
 def test_redmine_explicit_instants_and_source_policy():
     from features.redmine.utils import parse_iso, to_iso8601
-    from foundation.timestamps import try_parse_utc
+    from foundation.observability.timestamps import try_parse_utc
 
     assert parse_iso("2026-12-02T10:12:41+08:00") == parse_iso("2026-12-02T02:12:41Z")
     assert to_iso8601("2026-12-02T10:12:41+08:00") == "2026-12-02T02:12:41Z"
@@ -69,7 +69,7 @@ def test_shared_schedule_preserves_gap_and_fold_policies():
     from datetime import time
     from zoneinfo import ZoneInfo
 
-    from foundation.timestamps import next_wall_occurrence
+    from foundation.observability.timestamps import next_wall_occurrence
 
     zone = ZoneInfo("America/New_York")
     spring = parse_utc("2026-03-08T06:00:00Z")
@@ -93,7 +93,7 @@ def test_external_timestamp_precision_and_gerrit_utc_bucket():
 def test_calendar_labels_and_explicit_instants():
     from zoneinfo import ZoneInfo
 
-    from foundation.timestamps import instant_time_key, local_calendar_date
+    from foundation.observability.timestamps import instant_time_key, local_calendar_date
 
     assert local_calendar_date("2026-12-02", zone=ZoneInfo("America/Los_Angeles")) == "2026-12-02"
     assert local_calendar_date("2026-12-01T23:59:58Z", zone=ZoneInfo("Asia/Shanghai")) == "2026-12-02"

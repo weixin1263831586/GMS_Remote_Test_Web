@@ -7,13 +7,13 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from foundation.auth.constants import ROLE_PERMISSIONS, CurrentUser
-from foundation.cache import TTLCache
 from foundation.config import config_manager
-from foundation.error_model import ApiError
-from foundation.networking import get_client_ip
-from foundation.responses import error_response, success_response
+from foundation.net.networking import get_client_ip
 from foundation.security import secrets_equal
 from foundation.ssh_runtime.client import SSHD_INSTALL_GUIDE
+from foundation.storage.cache import TTLCache
+from foundation.web.error_model import ApiError
+from foundation.web.responses import error_response, success_response
 
 from .access import (
     get_authenticated_user,

@@ -12,7 +12,7 @@ from features.redmine.evidence.store import (
     TERMINAL_SNAPSHOT_STATUSES,
     EvidenceStore,
 )
-from foundation.task_lifecycle import (
+from foundation.task_runtime.lifecycle import (
     TaskPhase,
     can_cancel,
     can_resume,

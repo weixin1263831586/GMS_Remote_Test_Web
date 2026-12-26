@@ -80,7 +80,7 @@ def tls_controller(tmp_path, monkeypatch):
     thread.start()
     url = f"https://127.0.0.1:{server.server_port}"
     monkeypatch.setattr(executors, "_cluster_tls_profile", lambda: (url, ""))
-    monkeypatch.setattr("foundation.config_paths.certificates_path", lambda root: cert_dir)
+    monkeypatch.setattr("foundation.config.paths.certificates_path", lambda root: cert_dir)
     for name in ("GMS_AUTOMATION_BASE_URL", "GMS_CONTROLLER_CA_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
         monkeypatch.delenv(name, raising=False)
     try:

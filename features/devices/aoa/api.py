@@ -33,10 +33,10 @@ from features.auth import (
 from foundation.aoa import profile as aoa_profile
 from foundation.aoa.calibration import TouchMapping
 from foundation.aoa.hid_mode import profile_hid_options
-from foundation.error_model import ApiError
+from foundation.config.private import atomic_write_json
 from foundation.ports import cluster as cluster_port
 from foundation.ports.cluster import device_claims, get_local_worker_id
-from foundation.private_config import atomic_write_json
+from foundation.web.error_model import ApiError
 
 from .. import scrcpy_stream
 from ..operations.claims import acquire_device_operation_claim, release_device_operation_claim

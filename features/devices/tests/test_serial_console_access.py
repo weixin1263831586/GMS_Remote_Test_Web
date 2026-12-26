@@ -7,7 +7,7 @@ from features.auth import access as auth_access
 from features.devices.serial import access as serial_console_access
 from features.devices.serial import api as serial_console_api
 from features.devices.serial.service import SerialConsoleService
-from foundation.device_locks import DeviceLockManager
+from foundation.devices.locks import DeviceLockManager
 
 
 def test_serial_write_uses_live_permission_and_never_inherits_machine_elevation():

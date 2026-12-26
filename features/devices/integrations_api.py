@@ -22,6 +22,7 @@ from .adb.api import router as adb_forward_router
 from .adb.api import start_adb_forward as start_adb_forward
 from .adb.api import stop_adb_forward as stop_adb_forward
 from .manager import device_manager as device_manager
+from .transport.api import router as transport_router
 from .usbip.assignments import (
     load_usbip_assignments as _usbip_assignments,
 )
@@ -67,6 +68,7 @@ from .usbip.support import reconcile_cluster_usbip_heartbeat as reconcile_cluste
 
 router = APIRouter()
 router.include_router(adb_forward_router)
+router.include_router(transport_router)
 router.include_router(usbip_install_router)
 router.include_router(usbip_status_router)
 router.include_router(usbip_connection_router)

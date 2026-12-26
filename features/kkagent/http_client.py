@@ -23,7 +23,7 @@ from foundation.ai import (
 from foundation.ai import (
     post_chat as _post_chat,
 )
-from foundation.outbound import create_http_session
+from foundation.net.outbound import create_http_session
 
 
 def post_chat(

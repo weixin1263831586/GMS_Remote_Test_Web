@@ -23,7 +23,7 @@ from features.auth import (
     require_role_when_auth_required,
 )
 from features.users import owner_id_from_request
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 from .api import (
     _clear_stats_caches,

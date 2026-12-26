@@ -74,15 +74,15 @@ for ((i=0; i<${#runtime_env[@]}; i+=2)); do
 done
 unset runtime_env runtime_env_pid
 
-CERT_DIR="$("${PYTHON_BIN}" -c 'from foundation.config_paths import certificates_path; print(certificates_path("."))')"
+CERT_DIR="$("${PYTHON_BIN}" -c 'from foundation.config.paths import certificates_path; print(certificates_path("."))')"
 CERT_KEY="${CERT_DIR}/gms-local.key"
 CERT_CRT="${CERT_DIR}/gms-local.crt"
 PORT="${GMS_PORT:-5001}"
 CONFIGURED_SERVER_HOSTNAME="$(
     "${PYTHON_BIN}" -c '
 from pathlib import Path
-from foundation.config_paths import config_root, static_config_path
-from foundation.private_config import read_json_object
+from foundation.config.paths import config_root, static_config_path
+from foundation.config.private import read_json_object
 root = Path(".")
 host = ""
 for path in (config_root(root) / "local/deployment.json", static_config_path(root)):

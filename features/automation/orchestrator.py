@@ -54,12 +54,12 @@ from features.automation.orchestrator_stages import dispatch_stage
 from features.automation.repository import AutomationStore
 from features.automation.run_history import report_snapshot
 from features.automation.stage_retry import BoundedStageRetryPolicy, retry_policy_for
-from foundation.error_model import ApiError
-from foundation.remote_execution import device_result_unconfirmed
-from foundation.task_registry import TaskRegistryError
+from foundation.net.remote_execution import device_result_unconfirmed
+from foundation.observability.timestamps import utc_iso, utc_now
 from foundation.task_runtime.mirror import bound_task_registry
-from foundation.tasks import start_daemon_thread
-from foundation.timestamps import utc_iso, utc_now
+from foundation.task_runtime.registry import TaskRegistryError
+from foundation.task_runtime.tasks import start_daemon_thread
+from foundation.web.error_model import ApiError
 
 
 logger = logging.getLogger(__name__)
@@ -819,7 +819,7 @@ class AutomationOrchestrator:
     def _audit(run: dict[str, Any], from_status: str, to_status: str, detail: str) -> None:
         """Best-effort security audit of a state transition. Never raises."""
         try:
-            from foundation.security_audit import security_audit_logger
+            from foundation.security.audit import security_audit_logger
 
             security_audit_logger.log_event({
                 "action_type": "automation_transition",

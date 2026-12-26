@@ -14,34 +14,34 @@ from features.auth import (
     require_human_principal_when_auth_required,
     require_permission_when_auth_required,
 )
-from foundation import automation_port
-from foundation.command_result import CommandResult, remote_work_unconfirmed
-from foundation.device_action_spec import (
+from foundation.devices.action_spec import (
     WAKE_SCREEN_SHELL_COMMAND,
     WIFI_ENABLE_SHELL_COMMAND,
     wake_screen_result,
     wifi_connect_shell_command,
 )
-from foundation.device_claim_policy import (
+from foundation.devices.claim_policy import (
     FORCE_RELEASE_AOA,
     FORCE_RELEASE_FIRMWARE,
     FORCE_RELEASE_RESERVATION,
     get_claim_policy,
 )
-from foundation.error_model import ApiError, record_internal_error
-from foundation.errors import handle_api_errors
-from foundation.ports import cluster as cluster_port
-from foundation.ports.cluster import get_cluster_service
-from foundation.remote_execution import (
+from foundation.net.remote_execution import (
     begin_remote_execution,
     observe_remote_execution,
     public_remote_execution,
     reconcile_remote_execution,
 )
-from foundation.responses import ApiResponse, error_response, success_response
+from foundation.ports import automation as automation_port
+from foundation.ports import cluster as cluster_port
+from foundation.ports.cluster import get_cluster_service
+from foundation.proc.command_result import CommandResult, remote_work_unconfirmed
 from foundation.security import quote_device_shell_arg, sanitize_device_ids
-from foundation.security_audit import security_audit_logger
-from foundation.tasks import run_owned_task
+from foundation.security.audit import security_audit_logger
+from foundation.task_runtime.tasks import run_owned_task
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.errors import handle_api_errors
+from foundation.web.responses import ApiResponse, error_response, success_response
 
 from .. import reconnect, runtime
 from ..inventory.management import aliased_device_claims, claim_alias_for_review
@@ -670,9 +670,16 @@ async def connect_wifi(req: WifiConnectRequest, request: Request):
         if conflict:
             return conflict
         config = runtime.config_manager.load_config()
-        wifi_defaults = runtime.config_manager.get_wifi_defaults(config)
-        ssid = req.ssid or wifi_defaults["ssid"]
-        password = req.password or wifi_defaults["password"]
+        resolved_wifi = runtime.config_manager.resolve_wifi_credentials(
+            ssid=req.ssid or "",
+            password=req.password or "",
+        )
+        ssid = resolved_wifi["ssid"]
+        password = resolved_wifi["password"]
+        if not ssid or not password:
+            return ApiError.bad_request(
+                "请提供Wi-Fi名称和密码（或选择已保存密码的Wi-Fi配置）"
+            ).to_response()
         device_command = wifi_connect_shell_command(ssid, password)
         async with runtime.ssh_manager.async_optional_connection(config) as ssh:
             if not ssh:
@@ -732,6 +739,16 @@ async def connect_wifi(req: WifiConnectRequest, request: Request):
                 results.append(await asyncio.to_thread(_connect_one, device_id))
 
             success_count = sum(1 for r in results if r.get("success", False))
+            if success_count > 0:
+                try:
+                    runtime.config_manager.upsert_wifi_profile(
+                        ssid,
+                        password=(req.password or None),
+                        mark_used=True,
+                        source="history",
+                    )
+                except Exception as exc:
+                    logger.warning("Failed to persist Wi-Fi history for %s: %s", ssid, exc)
             return success_response(
                 message=None,
                 results=results,

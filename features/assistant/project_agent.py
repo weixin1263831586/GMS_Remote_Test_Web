@@ -45,15 +45,15 @@ from features.assistant.workflow_execution import (
 )
 from features.assistant.workspace import _apply_workspace_tool_params, _missing_required_params
 from features.gms import is_partner_policy_question, policy_android_versions, policy_topic_target
-from foundation.redaction import redact_sensitive_data
+from foundation.config.runtime_env import env_get
 from foundation.retrieval import (
     compact_observation,
     evidence_followup_required,
     evidence_plan_context,
     summarize_evidence,
 )
-from foundation.runtime_env import env_get
-from foundation.tasks import cancel_keyed_task, finish_keyed_task, start_keyed_task
+from foundation.security.redaction import redact_sensitive_data
+from foundation.task_runtime.tasks import cancel_keyed_task, finish_keyed_task, start_keyed_task
 
 
 def _configured_int(env_key: str, default: int, *, low: int, high: int) -> int:
@@ -234,7 +234,7 @@ async def start_project_turn(session: dict, request, req) -> bool:
         except asyncio.CancelledError:
             raise
         except Exception:
-            from foundation.error_model import record_internal_error
+            from foundation.web.error_model import record_internal_error
 
             record_internal_error(logger, "处理 Agent 指令", "project_agent.background")
             session["agent_backend"] = {"mode": "kkagent", "state": "failed", "detail": "Agent 处理失败"}

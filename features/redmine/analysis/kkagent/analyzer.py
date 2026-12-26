@@ -29,7 +29,7 @@ from features.kkagent import (
     terminate_process_tree,
 )
 from foundation.config import config_manager
-from foundation.processes import start_async_process
+from foundation.proc.processes import start_async_process
 
 from ...daily_brief.prompt import issue_result_schema_json, prompt_template_for
 from .claim_review import (

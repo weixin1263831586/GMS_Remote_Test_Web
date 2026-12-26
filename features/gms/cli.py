@@ -7,7 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from foundation.database import open_sqlite
+from foundation.storage.database import open_sqlite
 
 from .repository import DB_PATH
 from .scan_locks import acquire_sources, release_sources, source_lock

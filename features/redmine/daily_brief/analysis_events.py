@@ -35,8 +35,8 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from foundation.sqlite_store import SqliteStore
-from foundation.timestamps import parse_utc, register_sqlite_time_functions, utc_iso
+from foundation.observability.timestamps import parse_utc, register_sqlite_time_functions, utc_iso
+from foundation.storage.sqlite_store import SqliteStore
 
 
 logger = logging.getLogger(__name__)
@@ -138,10 +138,10 @@ def mask_secrets(text: str, limit: int = _SUMMARY_MAX_CHARS) -> str:
 
     ``scrub_secrets``（进度 summary，160 字）与 run.error 等更长持久化
     字段共用同一份凭据模式；保留紧凑 ``keyword=***`` 格式的同时叠加
-    ``foundation.redaction.redact_sensitive_text`` 覆盖 URL 内嵌凭据、
+    ``foundation.security.redaction.redact_sensitive_text`` 覆盖 URL 内嵌凭据、
     ``sk-...`` 密钥与扩展敏感字段。
     """
-    from foundation.redaction import redact_sensitive_text
+    from foundation.security.redaction import redact_sensitive_text
 
     sentinel = "\x00MASKED\x00"
     cleaned = _SECRET_PATTERN.sub(

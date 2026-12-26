@@ -9,9 +9,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from foundation import timestamps
-from foundation.tasks import MissedRunPolicy, WallClockTrigger, run_periodic
-from foundation.timestamps import as_utc, local_zone
+from foundation.observability import timestamps
+from foundation.observability.timestamps import as_utc, local_zone
+from foundation.task_runtime.tasks import MissedRunPolicy, WallClockTrigger, run_periodic
 
 
 SHANGHAI = ZoneInfo('Asia/Shanghai')

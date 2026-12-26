@@ -8,9 +8,10 @@ from pathlib import Path
 from typing import Any
 
 from features.build.models import JOB_COMPLETED, JOB_RUNNING, BuildServerConfig, BuildTemplateConfig
-from foundation.database import open_write_sqlite, sqlite_transaction
-from foundation.system_event_port import record_run_system_event
-from foundation.task_lifecycle import idempotency_key, validate_transition
+from foundation.observability.timestamps import utc_iso as utc_now_iso
+from foundation.ports.system_event import record_run_system_event
+from foundation.storage.database import open_write_sqlite, sqlite_transaction
+from foundation.task_runtime.lifecycle import idempotency_key, validate_transition
 from foundation.task_runtime.mirror import (
     bound_task_registry,
     ensure_task_outbox,
@@ -20,7 +21,6 @@ from foundation.task_runtime.mirror import (
     stage_task_mirror,
     summarize_task_outbox,
 )
-from foundation.timestamps import utc_iso as utc_now_iso
 
 
 register_task_outbox_path('build/build.sqlite3')

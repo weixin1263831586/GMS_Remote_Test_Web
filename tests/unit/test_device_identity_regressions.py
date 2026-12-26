@@ -112,8 +112,8 @@ class CommandEventUploaderOrderingTests(unittest.TestCase):
         self.assertEqual(uploaded, [0, 1])
 
     def test_fastboot_preparer_emits_stage_status_lines(self):
-        from foundation.command_result import CommandResult
-        from foundation.fastboot_workflow import FastbootPreparer
+        from foundation.devices.fastboot_workflow import FastbootPreparer
+        from foundation.proc.command_result import CommandResult
 
         statuses: list[str] = []
         state = {"mode": "adb"}
@@ -177,7 +177,7 @@ class UseLeasedBorrowTests(unittest.TestCase):
 
 class DeviceActionSpecCoverageTests(unittest.TestCase):
     def test_device_action_specs_cover_model_action_enum(self):
-        from foundation.device_action_spec import DEVICE_ACTION_SPECS
+        from foundation.devices.action_spec import DEVICE_ACTION_SPECS
 
         model_actions = {
             member.value

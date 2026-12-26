@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from features.system import notifications
 from features.system.notifications import NotificationStore
 from features.system.state import global_state
-from foundation.events import EventBus
+from foundation.observability.events import EventBus
 
 
 def test_store_notification_does_not_mutate_callers_payload(tmp_path, monkeypatch):

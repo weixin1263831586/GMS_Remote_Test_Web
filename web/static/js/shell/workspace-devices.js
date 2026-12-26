@@ -175,18 +175,17 @@ function updateTestHostScopedControls(workerId = workspaceWorkerId()) {
 }
 
 function workspaceLocalWorkerId() {
-    // 优先级：workspace context（模板注入的真实配置）→ Cluster Status →
-    // bootstrap 兜底。字面量仅是 bootstrap 缺失时的最后防线，不用于业务比较。
+    // 优先级：workspace context（模板注入的真实配置 + 唯一兜底源）→ Cluster Status →
+    // bootstrap。
     return window.GmsWorkspace?.localWorkerId?.()
         || state.clusterStatus?.local_worker_id
         || window.__GMS_BOOTSTRAP__?.localWorkerId
-        || 'ats-worker-controller';
+        || '';
 }
 
 function isLocalWorkspaceWorker(workerId) {
     // 与 workspaceLocalWorkerId() 的解析值（context → Cluster Status →
-    // bootstrap 兜底）比较；'ats-worker-controller' 字面量只在
-    // workspaceLocalWorkerId 内部作最后兜底，不参与独立判断。
+    // bootstrap）比较，不在业务脚本中硬编码默认 Worker ID。
     return !workerId || workerId === workspaceLocalWorkerId();
 }
 

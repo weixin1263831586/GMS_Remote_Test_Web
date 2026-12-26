@@ -14,8 +14,8 @@ from features.devices.tests.usbip_runtime_fixture import (
     _authenticated_request,
     global_state,
 )
-from foundation.cache import TTLCache
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
+from foundation.storage.cache import TTLCache
 
 
 class UsbipReconciliationTests(UsbipRuntimeTestCase):

@@ -14,7 +14,7 @@ class ClientSshCredentialsApiTests(unittest.TestCase):
                 return runtime_state
 
             def upsert_device_host_password(self, device_host, password):
-                # 仿 foundation/config.py 行为：按 device_host 增改，写回 saved_sink
+                # 仿 foundation/config/__init__.py 行为：按 device_host 增改，写回 saved_sink
                 username, _, hostname = device_host.partition("@")
                 updated = False
                 nxt = []
@@ -33,7 +33,7 @@ class ClientSshCredentialsApiTests(unittest.TestCase):
                 return True
 
             def delete_client_ssh_credential(self, device_host):
-                # 仿 foundation/config.py：锁内过滤+写回单一临界区。
+                # 仿 foundation/config/__init__.py：锁内过滤+写回单一临界区。
                 username, _, hostname = device_host.partition("@")
                 remaining = []
                 for cred in saved_sink["list"]:

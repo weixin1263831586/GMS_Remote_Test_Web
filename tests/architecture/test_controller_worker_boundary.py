@@ -11,7 +11,7 @@ still fails here until the set is extended deliberately in review.  Shrinking
 
 The reverse direction is also exact: ``worker`` must not import
 ``features/`` at all.  The shared device-action spec contract lives in
-``foundation/device_action_spec.py`` precisely so it ships with the Worker
+``foundation/devices/action_spec.py`` precisely so it ships with the Worker
 bundle (``features/`` is not part of the remote Worker deployment).
 """
 
@@ -25,30 +25,10 @@ from tests.architecture._import_refs import module_names
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# features/ file -> exact worker modules it may import.  Any worker
-# module outside a file's set is a violation even when the file itself is
-# allowlisted (prevents silent boundary creep inside trusted files).
-ALLOWED_FEATURE_WORKER_IMPORTS: dict[str, set[str]] = {
-    # Same-host bridge: the documented exception in AGENTS.md.
-    "features/cluster/local_bridge.py": {
-        "worker.device_actions",
-        "worker.suite_actions",
-    },
-    # Cluster suite transfer/execution surfaces (worker-role execution).
-    "features/cluster/api.py": {
-        "worker.config",
-        "worker.device_actions",
-        "worker.suite_actions",
-    },
-    "features/cluster/device_operations/api.py": {
-        # Local AOA execution and ADB suppression safety checks.
-        "worker.device_actions",
-    },
-    "features/cluster/transfers/api.py": {
-        "worker.config",
-        "worker.suite_actions",
-    },
-}
+# features/ file -> exact worker modules it may import.  Empty by design:
+# same-host Controller -> Worker calls route through
+# ``foundation.ports.local_worker``, wired by ``bootstrap/dependencies.py``.
+ALLOWED_FEATURE_WORKER_IMPORTS: dict[str, set[str]] = {}
 
 # worker file -> exact features/ modules it may import.  Empty by
 # design: shared contracts (e.g. the device-action spec) live in foundation/,

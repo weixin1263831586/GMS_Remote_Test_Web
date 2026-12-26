@@ -7,8 +7,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
 from features.auth import browser_session_page
-from foundation.browser_assets import business_asset_response
-from foundation.error_model import ApiError
+from foundation.web.browser_assets import business_asset_response
+from foundation.web.error_model import ApiError
 
 
 page_router = APIRouter()

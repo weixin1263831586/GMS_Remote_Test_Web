@@ -4,19 +4,21 @@ from __future__ import annotations
 
 import logging
 import re
-import threading
 import time
 import uuid
 from collections.abc import Iterable
 
 from .. import runtime
+from ..transport import store as transport_store
+from ..transport.state import ACTIVE_USBIP_STATES
+from ..transport.store import transport_assignment_lock
 from .manager import usbip_manager
 
 
 logger = logging.getLogger(__name__)
 
-# 集群分配与网络质量历史的串行写锁；integrations_api 共享同一把锁。
-usbip_assignment_lock = threading.RLock()
+# 集群分配与网络质量历史的串行写锁；与 ADB Proxy 共享同一把跨传输锁。
+usbip_assignment_lock = transport_assignment_lock
 _DEVICE_SERIAL_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _USBIP_BUSID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
@@ -64,9 +66,7 @@ def migrate_local_usbip_busid(
         current = assignments.get(old_key)
         if not isinstance(current, dict):
             return False, f"找不到USB/IP物理分配 {device_host}/{old_busid}"
-        if str(current.get("status") or "") not in {
-            "attaching", "attached", "unknown", "cleanup_required",
-        }:
+        if str(current.get("status") or "") not in ACTIVE_USBIP_STATES:
             return False, "USB/IP物理分配已不再活动"
         assigned = {
             str(serial or "").strip()
@@ -102,8 +102,9 @@ def migrate_local_usbip_busid(
         assignments.pop(old_key)
         assignments[new_key] = migrated
 
-        saved = runtime.config_manager.update_runtime_config({"usbip_cluster_assignments": assignments})
-        if not saved:
+        try:
+            transport_store.save_usbip_assignments(runtime.config_manager, assignments)
+        except RuntimeError:
             return False, "保存USB/IP新BUSID分配失败"
     return True, ""
 

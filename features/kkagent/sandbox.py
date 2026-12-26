@@ -11,7 +11,7 @@ from foundation.agent_runtime.sandbox import (
     _temp_root,
     restricted_runtime_with_config,
 )
-from foundation.processes import run_local_command
+from foundation.proc.processes import run_local_command
 
 
 @asynccontextmanager

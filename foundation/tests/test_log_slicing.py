@@ -1,4 +1,4 @@
-"""Unit tests for the shared foundation.log_slicing primitive."""
+"""Unit tests for the shared foundation.observability.log_slicing primitive."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from foundation.log_slicing import (
+from foundation.observability.log_slicing import (
     MAX_SLICE_LINES,
     clear_log_snippet_cache,
     dedupe_log_error_entries,

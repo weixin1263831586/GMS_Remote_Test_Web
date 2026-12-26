@@ -563,7 +563,7 @@ def _patch_bootloader_borrow(manager, repository):
 def test_lease_token_selection_requires_the_exact_device(tmp_path):
     """每台设备必须用自己那份占用凭证；不得回退到 tokens[0]。"""
     from features.devices.operations.api import _lease_token_for_device
-    from foundation.error_model import ApiError
+    from foundation.web.error_model import ApiError
 
     manager = DeviceLockManager(tmp_path / "claims.sqlite3", local_worker_id="ats-worker-controller")
     request = authenticated_request("user-alice", "alice")

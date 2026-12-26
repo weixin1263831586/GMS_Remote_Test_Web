@@ -20,8 +20,8 @@ from features.auth import (
     principal_owner_id,
     require_agent_scope,
 )
-from foundation.error_model import ApiError
 from foundation.transfer.http_protocol import get_active_transfer_store
+from foundation.web.error_model import ApiError
 
 from ..api import _authenticate, _require_cluster_enabled, service
 from ..config import configured_max_bytes

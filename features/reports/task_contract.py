@@ -17,12 +17,12 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from foundation.error_model import ApiError
-from foundation.files import sha256_file as _sha256_file
-from foundation.task_execution import OwnedExecution
-from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind
-from foundation.task_registry import TaskRegistryError
+from foundation.storage.files import sha256_file as _sha256_file
+from foundation.task_runtime.execution import OwnedExecution
+from foundation.task_runtime.lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind
 from foundation.task_runtime.mirror import bound_task_registry
+from foundation.task_runtime.registry import TaskRegistryError
+from foundation.web.error_model import ApiError
 
 
 logger = logging.getLogger(__name__)

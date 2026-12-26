@@ -44,7 +44,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from typing import Any, BinaryIO
 
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 # 与执行器共用同一截断标记（单一来源）；ssh_git 输出内出现该标记意味着
 # 远端输出超过执行器捕获上限，搜索结果必须如实上报 limited=True。
@@ -355,7 +355,7 @@ class SSHGitProvider(LocalGitProvider):
 
     def _store_discovered(self, repos: tuple[str, ...]) -> None:
         try:
-            from foundation.private_config import write_private_json
+            from foundation.config.private import write_private_json
 
             write_private_json(self._cache_path(), {
                 "generated_at": time.time(),
@@ -630,7 +630,7 @@ class SSHGitProvider(LocalGitProvider):
         self, workspace: str, requests: dict, *, owner_id: str = "", refresh: bool = False,
     ) -> dict:
         """Read actual Repo/Git metadata via cross-process singleflight and bounded SSH transport."""
-        from foundation.runtime_env import env_get
+        from foundation.config.runtime_env import env_get
 
         from .preflight_index import cross_process_preflight_cached
         from .source_project_identity import parse_project_evidence, project_probe_command

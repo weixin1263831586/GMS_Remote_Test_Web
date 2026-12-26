@@ -363,7 +363,7 @@ def test_final_log_continuation_requires_the_same_content_digest(tmp_path: Path)
 
 
 def test_final_local_log_reuses_shared_digest_for_unchanged_file(tmp_path: Path, monkeypatch):
-    from foundation import files as evidence_files
+    from foundation.storage import files as evidence_files
 
     service = _service(tmp_path)
     log_path = tmp_path / "cached.log"

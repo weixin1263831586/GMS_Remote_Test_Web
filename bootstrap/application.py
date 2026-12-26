@@ -43,19 +43,19 @@ from features.system.security_audit_utils import (
     summarize_audit_response,
 )
 from features.users import audit_request_identity
-from foundation.browser_assets import browser_deployment_generation, is_business_asset_url
-from foundation.error_model import register_api_error_handler
-from foundation.log_setup import correlated_logs
-from foundation.product import (
+from foundation.config.runtime_env import env_get
+from foundation.config.runtime_settings import allowed_origins, runtime_environment
+from foundation.media.product import (
     APPLICATION_DESCRIPTION,
     APPLICATION_TITLE,
     APPLICATION_VERSION,
 )
-from foundation.responses import error_response
-from foundation.routing_introspection import bind_app_routes
-from foundation.runtime_env import env_get
-from foundation.runtime_settings import allowed_origins, runtime_environment
-from foundation.security_audit import classify_request_source, security_audit_logger
+from foundation.observability.log_setup import correlated_logs
+from foundation.security.audit import classify_request_source, security_audit_logger
+from foundation.web.browser_assets import browser_deployment_generation, is_business_asset_url
+from foundation.web.error_model import register_api_error_handler
+from foundation.web.responses import error_response
+from foundation.web.routing_introspection import bind_app_routes
 
 
 class UTF8JSONResponse(JSONResponse):

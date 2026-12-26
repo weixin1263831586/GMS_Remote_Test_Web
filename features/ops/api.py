@@ -2,7 +2,7 @@
 
 Mutating routes are admin-gated (``require_role("admin")``) to match the
 cluster configuration routes; reads require authentication only when auth is
-enabled. Every failure uses ``foundation.error_model.ApiError`` — no
+enabled. Every failure uses ``foundation.web.error_model.ApiError`` — no
 hand-rolled status codes.
 """
 
@@ -20,7 +20,7 @@ from features.auth import (
     require_role,
 )
 from foundation.config import settings
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 from .store import OPS_FLAG_PAUSED
 

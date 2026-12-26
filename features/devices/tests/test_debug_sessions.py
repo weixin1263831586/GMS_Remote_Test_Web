@@ -22,8 +22,8 @@ from features.devices.debug import service as debug_service
 from features.devices.debug.store import DebugStore
 from features.devices.deployment import api as deployment_api
 from features.devices.deployment import service as deployment_service
-from foundation.command_result import CommandResult
-from foundation.error_model import ApiError, register_api_error_handler
+from foundation.proc.command_result import CommandResult
+from foundation.web.error_model import ApiError, register_api_error_handler
 from tests.support.cluster_doubles import service_double
 
 

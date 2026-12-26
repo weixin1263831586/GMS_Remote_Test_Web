@@ -24,7 +24,7 @@ import shutil
 import uuid
 from pathlib import Path
 
-from foundation.private_config import atomic_binary_output
+from foundation.config.private import atomic_binary_output
 
 from .store import EvidenceStore
 

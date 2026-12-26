@@ -5,9 +5,9 @@ import pytest
 from features.automation.execution_fence import issue_fence
 from features.automation.repository import AutomationStore
 from features.automation.tests.run_seed import seed_run
-from foundation.database import open_write_sqlite
-from foundation.task_registry import TaskRegistry
+from foundation.storage.database import open_write_sqlite
 from foundation.task_runtime.mirror import bind_task_registry, flush_task_outbox, stage_task_mirror
+from foundation.task_runtime.registry import TaskRegistry
 
 
 def test_unfenced_run_writer_is_not_a_production_entry(tmp_path):

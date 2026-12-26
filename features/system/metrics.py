@@ -8,8 +8,8 @@ import threading
 from collections import defaultdict
 from typing import Any
 
-from foundation import runtime_env
-from foundation.automation_port import get_worker_status
+from foundation.config import runtime_env
+from foundation.ports.automation import get_worker_status
 
 
 _LOCK = threading.Lock()

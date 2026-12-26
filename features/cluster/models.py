@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from foundation.aoa.profile import MAX_PROFILE_COMMANDS
 from foundation.aoa.recovery_policy import PostMutationRecoveryStage
-from foundation.device_action_spec import DeviceAction
+from foundation.devices.action_spec import DeviceAction
 
 from .config import ClusterConfig
 

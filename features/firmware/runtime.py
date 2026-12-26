@@ -9,7 +9,7 @@ from typing import TypedDict
 from typing_extensions import Unpack
 
 from foundation.config import ConfigManager
-from foundation.runtime_contracts import (
+from foundation.config.runtime_contracts import (
     ApiHelpProvider,
     ClientIdResolver,
     ControllerStateContract,

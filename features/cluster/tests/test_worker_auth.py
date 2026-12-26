@@ -14,7 +14,7 @@ from features.cluster.worker_auth import (
     worker_tokens,
     write_worker_tokens,
 )
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 class WorkerAuthenticationTests(unittest.TestCase):

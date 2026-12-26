@@ -15,8 +15,8 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from features.auth import require_elevated_admin
-from foundation.responses import error_response, success_response
-from foundation.tasks import run_in_bulkhead
+from foundation.task_runtime.tasks import run_in_bulkhead
+from foundation.web.responses import error_response, success_response
 
 from .. import reconnect, runtime
 from ..adb.api import (
@@ -26,9 +26,13 @@ from ..adb.api import (
     stop_adb_forward as stop_adb_forward,
 )
 from ..manager import device_manager
+from ..transport.state import ACTIVE_USBIP_STATES
 from .access import enforce_usbip_host_access
 from .assignments import (
     load_usbip_assignments as _usbip_assignments,
+)
+from .assignments import (
+    prune_stale_legacy_usbip_sources as _prune_stale_legacy_usbip_sources,
 )
 from .assignments import (
     reconcile_usbip_assignment_serials as _reconcile_usbip_assignment_serials,
@@ -49,6 +53,7 @@ from .persistence import (
 from .persistence import (
     usbip_assignment_lock as _usbip_assignment_lock,
 )
+from .status_reconcile import usbip_reconciler
 from .support import _invalidate_device_cache as _invalidate_device_cache
 from .support import _local_worker_id as _local_worker_id
 from .support import _resolve_usbip_device_host as _resolve_usbip_device_host
@@ -87,9 +92,7 @@ def _verify_local_usbip_transport(
             continue
         if str(item.get("worker_id") or "") != local_worker_id:
             continue
-        if str(item.get("status") or "") not in {
-            "attaching", "attached", "unknown", "cleanup_required",
-        }:
+        if str(item.get("status") or "") not in ACTIVE_USBIP_STATES:
             continue
         device_host = str(item.get("device_host") or "").strip()
         busid = str(item.get("busid") or "").strip()
@@ -129,11 +132,28 @@ def _verify_local_usbip_transport(
         runtime.ssh_manager.return_connection(ssh)
 
     checked_at = time.time()
+    usbip_reconciler.observe_worker(
+        local_worker_id,
+        {
+            "attached_busids": sorted(
+                {busid for _host, busid in attached if busid}
+            ),
+            "usbip_port_checked": True,
+        },
+    )
     result: dict[str, dict[str, object]] = {}
     for (device_host, busid), (verify_hosts, _) in targets.items():
         attached_now = any((host, busid) in attached for host in verify_hosts)
-        result[f"{device_host}|{busid}"] = {
+        key = f"{device_host}|{busid}"
+        assignment = assignments.get(key)
+        reconciled_status = (
+            usbip_reconciler.reconcile_status(assignment)
+            if isinstance(assignment, dict)
+            else ("attached" if attached_now else "unknown")
+        )
+        result[key] = {
             "transport_state": "attached" if attached_now else "detached",
+            "reconciled_status": reconciled_status,
             "checked_at": checked_at,
         }
     return result
@@ -177,6 +197,7 @@ async def _retire_assignments_for_physically_local_devices(
                 _save_usbip_assignments(assignments_map)
             except RuntimeError:
                 logger.error("[USB/IP Status] failed to persist removal of stale assignments for %s: %s", device_host, stale_busids)
+        _prune_stale_legacy_usbip_sources()
 
     with runtime.global_state.usbip_devices_source_lock:
         for serial in retired_serials:
@@ -221,9 +242,7 @@ async def _reconcile_local_usbip_status(
     local_assignments = [
         item for item in assignments
         if str(item.get("worker_id") or "") == local_worker_id
-        and str(item.get("status") or "") in {
-            "attaching", "attached", "unknown", "cleanup_required",
-        }
+        and str(item.get("status") or "") in ACTIVE_USBIP_STATES
     ]
     if not local_assignments:
         return dict(state_info), False
@@ -242,6 +261,17 @@ async def _reconcile_local_usbip_status(
         local_worker_id=local_worker_id,
     )
     if observed is not None:
+        usbip_reconciler.observe_worker(
+            local_worker_id,
+            {
+                "attached_busids": sorted({
+                    str(item.get("busid") or "").strip()
+                    for item in local_assignments
+                    if str(item.get("busid") or "").strip()
+                }),
+                "usbip_port_checked": True,
+            },
+        )
         device_list = list(observed.get("device_list") or [])
         refreshed = {
             "connected": True,
@@ -274,6 +304,13 @@ async def _reconcile_local_usbip_status(
             physically_local,
         )
 
+    usbip_reconciler.observe_worker(
+        local_worker_id,
+        {
+            "attached_busids": [],
+            "usbip_port_checked": True,
+        },
+    )
     stale = {
         "connected": True,
         "timestamp": time.time(),
@@ -368,12 +405,34 @@ async def get_usbip_source_os(
 async def list_usbip_source_devices(
     request: Request,
     device_host: str | None = None,
+    force: bool = False,
     _elevated=Depends(require_elevated_admin),
 ):
-    """List selectable Android USB busids on an authorized source host."""
+    """List selectable Android USB busids on an authorized source host.
+
+    默认优先复用用户管理「直连设备」共享的近期成功快照（秒开）；
+    ``force=true`` 绕过缓存实时 SSH 枚举并同步回写共享缓存。
+    """
+    from features.devices.inventory.host import (
+        get_cached_usbip_source_devices,
+        record_usbip_source_devices_snapshot,
+    )
+
     config = runtime.config_manager.load_config()
     resolved = _resolve_usbip_device_host(request, config, device_host)
     enforce_usbip_host_access(request, device_host, resolved)
+    if not force:
+        cached = get_cached_usbip_source_devices(resolved)
+        if cached is not None:
+            _reconcile_usbip_assignment_serials(
+                resolved,
+                cached.get("devices") or [],
+                source_os=cached.get("source_os") or "",
+            )
+            if cached.get("source_os"):
+                _record_usbip_source_os(resolved, str(cached["source_os"]))
+            return JSONResponse(content=cached)
+
     result = await run_in_bulkhead("usbip", usbip_manager.list_source_devices, resolved, limit=8)
     if not result.get("success"):
         # manager 返回的 error 均为策划文案（主机名级别，不含远端 stderr）；
@@ -395,6 +454,7 @@ async def list_usbip_source_devices(
             status_code=502,
             **error_fields,
         )
+    await asyncio.to_thread(record_usbip_source_devices_snapshot, resolved, result)
     _reconcile_usbip_assignment_serials(
         resolved,
         result.get("devices") or [],
@@ -402,7 +462,9 @@ async def list_usbip_source_devices(
     )
     if result.get("source_os"):
         _record_usbip_source_os(resolved, str(result["source_os"]))
-    return JSONResponse(content=result)
+    payload = dict(result)
+    payload["cached"] = False
+    return JSONResponse(content=payload)
 
 @router.get("/api/usbip/assignments")
 async def list_usbip_assignments(
@@ -588,6 +650,7 @@ async def get_usbip_status(
                 "device_serials": [],
                 "device_serials_by_busid": {},
                 "statuses_by_busid": {},
+                "transport_state_by_busid": {},
                 "generations_by_busid": {},
                 "network_quality_by_busid": {},
                 "source_os": "",
@@ -615,6 +678,20 @@ async def get_usbip_status(
                     # not present a confirmed local transport as disconnected.
                     assignment_status = "attached"
                 grouped_item["statuses_by_busid"][busid] = assignment_status
+                is_local_worker = str(item.get("worker_id") or "") == _local_worker_id()
+                if is_local_worker:
+                    grouped_item["transport_state_by_busid"][busid] = (
+                        "detached" if local_transport_mismatch
+                        else "attached" if (
+                            state_info.get("transport_connected", False)
+                            or assignment_status == "attached"
+                        )
+                        else "unknown"
+                    )
+                else:
+                    grouped_item["transport_state_by_busid"][busid] = (
+                        "attached" if assignment_status == "attached" else "unknown"
+                    )
                 grouped_item["generations_by_busid"][busid] = int(
                     item.get("generation") or 0
                 )
@@ -636,6 +713,9 @@ async def get_usbip_status(
                     grouped_item["device_serials_by_busid"]
                 ),
                 "statuses_by_busid": grouped_item["statuses_by_busid"],
+                "transport_state_by_busid": (
+                    grouped_item["transport_state_by_busid"]
+                ),
                 "generations_by_busid": grouped_item["generations_by_busid"],
                 "network_quality_by_busid": grouped_item[
                     "network_quality_by_busid"
@@ -665,7 +745,7 @@ async def get_usbip_status(
         "not_ready" if local_transport_mismatch
         else "test_ready" if protocol_state in {"adb", "fastboot", "recovery"}
         else "protocol_ready" if protocol_state not in {
-            "unknown", "offline", "unauthorized", "reconnecting",
+            "unknown", "offline", "unauthorized", "reconnecting", "physically_unplugged",
         }
         else "transport_ready" if connected
         else "not_ready"
@@ -686,6 +766,7 @@ async def get_usbip_status(
         "transport_connected": bool(state_info.get("transport_connected", False)),
         "adb_ready": bool(state_info.get("adb_ready", False)),
         "reconnecting": bool(state_info.get("reconnecting", False)),
+        "physically_unplugged": bool(state_info.get("physically_unplugged", False)),
         "transport_mismatch": local_transport_mismatch,
         "protocol_status": state_info.get("protocol_status") or {},
         "transport_state": transport_state,

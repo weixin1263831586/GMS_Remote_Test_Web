@@ -13,10 +13,10 @@ from features.auth import (
     require_permission_when_auth_required,
 )
 from features.devices import get_or_create_user_state, update_user_state_field
-from foundation.error_model import ApiError
-from foundation.errors import handle_api_errors
-from foundation.responses import error_response, success_response
-from foundation.timestamps import local_clock
+from foundation.observability.timestamps import local_clock
+from foundation.web.error_model import ApiError
+from foundation.web.errors import handle_api_errors
+from foundation.web.responses import error_response, success_response
 
 from . import runtime
 from .logs import test_logs_manager

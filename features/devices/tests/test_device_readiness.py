@@ -11,9 +11,9 @@ from starlette.requests import Request
 from features.devices import api, bootloader_api, support
 from features.devices.manager import DeviceManager
 from features.devices.models import DeviceActionRequest
-from foundation.cache import TTLCache
-from foundation.command_result import CommandResult
-from foundation.error_model import ApiError
+from foundation.proc.command_result import CommandResult
+from foundation.storage.cache import TTLCache
+from foundation.web.error_model import ApiError
 
 
 @pytest.fixture

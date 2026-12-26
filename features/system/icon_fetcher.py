@@ -25,14 +25,14 @@ import aiohttp
 from aiohttp.abc import AbstractResolver, ResolveResult
 
 from foundation.config import PROJECT_ROOT
-from foundation.outbound import (
+from foundation.config.runtime_env import env_get
+from foundation.net.outbound import (
     UnsafeOutboundURL,
     resolve_outbound_target,
     validate_outbound_url,
 )
-from foundation.outbound_aiohttp import create_async_http_session
-from foundation.runtime_env import env_get
-from foundation.timestamps import instant_order_key, parse_utc, utc_iso, utc_now
+from foundation.net.outbound_aiohttp import create_async_http_session
+from foundation.observability.timestamps import instant_order_key, parse_utc, utc_iso, utc_now
 
 
 logger = logging.getLogger(__name__)

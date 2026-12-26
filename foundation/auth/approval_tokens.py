@@ -8,7 +8,7 @@ import secrets
 from datetime import timedelta
 from typing import Any
 
-from foundation.timestamps import parse_utc, utc_iso_stored, utc_now
+from foundation.observability.timestamps import parse_utc, utc_iso_stored, utc_now
 
 from .constants import APPROVAL_TOKEN_TTL_SECONDS, CurrentUser
 

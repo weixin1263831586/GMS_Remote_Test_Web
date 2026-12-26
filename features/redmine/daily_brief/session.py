@@ -24,7 +24,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
-from foundation.database import connect_readonly
+from foundation.storage.database import connect_readonly
 
 from ..analysis.kkagent.trace import source_evidence_result
 

@@ -27,13 +27,13 @@ from features.auth import (
     require_permission_when_auth_required,
 )
 from features.devices import ssh_connection_failed_response
-from foundation.cache import TTLCache
-from foundation.error_model import ApiError
-from foundation.errors import TaskCapacityError, handle_api_errors
-from foundation.responses import ApiResponse
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
 from foundation.ssh_runtime.connection import acquire_ssh_async, open_bulk_sftp_channel, sftp_session
-from foundation.tasks import run_owned_thread
+from foundation.storage.cache import TTLCache
+from foundation.task_runtime.tasks import run_owned_thread
+from foundation.web.error_model import ApiError
+from foundation.web.errors import TaskCapacityError, handle_api_errors
+from foundation.web.responses import ApiResponse
 
 from . import runtime
 from .models import SuiteApkAnalyzeRequest, SuiteDiagnosisTargetRequest
@@ -150,7 +150,7 @@ async def diagnose_suite_target(
         return ApiResponse.success(target)
     except Exception as e:
         logger.error("[TestSuites] Diagnosis target failed: %s", e, exc_info=True)
-        # 不回显 str(e):异常文本可能含路径/命令,详见 foundation/errors.py。
+        # 不回显 str(e):异常文本可能含路径/命令,详见 foundation/web/errors.py。
         return ApiResponse.error("Internal server error", status_code=500)
 
 
@@ -533,7 +533,7 @@ async def download_suite_directory(suite_path: str = Query(...), path: str = Que
     # 临时区，避免把 Controller 的路径写死在别人的文件系统上。
     staging_env = None
     if is_config_host_local(config):
-        from foundation.config_paths import runtime_tmp_root
+        from foundation.config.paths import runtime_tmp_root
 
         staging = runtime_tmp_root() / "suite-downloads"
         staging.mkdir(parents=True, exist_ok=True)

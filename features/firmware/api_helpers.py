@@ -15,10 +15,10 @@ from features.devices import (
     device_lock_manager,
 )
 from features.users import get_client_username_from_request
-from foundation.device_locks import LOCK_TTL_SECONDS
-from foundation.error_model import ApiError
+from foundation.devices.locks import LOCK_TTL_SECONDS
 from foundation.security import sanitize_device_ids
-from foundation.tasks import renew_lease_until_lost, start_background_task
+from foundation.task_runtime.tasks import renew_lease_until_lost, start_background_task
+from foundation.web.error_model import ApiError
 
 from . import runtime
 

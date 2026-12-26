@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from features.devices.inventory import host as host_inventory
-from foundation import devices_port
+from foundation.ports import devices as devices_port
 
 
 def _fake_usbip_manager(devices=None, error=""):
@@ -32,12 +32,12 @@ def _fake_usbip_manager(devices=None, error=""):
 
 class HostLocalInventoryTests(unittest.TestCase):
     def setUp(self):
-        host_inventory._cache.clear()
+        host_inventory.invalidate_host_inventory_cache()
         host_inventory._inflight.clear()
         devices_port.configure_host_inventory_provider(None)
 
     def tearDown(self):
-        host_inventory._cache.clear()
+        host_inventory.invalidate_host_inventory_cache()
         host_inventory._inflight.clear()
         devices_port.configure_host_inventory_provider(None)
 
@@ -247,6 +247,109 @@ class AttachedUsbipSerialMapTests(unittest.TestCase):
             raise RuntimeError("ssh down")
         with patch.object(host_inventory, "_run_on_test_host", boom):
             self.assertEqual(host_inventory._attached_usbip_serial_map(), {})
+
+
+class SharedUsbipSourceDevicesCacheTests(unittest.TestCase):
+    """用户管理「直连设备」与 USB/IP 弹窗「USB设备」共享源设备枚举缓存。"""
+
+    def setUp(self):
+        host_inventory.invalidate_host_inventory_cache()
+        host_inventory._inflight.clear()
+
+    def tearDown(self):
+        host_inventory.invalidate_host_inventory_cache()
+        host_inventory._inflight.clear()
+
+    def test_host_refresh_populates_usbip_source_devices_cache(self):
+        raw_devices = [
+            {
+                "busid": "1-5",
+                "serial": "RK3588GMS1",
+                "label": "1-5 2207:0006 Android ADB Interface Shared [RK3588GMS1]",
+            }
+        ]
+        manager = _fake_usbip_manager(devices=raw_devices)
+        with patch.object(host_inventory, "usbip_manager", manager):
+            host_inventory._refresh("hcq@172.16.14.66")
+
+        cached = host_inventory.get_cached_usbip_source_devices("hcq@172.16.14.66")
+        self.assertIsNotNone(cached)
+        self.assertTrue(cached["success"])
+        self.assertTrue(cached["cached"])
+        self.assertEqual(cached["source_os"], "windows")
+        self.assertEqual(cached["devices"], raw_devices)
+        # 返回深拷贝，外部修改不能污染共享缓存。
+        cached["devices"][0]["serial"] = "MUTATED"
+        again = host_inventory.get_cached_usbip_source_devices("hcq@172.16.14.66")
+        self.assertEqual(again["devices"][0]["serial"], "RK3588GMS1")
+
+    def test_failure_is_not_served_to_usbip_source_devices_cache(self):
+        manager = _fake_usbip_manager(error="未找到 hcq@172.16.14.66 的SSH凭据")
+        with patch.object(host_inventory, "usbip_manager", manager):
+            host_inventory._refresh("hcq@172.16.14.66")
+
+        self.assertIsNone(
+            host_inventory.get_cached_usbip_source_devices("hcq@172.16.14.66")
+        )
+
+    def test_source_devices_api_uses_shared_cache_and_honors_force_refresh(self):
+        import asyncio
+        import json
+
+        from features.devices.usbip import status_api
+
+        host = "hcq@172.16.14.66"
+        initial_devices = [
+            {"busid": "1-5", "serial": "RK3588GMS1", "label": "1-5 [RK3588GMS1]"}
+        ]
+        refreshed_devices = [
+            {"busid": "1-5", "serial": "RK3588GMS1", "label": "1-5 [RK3588GMS1]"},
+            {"busid": "1-6", "serial": "RK3566GMS1", "label": "1-6 [RK3566GMS1]"},
+        ]
+        init_manager = _fake_usbip_manager(devices=initial_devices)
+        with patch.object(host_inventory, "usbip_manager", init_manager):
+            host_inventory._refresh(host)
+
+        live_manager = _fake_usbip_manager(devices=refreshed_devices)
+        fake_runtime = SimpleNamespace(
+            config_manager=SimpleNamespace(load_config=lambda: {}),
+        )
+        with (
+            patch.object(status_api, "runtime", fake_runtime),
+            patch.object(status_api, "usbip_manager", live_manager),
+            patch.object(host_inventory, "usbip_manager", live_manager),
+            patch.object(status_api, "_resolve_usbip_device_host", return_value=host),
+            patch.object(status_api, "enforce_usbip_host_access"),
+            patch.object(status_api, "_reconcile_usbip_assignment_serials"),
+            patch.object(status_api, "_record_usbip_source_os"),
+        ):
+            # 1) 默认 force=False：直接命中共享缓存，零 SSH 调用。
+            resp_cached = asyncio.run(
+                status_api.list_usbip_source_devices(
+                    request=MagicMock(), device_host=host, force=False, _elevated=None,
+                )
+            )
+            body_cached = json.loads(resp_cached.body.decode("utf-8"))
+            self.assertEqual(resp_cached.status_code, 200)
+            self.assertTrue(body_cached["cached"])
+            self.assertEqual(body_cached["devices"], initial_devices)
+            live_manager.list_source_devices.assert_not_called()
+
+            # 2) force=True：绕过缓存实时 SSH 枚举，并同步回写用户管理直连设备缓存。
+            resp_live = asyncio.run(
+                status_api.list_usbip_source_devices(
+                    request=MagicMock(), device_host=host, force=True, _elevated=None,
+                )
+            )
+            body_live = json.loads(resp_live.body.decode("utf-8"))
+            self.assertEqual(resp_live.status_code, 200)
+            self.assertFalse(body_live["cached"])
+            self.assertEqual(body_live["devices"], refreshed_devices)
+            live_manager.list_source_devices.assert_called_once_with(host)
+
+        inventory = host_inventory.host_local_device_inventory(host)
+        self.assertIsNotNone(inventory)
+        self.assertEqual(inventory["devices"], ["RK3588GMS1", "RK3566GMS1"])
 
 
 if __name__ == "__main__":

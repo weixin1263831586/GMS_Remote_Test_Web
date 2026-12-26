@@ -10,6 +10,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .state import (
+    TRANSPORT_ADB_PROXY,
+    TRANSPORT_LOCAL_USB,
+    TRANSPORT_USBIP,
+    normalize_transport_state,
+    readiness_for_state,
+)
+
 
 def build_transport_records(
     adb_proxy_assignments: list[dict[str, Any]] | None = None,
@@ -18,17 +26,17 @@ def build_transport_records(
     records: list[dict[str, Any]] = []
     for assignment in adb_proxy_assignments or []:
         for serial in assignment.get("devices") or [""]:
+            state = str(assignment.get("status") or "unknown")
             protocol_state = _health_protocol(assignment)
             records.append({
                 "device_id": str(serial or ""),
                 "owner_worker_id": str(assignment.get("source_worker_id") or ""),
                 "consumer_worker_id": str(assignment.get("target_worker_id") or ""),
-                "transport": "adb_proxy",
-                "transport_state": str(assignment.get("status") or "unknown"),
+                "transport": TRANSPORT_ADB_PROXY,
+                "transport_state": state,
+                "canonical_state": normalize_transport_state(state),
                 "protocol_state": protocol_state,
-                "readiness": _readiness_for_state(
-                    str(assignment.get("status") or "unknown"), protocol_state
-                ),
+                "readiness": readiness_for_state(state, protocol_state),
                 "generation": int(assignment.get("generation") or 0),
                 "operation_id": str(assignment.get("operation_id") or ""),
                 "source_identity": {
@@ -46,10 +54,11 @@ def build_transport_records(
                 "device_id": str(serial or ""),
                 "owner_worker_id": str(assignment.get("device_host") or ""),
                 "consumer_worker_id": str(assignment.get("worker_id") or ""),
-                "transport": "usbip",
+                "transport": TRANSPORT_USBIP,
                 "transport_state": state,
+                "canonical_state": normalize_transport_state(state),
                 "protocol_state": protocol_state,
-                "readiness": _readiness_for_state(state, protocol_state),
+                "readiness": readiness_for_state(state, protocol_state),
                 "generation": int(assignment.get("generation") or 0),
                 "operation_id": str(assignment.get("operation_id") or ""),
                 "source_identity": {
@@ -68,17 +77,7 @@ def _health_protocol(assignment: dict[str, Any]) -> str:
 
 
 def _readiness_for_state(state: str, protocol_state: str = "unknown") -> str:
-    if state in {"connected", "attached"}:
-        return (
-            "test_ready"
-            if protocol_state in {"adb", "fastboot", "recovery"}
-            else "transport_ready"
-        )
-    if state in {"connecting", "attaching", "recovering"}:
-        return "transport_pending"
-    if state in {"degraded_source", "degraded_target", "device_missing", "unknown"}:
-        return "degraded"
-    return "not_ready"
+    return readiness_for_state(state, protocol_state)
 
 
 _PHYSICAL_USB_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
@@ -103,8 +102,8 @@ def test_transport_requirement(
     return {
         "requirement": "physical_usb" if physical else "adb",
         "allowed_transports": (
-            ["local_usb", "usbip"]
-            if physical else ["local_usb", "usbip", "adb_proxy"]
+            [TRANSPORT_LOCAL_USB, TRANSPORT_USBIP]
+            if physical else [TRANSPORT_LOCAL_USB, TRANSPORT_USBIP, TRANSPORT_ADB_PROXY]
         ),
         "reason": (
             "该命令包含Fastboot、刷写或真实USB总线相关操作"

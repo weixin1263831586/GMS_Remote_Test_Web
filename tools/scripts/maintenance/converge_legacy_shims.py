@@ -96,6 +96,16 @@ SHIM_MODULE_MAP: dict[str, str] = {
     "foundation.ssh_executor": "foundation.ssh_runtime.executor",
     "foundation.ssh_pool": "foundation.ssh_runtime.pool",
     "foundation.ssh_security": "foundation.ssh_runtime.security",
+    # 9. remaining ports & task_runtime shims
+    "foundation.automation_port": "foundation.ports.automation",
+    "foundation.devices_port": "foundation.ports.devices",
+    "foundation.ops_port": "foundation.ports.ops",
+    "foundation.system_event_port": "foundation.ports.system_event",
+    "foundation.tasks": "foundation.task_runtime.tasks",
+    "foundation.task_execution": "foundation.task_runtime.execution",
+    "foundation.task_lifecycle": "foundation.task_runtime.lifecycle",
+    "foundation.task_progress": "foundation.task_runtime.progress",
+    "foundation.task_registry": "foundation.task_runtime.registry",
 }
 
 RETIRED_SHIM_FILES: tuple[str, ...] = (
@@ -160,6 +170,16 @@ RETIRED_SHIM_FILES: tuple[str, ...] = (
     "foundation/ssh_executor.py",
     "foundation/ssh_pool.py",
     "foundation/ssh_security.py",
+    # remaining ports & task_runtime shims
+    "foundation/automation_port.py",
+    "foundation/devices_port.py",
+    "foundation/ops_port.py",
+    "foundation/system_event_port.py",
+    "foundation/tasks.py",
+    "foundation/task_execution.py",
+    "foundation/task_lifecycle.py",
+    "foundation/task_progress.py",
+    "foundation/task_registry.py",
 )
 
 ROOT_CLUTTER_PATHS: tuple[str, ...] = (
@@ -186,6 +206,8 @@ BOUNDARY_TEST_FILES: tuple[str, ...] = (
     "tests/architecture/test_documents_boundary.py",
     "tests/architecture/test_agent_runtime_boundary.py",
     "tests/architecture/test_auth_boundary.py",
+    "tests/architecture/test_ports_boundary.py",
+    "tests/architecture/test_task_runtime_boundary.py",
 )
 
 
@@ -408,6 +430,36 @@ def _upgrade_boundary_tests(apply: bool) -> list[str]:
             "    )\n"
             "    remaining = [p for p in retired if (REPO_ROOT / p).exists()]\n"
             "    assert not remaining, f'Retired auth shims still present: {remaining}'\n",
+        ),
+        "tests/architecture/test_ports_boundary.py": (
+            "def test_ports_legacy_shims_preserve_module_identity() -> None:",
+            "def test_retired_ports_legacy_shims_are_absent() -> None:\n"
+            "    retired = (\n"
+            "        'foundation/cluster_port.py',\n"
+            "        'foundation/cluster_contracts.py',\n"
+            "        'foundation/automation_port.py',\n"
+            "        'foundation/devices_port.py',\n"
+            "        'foundation/ops_port.py',\n"
+            "        'foundation/system_event_port.py',\n"
+            "    )\n"
+            "    remaining = [p for p in retired if (REPO_ROOT / p).exists()]\n"
+            "    assert not remaining, f'Retired ports shims still present: {remaining}'\n",
+        ),
+        "tests/architecture/test_task_runtime_boundary.py": (
+            "def test_task_runtime_aliases_preserve_module_identity() -> None:",
+            "def test_retired_task_runtime_shims_are_absent() -> None:\n"
+            "    retired = (\n"
+            "        'foundation/task_mirror.py',\n"
+            "        'foundation/job_env.py',\n"
+            "        'foundation/execution_spec.py',\n"
+            "        'foundation/tasks.py',\n"
+            "        'foundation/task_execution.py',\n"
+            "        'foundation/task_lifecycle.py',\n"
+            "        'foundation/task_progress.py',\n"
+            "        'foundation/task_registry.py',\n"
+            "    )\n"
+            "    remaining = [p for p in retired if (REPO_ROOT / p).exists()]\n"
+            "    assert not remaining, f'Retired task_runtime shims still present: {remaining}'\n",
         ),
     }
 

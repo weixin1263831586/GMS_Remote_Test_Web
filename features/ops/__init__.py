@@ -2,7 +2,7 @@
 
 The single persistence point for unattended-operation bookkeeping. Other
 features consume these capabilities only through foundation ports
-(``foundation.ops_port`` / ``foundation.automation_port``) — the composition
+(``foundation.ports.ops`` / ``foundation.ports.automation``) — the composition
 root wires them via :func:`register_ops_ports` at startup, which keeps the
 feature graph acyclic (ADR 0030).
 """
@@ -25,8 +25,8 @@ def register_ops_ports() -> None:
     does not wire the ports, so unconfigured deployments keep their documented
     fail-open behaviour (no incidents, no sweeps, advancement never paused).
     """
-    from foundation.automation_port import configure_advancement_gate
-    from foundation.ops_port import (
+    from foundation.ports.automation import configure_advancement_gate
+    from foundation.ports.ops import (
         configure_alert_sweep,
         configure_disk_hygiene,
         configure_disk_inventory,

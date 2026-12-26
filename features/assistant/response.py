@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 if TYPE_CHECKING:

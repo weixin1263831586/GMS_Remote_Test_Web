@@ -16,7 +16,7 @@ from fastapi import Depends
 
 from features.assistant.executor import ActionExecutor
 from features.assistant.tools import knowledge_agent_tools
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 def _tool():

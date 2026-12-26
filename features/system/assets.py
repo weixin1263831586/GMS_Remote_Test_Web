@@ -18,12 +18,12 @@ from features.auth import CurrentUser, require_elevated_admin_when_auth_required
 from features.system.host.ssh import ssh_manager
 from features.system.icon_fetcher import IconFetcher
 from foundation.config import DEFAULT_FAVICON_TIMEOUT, MAX_BATCH_SIZE, config_manager
-from foundation.error_model import ApiError
-from foundation.errors import handle_api_errors
-from foundation.outbound import UnsafeOutboundURL, resolve_outbound_target, url_hostname
-from foundation.outbound_aiohttp import pinned_http_session
-from foundation.responses import error_response, success_response
-from foundation.responses import ssh_connection_failed_response as _ssh_connection_failed_response
+from foundation.net.outbound import UnsafeOutboundURL, resolve_outbound_target, url_hostname
+from foundation.net.outbound_aiohttp import pinned_http_session
+from foundation.web.error_model import ApiError
+from foundation.web.errors import handle_api_errors
+from foundation.web.responses import error_response, success_response
+from foundation.web.responses import ssh_connection_failed_response as _ssh_connection_failed_response
 
 from .tools_data_api import router as tools_data_router
 from .utility_tools_api import (

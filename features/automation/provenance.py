@@ -17,7 +17,7 @@ _SHA256 = re.compile(r"[a-f0-9]{64}\Z")
 
 def device_preparation_evidence(run: dict[str, Any]) -> dict[str, Any]:
     """One proof gate for test admission and final report collection."""
-    from foundation.firmware_flash_policy import validate_gsi_execution_receipt
+    from foundation.devices.firmware_flash_policy import validate_gsi_execution_receipt
 
     from .plan_models import partition_expected_hashes
 

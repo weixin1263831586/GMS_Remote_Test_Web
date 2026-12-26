@@ -13,7 +13,7 @@ from typing import Any, Protocol, TypedDict
 
 from starlette.requests import Request
 
-from foundation.device_claims import DeviceClaimRegistry
+from foundation.devices.claims import DeviceClaimRegistry
 
 
 class ClusterConfigContract(Protocol):

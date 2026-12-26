@@ -13,8 +13,8 @@ from pathlib import Path
 
 from foundation.aoa.display import input_displays, rect
 from foundation.aoa.semantics import IDENTIFIER, validate_condition
-from foundation.processes import run_local_command
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
+from foundation.proc.processes import run_local_command
 
 from .aoa_usb import bind_usb, bound_port, validate_binding
 

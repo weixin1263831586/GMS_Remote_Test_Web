@@ -14,10 +14,10 @@ import time
 import uuid
 from pathlib import Path
 
-from foundation.error_model import ApiError
-from foundation.processes import run_local_command
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
+from foundation.proc.processes import run_local_command
 from foundation.ssh_runtime.connection import open_bulk_sftp_channel
+from foundation.web.error_model import ApiError
 
 from ..deployment.execution import run, verify_artifact
 

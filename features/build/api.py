@@ -34,10 +34,10 @@ from features.build.service import (
 )
 from features.users import owner_id_from_request
 from foundation.config import settings
-from foundation.config_paths import build_servers_path
-from foundation.error_model import ApiError, record_internal_error
-from foundation.files import evidence_download_headers
-from foundation.responses import error_response
+from foundation.config.paths import build_servers_path
+from foundation.storage.files import evidence_download_headers
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.responses import error_response
 
 
 logger = logging.getLogger(__name__)

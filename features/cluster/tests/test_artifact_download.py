@@ -22,8 +22,8 @@ from features.auth import CurrentUser
 from features.cluster import api as cluster_api
 from features.cluster.repository import ClusterRepository
 from features.cluster.service import ClusterService
-from foundation import evidence_delivery
-from foundation import files as evidence_files
+from foundation.observability import evidence_delivery
+from foundation.storage import files as evidence_files
 
 
 OWNER_ID = "alice-id"
@@ -83,7 +83,7 @@ def cluster(tmp_path):
     previous_service = cluster_api.cluster_service
     cluster_api.cluster_service = ClusterService(repo)
     app = FastAPI()
-    from foundation.error_model import register_api_error_handler
+    from foundation.web.error_model import register_api_error_handler
 
     register_api_error_handler(app)
 

@@ -9,9 +9,9 @@ from pathlib import Path
 
 from fastapi import UploadFile
 
-from foundation.private_config import atomic_binary_output
-from foundation.runtime_env import env_get
-from foundation.tasks import run_owned_task, run_owned_thread
+from foundation.config.private import atomic_binary_output
+from foundation.config.runtime_env import env_get
+from foundation.task_runtime.tasks import run_owned_task, run_owned_thread
 
 
 # Unified chunking & parallel transfer policy shared across browser uploads

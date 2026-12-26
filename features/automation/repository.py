@@ -23,9 +23,10 @@ from features.automation.run_history import (
     encode_run_cursor,
     history_predicate,
 )
-from foundation.database import sqlite_transaction
-from foundation.sqlite_store import SqliteStore
-from foundation.task_lifecycle import idempotency_key, validate_transition
+from foundation.observability.timestamps import try_parse_utc, utc_iso, utc_now
+from foundation.storage.database import sqlite_transaction
+from foundation.storage.sqlite_store import SqliteStore
+from foundation.task_runtime.lifecycle import idempotency_key, validate_transition
 from foundation.task_runtime.mirror import (
     bound_task_registry,
     flush_task_outbox,
@@ -34,7 +35,6 @@ from foundation.task_runtime.mirror import (
     stage_task_mirror,
     summarize_task_outbox,
 )
-from foundation.timestamps import try_parse_utc, utc_iso, utc_now
 
 
 logger = logging.getLogger(__name__)
@@ -222,7 +222,7 @@ class AutomationStore(AutomationSchemaMixin, AutomationEventStoreMixin, SqliteSt
         """All non-terminal run IDs, without ``list_runs``' limit cap.
 
         Ops staged-firmware hygiene consumes this via
-        ``foundation.automation_port`` (fail-closed): a queued/in-flight run
+        ``foundation.ports.automation`` (fail-closed): a queued/in-flight run
         older than the recent-500 window must still protect its staged
         artifacts from cleanup, so this query may not be bounded.
         """

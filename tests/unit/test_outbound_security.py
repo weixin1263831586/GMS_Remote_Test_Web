@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 import pytest
 
-from foundation.outbound import (
+from foundation.net.outbound import (
     UnsafeOutboundURL,
     same_http_origin,
     validate_outbound_url,
@@ -11,7 +11,7 @@ from foundation.outbound import (
 
 def test_outbound_url_rejects_private_resolution():
     with patch(
-        "foundation.outbound.socket.getaddrinfo",
+        "foundation.net.outbound.socket.getaddrinfo",
         return_value=[(2, 1, 6, "", ("127.0.0.1", 80))],
     ), pytest.raises(UnsafeOutboundURL):
         validate_outbound_url("http://attacker.example/report.zip")

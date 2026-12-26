@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 from foundation.ai import normalize_provider_error
-from foundation.redaction import redact_sensitive_text
+from foundation.security.redaction import redact_sensitive_text
 
 
 _ROOT_PREFIX_RE = re.compile(

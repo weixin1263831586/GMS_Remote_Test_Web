@@ -5,7 +5,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, Query
 
 from features.auth import require_authenticated_user_when_auth_required, require_role_when_auth_required
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 from . import mainline_queries, queries, service
 from .sources import SOURCE_KEYS

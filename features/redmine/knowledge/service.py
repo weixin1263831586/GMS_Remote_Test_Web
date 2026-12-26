@@ -14,7 +14,7 @@ import re
 from datetime import timedelta
 from typing import Any
 
-from foundation.timestamps import utc_now
+from foundation.observability.timestamps import utc_now
 
 from ..agent import ANALYSIS_COLLECTED
 from ..cases.case_evaluator import CaseEvaluator

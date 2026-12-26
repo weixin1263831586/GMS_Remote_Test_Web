@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from foundation.private_config import atomic_binary_output
+from foundation.config.private import atomic_binary_output
 
 from .service import DERIVED_TEXT_MAX_CHARS
 

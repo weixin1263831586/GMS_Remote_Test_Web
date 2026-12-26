@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import pytest
 
-from foundation.command_result import CommandResult
-from foundation.fastboot_workflow import (
+from foundation.devices.fastboot_workflow import (
     FastbootPreparationError,
     FastbootPreparer,
     vendor_partition,
 )
+from foundation.proc.command_result import CommandResult
 
 
 class FakeRunner:

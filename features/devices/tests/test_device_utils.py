@@ -53,7 +53,7 @@ class DeviceUtilsTests(unittest.TestCase):
             )
 
     def test_check_scrcpy_healthy_uses_quoted_pattern_and_log_path(self):
-        from foundation.command_result import CommandResult
+        from foundation.proc.command_result import CommandResult
         from foundation.ssh_runtime.executor import ssh_executor
 
         ssh = Mock()
@@ -122,7 +122,7 @@ class DeviceUtilsTests(unittest.TestCase):
             "INFO: Renderer: opengl\n"))
 
     def test_scrcpy_video_probe_requires_the_matching_visible_window(self):
-        from foundation.command_result import CommandResult
+        from foundation.proc.command_result import CommandResult
         from foundation.ssh_runtime.executor import ssh_executor
 
         simulate = (

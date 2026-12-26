@@ -12,7 +12,7 @@ from features.devices.aoa import service as aoa_service
 from features.devices.aoa.api import router as aoa_router
 from features.devices.deployment import service as deployment_service
 from foundation.aoa.profile import commands_digest
-from foundation.error_model import register_api_error_handler
+from foundation.web.error_model import register_api_error_handler
 
 
 VALID_COMMANDS = ["wake", "home", "click 100 200", "key dpad_down dpad_center", "sleep 300"]
@@ -103,7 +103,7 @@ def test_store_rejects_invalid_commands_directly(tmp_path):
 
 
 def test_profile_save_validates_firmware_declaration_before_persisting(tmp_path):
-    from foundation.error_model import ApiError
+    from foundation.web.error_model import ApiError
     from tests.aoa_fixtures import firmware_declaration, verified_mapping
 
     store = aoa_service.AoaProfileStore(tmp_path)

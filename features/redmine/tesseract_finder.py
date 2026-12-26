@@ -12,7 +12,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from foundation.processes import run_checked_command
+from foundation.proc.processes import run_checked_command
 
 
 def _project_root() -> Path:

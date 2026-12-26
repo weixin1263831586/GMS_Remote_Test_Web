@@ -14,7 +14,7 @@ from unittest.mock import patch
 import pytest
 
 from features.redmine.repository import RedmineAgentDB
-from foundation.timestamps import as_utc
+from foundation.observability.timestamps import as_utc
 from tests.contract.snapshot_tools import read_page_scripts
 
 

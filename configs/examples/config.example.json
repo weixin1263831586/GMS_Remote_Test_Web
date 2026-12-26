@@ -26,6 +26,12 @@
     "ssid": "AndroidWifi",
     "password": "${GMS_WIFI_PASSWORD:}"
   },
+  "wifi_profiles": [
+    {
+      "ssid": "AndroidWifi-5G",
+      "password": "${GMS_WIFI_5G_PASSWORD:}"
+    }
+  ],
   "vnc_password": "${GMS_VNC_PASSWORD:}",
   "vpn_gateways": [
     "192.0.2.1"

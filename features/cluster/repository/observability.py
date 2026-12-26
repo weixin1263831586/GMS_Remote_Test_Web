@@ -7,9 +7,9 @@ import logging
 import sqlite3
 from typing import Any
 
-from foundation.remote_execution import device_result_unconfirmed
+from foundation.net.remote_execution import device_result_unconfirmed
+from foundation.observability.timestamps import utc_iso
 from foundation.task_runtime.mirror import stage_task_mirror
-from foundation.timestamps import utc_iso
 
 from ..state_machine import InvalidJobTransitionError, validate_job_transition
 
@@ -253,7 +253,7 @@ class ClusterObservabilityRepositoryMixin:
                     )
         # Mirror transition_job(): notify the owner's frontend after commit.
         if notified:
-            from foundation.events import EVENT_JOB_TRANSITION, event_bus
+            from foundation.observability.events import EVENT_JOB_TRANSITION, event_bus
 
             for job_id, owner_id in notified:
                 if owner_id:
@@ -293,7 +293,7 @@ class ClusterObservabilityRepositoryMixin:
                 payload=payload,
             )
         if result:
-            from foundation.events import EVENT_JOB_TRANSITION, event_bus
+            from foundation.observability.events import EVENT_JOB_TRANSITION, event_bus
 
             job = self.get_job(job_id) or {}
             if to_status in _TERMINAL_JOB_STATUSES:

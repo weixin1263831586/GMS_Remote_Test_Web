@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from foundation.timestamps import as_utc, parse_utc, utc_now
+from foundation.observability.timestamps import as_utc, parse_utc, utc_now
 
 
 CONFIDENCE_HUMAN_REVIEW_THRESHOLD = 0.6

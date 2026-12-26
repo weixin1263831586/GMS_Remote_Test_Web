@@ -28,9 +28,19 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from features.auth import CurrentUser, require_authenticated_user, require_role
-from features.email.service import normalize_email_addresses, send_email
-from foundation.error_model import ApiError, record_internal_error
-from foundation.responses import error_response, success_response
+from features.email.config import (
+    build_smtp_payload,
+    has_usable_password,
+    load_global_smtp_config,
+)
+from features.email.service import (
+    EMAIL_CHANNELS,
+    normalize_email_addresses,
+    probe_smtp_config,
+    send_email,
+)
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.responses import error_response, success_response
 
 
 logger = logging.getLogger(__name__)
@@ -63,6 +73,19 @@ def _rate_limited(username: str) -> bool:
             return True
         events.append(now)
         return False
+
+
+def enforce_send_rate_limit(username: str) -> None:
+    """统一的每用户发信限流守卫（供 /api/email/send 与 Redmine 提醒共用）。"""
+    if _rate_limited(username):
+        logger.warning(
+            "[EMAIL_SEND] rate limited: user %s exceeds %d/%ds",
+            username, RATE_LIMIT_MAX_SENDS, RATE_LIMIT_WINDOW_SECONDS,
+        )
+        raise ApiError.rate_limited(
+            f"发送过于频繁,请稍后再试(每 {RATE_LIMIT_WINDOW_SECONDS} 秒最多 "
+            f"{RATE_LIMIT_MAX_SENDS} 封)",
+        )
 
 
 def _normalize_recipients(value: Any) -> list[str] | None:
@@ -118,15 +141,7 @@ async def send_email_endpoint(request: Request):
             "[EMAIL_SEND] denied: user %s lacks email.send", user.username
         )
         return error_response("没有发送邮件的权限 (email.send)", status_code=403)
-    if _rate_limited(user.username):
-        logger.warning(
-            "[EMAIL_SEND] rate limited: user %s exceeds %d/%ds",
-            user.username, RATE_LIMIT_MAX_SENDS, RATE_LIMIT_WINDOW_SECONDS,
-        )
-        raise ApiError.rate_limited(
-            f"发送过于频繁,请稍后再试(每 {RATE_LIMIT_WINDOW_SECONDS} 秒最多 "
-            f"{RATE_LIMIT_MAX_SENDS} 封)",
-        )
+    enforce_send_rate_limit(user.username)
 
     raw_body = bytearray()
     async for chunk in request.stream():
@@ -249,9 +264,6 @@ async def send_email_endpoint(request: Request):
 # 全局 SMTP 配置：一次配置全部署生效，owner 只在有差异时覆盖。
 # ---------------------------------------------------------------------------
 
-SECRET_MASK = "***"
-
-
 class SmtpConfigRequest(BaseModel):
     smtp_host: str = Field(default="", max_length=255)
     smtp_port: int = Field(default=465, ge=1, le=65535)
@@ -267,17 +279,14 @@ class SmtpConfigRequest(BaseModel):
 
 
 def _global_smtp_section() -> dict[str, Any]:
-    from foundation.config import config_manager
-
-    config = config_manager.load_config()
-    return (config.get("redmine_dashboard") or {}).get("email") or {}
+    return load_global_smtp_config()
 
 
 def _masked_email_view(email_cfg: dict[str, Any]) -> dict[str, Any]:
     """脱敏视图：优先展示刚写入的配置段，回落全局生效配置。
 
-    ``password_set`` 基于传入配置段判断（保存响应的语义），同时附带
-    resolve 后的生效值，便于 UI 展示"全局默认 + owner 覆盖"的最终形态。
+    ``password_set`` 与 ``email_password()`` 严格对齐，仅当存在已加密凭据时
+    为 True，避免历史明文导致 UI 误报“已配置”而实际发信失败。
     """
     from features.email.service import resolve_email_config
 
@@ -289,7 +298,7 @@ def _masked_email_view(email_cfg: dict[str, Any]) -> dict[str, Any]:
         "username": str(effective.get("username") or ""),
         "from_addr": str(effective.get("from_addr") or ""),
         "sender_name": str(effective.get("sender_name") or ""),
-        "password_set": bool(effective.get("encrypted_password") or effective.get("password")),
+        "password_set": has_usable_password(effective),
         "enabled": effective.get("enabled", True) is not False,
         "global_smtp_host": str(email_cfg.get("smtp_host") or ""),
     }
@@ -304,9 +313,7 @@ def get_smtp_config(request: Request):
 
 @router.post("/api/email/smtp")
 def save_smtp_config(body: SmtpConfigRequest, admin: CurrentUser = Depends(require_role("admin"))):
-    """保存全局 SMTP 默认配置；密码经平台密钥加密，永不明文落盘。"""
-    from features.email.service import normalize_email_addresses
-
+    """保存全局 SMTP 默认配置到顶层 ``smtp`` 键；密码经平台密钥加密，永不明文落盘。"""
     if body.smtp_host:
         if body.username:
             addresses = normalize_email_addresses(body.username)
@@ -318,34 +325,24 @@ def save_smtp_config(body: SmtpConfigRequest, admin: CurrentUser = Depends(requi
                 return error_response("from_addr 必须是单个邮箱地址", status_code=400)
 
     from foundation.config import config_manager
-    from foundation.secrets import encrypt_secret
 
-    config = config_manager.load_config()
-    dashboard = config.get("redmine_dashboard") or {}
-    email = dict(dashboard.get("email") or {})
-    email.update({
-        "smtp_host": body.smtp_host.strip(),
-        "smtp_port": body.smtp_port,
-        "username": body.username.strip(),
-        "from_addr": (body.from_addr.strip() or body.username.strip()),
-        "sender_name": " ".join(body.sender_name.split()),
-    })
-    if body.use_ssl:
-        # 按提交值建模：SSL 显式写 use_ssl；非 SSL 端口记录
-        # use_tls（STARTTLS）。service 端回读时以存储值优先，不再只按端口推断。
-        email["use_ssl"] = True
-        email.pop("use_tls", None)
-    else:
-        email["use_ssl"] = False
-        email["use_tls"] = True
-    if body.enabled is not None:
-        # 全局总开关（send_email 单一收口读取）；None = 保持现有值。
-        email["enabled"] = body.enabled
-    if body.password and body.password != SECRET_MASK:
-        email["encrypted_password"] = encrypt_secret(body.password)
-    email.pop("password", None)  # 历史遗留明文字段一律清除
-    dashboard["email"] = email
-    if not config_manager.update_runtime_config({"redmine_dashboard": dashboard}):
+    existing = load_global_smtp_config()
+    try:
+        email = build_smtp_payload(
+            existing,
+            smtp_host=body.smtp_host,
+            smtp_port=body.smtp_port,
+            username=body.username,
+            from_addr=body.from_addr or body.username,
+            sender_name=body.sender_name,
+            password=body.password,
+            use_ssl=body.use_ssl,
+            enabled=body.enabled,
+        )
+    except ValueError as exc:
+        return error_response(str(exc), status_code=400)
+
+    if not config_manager.update_runtime_config({"smtp": email}):
         return error_response("保存 SMTP 配置失败", status_code=503)
     logger.info(
         "[EMAIL_SMTP] saved global smtp config by %s (host=%s)",
@@ -354,11 +351,48 @@ def save_smtp_config(body: SmtpConfigRequest, admin: CurrentUser = Depends(requi
     return success_response(data=_masked_email_view(email), message="SMTP 配置已保存")
 
 
+@router.post("/api/email/smtp/test")
+async def test_smtp_config(
+    body: SmtpConfigRequest | None = None,
+    admin: CurrentUser = Depends(require_role("admin")),
+):
+    """测试 SMTP 连通性与登录认证（ehlo/login/noop），不发送真实邮件。"""
+    override_cfg: dict[str, Any] | None = None
+    if body is not None and any(
+        (body.smtp_host, body.username, body.from_addr, body.password)
+    ):
+        try:
+            override_cfg = build_smtp_payload(
+                load_global_smtp_config(),
+                smtp_host=body.smtp_host or None,
+                smtp_port=body.smtp_port,
+                username=body.username or None,
+                from_addr=body.from_addr or body.username or None,
+                sender_name=body.sender_name or None,
+                password=body.password,
+                use_ssl=body.use_ssl,
+            )
+        except ValueError as exc:
+            return error_response(str(exc), status_code=400)
+
+    result = await asyncio.to_thread(probe_smtp_config, override_cfg=override_cfg)
+    if not result.get("ok"):
+        mode = str(result.get("mode") or "")
+        status_code = 400 if mode in ("unconfigured", "invalid") else 503
+        return error_response(
+            result.get("error") or "SMTP 连接测试失败",
+            status_code=status_code,
+            mode=mode,
+        )
+    logger.info("[EMAIL_SMTP] probe succeeded by %s", admin.username)
+    return success_response(data=result, message="SMTP 连接测试成功")
+
+
 # ---------------------------------------------------------------------------
-# 历史邮件（outbox ledger）：三条链路统一的可追溯台账
+# 历史邮件（outbox ledger）：全通道统一的可追溯台账
 # ---------------------------------------------------------------------------
 
-_EMAIL_CHANNELS = ("manual", "automation", "ops", "redmine_reminder", "update_radar")
+_EMAIL_CHANNELS = EMAIL_CHANNELS
 
 
 @router.get("/api/email/outbox")

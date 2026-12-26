@@ -21,11 +21,11 @@ from foundation.aoa.recovery_policy import (
     require_verified_recovery,
     target_firmware_context,
 )
-from foundation.error_model import ApiError
+from foundation.net.remote_execution import device_result_unconfirmed
+from foundation.observability.timestamps import parse_utc, utc_now
 from foundation.ports import cluster as cluster_port
 from foundation.ports.cluster import worker_record
-from foundation.remote_execution import device_result_unconfirmed
-from foundation.timestamps import parse_utc, utc_now
+from foundation.web.error_model import ApiError
 
 
 def freeze_recovery(plan: dict, owner_id: str, *, stage: str = "firmware_wizard") -> None:

@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from features.auth import browser_session_page, require_permission
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 from ..support import LOGIN_ASSETS, LOGIN_PANEL
 from . import service

@@ -6,7 +6,7 @@ from unittest.mock import patch
 from features.cluster import api as cluster_api
 from features.cluster.device_operations.aoa_playback import debug_command_source
 from features.cluster.device_operations.execution import execute_local_operation
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 from .api_hardening_fixture import ClusterApiHardeningFixture
 

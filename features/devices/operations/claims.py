@@ -11,11 +11,11 @@ from features.auth import (
     ensure_agent_worker_allowed,
     require_authenticated_user,
 )
-from foundation.error_model import ApiError
 from foundation.ports import cluster as cluster_port
 from foundation.ports.cluster import get_cluster_service, get_local_worker_id
-from foundation.responses import error_response
 from foundation.security import sanitize_device_ids
+from foundation.web.error_model import ApiError
+from foundation.web.responses import error_response
 
 from ..locks import device_lock_manager
 
@@ -185,6 +185,7 @@ def acquire_device_operation_claim(
                 {
                     "device_id": row.get("serial", ""),
                     "source_type": row.get("source_type", "operation"),
+                    "username": row.get("username", ""),
                 }
                 for row in new_records
             ]
@@ -267,7 +268,7 @@ def audit_device_operation(
     error: str = "",
 ) -> None:
     """Write an immutable, fenced device-mutation audit event."""
-    from foundation.security_audit import security_audit_logger
+    from foundation.security.audit import security_audit_logger
 
     user = require_authenticated_user(request)
     security_audit_logger.log_event({
@@ -296,8 +297,65 @@ def audit_device_operation(
     })
 
 
+def force_release_conflicting_claims(
+    request,
+    conflict_records: list[dict],
+    *,
+    reason: str = "",
+) -> list[dict]:
+    """Force-release conflicting local device claims after admin confirmation.
+
+    Only call from admin-elevated endpoints after explicit ``force=True``.
+    Writes an immutable security audit event recording the broken leases.
+    """
+    released_records: list[dict] = []
+    released_summaries: list[dict] = []
+    seen_keys: set[str] = set()
+    for row in conflict_records or []:
+        if not isinstance(row, dict):
+            continue
+        serial = str(row.get("serial") or row.get("device_id") or "").strip()
+        device_key = str(row.get("device_key") or "").strip()
+        if not device_key and serial:
+            device_key = device_lock_manager._device(serial)["device_key"]
+        if not device_key or device_key in seen_keys:
+            continue
+        seen_keys.add(device_key)
+        expected_claim = (
+            row
+            if all(
+                row.get(key) is not None
+                for key in ("id", "generation", "owner_id", "source_id", "source_type")
+            )
+            else device_lock_manager.registry.active_claim(device_key)
+        )
+        if expected_claim is None:
+            continue
+        released = device_lock_manager.registry.force_release(
+            device_key, expected_claim=expected_claim
+        )
+        if released is None:
+            continue
+        released_records.append(released)
+        released_summaries.append({
+            "device_id": serial or device_key,
+            "source_type": str(released.get("source_type") or row.get("source_type") or "operation"),
+            "username": str(released.get("username") or row.get("username") or ""),
+        })
+    if released_records:
+        audit_device_operation(
+            request,
+            "usbip-force-disconnect-release",
+            released_records,
+            200,
+            error=reason,
+        )
+    return released_summaries
+
+
 __all__ = [
     "acquire_device_operation_claim",
     "audit_device_operation",
+    "force_release_conflicting_claims",
     "release_device_operation_claim",
 ]

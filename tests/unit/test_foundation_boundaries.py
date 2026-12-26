@@ -5,11 +5,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from foundation.common_utils import CommonUtils
-from foundation.database import connect_sqlite
 from foundation.security import is_safe_device_id, sanitize_device_ids
 from foundation.ssh_runtime.client import decode_ssh_output
+from foundation.storage.database import connect_sqlite
 from foundation.task_runtime.job_env import filter_job_env
+from foundation.tradefed.common_utils import CommonUtils
 
 
 @pytest.mark.parametrize('suffix', ['\n', '\r', '\r\n', '\x00', '\t', ' '])
@@ -27,7 +27,7 @@ def test_job_environment_rejects_line_breaks_and_nul(value):
 def test_sqlite_connection_closed_when_initialization_fails(tmp_path, monkeypatch):
     connection = Mock()
     connection.execute.side_effect = sqlite3.OperationalError('database is locked')
-    monkeypatch.setattr('foundation.database.sqlite3.connect', lambda *args, **kwargs: connection)
+    monkeypatch.setattr('foundation.storage.database.sqlite3.connect', lambda *args, **kwargs: connection)
     with pytest.raises(sqlite3.OperationalError), connect_sqlite(tmp_path / 'state.sqlite3'):
         pytest.fail('failed initialization must not yield a connection')
     connection.close.assert_called_once_with()

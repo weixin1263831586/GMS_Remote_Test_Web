@@ -12,7 +12,6 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from features.auth import require_elevated_admin
-from foundation.error_model import ApiError, record_internal_error
 from foundation.ports import cluster as cluster_port
 from foundation.ports.cluster import (
     acquire_operation_claim,
@@ -20,8 +19,9 @@ from foundation.ports.cluster import (
     device_claims,
     worker_record,
 )
-from foundation.responses import error_response, success_response
 from foundation.ssh_runtime.client import find_device_host_password
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.responses import error_response, success_response
 
 from .. import runtime
 from ..adb.api import (
@@ -32,6 +32,7 @@ from ..adb.api import (
 )
 from ..locks import device_lock_manager
 from ..models import USBIPDisconnectRequest, USBIPStartRequest
+from ..operations.claims import force_release_conflicting_claims
 from ..support import (
     DeviceSSHConnection,
     acquire_device_operation_claim,
@@ -82,6 +83,7 @@ from .persistence import update_usbip_source_records
 from .persistence import (
     usbip_assignment_lock as _usbip_assignment_lock,
 )
+from .service import usbip_service
 from .support import _USBIP_ATTACHING_STALE_SECONDS as _USBIP_ATTACHING_STALE_SECONDS
 from .support import _adb_proxy_target_assignments as _adb_proxy_target_assignments
 from .support import _clear_usbip_device_sources as _clear_usbip_device_sources
@@ -476,64 +478,29 @@ async def start_usbip(
                                 remediation="请检查usbipd服务、TCP 3240防火墙和来源到Worker的网络路由。",
                             network_quality=network_quality,
                         )
-                with _usbip_assignment_lock:
-                    assignments = _usbip_assignments()
-                    now = time.time()
-                    assignments = {
-                        key: value for key, value in assignments.items()
-                        if not (
-                            value.get("status") == "attaching"
-                            and now - float(value.get("timestamp") or 0)
-                            > _USBIP_ATTACHING_STALE_SECONDS
-                        )
-                    }
-                    conflicts = [
-                        busid for busid in busids
-                        if (
-                            (
-                                assignments.get(
-                                    _usbip_assignment_key(device_host, busid), {}
-                                ).get("worker_id") not in {None, "", worker_id}
-                            )
-                            or assignments.get(
-                                _usbip_assignment_key(device_host, busid), {}
-                            ).get("status") in {
-                                "attaching", "unknown", "cleanup_required",
-                            }
-                        )
-                    ]
-                    if conflicts:
-                        conflict_targets = sorted({
-                            str(assignments.get(
-                                _usbip_assignment_key(device_host, busid), {}
-                            ).get("worker_id") or "")
-                            for busid in conflicts
-                        } - {""})
-                        return error_response(
-                            (
-                                f"USB设备已接入其他主机: {', '.join(conflicts)}"
-                                + (
-                                    f" → {', '.join(conflict_targets)}"
-                                    if conflict_targets else ""
-                                )
-                            ),
-                            status_code=409,
-                        )
-                    operation_generation = _next_transport_generation(assignments)
-                    operation_id = f"usbip-attach-{uuid.uuid4().hex}"
-                    for busid in busids:
-                        assignments[_usbip_assignment_key(device_host, busid)] = {
-                            "device_host": device_host,
-                            "source_host": "",
-                            "worker_id": worker_id,
-                            "busid": busid,
-                            "status": "attaching",
-                            "generation": operation_generation,
-                            "operation_id": operation_id,
-                            "network_quality": network_quality,
-                            "timestamp": time.time(),
-                        }
-                    _save_usbip_assignments(assignments)
+                candidate_serials = [
+                    source_devices[b] for b in busids if source_devices.get(b)
+                ]
+                reservation, reserve_error = usbip_service.reserve_remote_attach(
+                    device_host=device_host,
+                    worker_id=worker_id,
+                    busids=busids,
+                    network_quality=network_quality,
+                    stale_seconds=_USBIP_ATTACHING_STALE_SECONDS,
+                    candidate_serials=candidate_serials,
+                    load_assignments=_usbip_assignments,
+                    save_assignments=_save_usbip_assignments,
+                    load_adb_proxy_routes=_adb_proxy_target_assignments,
+                )
+                if reserve_error or reservation is None:
+                    return error_response(
+                        reserve_error or "USB/IP分配预留失败",
+                        status_code=409,
+                    )
+                operation_generation = reservation.generation
+                operation_id = reservation.operation_id
+                adb_proxy_routes = reservation.adb_proxy_routes
+                proxy_serials = reservation.proxy_serials
                 prepared: dict = {}
                 try:
                     prepared = await asyncio.to_thread(
@@ -726,45 +693,25 @@ async def start_usbip(
                             next_actions=({"action": "Detach existing USB/IP export before attaching"},),
                         ) from exc
                     raise
-                with _usbip_assignment_lock:
-                    assignments = _usbip_assignments()
-                    attached_serials = _attached_usbip_serials(result)
-                    known_serials = list(dict.fromkeys(
-                        source_devices.get(busid, "")
-                        for busid in prepared["busids"]
-                        if source_devices.get(busid, "")
-                    ))
-                    reported_serials = attached_serials or known_serials
-                    prepared_set = set(prepared["busids"])
-                    for requested_busid in busids:
-                        if requested_busid not in prepared_set:
-                            assignments.pop(
-                                _usbip_assignment_key(
-                                    device_host, requested_busid
-                                ),
-                                None,
-                            )
-                    for busid in prepared["busids"]:
-                        busid_serials = (
-                            [source_devices[busid]]
-                            if source_devices.get(busid)
-                            else attached_serials
-                            if len(prepared["busids"]) == 1
-                            else []
-                        )
-                        assignments[_usbip_assignment_key(device_host, busid)] = {
-                            "device_host": device_host,
-                            "source_host": prepared["source_host"],
-                            "source_os": prepared.get("source_os") or "windows",
-                            "worker_id": worker_id,
-                            "busid": busid,
-                            "device_serials": busid_serials,
-                            "status": "attached",
-                            "generation": operation_generation,
-                            "operation_id": operation_id,
-                            "timestamp": time.time(),
-                        }
-                    _save_usbip_assignments(assignments)
+                attached_serials = _attached_usbip_serials(result)
+                known_serials = list(dict.fromkeys(
+                    source_devices.get(busid, "")
+                    for busid in prepared["busids"]
+                    if source_devices.get(busid, "")
+                ))
+                reported_serials = attached_serials or known_serials
+                usbip_service.commit_remote_attach(
+                    device_host=device_host,
+                    worker_id=worker_id,
+                    requested_busids=busids,
+                    prepared=prepared,
+                    source_devices=source_devices,
+                    attached_serials=attached_serials,
+                    operation_generation=operation_generation,
+                    operation_id=operation_id,
+                    load_assignments=_usbip_assignments,
+                    save_assignments=_save_usbip_assignments,
+                )
                 # The attach command already returned the Worker's current device
                 # list. Apply it immediately so the UI shows the newly attached
                 # device without waiting for the next heartbeat (~15s lag).
@@ -807,31 +754,23 @@ async def start_usbip(
                 })
 
         if worker_id and busids:
-            with _usbip_assignment_lock:
-                assignments = _usbip_assignments()
-                conflicts = [
-                    busid for busid in busids
-                    if assignments.get(
-                        _usbip_assignment_key(device_host, busid), {}
-                    ).get("worker_id") not in {None, "", worker_id}
-                ]
-            if conflicts:
-                conflict_targets = sorted({
-                    str(assignments.get(
-                        _usbip_assignment_key(device_host, busid), {}
-                    ).get("worker_id") or "")
-                    for busid in conflicts
-                } - {""})
-                return error_response(
-                    (
-                        f"USB设备已接入其他主机: {', '.join(conflicts)}"
-                        + (
-                            f" → {', '.join(conflict_targets)}"
-                            if conflict_targets else ""
-                        )
-                    ),
-                    status_code=409,
-                )
+            candidate_serials = [
+                source_devices[b] for b in busids if source_devices.get(b)
+            ]
+            (
+                adb_proxy_routes,
+                proxy_serials,
+                local_conflict_error,
+            ) = usbip_service.check_local_attach_conflicts(
+                device_host=device_host,
+                worker_id=worker_id,
+                busids=busids,
+                candidate_serials=candidate_serials,
+                load_assignments=_usbip_assignments,
+                load_adb_proxy_routes=_adb_proxy_target_assignments,
+            )
+            if local_conflict_error:
+                return error_response(local_conflict_error, status_code=409)
 
         start_kwargs = {"usbip_attach_host": usbip_attach_host}
         if busids:
@@ -1060,7 +999,7 @@ def _release_recorded_usbip_claim(cluster, source: str, tokens, *, status: str) 
 
 
 @router.post("/api/usbip/disconnect")
-@serialize_usbip_operation
+@serialize_usbip_operation(preempt_reconnect=True)
 async def stop_usbip(
     request: Request,
     req: USBIPDisconnectRequest | None = Body(default=None),
@@ -1271,6 +1210,7 @@ async def stop_usbip(
     remaining_devices_after_detach: list[str] = []
     claim_source_id = ""
     claim_records: list[dict] = []
+    forced_released_conflicts: list[dict] = []
     has_remaining_assignments = False
 
     try:
@@ -1299,13 +1239,35 @@ async def stop_usbip(
                 "disconnect was refused",
                 status_code=409,
             )
+        force_disconnect = bool(req and req.force)
         claim_source_id, claim_records, conflict = acquire_device_operation_claim(
             request,
             devices_to_remove,
             "usbip-disconnect",
         )
         if conflict:
-            return conflict
+            if not force_disconnect or not claim_records:
+                return conflict
+            # 管理员二次确认后的强制断开：强释放冲突的活动操作租约并写入审计，
+            # 再为本次断开申请新的租约。
+            forced_released_conflicts = force_release_conflicting_claims(
+                request,
+                claim_records,
+                reason=f"usbip force disconnect ({config['device_host']})",
+            )
+            logger.warning(
+                "[USB/IP Stop] Force-released %d conflicting claim(s) for %s: %s",
+                len(forced_released_conflicts),
+                config["device_host"],
+                forced_released_conflicts,
+            )
+            claim_source_id, claim_records, conflict = acquire_device_operation_claim(
+                request,
+                devices_to_remove,
+                "usbip-disconnect",
+            )
+            if conflict:
+                return conflict
         suppress_usbip_reconnect(config["device_host"], devices_to_remove)
         stop_usbip_reconnect_for_host(config["device_host"], timeout=2)
 
@@ -1418,11 +1380,17 @@ async def stop_usbip(
 
         await notify_device_change(devices_to_remove, "USB/IP Stop")
 
+        response_extra = (
+            {"forced_released_conflicts": forced_released_conflicts}
+            if forced_released_conflicts
+            else {}
+        )
         response = success_response(
             message=f"Local devices disconnected{disconnected_devices_info}",
             detached_ports=ubuntu_detached_ports,
             removed_devices=devices_to_remove,
             remaining_devices=remaining_devices_after_detach,
+            **response_extra,
         )
         audit_device_operation(
             request,

@@ -1,17 +1,19 @@
 from __future__ import annotations
 
+import asyncio
 import fcntl
 import functools
 import hashlib
 import inspect
 import os
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from foundation.responses import error_response
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
+from foundation.web.responses import error_response
 
 
 class USBIPOperationGate:
@@ -32,12 +34,18 @@ class USBIPOperationGate:
             or data_root / "locks" / "usbip"
         )
         self._descriptors: dict[str, int] = {}
+        self._owners: dict[str, str] = {}
 
     @staticmethod
     def normalize_scope(value: object) -> str:
         return str(value or "__default__").strip().casefold() or "__default__"
 
-    def try_acquire(self, scope: object) -> bool:
+    def owner_of(self, scope: object) -> str:
+        key = self.normalize_scope(scope)
+        with self._lock:
+            return self._owners.get(key, "")
+
+    def try_acquire(self, scope: object, *, owner: str = "http") -> bool:
         key = self.normalize_scope(scope)
         with self._lock:
             if key in self._active:
@@ -60,6 +68,7 @@ class USBIPOperationGate:
                 raise
             self._active.add(key)
             self._descriptors[key] = descriptor
+            self._owners[key] = str(owner or "http")
             return True
 
     def release(self, scope: object) -> None:
@@ -67,6 +76,7 @@ class USBIPOperationGate:
             key = self.normalize_scope(scope)
             descriptor = self._descriptors.pop(key, None)
             self._active.discard(key)
+            self._owners.pop(key, None)
             if descriptor is not None:
                 try:
                     fcntl.flock(descriptor, fcntl.LOCK_UN)
@@ -90,12 +100,49 @@ def _request_scope(signature, args, kwargs) -> str:
     return str(query_host or "__default__")
 
 
+def _preempt_usbip_reconnect(scope: str) -> bool:
+    """Suppress and signal any background reconnect worker for ``scope``.
+
+    Returns True when a reconnect worker was actively running before signaling.
+    """
+    try:
+        from features.devices.reconnect import (
+            is_usbip_reconnect_running,
+            stop_usbip_reconnect_for_host,
+            suppress_usbip_reconnect,
+        )
+    except Exception:
+        return False
+    was_running = is_usbip_reconnect_running(scope)
+    suppress_usbip_reconnect(scope)
+    stop_usbip_reconnect_for_host(scope, timeout=0)
+    return was_running
+
+
+def _is_usbip_reconnect_active(scope: str) -> bool:
+    try:
+        from features.devices.reconnect import is_usbip_reconnect_running
+    except Exception:
+        return False
+    return is_usbip_reconnect_running(scope)
+
+
 def serialize_usbip_operation(
     function: Callable[..., Any] | None = None,
     *,
     gate: USBIPOperationGate | None = None,
+    preempt_reconnect: bool = False,
+    reconnect_wait_seconds: float = 15.0,
+    reconnect_poll_interval: float = 0.25,
 ):
-    """FastAPI-safe decorator that rejects duplicate connect/disconnect work."""
+    """FastAPI-safe decorator that rejects duplicate connect/disconnect work.
+
+    When ``preempt_reconnect=True`` (used by manual/force disconnect), any
+    background auto-reconnect worker for the same source host is suppressed
+    and signaled to stop before acquiring the gate, and we wait briefly
+    (non-blocking) for an in-flight reconnect attempt to release the gate
+    instead of immediately failing with HTTP 409.
+    """
 
     selected_gate = gate or usbip_operation_gate
 
@@ -105,9 +152,44 @@ def serialize_usbip_operation(
         @functools.wraps(target)
         async def guarded(*args, **kwargs):
             scope = _request_scope(signature, args, kwargs)
-            if not selected_gate.try_acquire(scope):
+            preempted_reconnect = False
+            if preempt_reconnect and scope != "__default__":
+                preempted_reconnect = _preempt_usbip_reconnect(scope)
+            acquired = selected_gate.try_acquire(scope, owner="http")
+            if (
+                not acquired
+                and preempt_reconnect
+                and scope != "__default__"
+                and (
+                    preempted_reconnect
+                    or selected_gate.owner_of(scope) == "reconnect"
+                    or _is_usbip_reconnect_active(scope)
+                )
+            ):
+                deadline = time.monotonic() + max(0.0, float(reconnect_wait_seconds))
+                poll = max(0.01, float(reconnect_poll_interval))
+                while time.monotonic() < deadline:
+                    await asyncio.sleep(poll)
+                    if selected_gate.try_acquire(scope, owner="http"):
+                        acquired = True
+                        break
+                    if (
+                        selected_gate.owner_of(scope) not in {"", "reconnect"}
+                        and not _is_usbip_reconnect_active(scope)
+                    ):
+                        break
+            if not acquired:
+                reconnect_busy = preempt_reconnect and (
+                    preempted_reconnect
+                    or selected_gate.owner_of(scope) == "reconnect"
+                    or _is_usbip_reconnect_active(scope)
+                )
                 return error_response(
-                    "该USB/IP来源正在执行连接或断开操作，请等待完成后重试",
+                    (
+                        "该USB/IP来源的后台自动重连正在收尾，已停止后续重连，请稍候重试断开"
+                        if reconnect_busy
+                        else "该USB/IP来源正在执行连接或断开操作，请等待完成后重试"
+                    ),
                     status_code=409,
                     error_code="USBIP_OPERATION_IN_PROGRESS",
                     retryable=True,

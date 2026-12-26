@@ -16,8 +16,8 @@ from features.devices.rockusb import (
     rockusb_loader_serials,
     rockusb_loader_vid_pids,
 )
-from foundation.cache import TTLCache
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
+from foundation.storage.cache import TTLCache
 
 
 def _request(username: str) -> Request:

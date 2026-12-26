@@ -11,11 +11,11 @@ from pathlib import Path
 
 import paramiko
 
-from foundation.command_result import remote_work_unconfirmed
-from foundation.error_model import ApiError
-from foundation.files import sha256_file
+from foundation.proc.command_result import remote_work_unconfirmed
 from foundation.ssh_runtime.connection import open_bulk_sftp_channel
 from foundation.ssh_runtime.executor import ssh_executor
+from foundation.storage.files import sha256_file
+from foundation.web.error_model import ApiError
 
 
 def run(ssh, args: list[str], timeout: int = 30, *, on_confirmed_exit=None):

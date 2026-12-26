@@ -14,9 +14,11 @@ os.environ['GMS_ASSISTANT_KKAGENT_ENABLED'] = '0'
 
 
 def _register_test_ports() -> None:
+    from bootstrap.dependencies import register_local_worker_port
     from features.cluster import register_cluster_port
 
     register_cluster_port()
+    register_local_worker_port()
 
 
 _register_test_ports()

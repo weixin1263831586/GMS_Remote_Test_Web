@@ -18,8 +18,8 @@ from contextlib import closing
 from typing import Any
 
 from foundation.config import settings
-from foundation.database import open_initialized_sqlite
-from foundation.redaction import redact_sensitive_text
+from foundation.security.redaction import redact_sensitive_text
+from foundation.storage.database import open_initialized_sqlite
 
 from .api_helpers import ReportDiagnosisRequest, _get_knowledge_base
 

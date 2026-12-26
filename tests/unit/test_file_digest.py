@@ -3,7 +3,7 @@
 import hashlib
 import io
 
-from foundation.files import sha256_file, sha256_stream
+from foundation.storage.files import sha256_file, sha256_stream
 
 
 def test_file_digest_across_multiple_chunks(tmp_path):

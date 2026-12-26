@@ -11,7 +11,7 @@ from features.automation.models import (
 )
 from features.automation.orchestrator import AutomationOrchestrator
 from features.automation.service import AutomationNotFoundError, AutomationService
-from foundation.automation_port import AutomationWorkerStatus, configure_worker_status_provider
+from foundation.ports.automation import AutomationWorkerStatus, configure_worker_status_provider
 
 
 def get_worker_status() -> AutomationWorkerStatus:
@@ -83,7 +83,7 @@ async def retry_automation_run(run_id: str, request: Request):
 
 
 def register_worker_status_port() -> None:
-    """Wire the scheduler-status provider into ``foundation.automation_port``.
+    """Wire the scheduler-status provider into ``foundation.ports.automation``.
 
     Called by the composition root (``bootstrap.dependencies``) at startup;
     importing this package alone does not wire the port, so system health
@@ -93,13 +93,13 @@ def register_worker_status_port() -> None:
 
 
 def register_run_system_event_port() -> None:
-    """Wire the run system-event recorder into ``foundation.system_event_port``.
+    """Wire the run system-event recorder into ``foundation.ports.system_event``.
 
     Cluster/Worker components record key events through the port without
     importing automation internals; unconfigured deployments simply drop them.
     """
     from features.automation.runtime import get_automation_service
-    from foundation.system_event_port import configure_run_system_event_recorder
+    from foundation.ports.system_event import configure_run_system_event_recorder
 
     configure_run_system_event_recorder(
         lambda **event: get_automation_service().record_system_event(**event)

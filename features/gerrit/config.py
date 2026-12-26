@@ -8,15 +8,15 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import ConfigManager
-from foundation.config_paths import ensure_owner_config_dir, owner_config_path
-from foundation.dashboard_config import (
+from foundation.config.dashboard import (
     bounded_int as _bounded_int,
 )
-from foundation.dashboard_config import (
+from foundation.config.dashboard import (
     profile_id as _profile_id,
 )
-from foundation.secrets import decrypt_secret, encrypt_secret
-from foundation.timestamps import normalize_iso_date, try_parse_utc, utc_iso
+from foundation.config.paths import ensure_owner_config_dir, owner_config_path
+from foundation.observability.timestamps import normalize_iso_date, try_parse_utc, utc_iso
+from foundation.security.secrets import decrypt_secret, encrypt_secret
 
 
 # Gerrit 分页查询每页大小上限（配置默认每页 500，可调高至该值以减少翻页）。

@@ -12,7 +12,7 @@ from features.auth import CurrentUser
 from features.cluster import api as cluster_api
 from features.cluster.repository import ClusterRepository
 from features.cluster.service import ClusterService
-from foundation.remote_execution import bind_remote_execution_journal
+from foundation.net.remote_execution import bind_remote_execution_journal
 from foundation.transfer import TransferStore
 
 
@@ -39,7 +39,7 @@ class ClusterApiHardeningFixture:
         self.previous_service = cluster_api.cluster_service
         cluster_api.cluster_service = ClusterService(self.repo)
         app = FastAPI()
-        from foundation.error_model import register_api_error_handler
+        from foundation.web.error_model import register_api_error_handler
         register_api_error_handler(app)
 
         @app.middleware("http")

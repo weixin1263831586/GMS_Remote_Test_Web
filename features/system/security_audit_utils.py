@@ -8,7 +8,7 @@ from fastapi import Request
 from fastapi.responses import Response
 
 from foundation.security import safe_int
-from foundation.security_audit import security_audit_logger
+from foundation.security.audit import security_audit_logger
 
 
 AUDIT_SKIP_PREFIXES = (

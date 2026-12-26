@@ -14,11 +14,11 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from foundation import runtime_env
-from foundation.config_paths import worker_tokens_path
-from foundation.error_model import ApiError
-from foundation.private_config import write_atomic_text
+from foundation.config import runtime_env
+from foundation.config.paths import worker_tokens_path
+from foundation.config.private import write_atomic_text
 from foundation.security import bearer_token
+from foundation.web.error_model import ApiError
 
 
 _token_lock = threading.RLock()

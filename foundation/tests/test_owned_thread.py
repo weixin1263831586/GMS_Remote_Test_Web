@@ -4,7 +4,7 @@ import threading
 
 import pytest
 
-from foundation.tasks import run_owned_thread
+from foundation.task_runtime.tasks import run_owned_thread
 
 
 def test_repeated_cancellation_keeps_owned_resource_until_worker_exits(tmp_path):

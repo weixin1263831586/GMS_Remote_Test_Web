@@ -6,9 +6,9 @@ import os
 import re
 from pathlib import Path
 
-from foundation.config_paths import runtime_environment_path, secret_environment_path
-from foundation.private_config import read_json_object
-from foundation.runtime_env import env_get
+from foundation.config.paths import runtime_environment_path, secret_environment_path
+from foundation.config.private import read_json_object
+from foundation.config.runtime_env import env_get
 
 
 def _project_root() -> Path:

@@ -23,11 +23,11 @@ from features.auth import (
     ensure_agent_device_allowed,
     require_permission_when_auth_required,
 )
-from foundation.command_result import CommandResult
-from foundation.error_model import ApiError, record_internal_error
-from foundation.networking import is_local_host
-from foundation.responses import error_response, success_response
+from foundation.net.networking import is_local_host
+from foundation.proc.command_result import CommandResult
 from foundation.ssh_runtime.connection import open_sftp_channel
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.responses import error_response, success_response
 
 from . import runtime
 from .support import (

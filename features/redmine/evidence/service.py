@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
 
 from ..config import config_manager as redmine_config_manager
 from .store import owner_evidence_store
@@ -196,7 +196,7 @@ class _OwnerCredentials:
 
 
 def load_owner_credentials(owner_id: str) -> _OwnerCredentials:
-    from foundation.secrets import decrypt_secret
+    from foundation.security.secrets import decrypt_secret
 
     owner_config = redmine_config_manager.for_owner(owner_id)
     runtime_provider = getattr(owner_config, "manager", owner_config)
@@ -327,11 +327,11 @@ def wait_for_snapshot(
     owner_id: str, snapshot_id: str, *, timeout_seconds: float = 120.0
 ) -> dict[str, Any]:
     """同步等待快照到达终态（供阻塞式 API/CLI 使用）。"""
-    import time
+    from foundation.task_runtime.tasks import poll_until
 
     store = owner_evidence_store(owner_id)
-    deadline = time.monotonic() + timeout_seconds
-    while True:
+
+    def _probe() -> tuple[bool, dict[str, Any]]:
         snapshot = store.get_snapshot(snapshot_id)
         if snapshot is None:
             raise EvidenceNotFoundError("snapshot 不存在")
@@ -339,8 +339,8 @@ def wait_for_snapshot(
         # 默认 120s 只是阻塞调用方的上限，不是抓取预算——派生阶段
         # （OCR/压缩包）最坏可达 ~17 分钟，超时返回当前快照，由调用方
         # 按状态轮询或稍后重查，证据不会丢失。
-        if str(snapshot.get("status")) in {"ready", "partial", "failed", "interrupted"}:
-            return snapshot
-        if time.monotonic() >= deadline:
-            return snapshot
-        time.sleep(0.2)
+        done = str(snapshot.get("status")) in {"ready", "partial", "failed", "interrupted"}
+        return done, snapshot
+
+    _, snapshot = poll_until(_probe, timeout=timeout_seconds, interval=0.2)
+    return snapshot

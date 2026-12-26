@@ -2,7 +2,7 @@
 
 A ``JSONResponse`` whose body is only ``success=False`` plus the shared
 envelope keys (``error``, ``detail``, ``data``, ``message``, ``next_actions``,
-``code``) duplicates ``foundation.responses.error_response``. That helper
+``code``) duplicates ``foundation.web.responses.error_response``. That helper
 builds ``{success, error, code}`` from ``ApiError.envelope()`` and keeps the
 caller's HTTP status. Operational payloads that carry extra keys, and success
 bodies, stay ``JSONResponse``.

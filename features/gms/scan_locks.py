@@ -1,7 +1,7 @@
 """Cross-process ownership of independent GMS source writers."""
 from contextlib import ExitStack
 
-from foundation.process_sync import release_sync_lock, sync_lock_busy, try_acquire_sync_lock
+from foundation.proc.sync import release_sync_lock, sync_lock_busy, try_acquire_sync_lock
 
 from .sources import SOURCE_KEYS, select_sources
 

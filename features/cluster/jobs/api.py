@@ -16,14 +16,14 @@ from features.auth import (
     require_resource_owner_when_auth_required,
 )
 from features.users import owner_id_from_request
-from foundation.error_model import ApiError
-from foundation.remote_execution import (
+from foundation.net.remote_execution import (
     begin_remote_execution,
     load_remote_execution,
     public_remote_execution,
     request_remote_stop,
 )
 from foundation.task_runtime.job_env import filter_job_env
+from foundation.web.error_model import ApiError
 
 from ..api import _authenticate, _require_cluster_enabled, service
 from ..models import ClusterJobCreate, JobEventBatch

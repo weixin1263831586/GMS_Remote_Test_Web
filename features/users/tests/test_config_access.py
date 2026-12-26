@@ -6,8 +6,8 @@ from fastapi.testclient import TestClient
 
 from features.auth import CurrentUser
 from features.users import config_api
-from foundation.command_result import CommandResult
-from foundation.error_model import register_api_error_handler
+from foundation.proc.command_result import CommandResult
+from foundation.web.error_model import register_api_error_handler
 
 
 def test_shell_defaults_are_available_without_exposing_admin_configuration(monkeypatch):

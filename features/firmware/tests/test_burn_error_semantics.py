@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 
 from features.auth import CurrentUser
 from features.firmware import api, firmware_api, runtime
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 class FakeConfigManager:

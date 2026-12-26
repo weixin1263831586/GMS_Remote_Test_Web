@@ -23,8 +23,8 @@ from _common import find_repo_root
 
 sys.path.insert(0, str(find_repo_root()))
 
-from foundation.browser_assets import browser_deployment_generation
-from foundation.outbound import create_http_session
+from foundation.net.outbound import create_http_session
+from foundation.web.browser_assets import browser_deployment_generation
 
 
 # Each record: domain, stable GET path, must-pass.

@@ -150,6 +150,44 @@ function onAoaReplayChange() {
 
 let workflowWifiGeneration = 0;
 
+function populateWorkflowWifiOptions(profiles) {
+    const datalist = qs('automation-wifi-ssid-options');
+    if (!datalist) return;
+    const list = Array.isArray(profiles) ? profiles : [];
+    const seen = new Set();
+    datalist.replaceChildren();
+    list.forEach(item => {
+        const ssid = String((item && typeof item === 'object' ? item.ssid : item) || '').trim();
+        if (!ssid || seen.has(ssid)) return;
+        seen.add(ssid);
+        const option = document.createElement('option');
+        option.value = ssid;
+        if (item && typeof item === 'object') {
+            const tags = [];
+            if (item.is_default) tags.push('默认');
+            else if (item.source === 'history') tags.push('历史');
+            if (item.has_password) tags.push('已存密码');
+            if (tags.length) option.label = `${ssid} (${tags.join(' · ')})`;
+        }
+        datalist.appendChild(option);
+    });
+}
+
+async function loadWorkflowWifiProfiles() {
+    try {
+        const result = await window.GmsApi.requestJson('/api/config/client', {method: 'GET', cache: 'no-store', page: 'automation'});
+        const profiles = Array.isArray(result.wifi_profiles) ? result.wifi_profiles : [];
+        if (profiles.length) {
+            populateWorkflowWifiOptions(profiles);
+        } else if (result.wifi && result.wifi.ssid) {
+            populateWorkflowWifiOptions([{...result.wifi, is_default: true}]);
+        }
+        return result;
+    } catch (_) {
+        return null;
+    }
+}
+
 function syncWorkflowWifiState() {
     const verified = qs('automation-wifi-enabled').checked;
     qs('automation-wifi-ssid').disabled = !verified;
@@ -166,6 +204,9 @@ function syncWorkflowWifiState() {
 function onWorkflowWifiChange() {
     workflowWifiGeneration += 1;
     syncWorkflowWifiState();
+    if (qs('automation-wifi-enabled').checked) {
+        loadWorkflowWifiProfiles();
+    }
     invalidateRunPreflight();
 }
 
@@ -177,10 +218,17 @@ async function useDefaultWorkflowWifi() {
         // The shared client configuration is intentionally password-free.
         // Preflight and the Worker action resolve the configured credential server-side.
         const result = await window.GmsApi.requestJson('/api/config/client', {method: 'GET', cache: 'no-store', page: 'automation'});
+        const profiles = Array.isArray(result.wifi_profiles) ? result.wifi_profiles : [];
+        if (profiles.length) {
+            populateWorkflowWifiOptions(profiles);
+        } else if (result.wifi && result.wifi.ssid) {
+            populateWorkflowWifiOptions([{...result.wifi, is_default: true}]);
+        }
         const wifi = result.wifi || {};
-        if (!wifi.ssid) throw new Error('测试界面尚未配置默认 Wi-Fi');
+        const preferredSsid = wifi.ssid || (profiles[0] && profiles[0].ssid) || '';
+        if (!preferredSsid) throw new Error('测试界面尚未配置默认 Wi-Fi');
         if (generation !== workflowWifiGeneration || !qs('workflow-pane-create').classList.contains('show') || field.value !== initialValue) return;
-        field.value = wifi.ssid;
+        field.value = preferredSsid;
         qs('automation-wifi-enabled').checked = true;
         syncWorkflowWifiState();
         invalidateRunPreflight();

@@ -2,12 +2,12 @@
 
 import pytest
 
-from foundation import task_lifecycle
-from foundation.error_model import ApiError
-from foundation.task_execution import OwnedExecution
-from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind
-from foundation.task_registry import TaskRegistry, TaskRegistryError
+from foundation.task_runtime import lifecycle as task_lifecycle
+from foundation.task_runtime.execution import OwnedExecution
+from foundation.task_runtime.lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind
 from foundation.task_runtime.mirror import bind_task_registry, bound_task_registry
+from foundation.task_runtime.registry import TaskRegistry, TaskRegistryError
+from foundation.web.error_model import ApiError
 
 
 KIND = 'owned_execution_probe'

@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from foundation.private_config import write_atomic_bytes, write_atomic_text
+from foundation.config.private import write_atomic_bytes, write_atomic_text
 
 
 def test_binary_roundtrip_preserves_bytes_and_private_mode(tmp_path):
@@ -21,7 +21,7 @@ def test_failed_publication_keeps_previous_file_and_removes_temporary(tmp_path, 
     path = tmp_path / "payload"
     path.write_bytes(b"old")
     with (
-        patch("foundation.private_config.os.replace", side_effect=OSError("fixture")),
+        patch("foundation.config.private.os.replace", side_effect=OSError("fixture")),
         pytest.raises(OSError, match="fixture"),
     ):
         if binary:

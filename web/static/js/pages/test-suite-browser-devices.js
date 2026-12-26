@@ -697,9 +697,16 @@ async function remountDevices() {
     }
 }
 
-// 连接弹框本地记忆：账号隔离存储上次成功受理的 SSID/密码，
-// 下次打开弹框默认回填；仅存浏览器私有 localStorage，不写服务端配置。
+// 连接弹框本地记忆：兼容旧版单条记录并记住上次使用的 SSID；
+// 密码统一由服务端加密保存在 runtime_credentials.json 中，不再向 localStorage 写入新明文密码。
 const WIFI_CREDENTIALS_STORAGE_KEY = 'gms_wifi_credentials';
+const wifiComboboxState = {
+    profiles: [],
+    filtered: [],
+    activeIndex: -1,
+    isOpen: false,
+    initialized: false,
+};
 
 function readSavedWifiCredentials() {
     try {
@@ -711,47 +718,362 @@ function readSavedWifiCredentials() {
     }
 }
 
-function saveWifiCredentials(ssid, password) {
-    window.gmsWritePrivateStorage(WIFI_CREDENTIALS_STORAGE_KEY,
-        JSON.stringify({ssid, password}));
+function saveLastWifiSsid(ssid) {
+    const cleanSsid = String(ssid || '').trim();
+    if (!cleanSsid) return;
+    window.gmsWritePrivateStorage(WIFI_CREDENTIALS_STORAGE_KEY, JSON.stringify({ssid: cleanSsid}));
+}
+
+function findWifiProfileBySsid(ssid) {
+    const target = String(ssid || '').trim();
+    if (!target) return null;
+    return wifiComboboxState.profiles.find(item => item.ssid === target) || null;
+}
+
+function mergeWifiProfiles(serverProfiles) {
+    const merged = [];
+    const seen = new Set();
+    const list = Array.isArray(serverProfiles) ? serverProfiles : [];
+    for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        const ssid = String(item.ssid || '').trim();
+        if (!ssid || seen.has(ssid)) continue;
+        seen.add(ssid);
+        merged.push({
+            ssid,
+            has_password: Boolean(item.has_password),
+            is_default: Boolean(item.is_default),
+            source: String(item.source || 'config'),
+            removable: Boolean(item.removable),
+            last_used_at: String(item.last_used_at || ''),
+            legacyPassword: '',
+        });
+    }
+    const legacy = readSavedWifiCredentials();
+    const legacySsid = String(legacy.ssid || '').trim();
+    if (legacySsid && !seen.has(legacySsid)) {
+        merged.unshift({
+            ssid: legacySsid,
+            has_password: Boolean(legacy.password),
+            is_default: false,
+            source: 'history',
+            removable: false,
+            last_used_at: '',
+            legacyPassword: String(legacy.password || ''),
+        });
+    } else if (legacySsid && legacy.password) {
+        const existing = merged.find(item => item.ssid === legacySsid);
+        if (existing && !existing.has_password) {
+            existing.legacyPassword = String(legacy.password || '');
+        }
+    }
+    wifiComboboxState.profiles = merged;
+    if (state.config && typeof state.config === 'object') {
+        state.config.wifi_profiles = merged.map(({legacyPassword, ...rest}) => rest);
+    }
+    return merged;
+}
+
+async function loadWifiProfiles() {
+    try {
+        const data = await apiCall('/api/config/wifi-profiles', 'GET');
+        return mergeWifiProfiles(data?.wifi_profiles || []);
+    } catch (_) {
+        const fallback = Array.isArray(state.config?.wifi_profiles) ? state.config.wifi_profiles : [];
+        if (fallback.length) return mergeWifiProfiles(fallback);
+        const wifi = state.config?.wifi || {};
+        return mergeWifiProfiles(wifi.ssid ? [{
+            ssid: wifi.ssid,
+            has_password: Boolean(wifi.has_password),
+            is_default: true,
+            source: 'config',
+            removable: false,
+            last_used_at: '',
+        }] : []);
+    }
+}
+
+function updateWifiPasswordFieldState(ssid) {
+    const pwdInput = document.getElementById('wifi-password');
+    const hint = document.getElementById('wifi-profile-hint');
+    const profile = findWifiProfileBySsid(ssid);
+    if (!pwdInput) return;
+
+    if (profile && profile.has_password && !profile.legacyPassword) {
+        pwdInput.placeholder = '已保存密码，留空沿用已存密码（输入可覆盖）';
+        pwdInput.dataset.hasSavedPassword = '1';
+        if (hint) {
+            hint.textContent = '已匹配已保存的 Wi-Fi 配置：留空密码将自动使用已存加密密码，输入新密码可更新保存。';
+            hint.hidden = false;
+        }
+    } else if (profile && profile.legacyPassword) {
+        if (!pwdInput.value) pwdInput.value = profile.legacyPassword;
+        pwdInput.placeholder = '请输入 Wi-Fi 密码';
+        delete pwdInput.dataset.hasSavedPassword;
+        if (hint) {
+            hint.textContent = '已从本地历史回填密码，连接成功后将转为服务端加密保存。';
+            hint.hidden = false;
+        }
+    } else {
+        pwdInput.placeholder = '请输入 Wi-Fi 密码';
+        delete pwdInput.dataset.hasSavedPassword;
+        if (hint) {
+            hint.textContent = '';
+            hint.hidden = true;
+        }
+    }
+}
+
+function closeWifiCombobox() {
+    const combobox = document.getElementById('wifi-ssid-combobox');
+    const input = document.getElementById('wifi-ssid');
+    const listbox = document.getElementById('wifi-ssid-listbox');
+    wifiComboboxState.isOpen = false;
+    wifiComboboxState.activeIndex = -1;
+    if (combobox) combobox.classList.remove('is-open');
+    if (input) input.setAttribute('aria-expanded', 'false');
+    if (listbox) listbox.hidden = true;
+}
+
+function renderWifiComboboxOptions({showAll = false} = {}) {
+    const input = document.getElementById('wifi-ssid');
+    const listbox = document.getElementById('wifi-ssid-listbox');
+    if (!listbox) return;
+
+    const currentValue = String(input?.value || '').trim();
+    const query = showAll ? '' : currentValue.toLowerCase();
+    const filtered = query
+        ? wifiComboboxState.profiles.filter(item => item.ssid.toLowerCase().includes(query))
+        : wifiComboboxState.profiles.slice();
+    wifiComboboxState.filtered = filtered;
+    if (wifiComboboxState.activeIndex >= filtered.length) {
+        wifiComboboxState.activeIndex = filtered.length ? 0 : -1;
+    }
+
+    listbox.replaceChildren();
+    if (!filtered.length) {
+        const empty = document.createElement('div');
+        empty.className = 'wifi-combobox-empty';
+        empty.textContent = currentValue
+            ? `未匹配到历史记录，直接连接将新增 “${currentValue}”`
+            : '暂无历史 Wi-Fi 记录，可直接输入新网络名称';
+        listbox.appendChild(empty);
+        return;
+    }
+
+    filtered.forEach((profile, index) => {
+        const option = document.createElement('div');
+        option.className = 'wifi-combobox-option';
+        option.setAttribute('role', 'option');
+        option.dataset.ssid = profile.ssid;
+        if (profile.ssid === currentValue) {
+            option.classList.add('is-selected');
+            option.setAttribute('aria-selected', 'true');
+        }
+        if (index === wifiComboboxState.activeIndex) {
+            option.classList.add('is-active');
+        }
+
+        const main = document.createElement('div');
+        main.className = 'wifi-combobox-option-main';
+        const ssidSpan = document.createElement('span');
+        ssidSpan.className = 'wifi-combobox-ssid';
+        ssidSpan.textContent = profile.ssid;
+        ssidSpan.title = profile.ssid;
+        main.appendChild(ssidSpan);
+
+        const badges = document.createElement('span');
+        badges.className = 'wifi-combobox-badges';
+        if (profile.is_default) {
+            const b = document.createElement('span');
+            b.className = 'wifi-combobox-badge wifi-combobox-badge--default';
+            b.textContent = '默认';
+            badges.appendChild(b);
+        } else if (profile.source === 'history') {
+            const b = document.createElement('span');
+            b.className = 'wifi-combobox-badge';
+            b.textContent = '历史';
+            badges.appendChild(b);
+        }
+        if (profile.has_password) {
+            const b = document.createElement('span');
+            b.className = 'wifi-combobox-badge wifi-combobox-badge--saved';
+            b.textContent = '已存密码';
+            badges.appendChild(b);
+        }
+        main.appendChild(badges);
+        option.appendChild(main);
+
+        if (profile.removable) {
+            const removeBtn = document.createElement('button');
+            removeBtn.type = 'button';
+            removeBtn.className = 'wifi-combobox-remove';
+            removeBtn.textContent = '×';
+            removeBtn.title = `从历史记录移除 ${profile.ssid}`;
+            removeBtn.setAttribute('aria-label', `移除历史 Wi-Fi ${profile.ssid}`);
+            removeBtn.addEventListener('mousedown', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+            });
+            removeBtn.addEventListener('click', async (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                await deleteWifiProfileFromHistory(profile.ssid);
+            });
+            option.appendChild(removeBtn);
+        }
+
+        option.addEventListener('mousedown', (event) => {
+            event.preventDefault();
+            selectWifiProfileOption(profile.ssid);
+        });
+        listbox.appendChild(option);
+    });
+}
+
+function openWifiCombobox({showAll = false} = {}) {
+    const combobox = document.getElementById('wifi-ssid-combobox');
+    const input = document.getElementById('wifi-ssid');
+    const listbox = document.getElementById('wifi-ssid-listbox');
+    if (!combobox || !listbox) return;
+    wifiComboboxState.isOpen = true;
+    combobox.classList.add('is-open');
+    if (input) input.setAttribute('aria-expanded', 'true');
+    listbox.hidden = false;
+    renderWifiComboboxOptions({showAll});
+}
+
+function selectWifiProfileOption(ssid) {
+    const input = document.getElementById('wifi-ssid');
+    const pwdInput = document.getElementById('wifi-password');
+    if (input) input.value = ssid;
+    if (pwdInput) pwdInput.value = '';
+    updateWifiPasswordFieldState(ssid);
+    closeWifiCombobox();
+}
+
+async function deleteWifiProfileFromHistory(ssid) {
+    try {
+        const data = await apiCall(`/api/config/wifi-profiles?ssid=${encodeURIComponent(ssid)}`, 'DELETE');
+        mergeWifiProfiles(data?.wifi_profiles || []);
+        const input = document.getElementById('wifi-ssid');
+        if (input && input.value.trim() === ssid) {
+            updateWifiPasswordFieldState(ssid);
+        }
+        renderWifiComboboxOptions({showAll: true});
+        showToast(`已移除历史 Wi-Fi: ${ssid}`, 'info');
+    } catch (error) {
+        showToast(`移除历史 Wi-Fi 失败: ${error.message}`, 'error');
+    }
+}
+
+function initWifiComboboxEvents() {
+    if (wifiComboboxState.initialized) return;
+    const combobox = document.getElementById('wifi-ssid-combobox');
+    const input = document.getElementById('wifi-ssid');
+    const toggleBtn = document.getElementById('wifi-ssid-toggle');
+    if (!combobox || !input || !toggleBtn) return;
+    wifiComboboxState.initialized = true;
+
+    input.addEventListener('focus', () => {
+        if (wifiComboboxState.profiles.length) {
+            openWifiCombobox({showAll: true});
+        }
+    });
+    input.addEventListener('input', () => {
+        wifiComboboxState.activeIndex = -1;
+        updateWifiPasswordFieldState(input.value);
+        openWifiCombobox({showAll: false});
+    });
+    input.addEventListener('keydown', (event) => {
+        if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            if (!wifiComboboxState.isOpen) {
+                openWifiCombobox({showAll: true});
+                wifiComboboxState.activeIndex = wifiComboboxState.filtered.length ? 0 : -1;
+            } else if (wifiComboboxState.filtered.length) {
+                wifiComboboxState.activeIndex = (wifiComboboxState.activeIndex + 1) % wifiComboboxState.filtered.length;
+            }
+            renderWifiComboboxOptions({showAll: !input.value.trim() || wifiComboboxState.filtered.length === wifiComboboxState.profiles.length});
+        } else if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            if (wifiComboboxState.isOpen && wifiComboboxState.filtered.length) {
+                wifiComboboxState.activeIndex = (wifiComboboxState.activeIndex - 1 + wifiComboboxState.filtered.length) % wifiComboboxState.filtered.length;
+                renderWifiComboboxOptions({showAll: !input.value.trim() || wifiComboboxState.filtered.length === wifiComboboxState.profiles.length});
+            }
+        } else if (event.key === 'Enter' && wifiComboboxState.isOpen && wifiComboboxState.activeIndex >= 0) {
+            const chosen = wifiComboboxState.filtered[wifiComboboxState.activeIndex];
+            if (chosen) {
+                event.preventDefault();
+                selectWifiProfileOption(chosen.ssid);
+            }
+        } else if (event.key === 'Escape' && wifiComboboxState.isOpen) {
+            event.preventDefault();
+            event.stopPropagation();
+            closeWifiCombobox();
+        }
+    });
+    toggleBtn.addEventListener('mousedown', (event) => {
+        event.preventDefault();
+    });
+    toggleBtn.addEventListener('click', () => {
+        if (wifiComboboxState.isOpen) {
+            closeWifiCombobox();
+        } else {
+            openWifiCombobox({showAll: true});
+            input.focus();
+        }
+    });
+    document.addEventListener('mousedown', (event) => {
+        if (wifiComboboxState.isOpen && !combobox.contains(event.target)) {
+            closeWifiCombobox();
+        }
+    });
 }
 
 async function connectWifi() {
     if (!validateDeviceSelection()) return;
-    // 预填上次保存的 SSID/密码（本次连接默认记忆）；部署 config 仅作回退。
-    const wifi = state.config?.wifi || {};
+    initWifiComboboxEvents();
+    closeWifiCombobox();
+
+    const profiles = await loadWifiProfiles();
     const saved = readSavedWifiCredentials();
+    const wifi = state.config?.wifi || {};
     const ssidInput = document.getElementById('wifi-ssid');
     const pwdInput = document.getElementById('wifi-password');
-    if (ssidInput) ssidInput.value = saved.ssid || wifi.ssid || '';
+
+    const initialSsid = (profiles[0] && profiles[0].ssid) || saved.ssid || wifi.ssid || '';
+    if (ssidInput) ssidInput.value = initialSsid;
     if (pwdInput) {
-        pwdInput.value = saved.password || '';
-        pwdInput.placeholder = '请输入 Wi-Fi 密码';
+        pwdInput.value = '';
         pwdInput.onfocus = null;
         delete pwdInput.dataset.savedPassword;
     }
+    updateWifiPasswordFieldState(initialSsid);
     ModalManager.open('wifi-modal');
 }
 
 function closeWifiModal() {
+    closeWifiCombobox();
     ModalManager.close('wifi-modal');
 }
 
 async function submitWifiConfig() {
     const ssid = document.getElementById('wifi-ssid').value.trim();
     const password = document.getElementById('wifi-password').value.trim();
+    const matchedProfile = findWifiProfileBySsid(ssid);
+    const hasServerSavedPassword = Boolean(matchedProfile && matchedProfile.has_password && !matchedProfile.legacyPassword);
 
     if (!ssid) {
-        showToast('SSID 不能为空', 'error');
+        showToast('Wi-Fi 名称 (SSID) 不能为空', 'error');
         return;
     }
-    if (!password) {
-        showToast('密码不能为空', 'error');
+    if (!password && !hasServerSavedPassword) {
+        showToast('密码不能为空（或选择已保存密码的历史 Wi-Fi）', 'error');
         return;
     }
 
     try {
-        // 立即关闭模态框
         closeWifiModal();
 
         const workerId = selectedClusterWorker();
@@ -768,8 +1090,9 @@ async function submitWifiConfig() {
             workerId ? {worker_id: workerId, devices, action: 'wifi', ssid, password}
                      : {devices, ssid, password});
 
-        // 连接指令已受理：默认保存本次账号密码，供下次弹框预填。
-        saveWifiCredentials(ssid, password);
+        // 仅在本地记录最近使用的 SSID；密码由服务端加密保存在历史配置中。
+        saveLastWifiSsid(ssid);
+        loadWifiProfiles().catch(() => {});
         addWorkerLog(workerId, `Wi-Fi 连接命令已发送 (${ssid})`, 'success');
     } catch (error) {
         addLogEntry('连接 WiFi 失败: ' + error.message, 'error');

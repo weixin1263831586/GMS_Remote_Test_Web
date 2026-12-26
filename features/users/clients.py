@@ -14,8 +14,8 @@ from features.auth import (
     get_identity_context,
     require_identity_context,
 )
-from foundation.networking import get_client_ip, parse_host_address
-from foundation.redaction import is_sensitive_field
+from foundation.net.networking import get_client_ip, parse_host_address
+from foundation.security.redaction import is_sensitive_field
 
 from . import runtime
 

@@ -24,20 +24,20 @@ from features.auth import (
 from features.system.host.novnc_access import novnc_access_service
 from features.system.host.vnc import NOVNC_WEB_PORT, VNC_PORT, vnc_manager
 from features.system.models import VNCStartRequest
-from foundation.cache import TTLCache
 from foundation.config import config_manager
-from foundation.error_model import ApiError, record_internal_error
-from foundation.outbound_aiohttp import create_async_http_session
-from foundation.ports import cluster as cluster_port
-from foundation.ports.cluster import worker_record
-from foundation.responses import error_response, success_response
-from foundation.runtime_env import env_get
-from foundation.tasks import run_in_bulkhead
-from foundation.websocket_registry import (
+from foundation.config.runtime_env import env_get
+from foundation.net.outbound_aiohttp import create_async_http_session
+from foundation.net.websocket_registry import (
     VNC_MAX_CONNECTIONS,
     WebSocketLimitExceededError,
     websocket_registry,
 )
+from foundation.ports import cluster as cluster_port
+from foundation.ports.cluster import worker_record
+from foundation.storage.cache import TTLCache
+from foundation.task_runtime.tasks import run_in_bulkhead
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.responses import error_response, success_response
 
 
 logger = logging.getLogger(__name__)

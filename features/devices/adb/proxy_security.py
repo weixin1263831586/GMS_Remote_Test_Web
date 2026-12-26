@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from foundation.config import settings
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
 
 
 def pair_code_for_worker(

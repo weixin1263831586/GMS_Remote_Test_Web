@@ -15,7 +15,7 @@ from features.cluster import api as cluster_api
 from features.cluster import commands_api
 from features.cluster.repository import ClusterRepository
 from features.cluster.service import ClusterService
-from foundation.remote_execution import (
+from foundation.net.remote_execution import (
     begin_remote_execution,
     bind_remote_execution_journal,
     find_open_remote_executions,
@@ -39,7 +39,7 @@ class ClusterJobLifecycleTests(unittest.TestCase):
         })
 
     def test_cluster_job_projection_is_committed_and_replayable(self):
-        from foundation.task_registry import TaskRegistry
+        from foundation.task_runtime.registry import TaskRegistry
 
         registry = TaskRegistry(Path(self.temp.name) / "tasks.db")
         self.register()
@@ -105,7 +105,7 @@ class ClusterJobLifecycleTests(unittest.TestCase):
 
     def test_unowned_host_command_has_explicit_system_scope(self):
         """A Worker host command is deployment work, never an owned device task."""
-        from foundation.task_registry import TaskRegistry
+        from foundation.task_runtime.registry import TaskRegistry
 
         registry = TaskRegistry(Path(self.temp.name) / "tasks.db")
         self.register()

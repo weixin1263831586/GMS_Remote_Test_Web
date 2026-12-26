@@ -15,8 +15,8 @@ from features.devices.usbip.operations import (
     USBIPOperationGate,
     serialize_usbip_operation,
 )
-from foundation.cache import TTLCache
-from foundation.error_model import ApiError
+from foundation.storage.cache import TTLCache
+from foundation.web.error_model import ApiError
 from tests.support.cluster_doubles import service_double
 
 

@@ -6,9 +6,9 @@ import json
 import sqlite3
 from typing import Any
 
-from foundation.error_model import ApiError
-from foundation.task_lifecycle import validate_transition
-from foundation.timestamps import utc_iso
+from foundation.observability.timestamps import utc_iso
+from foundation.task_runtime.lifecycle import validate_transition
+from foundation.web.error_model import ApiError
 
 from ..operation_guards import DeviceClaimConflictError
 

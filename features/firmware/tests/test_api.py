@@ -21,7 +21,7 @@ from features.firmware import (
     runtime,
     shares_api,
 )
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 class FakeConfigManager:

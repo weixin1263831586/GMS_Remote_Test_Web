@@ -1,4 +1,4 @@
-"""Unit tests for the shared foundation.pinned_runtime download/swap helper."""
+"""Unit tests for the shared foundation.config.pinned_runtime download/swap helper."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from foundation.pinned_runtime import (
+from foundation.config.pinned_runtime import (
     PinnedArchiveError,
     download_pinned_archive,
     replace_directory_atomically,

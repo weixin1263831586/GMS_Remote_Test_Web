@@ -24,19 +24,13 @@ function usbipAssignmentLabel(selection, busid) {
     const rawStatus = selection?.statuses_by_busid?.[busid]
         || selection?.status
         || 'attached';
-    const statusLabels = {
-        attaching: '正在接入',
-        attached: '已接入',
-        unknown: '状态待确认',
-        cleanup_required: '需断开清理',
-        detaching: '正在断开',
-    };
+    const statusLabel = window.RemoteDeviceAccessModal.formatTransportStatusLabel(rawStatus);
     const osLabel = usbipSourceOsLabel(selection?.source_os);
     return (
         `${selection.device_host} → ${selection.worker_id || 'Controller'} · ${busid}`
         + `｜设备：${serials.join('、') || '尚未识别'}`
         + (osLabel ? `｜来源：${osLabel}` : '')
-        + `｜${statusLabels[rawStatus] || rawStatus}`
+        + `｜${statusLabel}`
     );
 }
 
@@ -92,9 +86,10 @@ async function refreshUsbipSourceDevices() {
 async function loadUsbipAssignments() {
     const container = document.getElementById('usbip-assignments');
     if (!container) return;
-    const hadRenderedAssignments = container.dataset.loaded === 'true';
-    container.setAttribute('aria-busy', 'true');
-    if (!hadRenderedAssignments) container.textContent = '正在读取接入状态...';
+    const hadRenderedAssignments = window.RemoteDeviceAccessModal.setAssignmentsBusy(
+        container,
+        true
+    );
     try {
         const showAll = document.getElementById('usbip-show-all-assignments')?.checked;
         let rows = [];
@@ -165,21 +160,22 @@ async function loadUsbipAssignments() {
             const info = document.createElement('div');
             info.className = 'adb-proxy-assignment-info';
             info.textContent = usbipAssignmentLabel(selection, busid);
-            if (transportState) {
-                const transportBadge = document.createElement('span');
-                transportBadge.className = 'usbip-transport-state';
-                const transportLabels = {
-                    attached: '✓ 已连接',
-                    detached: '⚠ 已断开（记录残留）',
-                    unknown: '实时状态未知',
-                };
-                transportBadge.textContent = `［${transportLabels[transportState] || transportState}］`;
-                transportBadge.title = '已记录分配与本机 usbip port 实时核对结果；'
-                    + '记录残留表示分配仍在但传输已不在（如 Worker 重启或手工 detach）';
-                info.append(transportBadge);
-            }
             const actions = document.createElement('div');
             actions.className = 'device-routing-actions';
+            const showTransportWarning = (
+                transportState === 'detached'
+                || (transportState === 'unknown' && assignmentStatus !== 'attached')
+            );
+            if (showTransportWarning) {
+                const transportBadge = document.createElement('span');
+                transportBadge.className = 'usbip-transport-state';
+                transportBadge.textContent = transportState === 'detached'
+                    ? '⚠ 已断开（记录残留）'
+                    : '实时状态未知';
+                transportBadge.title = '已记录分配与本机 usbip port 实时核对结果；'
+                    + '记录残留表示分配仍在但传输已不在（如 Worker 重启或手工 detach）';
+                actions.append(transportBadge);
+            }
             if (['unknown', 'cleanup_required'].includes(assignmentStatus)) {
                 const inspectFailure = document.createElement('button');
                 inspectFailure.type = 'button';
@@ -255,6 +251,34 @@ async function showUsbipDiagnostics(selection) {
     }
 }
 
+function formatUsbipConflictSourceType(sourceType) {
+    const raw = String(sourceType || '').trim();
+    const mapping = {
+        'local-gsi-flash': 'GSI 刷机',
+        'gsi-flash': 'GSI 刷机',
+        'local-firmware-flash': '固件刷机',
+        'firmware-flash': '固件刷机',
+        'cluster-job': '集群测试任务',
+        'cluster-reservation': '设备预约',
+        'cluster-usbip': '集群 USB/IP 操作',
+        'local-usbip-disconnect': 'USB/IP 断开操作',
+        'local-usbip-connect': 'USB/IP 接入操作',
+        manual: '手动锁定',
+        local: '本地测试任务',
+    };
+    return mapping[raw] || raw.replace(/^local-/, '') || '活动操作';
+}
+
+function formatUsbipLeaseConflicts(conflicts) {
+    if (!Array.isArray(conflicts) || !conflicts.length) return '';
+    return conflicts.map(item => {
+        const device = String(item?.device_id || item?.serial || '未知设备').trim();
+        const opLabel = formatUsbipConflictSourceType(item?.source_type);
+        const owner = String(item?.username || '').trim();
+        return owner ? `${device}（${opLabel}，占用人：${owner}）` : `${device}（${opLabel}）`;
+    }).join('；');
+}
+
 async function performUsbipDisconnect(selections) {
     const operationKeys = Array.from(new Set(
         (selections || []).map(usbipAssignmentOperationKey)
@@ -303,18 +327,55 @@ async function performUsbipDisconnect(selections) {
             });
             expectedUsbipSerials.set(workerId, expected);
         });
+        let cancelledByUser = false;
         for (const selection of selections) {
             const disconnectPayload = {
                 device_host: selection.device_host,
                 source_host: selection.source_host || '',
                 worker_id: selection.worker_id || '',
                 busids: selection.busids || [],
+                force: false,
             };
-            const result = await apiCall(
-                '/api/usbip/disconnect',
-                'POST',
-                disconnectPayload
-            );
+            let result;
+            try {
+                result = await apiCall(
+                    '/api/usbip/disconnect',
+                    'POST',
+                    disconnectPayload,
+                    {silentToast: true}
+                );
+            } catch (disconnectError) {
+                const conflicts = disconnectError?.conflicts
+                    || disconnectError?.data?.conflicts
+                    || [];
+                if (disconnectError?.status === 409 && conflicts.length) {
+                    const summary = formatUsbipLeaseConflicts(conflicts);
+                    addLogEntry(`USB/IP 断开被租约拦截：${summary}`, 'warning');
+                    const confirmed = window.confirm(
+                        `设备正被活动操作占用：\n${summary}\n\n`
+                        + '强制断开会中断该操作并强释放设备租约（本次强断将写入安全审计）。\n'
+                        + '确定要继续强制断开吗？'
+                    );
+                    if (!confirmed) {
+                        addLogEntry(`已取消强制断开：${summary}`, 'info');
+                        cancelledByUser = true;
+                        break;
+                    }
+                    result = await apiCall(
+                        '/api/usbip/disconnect',
+                        'POST',
+                        {...disconnectPayload, force: true}
+                    );
+                } else {
+                    throw disconnectError;
+                }
+            }
+            if (Array.isArray(result.forced_released_conflicts) && result.forced_released_conflicts.length) {
+                addLogEntry(
+                    '已强释放占用租约：' + formatUsbipLeaseConflicts(result.forced_released_conflicts),
+                    'warning'
+                );
+            }
             addLogEntry(result.message || 'USB/IP设备已断开', 'success');
             const workerId = selection.worker_id || workspaceLocalWorkerId();
             const expected = expectedUsbipSerials.get(workerId) || new Set();
@@ -325,6 +386,11 @@ async function performUsbipDisconnect(selections) {
             if (Array.isArray(result.remaining_devices) && result.remaining_devices.length) {
                 addLogEntry('断开后仍在线: ' + result.remaining_devices.join(' '), 'warning');
             }
+        }
+        if (cancelledByUser) {
+            btn.innerHTML = GmsUi.testEmoji('📱') + ' 断开设备';
+            btn.disabled = false;
+            return;
         }
         activeUsbipSelection = null;
         selections.forEach(selection => {
@@ -348,7 +414,13 @@ async function performUsbipDisconnect(selections) {
     } catch (error) {
         btn.innerHTML = GmsUi.testEmoji('📱') + ' 断开设备';
         btn.disabled = false;
-        addLogEntry('停止 USB/IP 失败: ' + error.message, 'error');
+        const conflicts = error?.conflicts || error?.data?.conflicts || [];
+        const conflictSummary = formatUsbipLeaseConflicts(conflicts);
+        const detail = conflictSummary
+            ? `设备正被活动操作占用：${conflictSummary}`
+            : error.message;
+        showToast('停止 USB/IP 失败: ' + detail, 'error');
+        addLogEntry('停止 USB/IP 失败: ' + detail, 'error');
     } finally {
         operationKeys.forEach(key => usbipPendingAssignmentKeys.delete(key));
         usbipRoutingOperationRunning = false;
@@ -469,11 +541,12 @@ async function openUsbipAttachModal() {
         sourceSelect.append(new Option('未配置设备来源', ''));
     } else {
         sources.forEach(value => sourceSelect.append(new Option(value, value)));
-        // 打开弹窗即显示已缓存的来源系统标识，未知的后台探测补齐。
+        // 打开弹窗即显示已缓存的来源系统标识，并同步加载统一来源能力标签。
         usbipSourceOsByHost.forEach((osValue, host) => {
             applyUsbipSourceOsLabel(host, osValue);
         });
         void refreshUsbipSourceOsLabels([...sources]);
+        void refreshUsbipSourceCapabilities([...sources]);
     }
 
     const localWorkerId = workspaceLocalWorkerId();
@@ -519,17 +592,20 @@ function closeUsbipAttachModal() {
     ModalManager.close('usbip-attach-modal');
 }
 
+// 来源主机连续未授权（缺 SSH 凭据）时拉长静默轮询间隔，避免控制台 401 刷屏。
+const USBIP_SOURCE_REFRESH_BACKOFF_MS = 30000;
+const USBIP_SOURCE_REFRESH_BACKOFF_STREAK = 3;
+let usbipSourceUnauthorizedStreak = 0;
+let usbipModalPoller = null;
+
 function stopUsbipSourceRefresh() {
+    usbipModalPoller?.stop();
+    usbipModalPoller = null;
     usbipSourceRefreshTimer?.();
     usbipSourceRefreshTimer = null;
     usbipSourceRefreshRunning = false;
     usbipSourceUnauthorizedStreak = 0;
 }
-
-// 来源主机连续未授权（缺 SSH 凭据）时拉长静默轮询间隔，避免控制台 401 刷屏。
-const USBIP_SOURCE_REFRESH_BACKOFF_MS = 30000;
-const USBIP_SOURCE_REFRESH_BACKOFF_STREAK = 3;
-let usbipSourceUnauthorizedStreak = 0;
 
 function startUsbipSourceRefresh() {
     stopUsbipSourceRefresh();
@@ -551,20 +627,21 @@ function startUsbipSourceRefresh() {
             usbipSourceRefreshRunning = false;
         }
     };
-    // 自调度循环替代固定 setInterval：来源连续未授权时退避到长间隔，
-    // 避免 3 秒一次的 401 刷屏；凭据补齐后自动恢复正常节奏。
-    const scheduleNext = () => {
-        if (!ModalManager.isOpen('usbip-attach-modal')) return;
-        const delay = usbipSourceUnauthorizedStreak >= USBIP_SOURCE_REFRESH_BACKOFF_STREAK
-            ? USBIP_SOURCE_REFRESH_BACKOFF_MS
-            : DEVICE_ROUTING_REFRESH_INTERVAL_MS;
-        usbipSourceRefreshTimer = window.GmsResources.timeout(async () => {
-            await refresh();
-            scheduleNext();
-        }, delay);
-    };
-    scheduleNext();
-    ModalManager.onClose('usbip-attach-modal', stopUsbipSourceRefresh);
+    usbipModalPoller = window.RemoteDeviceAccessModal.createModalPoller({
+        modalId: 'usbip-attach-modal',
+        intervalMs: () => DEVICE_ROUTING_REFRESH_INTERVAL_MS,
+        backoffMs: USBIP_SOURCE_REFRESH_BACKOFF_MS,
+        backoffStreak: USBIP_SOURCE_REFRESH_BACKOFF_STREAK,
+        adaptiveBackoff: true,
+        isPaused: () => usbipSourceRefreshRunning || usbipRoutingOperationRunning,
+        onTick: refresh,
+        onError: error => debugLog('[USB/IP] automatic source refresh failed:', error.message),
+        onStop: () => {
+            usbipSourceRefreshRunning = false;
+            usbipSourceUnauthorizedStreak = 0;
+        },
+    });
+    usbipModalPoller.start();
 }
 
 async function submitUsbipAttach() {
@@ -612,12 +689,9 @@ async function loadUsbipSourceDevices(force = false, options = {}) {
     const select = document.getElementById('usbip-source-device');
     const message = document.getElementById('usbip-attach-message');
     if (!select) return;
-    const knownBusids = new Set(
-        Array.from(select.options || []).map(option => option.value).filter(Boolean)
-    );
-    const selectedBusids = new Set(
-        Array.from(select.selectedOptions || []).map(option => option.value).filter(Boolean)
-    );
+    const snapshot = window.RemoteDeviceAccessModal.captureSelectSnapshot(select);
+    const knownBusids = snapshot.known;
+    const selectedBusids = snapshot.selected;
     if (!options.silent) {
         select.disabled = true;
         select.innerHTML = '<option value="">正在读取USB设备...</option>';
@@ -637,32 +711,42 @@ async function loadUsbipSourceDevices(force = false, options = {}) {
         await usbipSourceLoadPromise.promise;
         return;
     }
+    const url = '/api/usbip/source-devices?device_host='
+        + encodeURIComponent(source)
+        + (force ? '&force=true' : '');
     const request = apiCall(
-        '/api/usbip/source-devices?device_host=' + encodeURIComponent(source),
+        url,
         'GET',
         null,
         // 静默轮询按后台请求处理：会话/提权失效时不弹登录层或提权框。
         options.silent ? {background: true, silentToast: true} : {}
     );
     usbipSourceLoadPromise = {source, promise: request};
+    let shouldBackgroundRevalidate = false;
     try {
         const result = await request;
         const devices = result.devices || [];
         const sourceOs = String(result.source_os || '').trim();
         usbipSourceDeviceCache.set(source, {timestamp: Date.now(), devices, sourceOs});
         usbipSourceUnauthorizedStreak = 0;
+        usbipModalPoller?.resetFailures();
         renderUsbipSourceDevices(source, devices, {
             ...options,
             knownBusids,
             selectedBusids,
             sourceOs,
         });
+        // 命中后端共享缓存（秒开）后，异步静默拉一次实时结果更新列表。
+        if (result.cached && !force && !options.silent) {
+            shouldBackgroundRevalidate = true;
+        }
     } catch (error) {
         if (options.silent) {
             // 静默轮询：连续未授权（平台会话或来源凭据缺失）时递增连败
             // 计数，驱动 startUsbipSourceRefresh 的退避调度；成功后清零。
             if (error.status === 401) {
                 usbipSourceUnauthorizedStreak += 1;
+                usbipModalPoller?.recordFailure();
             }
             debugLog('[USB/IP] source device polling failed:', error.message);
         } else if (error.needPassword || error.need_password) {
@@ -680,6 +764,16 @@ async function loadUsbipSourceDevices(force = false, options = {}) {
         if (usbipSourceLoadPromise?.promise === request) {
             usbipSourceLoadPromise = null;
         }
+    }
+    if (
+        shouldBackgroundRevalidate
+        && ModalManager.isOpen('usbip-attach-modal')
+        && document.getElementById('usbip-source-host')?.value === source
+    ) {
+        void loadUsbipSourceDevices(true, {
+            silent: true,
+            preserveSelection: true,
+        });
     }
 }
 
@@ -706,6 +800,27 @@ function showUsbipSourceCredentialPrompt(source) {
     message.append(hint, button);
 }
 
+let usbipSourceInventoryIndex = null;
+
+async function refreshUsbipSourceCapabilities(sources, options = {}) {
+    if (!window.RemoteDeviceAccessModal?.fetchSourceHostInventory) return;
+    try {
+        usbipSourceInventoryIndex = await window.RemoteDeviceAccessModal.fetchSourceHostInventory(
+            sources || [],
+            options
+        );
+        const sourceSelect = document.getElementById('usbip-source-host');
+        if (sourceSelect) {
+            window.RemoteDeviceAccessModal.applySourceCapabilityLabels(
+                sourceSelect,
+                usbipSourceInventoryIndex
+            );
+        }
+    } catch (error) {
+        debugLog('[USB/IP] unified source capability refresh failed:', error.message);
+    }
+}
+
 function applyUsbipSourceOsLabel(source, sourceOs) {
     const label = usbipSourceOsLabel(sourceOs);
     if (!source || !label) return;
@@ -718,7 +833,26 @@ function applyUsbipSourceOsLabel(source, sourceOs) {
     if (!option) return;
     if (!option.dataset.baseLabel) {
         option.dataset.baseLabel = String(option.textContent)
-            .replace(/\s*·\s*(Windows|Ubuntu)$/, '');
+            .replace(/\s*·\s*(Windows|Ubuntu)$/, '')
+            .replace(/\s*\[[^\]]+\]$/, '');
+    }
+    if (window.RemoteDeviceAccessModal && usbipSourceInventoryIndex) {
+        const entry = window.RemoteDeviceAccessModal.lookupSourceHostEntry(
+            usbipSourceInventoryIndex,
+            source
+        );
+        if (entry) {
+            const osCap = String(sourceOs).trim() === 'windows' ? 'usbip_win' : 'usbip_linux';
+            const mergedCaps = Array.from(new Set([
+                osCap,
+                ...(entry.capabilities || []).filter(cap => cap !== 'usbip_ssh'),
+            ]));
+            option.textContent = window.RemoteDeviceAccessModal.formatSourceHostLabel(
+                option.dataset.baseLabel,
+                {...entry, capabilities: mergedCaps}
+            );
+            return;
+        }
     }
     option.textContent = `${option.dataset.baseLabel} · ${label}`;
 }
@@ -982,6 +1116,20 @@ async function attemptUsbipReconnect() {
             ? '/api/usbip/status?device_host=' + encodeURIComponent(pendingUsbipDeviceHost)
             : '/api/usbip/status';
         const status = await apiCall(statusPath, 'GET');
+        if (
+            status.physically_unplugged
+            || status.protocol_status?.mode === 'physically_unplugged'
+        ) {
+            state.usbipConnected = false;
+            usbipReconnectWaiting = false;
+            usbipReconnectTimer = null;
+            if (btn) {
+                btn.innerHTML = GmsUi.testEmoji('📱') + ' USB/IP';
+                btn.disabled = false;
+            }
+            addLogEntry('检测到设备已在来源主机物理拔出，已停止自动重连', 'warning');
+            return;
+        }
         const devices = await loadDevices(true);
         const usbipDevices = devices.filter(device => device && device.is_usbip);
         if (status.connected && (status.adb_ready || usbipDevices.length > 0 || isUsbipProtocolVisible(status)

@@ -21,21 +21,21 @@ from features.auth import (
     require_authenticated_user,
 )
 from features.users import get_client_display_id_from_request
-from foundation.config_paths import make_runtime_scratch_dir
-from foundation.error_model import ApiError
-from foundation.evidence_delivery import (
+from foundation.config.paths import make_runtime_scratch_dir
+from foundation.observability.evidence_delivery import (
     pinned_evidence_handoff,
     pinned_evidence_response,
 )
-from foundation.files import (
+from foundation.ports.cluster import get_local_worker_id
+from foundation.security.redaction import redact_sensitive_text
+from foundation.storage.files import (
     EvidenceDigestMismatchError,
     EvidenceFileChangedError,
     open_regular_file,
     verified_evidence_file_page,
 )
-from foundation.ports.cluster import get_local_worker_id
-from foundation.redaction import redact_sensitive_text
-from foundation.responses import error_response, success_response
+from foundation.web.error_model import ApiError
+from foundation.web.responses import error_response, success_response
 
 from .access import (
     can_access_report,

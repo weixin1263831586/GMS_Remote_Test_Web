@@ -7,7 +7,7 @@ from tests.contract.snapshot_tools import read_shell_bundle
 
 class DeviceConfigExplorerMigrationTests(unittest.TestCase):
     def test_config_explorer_routes_are_registered(self):
-        from foundation.routing_introspection import flatten_app_routes
+        from foundation.web.routing_introspection import flatten_app_routes
 
         paths = {route.path for route in flatten_app_routes(app)}
 

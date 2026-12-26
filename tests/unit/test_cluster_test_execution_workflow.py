@@ -326,7 +326,7 @@ class StartClusterTestOperationIdempotencyTests(unittest.TestCase):
     def test_test_start_contract_rejects_conflicting_run_and_key(self):
         from pydantic import ValidationError
 
-        from foundation.runtime_contracts import TestStartRequest
+        from foundation.config.runtime_contracts import TestStartRequest
 
         legacy = TestStartRequest(automation_run_id="agent-op:old")
         self.assertEqual(legacy.automation_run_id, "")
@@ -498,7 +498,7 @@ class StartClusterTestDispatchCompensationTests(unittest.TestCase):
         """When the dispatch-command write fails after the job was
         persisted, the job must be transitioned to failed and its claims
         released — instead of leaving an `assigned` job with no commands."""
-        from foundation.command_result import CommandResult  # noqa: F401
+        from foundation.proc.command_result import CommandResult  # noqa: F401
 
         with tempfile.TemporaryDirectory() as directory:
             repository = _repository(Path(directory))

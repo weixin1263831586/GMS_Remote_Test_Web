@@ -11,13 +11,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from foundation.ai import model_catalog_fingerprint
-from foundation.cache import TTLCache
 from foundation.config import config_manager, settings
-from foundation.database import connect_readonly
-from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
+from foundation.observability.timestamps import as_utc, parse_utc, utc_iso, utc_now
+from foundation.proc.sync import release_sync_lock, try_acquire_sync_lock
 from foundation.retrieval import fuse_rankings
-from foundation.sqlite_store import SqliteStore
-from foundation.timestamps import as_utc, parse_utc, utc_iso, utc_now
+from foundation.storage.cache import TTLCache
+from foundation.storage.database import connect_readonly
+from foundation.storage.sqlite_store import SqliteStore
 
 from .base import KnowledgeHit, ProviderStatus, SourceAnchor, search_terms
 from .document_index import WEB_INDEX_LAYOUT, document_revision, document_title, parse_document

@@ -33,9 +33,9 @@ from features.assistant.session_registry import (
     save_session_anchor as _save_session_anchor,
 )
 from features.assistant.workspace import _is_local_worker_id
-from foundation.error_model import record_internal_error
 from foundation.ports.cluster import ACTIVE_JOB_STATUSES
-from foundation.tasks import finish_keyed_task, run_owned_thread
+from foundation.task_runtime.tasks import finish_keyed_task, run_owned_thread
+from foundation.web.error_model import record_internal_error
 
 
 logger = logging.getLogger(__name__)

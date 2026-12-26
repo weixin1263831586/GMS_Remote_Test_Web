@@ -9,7 +9,7 @@ from typing import Any
 
 from features.automation.models import utc_now_iso
 from features.automation.repository import RUN_COLUMNS
-from foundation.database import sqlite_transaction
+from foundation.storage.database import sqlite_transaction
 
 
 def seed_run(store: Any, run_id: str, **updates: Any) -> dict[str, Any]:

@@ -490,7 +490,7 @@ def test_ambiguous_mutation_receipt_has_bounded_correlation_window():
     from datetime import timedelta
 
     from features.automation.executors import _pending_mutation_receipt
-    from foundation.timestamps import utc_iso, utc_now
+    from foundation.observability.timestamps import utc_iso, utc_now
 
     pending = _pending_mutation_receipt({}, reason="response lost")
     assert pending["running"] and pending["dispatch_pending"]
@@ -588,7 +588,7 @@ def test_verify_cluster_post_flash_handles_empty_devices_json():
 
 def test_confirmed_failed_aoa_command_releases_reservation_without_reconcile():
     """命令已终态失败且退出确认：不得要求人工对账，否则预约不能自动释放。"""
-    from foundation.remote_execution import device_result_unconfirmed
+    from foundation.net.remote_execution import device_result_unconfirmed
 
     session = FakeSession()
     session.queue(FakeResponse(json_data={"command": {

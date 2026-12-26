@@ -1,6 +1,6 @@
 """Enforce path-only first-party browser resource declarations.
 
-Runtime rendering in foundation.browser_assets generates cache tokens.
+Runtime rendering in foundation.web.browser_assets generates cache tokens.
 This maintenance command no longer writes version strings into source.
 
     python tools/scripts/maintenance/asset_revisions.py --check

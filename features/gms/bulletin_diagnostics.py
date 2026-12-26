@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from lxml import html
 
-from foundation.database import connect_readonly
+from foundation.storage.database import connect_readonly
 
 from .fetching import build_session, fetch_html
 from .parsers.critical import (

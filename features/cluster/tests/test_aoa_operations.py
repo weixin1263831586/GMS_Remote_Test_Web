@@ -6,9 +6,9 @@ from unittest.mock import Mock, patch
 
 from features.cluster import api as cluster_api
 from features.cluster.device_operations.execution import execute_local_operation, request_digest
-from foundation.command_result import CommandResult
-from foundation.error_model import ApiError
-from foundation.remote_execution import load_remote_execution
+from foundation.net.remote_execution import load_remote_execution
+from foundation.proc.command_result import CommandResult
+from foundation.web.error_model import ApiError
 
 from .api_hardening_fixture import ClusterApiHardeningFixture
 

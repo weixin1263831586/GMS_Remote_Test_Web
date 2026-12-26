@@ -7,11 +7,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from foundation.cache import TTLCache
 from foundation.config import ConfigManager, RuntimeSettings
+from foundation.config.runtime_settings import allowed_origins, runtime_environment
 from foundation.ports import cluster as cluster_port
-from foundation.runtime_settings import allowed_origins, runtime_environment
-from foundation.tasks import SingleFlightTask
+from foundation.storage.cache import TTLCache
+from foundation.task_runtime.tasks import SingleFlightTask
 
 
 class ClusterPortRegistrationTests(unittest.TestCase):

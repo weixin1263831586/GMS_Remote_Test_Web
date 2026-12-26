@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from foundation.outbound import ResolvedOutboundTarget
+from foundation.net.outbound import ResolvedOutboundTarget
 from worker.app import WorkerAgent
 from worker.client import ControllerClient
 from worker.config import WorkerConfig

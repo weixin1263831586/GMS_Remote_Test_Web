@@ -33,8 +33,8 @@ from features.auth import (
 )
 from features.kkagent import list_agent_profiles
 from features.users import owner_id_from_request
-from foundation.error_model import ApiError, record_internal_error
-from foundation.responses import error_response
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.responses import error_response
 
 from ..api import get_redmine_config_for_request
 from ..evidence.service import EvidenceError, owner_base_url, parse_issue_ref
@@ -187,7 +187,7 @@ async def submit_single_issue_analysis(
     if result.get("error"):
         # 资格/排队失败必须走统一错误信封：把 error 包进 success 信封
         # 会让调用方按正常成功路径渲染（错误码表唯一真源，见
-        # foundation.error_model）。
+        # foundation.web.error_model）。
         if str(result.get("code") or "") == "ADMIN_OWNER_FORBIDDEN":
             return ApiError.forbidden(str(result["error"])).to_response()
         return ApiError.malformed_request(str(result["error"])).to_response()

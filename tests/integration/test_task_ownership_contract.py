@@ -33,16 +33,16 @@ import features.redmine.repository.schema
 import features.reports.task_contract
 import features.test_execution.suite_tasks
 import foundation.diagnosis.repository
-from foundation.database import connect_sqlite
-from foundation.error_model import ApiError
-from foundation.task_lifecycle import TaskScope, iter_contracts
-from foundation.task_registry import TaskRegistry
+from foundation.storage.database import connect_sqlite
+from foundation.task_runtime.lifecycle import TaskScope, iter_contracts
 from foundation.task_runtime.mirror import (
     bind_task_registry,
     ensure_task_outbox,
     flush_task_outbox,
     stage_task_mirror,
 )
+from foundation.task_runtime.registry import TaskRegistry
+from foundation.web.error_model import ApiError
 
 
 # Importing these modules is what registers their task contracts; the gate below

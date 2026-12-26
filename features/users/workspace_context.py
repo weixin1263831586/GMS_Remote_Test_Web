@@ -20,11 +20,11 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field, field_validator
 
 from features.auth import require_human_principal_when_auth_required
-from foundation.error_model import ApiError
-from foundation.errors import handle_api_errors
-from foundation.private_config import atomic_write_json
-from foundation.responses import success_response
-from foundation.timestamps import utc_iso_offset
+from foundation.config.private import atomic_write_json
+from foundation.observability.timestamps import utc_iso_offset
+from foundation.web.error_model import ApiError
+from foundation.web.errors import handle_api_errors
+from foundation.web.responses import success_response
 
 from . import runtime
 from .clients import owner_id_from_request

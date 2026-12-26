@@ -11,9 +11,9 @@ constructor:
     except Exception as e:                    # broad handler
         return error_response(str(e), 500)    # leak: flagged
 
-The sanctioned replacement is ``foundation.error_model.record_internal_error``
+The sanctioned replacement is ``foundation.web.error_model.record_internal_error``
 plus a generic request_id-backed message (see ADR-anchored guidance in
-``foundation/error_model.py``).  ``logger.exception`` / ``logger.error`` with
+``foundation/web/error_model.py``).  ``logger.exception`` / ``logger.error`` with
 exception text remains allowed: full detail belongs in server logs only.
 """
 
@@ -108,7 +108,7 @@ class ApiErrorSemanticsTests(unittest.TestCase):
             [],
             "broad 'except Exception' handlers must not pass the caught "
             "exception (or str(e)) into client-visible responses; use "
-            "foundation.error_model.record_internal_error + a generic "
+            "foundation.web.error_model.record_internal_error + a generic "
             "message instead (exception detail stays in server logs).",
         )
 

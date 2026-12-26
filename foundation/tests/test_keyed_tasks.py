@@ -3,7 +3,7 @@ import asyncio
 
 import pytest
 
-from foundation.tasks import cancel_keyed_task, start_keyed_task
+from foundation.task_runtime.tasks import cancel_keyed_task, start_keyed_task
 
 
 def test_prestart_cancel_reclaims_registration():

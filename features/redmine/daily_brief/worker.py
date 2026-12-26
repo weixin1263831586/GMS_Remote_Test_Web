@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
-from foundation.tasks import renew_lease_until_lost, start_background_task
-from foundation.timestamps import utc_iso
+from foundation.observability.timestamps import utc_iso
+from foundation.task_runtime.tasks import renew_lease_until_lost, start_background_task
 
 from .analysis_events import event_store_for_repository, mask_secrets
 from .owner_policy import is_daily_brief_owner_eligible

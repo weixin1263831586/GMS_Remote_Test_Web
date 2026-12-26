@@ -11,12 +11,12 @@ import os
 import re
 from typing import Any
 
-from foundation.config_paths import runtime_tmp_root
-from foundation.error_model import ApiError
-from foundation.log_slicing import (
+from foundation.config.paths import runtime_tmp_root
+from foundation.observability.log_slicing import (
     dedupe_log_error_entries,
     extract_device_fatal_blocks,
 )
+from foundation.web.error_model import ApiError
 
 from .analysis_agent import ReportAnalysisAgent, ReportScanIncompleteError
 from .display import report_display_name, tradefed_result_folder_name
@@ -380,7 +380,7 @@ class TestReportManager:
                     stack_traces.extend([f'Test invocation error: {err.strip()}' for err in invocation_errors[:2]])
 
             elif log_type == 'device':
-                # 提取 FATAL EXCEPTION（统一委托 foundation.log_slicing，限制搜索范围避免大文件超时）
+                # 提取 FATAL EXCEPTION（统一委托 foundation.observability.log_slicing，限制搜索范围避免大文件超时）
                 stack_traces.extend(
                     extract_device_fatal_blocks(
                         log_content,

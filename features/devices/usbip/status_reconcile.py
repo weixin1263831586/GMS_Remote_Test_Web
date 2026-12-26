@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 import uuid
 from typing import Any
@@ -28,6 +29,11 @@ from typing import Any
 from foundation.ports import cluster as cluster_port
 from foundation.ports.cluster import worker_record
 
+from ..transport.state import (
+    ACTIVE_USBIP_STATES,
+    PENDING_TRANSPORT_STATES,
+    PENDING_USBIP_STATES,
+)
 from .support import _normalize_host as _normalize_host
 
 
@@ -39,6 +45,65 @@ REMOTE_VERIFY_THROTTLE_SECONDS = 45.0
 # 单个核对命令的等待上限：already_attached 路径只做端口查询 + ADB 探测，
 # 重新接入路径含最长 ~15s 的枚举等待，90s 已足够并留有余量。
 REMOTE_VERIFY_COMMAND_TIMEOUT = 90
+USBIP_OBSERVATION_TTL_SECONDS = 45.0
+
+
+class USBIPTransportReconciler:
+    """Unified ``TransportReconciler`` implementation for USB/IP assignments.
+
+    Aggregates Worker heartbeat observations and local/remote probe results
+    into one shared status-reconciliation policy used by both remote
+    verification (``status_reconcile.py``) and Controller-local reconnect
+    workflows (``reconnect.py``).
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._observations: dict[str, dict[str, Any]] = {}
+
+    def observe_worker(self, worker_id: str, status: dict[str, Any]) -> None:
+        if not worker_id:
+            return
+        payload = dict(status or {})
+        payload["observed_at"] = time.time()
+        with self._lock:
+            self._observations[str(worker_id)] = payload
+
+    def observation(self, worker_id: str) -> dict[str, Any]:
+        with self._lock:
+            value = dict(self._observations.get(str(worker_id)) or {})
+        if (
+            not value
+            or time.time() - float(value.get("observed_at") or 0)
+            > USBIP_OBSERVATION_TTL_SECONDS
+        ):
+            return {}
+        return value
+
+    def reconcile_status(self, assignment: dict[str, Any]) -> str:
+        raw_status = str(assignment.get("status") or "unknown").strip()
+        if raw_status not in ACTIVE_USBIP_STATES:
+            return raw_status
+        worker_id = str(assignment.get("worker_id") or "").strip()
+        busid = str(assignment.get("busid") or "").strip()
+        obs = self.observation(worker_id)
+        if not obs:
+            return raw_status
+        attached_busids = {
+            str(item or "").strip()
+            for item in obs.get("attached_busids") or []
+            if str(item or "").strip()
+        }
+        if busid and busid in attached_busids:
+            return "attached"
+        if raw_status in PENDING_USBIP_STATES or raw_status in PENDING_TRANSPORT_STATES:
+            return raw_status
+        if obs.get("usbip_port_checked") and busid and busid not in attached_busids:
+            return "unknown"
+        return raw_status
+
+
+usbip_reconciler = USBIPTransportReconciler()
 
 _verify_throttle: dict[str, float] = {}
 _throttle_lock = asyncio.Lock()

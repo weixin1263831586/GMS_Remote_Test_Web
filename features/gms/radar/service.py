@@ -8,11 +8,11 @@ from functools import lru_cache
 
 from features.email import send_email
 from foundation.config import settings
-from foundation.error_model import ApiError
-from foundation.process_sync import hold_sync_lock, release_sync_lock, try_acquire_sync_lock
-from foundation.redaction import redact_sensitive_text
-from foundation.tasks import run_periodic, start_background_task, start_daemon_thread
-from foundation.timestamps import parse_utc
+from foundation.observability.timestamps import parse_utc
+from foundation.proc.sync import hold_sync_lock, release_sync_lock, try_acquire_sync_lock
+from foundation.security.redaction import redact_sensitive_text
+from foundation.task_runtime.tasks import run_periodic, start_background_task, start_daemon_thread
+from foundation.web.error_model import ApiError
 
 from . import scanning
 from .models import utc_now

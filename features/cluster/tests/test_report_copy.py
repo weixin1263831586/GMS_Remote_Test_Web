@@ -16,7 +16,7 @@ from features.cluster import api as cluster_api
 from features.cluster.config import ClusterConfig
 from features.cluster.repository import ClusterRepository, utc_now
 from features.cluster.service import ClusterService
-from foundation.error_model import register_api_error_handler
+from foundation.web.error_model import register_api_error_handler
 from worker.config import WorkerConfig
 
 

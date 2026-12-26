@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from foundation.processes import run_local_command
+from foundation.proc.processes import run_local_command
 
 
 logger = logging.getLogger("gms-worker")

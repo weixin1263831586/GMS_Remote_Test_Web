@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from features.auth import CurrentUser
-from foundation.timestamps import utc_now
+from foundation.observability.timestamps import utc_now
 
 
 def _agent_request(resource_owner_id: str = "user-42"):

@@ -10,7 +10,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from lxml import html
 
-from foundation.timestamps import utc_iso_offset as utc_now
+from foundation.observability.timestamps import utc_iso_offset as utc_now
 
 from ..fetching import fetch_html
 from ..models import (

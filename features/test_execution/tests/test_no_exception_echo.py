@@ -1,6 +1,6 @@
 """异常字符串不得回显给 API 客户端(全局深度审核回归)。
 
-foundation/errors.py 明文约定:意外异常的文本可能含文件路径、命令文本、
+foundation/web/errors.py 明文约定:意外异常的文本可能含文件路径、命令文本、
 凭据,必须留在服务端日志,客户端只收通用消息。test_execution 曾在多处
 ``except Exception`` 里 ``error_response(str(e), 500)`` 直接回显。
 """

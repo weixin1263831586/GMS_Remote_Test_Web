@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from foundation.timestamps import parse_utc
+from foundation.observability.timestamps import parse_utc
 
 
 RECENT_ACTIVITY_WINDOW = timedelta(seconds=60)

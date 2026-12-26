@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import re
 
-from foundation.error_model import ApiError
 from foundation.ports import cluster as cluster_port
-from foundation.task_lifecycle import is_terminal
+from foundation.task_runtime.lifecycle import is_terminal
+from foundation.web.error_model import ApiError
 
 
 MODULE_LOG_PATTERNS = (

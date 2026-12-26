@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 
-from foundation.timestamps import try_parse_utc, utc_iso, utc_now
+from foundation.observability.timestamps import try_parse_utc, utc_iso, utc_now
 
 
 class ClusterReconciliationRepositoryMixin:

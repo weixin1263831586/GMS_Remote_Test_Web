@@ -13,7 +13,7 @@ from features.auth import (
     principal_owner_id,
     require_resource_owner,
 )
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 from ..api import _require_agent_scope_when_agent, service
 from ..device_operations.execution import operation_claim_payload

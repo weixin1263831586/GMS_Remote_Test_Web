@@ -24,15 +24,15 @@ from urllib.error import HTTPError
 from urllib.parse import urlparse
 from urllib.request import Request
 
-from foundation.error_model import record_internal_error
-from foundation.outbound import (
+from foundation.config.runtime_env import env_get
+from foundation.net.outbound import (
     ResolvedOutboundTarget,
     UnsafeOutboundURL,
     open_outbound,
     resolve_outbound_target,
 )
-from foundation.runtime_env import env_get
-from foundation.transport_policy import WEBHOOK_ONESHOT
+from foundation.net.transport_policy import WEBHOOK_ONESHOT
+from foundation.web.error_model import record_internal_error
 
 
 logger = logging.getLogger(__name__)

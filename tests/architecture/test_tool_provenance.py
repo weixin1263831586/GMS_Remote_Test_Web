@@ -161,7 +161,7 @@ def test_utilities_manifest_covers_root_level_artifacts():
 def test_scrcpy_runtime_release_is_pinned_to_verified_upstream_asset():
     """scrcpy lazy installer must pin an immutable HTTPS release and never bundle tarballs in tools/."""
     from features.cluster.deployment.api import WORKER_DEPLOY_FILES
-    from foundation import scrcpy_runtime
+    from foundation.media import scrcpy_runtime
 
     assert scrcpy_runtime.SCRCPY_VERSION == "3.3.4"
     assert scrcpy_runtime.SCRCPY_URL.startswith("https://github.com/Genymobile/scrcpy/releases/download/")

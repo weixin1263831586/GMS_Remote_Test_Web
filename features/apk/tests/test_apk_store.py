@@ -16,13 +16,13 @@ import pytest
 from features.apk import runtime
 from features.apk import service as apk
 from features.apk.store import ORPHAN_UPLOAD_COOLDOWN_SECONDS, ApkTaskStore
-from foundation.database import connect_sqlite
-from foundation.task_registry import TaskExecution
+from foundation.storage.database import connect_sqlite
+from foundation.task_runtime.registry import TaskExecution
 
 
 def _bind_registry(tmp_path, monkeypatch):
-    from foundation.task_registry import TaskRegistry
     from foundation.task_runtime import mirror as task_mirror
+    from foundation.task_runtime.registry import TaskRegistry
 
     registry = TaskRegistry(tmp_path / "task-registry.sqlite3")
     monkeypatch.setattr(task_mirror, "_registry", registry)
@@ -60,8 +60,8 @@ def test_apk_task_metadata_survives_store_restart(tmp_path):
 
 
 def test_apk_outbox_replays_after_registry_unavailable(tmp_path, monkeypatch):
-    from foundation.task_registry import TaskRegistry
     from foundation.task_runtime import mirror as task_mirror
+    from foundation.task_runtime.registry import TaskRegistry
 
     monkeypatch.setattr(task_mirror, "_registry", None)
     store = ApkTaskStore(tmp_path / "tasks.sqlite3")

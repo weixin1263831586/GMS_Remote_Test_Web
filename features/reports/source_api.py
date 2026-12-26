@@ -21,16 +21,16 @@ from features.redmine import (
     extract_redmine_issue_id_from_text,
     strip_redmine_report_prefix,
 )
-from foundation.outbound import (
+from foundation.net.outbound import (
     UnsafeOutboundURL,
     resolve_outbound_target,
     same_http_origin,
     url_hostname,
 )
-from foundation.outbound_aiohttp import pinned_http_session
-from foundation.redaction import redact_sensitive_text
-from foundation.responses import error_response, success_response
+from foundation.net.outbound_aiohttp import pinned_http_session
+from foundation.security.redaction import redact_sensitive_text
 from foundation.transfer.uploads import safe_upload_target_path
+from foundation.web.responses import error_response, success_response
 
 from .analysis_agent import ReportScanIncompleteError
 from .api_helpers import (

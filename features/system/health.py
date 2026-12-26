@@ -16,17 +16,17 @@ from fastapi.responses import JSONResponse, Response
 
 from features.auth import CurrentUser, require_role
 from features.system.metrics import metrics_token, render_metrics
-from foundation.automation_port import get_worker_status
-from foundation.cache import TTLCache
 from foundation.config import settings
-from foundation.database import connect_sqlite
-from foundation.error_model import ApiError
-from foundation.errors import handle_api_errors
-from foundation.processes import run_local_command
-from foundation.product import APPLICATION_VERSION, SERVICE_NAME
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
+from foundation.media.product import APPLICATION_VERSION, SERVICE_NAME
+from foundation.observability.timestamps import utc_iso
+from foundation.ports.automation import get_worker_status
+from foundation.proc.processes import run_local_command
 from foundation.security import bearer_token
-from foundation.timestamps import utc_iso
+from foundation.storage.cache import TTLCache
+from foundation.storage.database import connect_sqlite
+from foundation.web.error_model import ApiError
+from foundation.web.errors import handle_api_errors
 
 
 _CACHE = TTLCache(10.0, max_entries=1)

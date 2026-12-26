@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from features.devices import monitor, reconnect
-from foundation.cache import TTLCache
+from foundation.storage.cache import TTLCache
 
 
 class DeviceLifecycleTests(unittest.TestCase):

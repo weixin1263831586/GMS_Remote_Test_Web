@@ -9,7 +9,7 @@ from features.cluster import ClusterConfig, ClusterService
 from features.cluster import api as cluster_api
 from features.cluster.repository import ClusterRepository
 from features.test_execution import execution_api
-from foundation.runtime_contracts import TestStartRequest as StartRequest
+from foundation.config.runtime_contracts import TestStartRequest as StartRequest
 
 
 class TestDurableStartTests(unittest.IsolatedAsyncioTestCase):

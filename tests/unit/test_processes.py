@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from foundation.processes import (
+from foundation.proc.processes import (
     open_process_group,
     run_local_command,
     run_local_stream,
@@ -22,7 +22,7 @@ from foundation.processes import (
 
 class ProcessHelperTests(unittest.TestCase):
     def test_checked_command_exposes_same_exit_code_under_both_result_accessors(self):
-        from foundation.processes import run_checked_command
+        from foundation.proc.processes import run_checked_command
 
         result = run_checked_command([sys.executable, "-c", "raise SystemExit(7)"])
         self.assertEqual(result.code, 7)
@@ -55,7 +55,7 @@ class ProcessHelperTests(unittest.TestCase):
     def test_cancel_event_set_before_start_still_reports_cancelled(self):
         cancel = threading.Event()
         cancel.set()
-        with patch("foundation.processes.subprocess.Popen") as popen:
+        with patch("foundation.proc.processes.subprocess.Popen") as popen:
             result = run_local_command([sys.executable, "-c", "import time; time.sleep(30)"], cancel_event=cancel)
             popen.assert_not_called()
         self.assertFalse(result.ok)
@@ -63,7 +63,7 @@ class ProcessHelperTests(unittest.TestCase):
         self.assertEqual(result.stderr, "Command cancelled")
 
     def test_timeout_sets_structured_flag_for_both_command_helpers(self):
-        from foundation.processes import run_local_shell_command
+        from foundation.proc.processes import run_local_shell_command
 
         result = run_local_command([sys.executable, "-c", "import time; time.sleep(30)"], timeout=0.1,
                                    cancel_event=threading.Event())
@@ -110,7 +110,7 @@ class ProcessHelperTests(unittest.TestCase):
 
     def test_open_process_group_starts_a_new_session(self):
         process = Mock()
-        with patch("foundation.processes.subprocess.Popen", return_value=process) as popen:
+        with patch("foundation.proc.processes.subprocess.Popen", return_value=process) as popen:
             returned = open_process_group(["true"], stdout=subprocess.DEVNULL)
         self.assertIs(returned, process)
         self.assertEqual(popen.call_args.args[0], ["true"])
@@ -121,8 +121,8 @@ class ProcessHelperTests(unittest.TestCase):
         process = Mock(pid=9)
         process.communicate.side_effect = subprocess.TimeoutExpired(["adb"], 1)
         with (
-            patch("foundation.processes.open_process_group", return_value=process),
-            patch("foundation.processes._kill_process_group") as kill,
+            patch("foundation.proc.processes.open_process_group", return_value=process),
+            patch("foundation.proc.processes._kill_process_group") as kill,
             self.assertRaises(subprocess.TimeoutExpired),
         ):
             run_output_file(["adb"], Mock(), timeout=1)
@@ -134,8 +134,8 @@ class ProcessHelperTests(unittest.TestCase):
         process.pid = 1234
 
         with (
-            patch("foundation.processes.subprocess.Popen", return_value=process) as popen,
-            patch("foundation.processes.threading.Thread") as thread_cls,
+            patch("foundation.proc.processes.subprocess.Popen", return_value=process) as popen,
+            patch("foundation.proc.processes.threading.Thread") as thread_cls,
         ):
             returned = start_detached_process(["websockify", "6080"], name="websockify_6080")
 
@@ -198,7 +198,7 @@ class ProcessHelperTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 20)
 
     def test_shell_helper_truncates_large_output(self):
-        from foundation.processes import run_local_shell_command
+        from foundation.proc.processes import run_local_shell_command
 
         result = run_local_shell_command(
             "head -c 200000 /dev/zero | tr '\\0' 'x'", timeout=60, max_output_chars=1000,
@@ -228,7 +228,7 @@ class ProcessHelperTests(unittest.TestCase):
     def test_stream_cancel_event_set_before_start_skips_process_creation(self):
         cancel = threading.Event()
         cancel.set()
-        with patch("foundation.processes.subprocess.Popen") as popen:
+        with patch("foundation.proc.processes.subprocess.Popen") as popen:
             result = run_local_stream(
                 [sys.executable, "-c", "print('never')"], timeout=5,
                 on_line=lambda _: None, cancel_event=cancel,

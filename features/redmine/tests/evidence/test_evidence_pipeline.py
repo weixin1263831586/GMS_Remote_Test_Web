@@ -220,7 +220,7 @@ class EvidencePipelineFixture:
 
     def _patched_config(self, base_url: str):
         """返回 patch 上下文：owner config manager 指向假服务。"""
-        from foundation.secrets import encrypt_secret
+        from foundation.security.secrets import encrypt_secret
 
         def _runtime(owner_id: str) -> dict:
             return {
@@ -537,7 +537,7 @@ class RealConfigWiringTests(unittest.TestCase):
 
         import features.redmine.evidence.service as evidence
         from features.redmine.config import RedmineConfig
-        from foundation.secrets import encrypt_secret
+        from foundation.security.secrets import encrypt_secret
 
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

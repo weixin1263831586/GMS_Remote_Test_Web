@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import signal
 
-from foundation.common_utils import strip_ansi_codes
+from foundation.tradefed.common_utils import strip_ansi_codes
 
 
 # ANSI 转义序列（颜色/光标控制/回车）：kkagent 的 stderr 日志即使设了

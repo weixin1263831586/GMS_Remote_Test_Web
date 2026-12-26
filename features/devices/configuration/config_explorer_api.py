@@ -22,9 +22,9 @@ from features.auth import (
 )
 from features.users import owner_id_from_request
 from foundation.config import APK_MAX_FILE_SIZE, APK_UPLOAD_DIR
-from foundation.error_model import ApiError, record_internal_error
-from foundation.errors import handle_api_errors
-from foundation.responses import error_response, success_response
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.errors import handle_api_errors
+from foundation.web.responses import error_response, success_response
 
 from ..locks import device_lock_manager
 from ..support import device_fencing_owner_id

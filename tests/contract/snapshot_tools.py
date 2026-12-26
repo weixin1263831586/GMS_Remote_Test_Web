@@ -73,9 +73,9 @@ def read_json(name: str) -> Any:
 
 def flatten_app_routes(app) -> list[Any]:
     """Deprecated alias; canonical implementation lives in
-    ``foundation/routing_introspection.py`` (importable by features and
+    ``foundation/web/routing_introspection.py`` (importable by features and
     product code, not just tests)."""
-    from foundation.routing_introspection import flatten_app_routes as _flatten
+    from foundation.web.routing_introspection import flatten_app_routes as _flatten
 
     return _flatten(app)
 

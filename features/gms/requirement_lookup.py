@@ -7,7 +7,7 @@ import re
 from collections import Counter
 from urllib.parse import quote, unquote, urlsplit
 
-from foundation.policy_evidence import PolicyEvidence
+from foundation.observability.policy_evidence import PolicyEvidence
 
 from .mainline_records import escape_like
 from .sources import SOURCES

@@ -25,22 +25,22 @@ from features.auth import (
     CurrentUser,
     require_elevated_admin_when_auth_required,
 )
-from foundation.command_result import CommandResult
 from foundation.config import config_manager
-from foundation.config_paths import certificates_path
-from foundation.error_model import ApiError, record_internal_error
-from foundation.native_tools import compiled_worker_members
-from foundation.networking import split_host_port
-from foundation.processes import run_checked_command, run_local_command
-from foundation.runtime_env import env_get
+from foundation.config.paths import certificates_path
+from foundation.config.runtime_env import env_get
+from foundation.media.native_tools import compiled_worker_members
+from foundation.net.networking import split_host_port
+from foundation.proc.command_result import CommandResult
+from foundation.proc.processes import run_checked_command, run_local_command
 from foundation.ssh_runtime.connection import open_bulk_sftp_channel
 from foundation.ssh_runtime.pool import close_ssh
 from foundation.ssh_runtime.security import (
     scan_ssh_host_keys,
     trust_scanned_ssh_host_keys,
 )
-from foundation.tasks import start_daemon_thread
+from foundation.task_runtime.tasks import start_daemon_thread
 from foundation.transfer import upload_via_ssh
+from foundation.web.error_model import ApiError, record_internal_error
 
 from ..api import service
 from ..config import ClusterConfig
@@ -145,7 +145,7 @@ def _reconfigure_local_software() -> str:
 def _local_worker_has_active_tests(worker: dict) -> bool:
     if int(worker.get("running_jobs") or 0) > 0:
         return True
-    from foundation.process_inventory import discover_tradefed_processes
+    from foundation.proc.inventory import discover_tradefed_processes
 
     return bool(discover_tradefed_processes())
 
@@ -862,7 +862,7 @@ def add_worker_native_runtime(
                 raise RuntimeError(
                     f"native Worker checksum is missing for {binary_name}"
                 )
-            from foundation.files import sha256_file
+            from foundation.storage.files import sha256_file
 
             if sha256_file(binary) != expected:
                 raise RuntimeError(

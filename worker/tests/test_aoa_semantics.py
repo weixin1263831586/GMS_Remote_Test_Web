@@ -184,7 +184,7 @@ def test_capture_binding_cannot_be_substituted_by_profile_or_other_device(monkey
 def test_visual_capture_uses_argv_and_bounded_region(monkeypatch):
     from PIL import Image
 
-    from foundation.command_result import CommandResult
+    from foundation.proc.command_result import CommandResult
     from worker import aoa_observation
 
     calls = []

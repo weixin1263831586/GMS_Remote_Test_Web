@@ -11,8 +11,8 @@ from features.devices.transport.registry import (
 from features.devices.transport.registry import (
     test_transport_requirement as classify_transport_requirement,
 )
-from foundation.networking import probe_tcp_quality
-from foundation.transport_contract import (
+from foundation.net.networking import probe_tcp_quality
+from foundation.net.transport_contract import (
     TransportOperationError,
     execute_external_transport,
 )
@@ -92,10 +92,10 @@ def test_tcp_quality_reports_partial_loss_and_jitter():
     connection = MagicMock()
     connection.__enter__.return_value = connection
     with patch(
-        "foundation.networking.socket.create_connection",
+        "foundation.net.networking.socket.create_connection",
         side_effect=[connection, OSError("timeout"), connection, connection],
     ), patch(
-        "foundation.networking.time.monotonic",
+        "foundation.net.networking.time.monotonic",
         side_effect=[0, 0.01, 1, 2, 2.03, 3, 3.05],
     ):
         result = probe_tcp_quality("192.0.2.10", 3240)

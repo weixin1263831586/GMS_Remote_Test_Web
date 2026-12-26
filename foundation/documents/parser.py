@@ -23,15 +23,15 @@ from tempfile import TemporaryDirectory
 from threading import Lock
 from time import monotonic
 
+from foundation.config.runtime_env import env_flag, env_get, pdf_python
 from foundation.documents.progress import (
     DocumentDecodeCancelledError,
     check_document_cancelled,
     document_progress,
     emit_document_progress,
 )
-from foundation.error_model import ApiError
-from foundation.processes import _kill_process_group, open_process_group
-from foundation.runtime_env import env_flag, env_get, pdf_python
+from foundation.proc.processes import _kill_process_group, open_process_group
+from foundation.web.error_model import ApiError
 
 
 logger = logging.getLogger(__name__)

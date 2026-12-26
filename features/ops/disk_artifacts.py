@@ -19,10 +19,10 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import PROJECT_ROOT, settings
-from foundation.config_paths import runtime_tmp_root
-from foundation.ops_port import ArtifactBreakdown, ArtifactCounters, ArtifactItem, DiskInventoryResult, FilesystemUsage
-from foundation.runtime_env import env_get
-from foundation.timestamps import utc_iso
+from foundation.config.paths import runtime_tmp_root
+from foundation.config.runtime_env import env_get
+from foundation.observability.timestamps import utc_iso
+from foundation.ports.ops import ArtifactBreakdown, ArtifactCounters, ArtifactItem, DiskInventoryResult, FilesystemUsage
 from foundation.transfer.uploads import upload_temp_root
 
 
@@ -369,7 +369,7 @@ def _local_worker_data_root() -> Path:
     treats that path as the local Worker root; a remote Worker is never
     inventoried from here.
     """
-    from foundation.config_paths import local_worker_data_root
+    from foundation.config.paths import local_worker_data_root
 
     return local_worker_data_root() / "jobs"
 

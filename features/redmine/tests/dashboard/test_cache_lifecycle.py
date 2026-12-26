@@ -9,7 +9,7 @@ import pytest
 from features.redmine import client as client_module
 from features.redmine.api import _TTL_CACHE_MAX_ENTRIES, _load_stats
 from features.redmine.dashboard import MAX_CACHE_TTL_SECONDS
-from foundation.cache import TTLCache
+from foundation.storage.cache import TTLCache
 
 
 @pytest.fixture(autouse=True)
@@ -24,7 +24,7 @@ def clear_assignee_caches():
 @pytest.fixture
 def clock(monkeypatch):
     now = [1000.0]
-    monkeypatch.setattr('foundation.cache.time.monotonic', lambda: now[0])
+    monkeypatch.setattr('foundation.storage.cache.time.monotonic', lambda: now[0])
     return now
 
 

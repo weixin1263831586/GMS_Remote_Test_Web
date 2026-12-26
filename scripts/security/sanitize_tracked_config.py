@@ -13,8 +13,8 @@ from typing import Any
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from foundation.config_paths import secret_environment_path, static_config_path
-from foundation.private_config import write_private_json
+from foundation.config.paths import secret_environment_path, static_config_path
+from foundation.config.private import write_private_json
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]

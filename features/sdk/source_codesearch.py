@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import ConfigManager
-from foundation.outbound import UnsafeOutboundURL, open_outbound, resolve_outbound_target, url_hostname
-from foundation.processes import run_checked_command
+from foundation.net.outbound import UnsafeOutboundURL, open_outbound, resolve_outbound_target, url_hostname
+from foundation.proc.processes import run_checked_command
 
 from .source_provider_contract import (
     CODESEARCH_MAX_HITS_PER_FILE,

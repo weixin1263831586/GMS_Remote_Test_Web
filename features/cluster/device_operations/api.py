@@ -24,14 +24,14 @@ from foundation.aoa.recovery_policy import (
     recovery_correlation,
 )
 from foundation.config import config_manager
-from foundation.device_action_spec import (
+from foundation.devices.action_spec import (
     adb_proxy_forbidden_device_actions,
     device_action_wait_steps,
     elevated_device_actions,
     read_only_device_actions,
 )
-from foundation.error_model import ApiError, record_internal_error
-from foundation.remote_execution import begin_remote_execution
+from foundation.net.remote_execution import begin_remote_execution
+from foundation.web.error_model import ApiError, record_internal_error
 
 from ..api import _require_cluster_enabled, service
 from ..models import ClusterDeviceAction
@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 
 def execute_local_firmware_aoa(action, devices, options, **kwargs):
     """Same-host execution seam for the fenced firmware continuation."""
-    from worker.device_actions import execute_device_action
+    from foundation.ports.local_worker import execute_device_action
 
     return execute_device_action(action, devices, {
         **options, "suppress_adb_daemon": _local_aoa_adb_suppression_allowed(),
@@ -59,7 +59,7 @@ def execute_local_firmware_aoa(action, devices, options, **kwargs):
 
 
 def validate_local_firmware_identity(device_id: str, port: str) -> None:
-    from worker.device_actions import probe_devices
+    from foundation.ports.local_worker import probe_devices
 
     serial = device_id.split(":", 1)[-1]
     device = next((item for item in probe_devices() if item["serial"] == serial), {})
@@ -78,7 +78,7 @@ def _local_aoa_adb_suppression_allowed() -> bool:
     """
     try:
         from foundation.adb.proxy import imported_devices
-        from foundation.process_inventory import discover_tradefed_processes
+        from foundation.proc.inventory import discover_tradefed_processes
 
         return (not discover_tradefed_processes()
                 and not imported_devices())
@@ -220,9 +220,14 @@ async def device_action(body: ClusterDeviceAction, request: Request):
                 raise ApiError.conflict(str(exc)) from exc
             action_payload.update(wifi)
         else:
-            wifi = config_manager.load_config().get("wifi") or {}
-            action_payload["ssid"] = body.ssid or str(wifi.get("ssid") or "")
-            action_payload["password"] = body.password or str(wifi.get("password") or "")
+            resolved = config_manager.resolve_wifi_credentials(
+                ssid=body.ssid or "",
+                password=body.password or "",
+            )
+            action_payload["ssid"] = resolved["ssid"]
+            action_payload["password"] = resolved["password"]
+            if not action_payload["ssid"] or not action_payload["password"]:
+                raise ApiError.bad_request("请提供Wi-Fi名称和密码（或选择已保存密码的Wi-Fi配置）")
 
     requested = []
     for value in body.devices:
@@ -306,7 +311,7 @@ async def device_action(body: ClusterDeviceAction, request: Request):
         predecessor = repository.find_correlated_command(
             body.worker_id, command_type, "automation_run_id", automation_run_id) or {}
         if recovery_stage == "gsi_recovery":
-            from foundation.remote_execution import device_result_unconfirmed
+            from foundation.net.remote_execution import device_result_unconfirmed
 
             receipt = predecessor.get("result") or {}
             applied = (predecessor.get("status") == "completed" and receipt.get("success") is True
@@ -476,7 +481,7 @@ async def device_action(body: ClusterDeviceAction, request: Request):
         action_payload["suppress_adb_daemon"] = _local_aoa_adb_suppression_allowed()
     if inline_local:
         try:
-            from worker.device_actions import execute_device_action
+            from foundation.ports.local_worker import execute_device_action
 
             # ADB/aapt2/screenshot actions are blocking subprocess work. Keep
             # them off the FastAPI event loop so unrelated UI controls and
@@ -488,6 +493,8 @@ async def device_action(body: ClusterDeviceAction, request: Request):
                     execute_local_device_action, repository, operation_id, body.action.value,
                     requested, action_payload, execute_device_action,
                 )
+            if body.action == "wifi" and not automation_run_id:
+                _record_wifi_connect_history(action_payload.get("ssid", ""), body.password or "", result)
             return {"success": True, **result}
         except ApiError:
             raise
@@ -522,7 +529,7 @@ async def device_action(body: ClusterDeviceAction, request: Request):
         try:
             started = repository.start_local_command(command["id"])
             if started:
-                from worker.device_actions import execute_device_action
+                from foundation.ports.local_worker import execute_device_action
 
                 Thread(target=execute_local_operation,
                                  args=(repository, command, execute_device_action),
@@ -544,4 +551,31 @@ async def device_action(body: ClusterDeviceAction, request: Request):
             if action_payload.get("release_claim_on_terminal"):
                 release_current_operation_claim(repository, action_payload, status="failed")
             raise ApiError.upstream_failure(message, service="worker") from exc
-    return await _wait_for_command(repository, body.action, command)
+    response = await _wait_for_command(repository, body.action, command)
+    if body.action == "wifi" and not automation_run_id:
+        _record_wifi_connect_history(action_payload.get("ssid", ""), body.password or "", response)
+    return response
+
+
+def _record_wifi_connect_history(ssid: str, provided_password: str, result: dict[str, Any] | None) -> None:
+    """Persist successfully connected Wi-Fi credentials into encrypted runtime history."""
+    clean_ssid = str(ssid or "").strip()
+    if not clean_ssid or not isinstance(result, dict):
+        return
+    if result.get("accepted"):
+        return
+    results = result.get("results")
+    if isinstance(results, list) and results:
+        if not any(isinstance(item, dict) and item.get("success") for item in results):
+            return
+    elif result.get("success") is False:
+        return
+    try:
+        config_manager.upsert_wifi_profile(
+            clean_ssid,
+            password=provided_password or None,
+            mark_used=True,
+            source="history",
+        )
+    except Exception as exc:
+        logger.warning("Failed to persist Wi-Fi history for %s: %s", clean_ssid, exc)

@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from features.test_execution.suite_modules import search_latest_suite_modules
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 class _FakeSshManager:

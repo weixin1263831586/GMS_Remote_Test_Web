@@ -3,11 +3,11 @@
 import pytest
 
 from features.cluster.repository import ClusterRepository
-from foundation.database import connect_sqlite, open_write_sqlite
-from foundation.error_model import ApiError
-from foundation.task_lifecycle import idempotency_key
-from foundation.task_registry import TaskRegistry
+from foundation.storage.database import connect_sqlite, open_write_sqlite
+from foundation.task_runtime.lifecycle import idempotency_key
 from foundation.task_runtime.mirror import bind_task_registry, flush_task_outbox, stage_task_mirror
+from foundation.task_runtime.registry import TaskRegistry
+from foundation.web.error_model import ApiError
 
 
 def _repository(tmp_path) -> ClusterRepository:

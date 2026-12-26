@@ -3,13 +3,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time as _time
 from collections.abc import Awaitable, Callable, Collection
 from datetime import datetime, time, timedelta
 from enum import Enum
 from functools import partial
 from typing import Any
 
-from foundation.timestamps import as_utc, next_wall_occurrence
+from foundation.observability.timestamps import as_utc, next_wall_occurrence
 
 
 _BULKHEAD_LOCK = threading.Lock()
@@ -411,7 +412,7 @@ class WallClockTrigger:
     tick should start it, :meth:`started` advances to the next occurrence and
     :meth:`failed` keeps the occurrence pending for a bounded, paced retry.
     Weekdays, the DST gap and repeated hours resolve through
-    :func:`foundation.timestamps.next_wall_occurrence`, the same rule the
+    :func:`foundation.observability.timestamps.next_wall_occurrence`, the same rule the
     persisted ``next_run_at`` schedules use.
     """
 
@@ -518,3 +519,53 @@ class WallClockTrigger:
         self._retry_after = next_retry_at(
             now, attempts=self._attempts, max_attempts=self.max_attempts, delay=self.retry_delay,
         )
+
+
+def poll_until(
+    probe: Callable[[], tuple[bool, Any]],
+    *,
+    timeout: float,
+    interval: float = 0.2,
+    stop_event: threading.Event | None = None,
+    monotonic: Callable[[], float] | None = None,
+    sleep: Callable[[float], None] | None = None,
+) -> tuple[bool, Any]:
+    """Synchronously poll ``probe()`` until it returns ``(True, value)`` or ``timeout`` elapses."""
+    clock = monotonic or _time.monotonic
+    sleeper = sleep or _time.sleep
+    deadline = clock() + max(0.0, float(timeout))
+    sleep_seconds = max(0.01, float(interval))
+    last_value: Any = None
+    while True:
+        ready, last_value = probe()
+        if ready:
+            return True, last_value
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return False, last_value
+        step = min(sleep_seconds, remaining)
+        if stop_event is not None:
+            if stop_event.wait(step):
+                return False, last_value
+        else:
+            sleeper(step)
+
+
+async def poll_until_async(
+    probe: Callable[[], Awaitable[tuple[bool, Any]]],
+    *,
+    timeout: float,
+    interval: float = 0.2,
+) -> tuple[bool, Any]:
+    """Asynchronously poll ``await probe()`` until it returns ``(True, value)`` or ``timeout`` elapses."""
+    deadline = _time.monotonic() + max(0.0, float(timeout))
+    sleep_seconds = max(0.01, float(interval))
+    last_value: Any = None
+    while True:
+        ready, last_value = await probe()
+        if ready:
+            return True, last_value
+        remaining = deadline - _time.monotonic()
+        if remaining <= 0:
+            return False, last_value
+        await asyncio.sleep(min(sleep_seconds, remaining))

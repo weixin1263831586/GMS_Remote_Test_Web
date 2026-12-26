@@ -14,8 +14,8 @@ from features.redmine.api import (
     _owner_id_from_request,
     get_redmine_config_for_request,
 )
-from foundation.error_model import ApiError
-from foundation.responses import error_response
+from foundation.web.error_model import ApiError
+from foundation.web.responses import error_response
 
 
 router = APIRouter(prefix="/api/redmine-agent")
@@ -86,7 +86,7 @@ async def save_credentials(request: Request):
 def _audit_credentials_write(request: Request, user) -> None:
     """凭据写入属于安全敏感事件：记录谁/何时/哪个 owner，绝不记录内容。"""
     try:
-        from foundation.security_audit import security_audit_logger
+        from foundation.security.audit import security_audit_logger
 
         security_audit_logger.log_event({
             "action_type": "api",

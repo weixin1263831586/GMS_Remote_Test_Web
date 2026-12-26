@@ -6,7 +6,7 @@ import asyncio
 import os
 from collections.abc import Callable
 
-from foundation.processes import (
+from foundation.proc.processes import (
     PROCESS_STOP_GRACE_SECONDS,
     BoundedOutput,
     settle_reader_future,

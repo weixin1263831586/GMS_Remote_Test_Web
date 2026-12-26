@@ -8,19 +8,19 @@ import posixpath
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from foundation.log_slicing import (
+from foundation.devices.serial_port import read_device_serial_tail
+from foundation.observability.log_slicing import (
     _LOG_SNIPPET_CACHE as _LOG_SNIPPET_CACHE,
 )
-from foundation.log_slicing import (
+from foundation.observability.log_slicing import (
     MAX_LOG_FILE_BYTES as _MAX_LOG_FILE_BYTES,
 )
-from foundation.log_slicing import (
+from foundation.observability.log_slicing import (
     scan_log_file_snippets,
 )
-from foundation.log_slicing import (
+from foundation.observability.log_slicing import (
     slice_log_lines as slice_log_lines,
 )
-from foundation.serial_port import read_device_serial_tail
 
 
 logger = logging.getLogger(__name__)

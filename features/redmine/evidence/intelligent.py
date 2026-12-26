@@ -7,9 +7,9 @@ import re
 import sqlite3
 from pathlib import Path
 
-from foundation.database import connect_readonly
-from foundation.redaction import redact_sensitive_text
 from foundation.retrieval import IntelligentSource, RetrievalHit, RetrievalResult
+from foundation.security.redaction import redact_sensitive_text
+from foundation.storage.database import connect_readonly
 
 from ..users import owner_redmine_root
 
@@ -33,7 +33,7 @@ class SnapshotCorpus:
         if data_root is None:
             self.root = owner_redmine_root(owner_id)
         else:
-            from foundation.config_paths import sanitize_owner_id
+            from foundation.config.paths import sanitize_owner_id
 
             if sanitize_owner_id(owner_id) != owner_id:
                 raise ValueError('Invalid evaluation owner identity')

@@ -7,7 +7,7 @@ import stat
 from pathlib import Path
 from xml.parsers import expat
 
-from foundation.tradefed_report_type import report_test_type
+from foundation.tradefed.report_type import report_test_type
 
 
 _RUN_DIRECTORY = re.compile(r"\d{4}\.\d{2}\.\d{2}_\d{2}\.\d{2}\.\d{2}(?:\.\d+)?(?:_\d+)?")

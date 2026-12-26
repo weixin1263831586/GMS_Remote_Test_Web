@@ -17,7 +17,7 @@ import os
 from fastapi import Request
 from fastapi.responses import Response
 
-from foundation.responses import error_response
+from foundation.web.responses import error_response
 
 
 logger = logging.getLogger(__name__)

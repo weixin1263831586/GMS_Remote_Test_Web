@@ -15,8 +15,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 from bootstrap import dependencies
 from features.redmine import owner_services as redmine_owner_services
-from foundation import automation_port, ops_port
+from foundation.ports import automation as automation_port
 from foundation.ports import cluster as cluster_port
+from foundation.ports import ops as ops_port
 
 
 class ClusterPortConfigureSemanticsTests(unittest.TestCase):
@@ -156,7 +157,7 @@ class AutomationPortConfigureSemanticsTests(unittest.TestCase):
         self.assertTrue(automation_port.advancement_paused())
 
         automation_port.configure_advancement_gate(MagicMock(side_effect=RuntimeError("unavailable")))
-        with self.assertLogs("foundation.automation_port", level="ERROR"):
+        with self.assertLogs("foundation.ports.automation", level="ERROR"):
             self.assertTrue(automation_port.advancement_paused())
 
     def test_registered_worker_status_matches_contract(self):
@@ -295,7 +296,7 @@ class CrossFeatureWiringTests(unittest.TestCase):
 
     def test_wire_cross_feature_services_registers_upload_staging_janitor(self):
         """固件暂存（gms_firmware_uploads）经 port 暴露给无人值守磁盘清扫。"""
-        from foundation import ops_port
+        from foundation.ports import ops as ops_port
 
         self.addCleanup(ops_port.configure_upload_staging_janitor, None)
         ops_port.configure_upload_staging_janitor(None)

@@ -21,7 +21,7 @@ from features.devices.configuration.config_override import (
     render_resource_xml,
     validate_override,
 )
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 # CI runner 可能没有 adb 二进制;单元测试只 mock run_local_shell_command,

@@ -5,8 +5,8 @@ import logging
 import uuid
 from typing import Any
 
-from foundation.tasks import SingleFlightTask, run_owned_thread
-from foundation.timestamps import local_clock
+from foundation.observability.timestamps import local_clock
+from foundation.task_runtime.tasks import SingleFlightTask, run_owned_thread
 
 from .agent import RedmineAgent
 from .knowledge.repository import RedmineKnowledgeDB
@@ -47,7 +47,7 @@ class RedmineService:
             else:
                 # 无持久化仓库时知识库降级为磁盘临时库；仍留在 data 树内，
                 # 便于统一清理。
-                from foundation.config_paths import runtime_tmp_root
+                from foundation.config.paths import runtime_tmp_root
 
                 self.knowledge_db = RedmineKnowledgeDB(runtime_tmp_root() / "redmine_knowledge.sqlite3")
         self.knowledge = RedmineKnowledgeService(

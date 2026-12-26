@@ -15,7 +15,7 @@ from features.assistant import kkagent_bridge, native_runtime
 from features.assistant.session_log import _append_message, _append_step, update_step
 from features.assistant.session_registry import _now_iso
 from foundation.config import settings
-from foundation.database import connect_sqlite
+from foundation.storage.database import connect_sqlite
 
 
 MODEL_TIMEOUT_SECONDS = 120

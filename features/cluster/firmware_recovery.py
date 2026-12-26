@@ -22,7 +22,6 @@ from foundation.aoa.recovery_policy import (
     require_verified_recovery,
     target_firmware_context,
 )
-from foundation.error_model import ApiError
 from foundation.ports.cluster import (
     ClusterServiceContract,
     FirmwareRecoveryResult,
@@ -30,6 +29,7 @@ from foundation.ports.cluster import (
     PreparedFirmwareRecovery,
     worker_record,
 )
+from foundation.web.error_model import ApiError
 
 
 if TYPE_CHECKING:  # the repository contract stays cluster-internal
@@ -371,7 +371,7 @@ async def run_local_firmware_recovery(
     success = (current.get("status") == "completed" and result.get("success") is True
                and result.get("adb_recovered") is True)
     from foundation.aoa.recovery_policy import recovery_failure_reason
-    from foundation.remote_execution import device_result_unconfirmed
+    from foundation.net.remote_execution import device_result_unconfirmed
 
     await asyncio.to_thread(
         refresh_post_burn_inventory, repository, prepared["worker_id"])

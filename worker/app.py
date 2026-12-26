@@ -23,15 +23,10 @@ from urllib.parse import quote, urlencode
 from foundation.adb.proxy import capability_status as adb_proxy_capability_status
 from foundation.adb.proxy import execute_adb_proxy_action, pair_code_from_grant
 from foundation.adb.proxy import recover_managed_state as recover_adb_proxy_state
-from foundation.log_setup import configure_stderr_logging, correlated_logs
-from foundation.networking import parse_vpn_connection_names, probe_tcp_quality
-from foundation.novnc import novnc_http_ready
-from foundation.process_inventory import (
-    discover_tradefed_processes,
-    process_inventory_capability_status,
-)
-from foundation.processes import run_checked_command, run_local_command
-from foundation.remote_execution import (
+from foundation.config.runtime_env import env_get
+from foundation.media.novnc import novnc_http_ready
+from foundation.net.networking import parse_vpn_connection_names, probe_tcp_quality
+from foundation.net.remote_execution import (
     begin_remote_execution,
     bind_remote_execution_journal,
     default_remote_execution_journal,
@@ -39,9 +34,14 @@ from foundation.remote_execution import (
     finalize_device_execution,
     reconcile_persisted_remote_executions,
 )
-from foundation.runtime_env import env_get
-from foundation.tradefed_progress import parse_progress_line
-from foundation.transport_contract import TransportOperationError
+from foundation.net.transport_contract import TransportOperationError
+from foundation.observability.log_setup import configure_stderr_logging, correlated_logs
+from foundation.proc.inventory import (
+    discover_tradefed_processes,
+    process_inventory_capability_status,
+)
+from foundation.proc.processes import run_checked_command, run_local_command
+from foundation.tradefed.progress import parse_progress_line
 
 from .android_inspection import _aapt2_path, prepare_device_export
 from .client import ControllerClient
@@ -1303,7 +1303,7 @@ class WorkerAgent:
         owns_directory = False
         uploader = None
         try:
-            from foundation.firmware_flash_policy import validate_staged_firmware_options
+            from foundation.devices.firmware_flash_policy import validate_staged_firmware_options
 
             payload = command.get("payload", {})
             validate_staged_firmware_options(payload, gsi=command.get("command_type") == "flash_gsi")
@@ -1326,7 +1326,7 @@ class WorkerAgent:
             uploader = CommandEventUploader(
                 lambda batch: self.client.command_events(command["id"], batch))
 
-            from foundation.common_utils import strip_ansi_codes
+            from foundation.tradefed.common_utils import strip_ansi_codes
 
             def _report_flash_output(line: str, _is_stderr: bool) -> None:
                 clean = strip_ansi_codes(line).strip()
@@ -1384,7 +1384,7 @@ class WorkerAgent:
                 endpoint = (f"/api/cluster/workers/{quote(self.config.worker_id)}/firmware/"
                             f"{quote(payload['stage_id'])}?{urlencode({'filename': spec['filename']})}")
                 # 边下边限：声明大小 + 64MB 余量，防止超大响应填满磁盘。
-                from foundation.files import sha256_file
+                from foundation.storage.files import sha256_file
 
                 _report_flash_output(
                     f"正在下载暂存镜像 ({spec['kind']}): {spec['filename']} "

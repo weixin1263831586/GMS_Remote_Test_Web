@@ -460,8 +460,8 @@ class KkAgentTrace(KkAgentStreamTrace):
         """引擎通用记录后的取证域富化（issue/artifact/snapshot/源码语义）。"""
         output = event.get("output")
         if any(marker in call.tool_name for marker in ("search", "references", "recall")):
-            from foundation.redaction import redact_sensitive_data
             from foundation.retrieval import summarize_evidence
+            from foundation.security.redaction import redact_sensitive_data
 
             value = output
             if isinstance(value, str):

@@ -15,10 +15,10 @@ import pytest
 from features.test_execution import suite_tasks, suite_transfers
 from features.test_execution.suite_tasks import SUITE_TRANSFER, SuiteTaskStore
 from features.test_execution.transfers_api import recover_suite_tasks
-from foundation.error_model import ApiError
-from foundation.task_lifecycle import idempotency_key
-from foundation.task_registry import TaskRegistry
+from foundation.task_runtime.lifecycle import idempotency_key
 from foundation.task_runtime.mirror import bind_task_registry, flush_task_outbox
+from foundation.task_runtime.registry import TaskRegistry
+from foundation.web.error_model import ApiError
 
 
 def _task(task_id='task-1'):

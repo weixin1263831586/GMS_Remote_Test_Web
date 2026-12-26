@@ -13,7 +13,7 @@ from features.auth import (
     require_authenticated_user_when_auth_required,
     require_role_when_auth_required,
 )
-from foundation.browser_assets import business_asset_response
+from foundation.web.browser_assets import business_asset_response
 
 from .models import CATEGORIES, RadarConfig
 from .repository import ACCOUNT_SCOPE, SYSTEM_SCOPE

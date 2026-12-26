@@ -10,14 +10,14 @@ import zipfile
 from collections.abc import Callable
 from typing import Any
 
-from foundation.archives import (
+from foundation.proc.processes import run_checked_command
+from foundation.storage.archives import (
     copy_archive_member,
     derive_suite_dir_name_from_archive,
     safe_extract_member_path,
     sniff_archive_format,
     strip_common_archive_root,
 )
-from foundation.processes import run_checked_command
 
 from .suites import ensure_tradefed_executable
 
@@ -180,7 +180,7 @@ def extract_archive_local_with_progress(
         # Genuinely 7z/rar content: system extractor with the reports'
         # preflight + post-scan safety layer (member/type/budget policy
         # still enforced around the subprocess).
-        from foundation.archives import (
+        from foundation.storage.archives import (
             enforce_post_extraction_safety,
             preflight_system_archive,
         )

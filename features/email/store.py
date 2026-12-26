@@ -18,9 +18,9 @@ import uuid
 from typing import Any
 
 from foundation.config import settings
-from foundation.database import sqlite_transaction
-from foundation.sqlite_store import SqliteStore
-from foundation.timestamps import utc_iso as utc_now_iso
+from foundation.observability.timestamps import utc_iso as utc_now_iso
+from foundation.storage.database import sqlite_transaction
+from foundation.storage.sqlite_store import SqliteStore
 
 
 # 正文预览长度：足够辨认是哪封邮件，不足以成为第二个正文存储。

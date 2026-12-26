@@ -21,7 +21,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from features.system.host.ssh import ssh_manager
 from foundation.ssh_runtime.pool import close_ssh
-from foundation.tasks import start_daemon_thread
+from foundation.task_runtime.tasks import poll_until, start_daemon_thread
 
 from ...state import global_state
 
@@ -134,13 +134,13 @@ class LocalPtyChannel:
             except OSError:
                 self._reap_child(block=False)
                 return
-            deadline = time.monotonic() + grace_seconds
-            while True:
-                if self._reap_child(block=False):
-                    return
-                if grace_seconds <= 0 or time.monotonic() >= deadline:
-                    break
-                time.sleep(0.02)
+            reaped, _ = poll_until(
+                lambda: (self._reap_child(block=False), None),
+                timeout=grace_seconds,
+                interval=0.02,
+            )
+            if reaped:
+                return
         self._reap_child(block=True)
 
     def _reap_child(self, *, block: bool) -> bool:

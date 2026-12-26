@@ -13,8 +13,8 @@ from typing import Any
 
 import paramiko
 
-from foundation.processes import run_checked_command
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
+from foundation.proc.processes import run_checked_command
 
 
 _KNOWN_HOSTS_LOCK = threading.Lock()

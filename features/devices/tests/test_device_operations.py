@@ -13,8 +13,8 @@ from features.devices import device_lock_manager, management_api
 from features.devices.models import DeviceActionRequest, WifiConnectRequest
 from features.devices.operations import api as operations_api
 from features.devices.utils import DeviceUtils
-from foundation.cache import TTLCache
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
+from foundation.storage.cache import TTLCache
 
 
 class _ConfigManager:
@@ -378,7 +378,7 @@ class DeviceOperationsTests(unittest.TestCase):
             response = asyncio.run(operations_api.wake_screen_devices(
                 DeviceActionRequest(devices=[serial]), self.request_for(),
             ))
-        from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND
+        from foundation.devices.action_spec import WAKE_SCREEN_SHELL_COMMAND
         from foundation.security import quote_device_shell_arg
 
         ssh_manager.execute_command.assert_called_once_with(

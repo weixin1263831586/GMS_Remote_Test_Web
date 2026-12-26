@@ -9,10 +9,10 @@ from unittest.mock import patch
 
 from features.devices.serial.service import SerialConsoleService
 from features.devices.serial.task_contract import begin_device_log, capture_execution_current, finish_device_log
-from foundation.database import connect_sqlite
-from foundation.error_model import ApiError
-from foundation.task_registry import TaskRegistry
+from foundation.storage.database import connect_sqlite
 from foundation.task_runtime.mirror import bind_task_registry
+from foundation.task_runtime.registry import TaskRegistry
+from foundation.web.error_model import ApiError
 
 
 class DeviceLogTaskTests(unittest.TestCase):

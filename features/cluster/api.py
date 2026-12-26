@@ -25,9 +25,9 @@ from features.auth import (
     require_resource_owner,
     require_role,
 )
-from foundation.archives import is_complete_archive_file
-from foundation.browser_assets import business_asset_response
-from foundation.error_model import ApiError
+from foundation.storage.archives import is_complete_archive_file
+from foundation.web.browser_assets import business_asset_response
+from foundation.web.error_model import ApiError
 
 from .config import ClusterConfig
 from .models import (
@@ -62,7 +62,7 @@ def configure_cluster(data_root: str | Path) -> ClusterService:
         Path(data_root) / "cluster/cluster.sqlite3",
         claim_lease_ttl_seconds=config.lease_ttl_seconds,
     )
-    from foundation.device_locks import device_lock_manager
+    from foundation.devices.locks import device_lock_manager
 
     device_lock_manager.configure_local_worker(config.local_worker_id)
     cluster_service = ClusterService(repository, config=config)
@@ -104,7 +104,7 @@ def cluster_ui_asset(ui_asset: str):
         "state.js", "jobs.js", "workers.js", "dash-charts.js",
         "dash-render.js", "library.js", "management.js",
     }:
-        # 与 redmine/gerrit 资产路由同语义（foundation.error_model 统一
+        # 与 redmine/gerrit 资产路由同语义（foundation.web.error_model 统一
         # envelope），不用裸 HTTPException。
         raise ApiError.not_found("cluster ui asset not found")
     media_type = "text/css; charset=utf-8" if ui_asset.endswith(".css") else "application/javascript"
@@ -511,24 +511,26 @@ def list_suites(
 
 def _local_execute(command_type: str, payload: dict) -> dict:
     """Execute a command directly on the Controller host (local Worker)."""
-    from worker.config import WorkerConfig
-    from worker.suite_actions import execute_suite_action as _exec_suite
+    from foundation.ports.local_worker import (
+        LocalWorkerConfig,
+        browse_directory,
+        probe_devices,
+        read_runtime_config,
+    )
+    from foundation.ports.local_worker import (
+        execute_suite_action as _exec_suite,
+    )
 
     from .local_bridge import _suite_roots, scan_local_suites
 
     if command_type == "refresh_devices":
-        from worker.device_actions import probe_devices
-
         return {"devices": probe_devices(include_details=True)}
     if command_type == "refresh_suites":
         return {"suites": scan_local_suites()}
     if command_type == "suite_action":
-        config = WorkerConfig.__new__(WorkerConfig)
-        config.suite_roots = _suite_roots()
+        config = LocalWorkerConfig(suite_roots=_suite_roots())
         return _exec_suite(config, payload)
     if command_type == "file_browse":
-        from worker.device_actions import browse_directory
-
         # 默认打开套件根目录（如 ~/GMS-Suite），未配置则回落主目录。
         default_dir = next(
             (Path(root) for root in _suite_roots() if Path(root).expanduser().exists()),
@@ -548,8 +550,6 @@ def _local_execute(command_type: str, payload: dict) -> dict:
         except ValueError as exc:
             raise ApiError.malformed_request(str(exc)) from exc
     if command_type == "get_config":
-        from worker.config import read_runtime_config
-
         return read_runtime_config()
     if command_type == "update_config":
         return _update_local_worker_config(payload)
@@ -588,8 +588,8 @@ def _local_execute(command_type: str, payload: dict) -> dict:
 
 
 def _update_local_worker_config(updates: dict) -> dict:
-    from foundation.processes import run_local_command
-    from worker.config import update_runtime_config
+    from foundation.ports.local_worker import update_runtime_config
+    from foundation.proc.processes import run_local_command
 
     try:
         changed = update_runtime_config(updates)

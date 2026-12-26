@@ -53,12 +53,13 @@ def test_no_legacy_binary_transfer_imports_in_production():
 def test_no_retired_chunk_upload_modules_in_production():
     """Firmware and cluster transfers must use `/api/transfers` + TransferStore, never legacy chunk merge."""
     root = Path(__file__).resolve().parents[2]
+    assert not (root / "features/firmware/chunk_uploads.py").exists(), (
+        "Retired features/firmware/chunk_uploads.py shim should remain absent"
+    )
     violations = []
     for directory in ("features", "bootstrap", "worker"):
         for path in (root / directory).rglob("*.py"):
             if "tests" in path.parts or path.name.startswith("test_"):
-                continue
-            if path == root / "features/firmware/chunk_uploads.py":
                 continue
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 if isinstance(node, ast.ImportFrom):

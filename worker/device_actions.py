@@ -19,16 +19,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from foundation.cache import TTLCache
-from foundation.command_result import CommandResult, remote_work_unconfirmed
-from foundation.device_action_spec import (
+from foundation.config.runtime_env import env_get
+from foundation.devices.action_spec import (
     WAKE_SCREEN_SHELL_COMMAND,
     WIFI_ENABLE_SHELL_COMMAND,
     wake_screen_result,
     wifi_connect_shell_command,
     wifi_connection_verified,
 )
-from foundation.fastboot_workflow import (
+from foundation.devices.fastboot_workflow import (
     FastbootPreparationError,
     FastbootPreparer,
     build_gsi_burn_argv,
@@ -39,16 +38,17 @@ from foundation.fastboot_workflow import (
     vendor_partition,
     verify_bootloader_reboot,
 )
-from foundation.firmware_flash_policy import (
+from foundation.devices.firmware_flash_policy import (
     format_rockusb_loader_listing_error,
     parse_rockusb_ld_count,
 )
-from foundation.host_metrics import collect_host_metrics
-from foundation.native_tools import resolve_native_tool
-from foundation.processes import run_checked_command, run_local_command, run_local_stream, start_detached_process
-from foundation.runtime_env import env_get
-from foundation.tasks import run_periodic_sync
-from foundation.transport_contract import execute_external_transport
+from foundation.media.native_tools import resolve_native_tool
+from foundation.net.transport_contract import execute_external_transport
+from foundation.proc.command_result import CommandResult, remote_work_unconfirmed
+from foundation.proc.host_metrics import collect_host_metrics
+from foundation.proc.processes import run_checked_command, run_local_command, run_local_stream, start_detached_process
+from foundation.storage.cache import TTLCache
+from foundation.task_runtime.tasks import poll_until, run_periodic_sync
 
 from .adb_suppression import adb_daemon_suppressed as _adb_daemon_suppressed
 from .config import WorkerConfig
@@ -726,10 +726,10 @@ def execute_device_action(
     ``progress_callback(index, total, command_text)`` 仅 aoa_sequence
     支持：长旅程回放时逐条上报进度，Worker 侧转成 command events。
     """
-    from foundation.device_action_spec import (
+    from foundation.devices.action_spec import (
         adb_proxy_forbidden_device_actions as _proxy_forbidden_builder,
     )
-    from foundation.device_action_spec import (
+    from foundation.devices.action_spec import (
         inspection_device_actions as _inspection_builder,
     )
     _proxy_forbidden = _proxy_forbidden_builder()
@@ -809,7 +809,7 @@ def execute_device_action(
     if action == "scrcpy_start":
         executable = env_get("GMS_WORKER_SCRCPY_PATH") or shutil.which("scrcpy")
         if not executable:
-            from foundation.scrcpy_runtime import ensure_scrcpy_binary
+            from foundation.media.scrcpy_runtime import ensure_scrcpy_binary
 
             tools_dir = Path(env_get("GMS_PROJECT_ROOT") or Path(__file__).resolve().parent.parent) / "tools"
             try:
@@ -1211,17 +1211,20 @@ def _wait_until_single_loader(tool: Path) -> None:
     bounded poll replaces the previous fixed sleep. More than one loader can
     never become flashable — refuse immediately with the raw listing.
     """
-    deadline = time.monotonic() + 60
-    while True:
+    def _probe() -> tuple[bool, tuple[CommandResult, int | None]]:
         listed = run_local_command([str(tool), "ld"], timeout=20)
         count = parse_rockusb_ld_count(listed.stdout or "")
         if listed.ok and count == 1:
-            return
+            return True, (listed, count)
         if count is not None and count > 1:
             raise RuntimeError(_loader_listing_error(listed, count))
-        if time.monotonic() >= deadline:
-            raise RuntimeError(_loader_listing_error(listed, count))
-        time.sleep(3)
+        return False, (listed, count)
+
+    ready, (listed, count) = poll_until(
+        _probe, timeout=60, interval=3, monotonic=time.monotonic, sleep=time.sleep,
+    )
+    if not ready:
+        raise RuntimeError(_loader_listing_error(listed, count))
 
 
 def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
@@ -1251,7 +1254,7 @@ def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
         _emit(f"[{serial}] 正在预检固件镜像...")
         sfi = run_local_command([str(tool), "SFI", str(firmware)], timeout=60)
         if not sfi.ok:
-            from foundation.common_utils import strip_ansi_codes
+            from foundation.tradefed.common_utils import strip_ansi_codes
 
             detail = strip_ansi_codes(sfi.output or "").strip()
             raise RuntimeError(
@@ -1287,7 +1290,7 @@ def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
     _emit(f"[{serial}] Loader 设备已就绪，开始调用 upgrade_tool 烧写固件: {firmware.name}")
     completed = _run_with_output_stream([str(tool), "uf", str(firmware)], timeout=1800,
                                         on_output=on_output, use_pty=True)
-    from foundation.common_utils import strip_ansi_codes
+    from foundation.tradefed.common_utils import strip_ansi_codes
 
     clean_output = strip_ansi_codes(completed.output or "")
     confirmed = completed.ok and not remote_work_unconfirmed(completed)
@@ -1326,8 +1329,8 @@ def flash_gsi(config: WorkerConfig, system_img: Path | None, vendor_img: Path | 
     hashes = {}
     targets = {}
     if expected_sha256 is not None:
-        from foundation.files import sha256_file
-        from foundation.firmware_flash_policy import gsi_partition_targets
+        from foundation.devices.firmware_flash_policy import gsi_partition_targets
+        from foundation.storage.files import sha256_file
 
         from .aoa_usb import same_physical_usb_port
 

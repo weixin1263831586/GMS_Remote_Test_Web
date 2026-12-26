@@ -459,7 +459,7 @@ def test_manual_gsi_skips_replay_when_fingerprint_is_confirmed():
     execute = Mock()
     with patch("worker.firmware_recovery.wait_for_boot"), patch(
         "worker.device_actions.probe_devices", return_value=[device()]), patch(
-        "foundation.processes.run_local_command", return_value=Mock(ok=True, stdout="gsi")):
+        "foundation.proc.processes.run_local_command", return_value=Mock(ok=True, stdout="gsi")):
         result = recover_manual_gsi({"success": True}, frozen, ["w:ABC"], Mock(), execute)
     assert result["success"] is True
     assert result["aoa_recovery"]["replay_skipped"] is True

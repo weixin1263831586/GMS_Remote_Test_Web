@@ -23,12 +23,12 @@ from features.redmine.evidence import api as evidence_api
 from features.redmine.evidence import search_api as evidence_search_api
 from features.redmine.evidence.api import _snapshot_fresh
 from features.redmine.utils import attachment_content_disposition, sanitize_attachment_filename
-from foundation import evidence_delivery
-from foundation import files as evidence_files
+from foundation.observability import evidence_delivery
+from foundation.storage import files as evidence_files
 
 
 def _make_config_manager(base_url: str):
-    from foundation.secrets import encrypt_secret
+    from foundation.security.secrets import encrypt_secret
 
     runtime = {
         "redmine": {"base_url": base_url, "domain": ""},
@@ -943,7 +943,7 @@ class EvidenceApiTests(unittest.TestCase):
     def test_snapshot_cache_validates_owner_credentials_source_and_download_policy(self):
         from features.redmine.evidence.service import EvidenceAuthError, _OwnerCredentials
         from features.redmine.evidence.store import owner_evidence_store
-        from foundation.timestamps import utc_iso
+        from foundation.observability.timestamps import utc_iso
 
         store = owner_evidence_store("owner-a")
         snapshot_id = self.snapshot["snapshot_id"]

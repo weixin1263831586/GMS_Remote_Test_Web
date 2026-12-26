@@ -7,8 +7,8 @@ import json
 import re
 from contextlib import contextmanager
 
-from foundation.error_model import ApiError
-from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
+from foundation.proc.sync import release_sync_lock, try_acquire_sync_lock
+from foundation.web.error_model import ApiError
 
 
 JOB_REQUEST_LOCK_STRIPES = 256

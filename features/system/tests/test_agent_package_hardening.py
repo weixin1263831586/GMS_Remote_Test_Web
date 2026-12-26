@@ -415,7 +415,7 @@ class InstallerTlsPolicyTests(unittest.TestCase):
         self.assertIn("ALLOW_INSECURE='1'", rendered.text)
 
         with unittest.mock.patch(
-            "foundation.runtime_settings.runtime_environment",
+            "foundation.config.runtime_settings.runtime_environment",
             return_value="production",
         ):
             production_render = client.get("/api/agent/install.sh")

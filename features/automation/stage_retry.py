@@ -6,7 +6,7 @@ The error classifier and execution-fence check remain with the orchestrator.
 
 The bounded policy lives in this domain because ATS stage names, budgets and
 reconciliation requirements are the only consumers. The shared deadline
-calculation stays in ``foundation.tasks.next_retry_at``.
+calculation stays in ``foundation.task_runtime.tasks.next_retry_at``.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from foundation.tasks import next_retry_at
+from foundation.task_runtime.tasks import next_retry_at
 
 
 @dataclass(frozen=True, slots=True)

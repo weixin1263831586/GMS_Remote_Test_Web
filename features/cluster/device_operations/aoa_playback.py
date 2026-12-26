@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 from foundation.aoa.profile import parse_profile_commands, required_hid_channels
-from foundation.error_model import ApiError
-from foundation.remote_execution import request_remote_stop_by_id
+from foundation.net.remote_execution import request_remote_stop_by_id
+from foundation.web.error_model import ApiError
 
 from ..api import _require_cluster_enabled, service
 

@@ -20,7 +20,7 @@ from urllib.parse import unquote, urljoin, urlparse
 from urllib.request import Request
 
 from features.automation.models import RUN_STATUS_ARTIFACT_FETCHING, RUN_STATUS_FLASHING
-from foundation.outbound import (
+from foundation.net.outbound import (
     open_outbound,
     resolve_outbound_target,
     same_http_origin,
@@ -83,7 +83,7 @@ def validate_jenkins_artifact_url(url: str, configured_url: str):
 class PinnedArtifactStream:
     """Streaming response view over a DNS-pinned urllib connection.
 
-    The transfer stays on ``foundation.outbound`` so a Jenkins artifact cannot
+    The transfer stays on ``foundation.net.outbound`` so a Jenkins artifact cannot
     be fetched through a second, unpinned HTTP stack. The surface matches what
     the artifact stager already consumes: status, headers, chunk iteration and
     an explicit close.
@@ -286,7 +286,7 @@ def flash_staging_progress_callback(
 
 def controller_artifact_roots() -> list[Path]:
     """Controller-local roots a firmware artifact may be served from."""
-    from foundation.files import controller_artifact_roots as shared_roots
+    from foundation.storage.files import controller_artifact_roots as shared_roots
 
     return shared_roots()
 

@@ -13,7 +13,7 @@ from features.automation.plan_models import TestPlanRequest as PlanRequest
 from features.automation.planning import AutomationPlanner
 from features.automation.repository import AutomationStore
 from features.automation.service import AutomationService
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 def request_for(user):

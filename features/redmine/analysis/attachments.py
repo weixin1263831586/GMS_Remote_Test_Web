@@ -16,7 +16,7 @@ from features.redmine.analysis import MAX_FAILURE_LINES, _truncate
 from features.redmine.cert_rules import detect_certification_errors
 from features.redmine.client import RedmineAttachment, RedmineClient
 from features.redmine.utils import sanitize_attachment_filename
-from foundation.config_paths import make_runtime_scratch_dir
+from foundation.config.paths import make_runtime_scratch_dir
 
 
 if TYPE_CHECKING:

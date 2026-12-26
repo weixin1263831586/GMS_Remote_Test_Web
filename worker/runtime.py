@@ -13,12 +13,12 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from foundation.database import ensure_schema, open_write_sqlite
-from foundation.process_sync import hold_sync_lock
-from foundation.processes import open_process_group, run_local_command
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
+from foundation.proc.processes import open_process_group, run_local_command
+from foundation.proc.sync import hold_sync_lock
+from foundation.storage.database import ensure_schema, open_write_sqlite
 from foundation.task_runtime.job_env import filter_job_env as _filter_job_env
-from foundation.test_execution_options import PREPARATION_TEMPLATES, validate_execution_options
+from foundation.tradefed.execution_options import PREPARATION_TEMPLATES, validate_execution_options
 
 from .config import WorkerConfig
 
@@ -604,7 +604,7 @@ class WorkerRuntime:
         return {"worker_job_id": worker_job_id, "pid": process.pid, "work_dir": str(work_dir)}
 
     def preparation_failure_events(self, command: dict) -> list[dict]:
-        from foundation.tradefed_progress import parse_progress_line
+        from foundation.tradefed.progress import parse_progress_line
 
         job_id = _validated_job_path_segment(command.get('job_id') or command['id'], 'job_id')
         attempt = _validated_job_path_segment(command.get('attempt_id') or '1', 'attempt_id')
@@ -827,7 +827,7 @@ class WorkerRuntime:
 
 
 def prepare_test_devices(spec: dict, log, *, run=run_local_command, clock=time.monotonic) -> None:
-    from foundation.device_action_spec import wake_screen_result
+    from foundation.devices.action_spec import wake_screen_result
 
     devices = list(spec.get('devices') or [])
     options = validate_execution_options(spec, device_count=len(devices))

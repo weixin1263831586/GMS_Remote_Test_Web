@@ -106,7 +106,7 @@ Infrastructure
 ```
 
 - `features/`：业务 Feature（auth、cluster、devices、firmware、build、test_execution、gms、sdk 等），Feature 之间不互相 import 内部模块，共享逻辑下沉 `foundation/`（见 [ADR-0002](adr/0002-feature-foundation-boundary.md)）。其中 `features/build/` 拆分为编排服务（`service.py`）、工作区发现（`discovery.py`）与读模型投影（`projection.py`）；观察类诊断收据统一经 `features.diagnosis.record_diagnosis_observation` 落库。
-- `foundation/`：公共基础设施与跨 Feature Port（配置、响应、安全、SSH 执行器、进程边界、`files.sha256_file` 单源摘要、`system_event_port` 运行级系统事件端口、`outbound.open_pinned_outbound_url` 与 `pinned_runtime` / `scrcpy_runtime` 懒加载运行时等）；`foundation/runtime_contracts.py` 定义运行时类型契约。
+- `foundation/`：公共基础设施与跨 Feature Port（配置、响应、安全、SSH 执行器、进程边界、`foundation/ai/` 统一本地大模型内核、`foundation/cache/` 统一本地缓存底座、`files.sha256_file` 单源摘要、`system_event_port` 运行级系统事件端口、`outbound.open_pinned_outbound_url` 与 `pinned_runtime` / `scrcpy_runtime` 懒加载运行时等）；`foundation/runtime_contracts.py` 定义运行时类型契约，详见 [统一 AI 与本地缓存底座](foundation-ai-and-cache.md)。
 - `bootstrap/`：组合根、服务组装与运行时依赖注入；Port 是调用契约，不是另一个独立部署服务。
 - `agent/gms-remote-test/`：Agent Package 唯一手工维护源码树；`plugins/gms-remote-test/` 是生成结果。
 - `worker/`：Worker 侧执行与 Controller 通信（流式镜像下载单趟校验 SHA-256）。
@@ -152,3 +152,5 @@ Infrastructure
   Cluster Job、ATS、Redmine 持久状态机与报告）
 - [AI 执行治理与诊断质量层](ai-governance.md)（execution receipt 账本、
   golden corpus、failure identity、section 级知识检索与全部门禁图）
+- [ADR-0040 统一本地大模型底层内核下沉至 foundation/ai/](adr/0040-foundation-ai-unified-kernel.md)（[底座说明](foundation-ai-and-cache.md)）
+- [ADR-0041 统一邮件系统网关与全局 SMTP 配置收口](adr/0041-email-system-unified-gateway.md)（[邮件专题](../features/email.md)）

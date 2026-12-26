@@ -260,7 +260,7 @@ class AutomationApiTests(unittest.TestCase):
                 # 提权过期后（同一普通用户、无提权）：与 create 相同的
                 # AutomationCapabilityError → ApiError(403) 契约（api.py 由
                 # 全局异常处理器转 JSON），不得退化为裸 HTTPException 断言。
-                from foundation.error_model import ApiError
+                from foundation.web.error_model import ApiError
 
                 expired = self.request_for('alice')
                 with self.assertRaises(ApiError) as denied:
@@ -323,7 +323,7 @@ class AutomationApiTests(unittest.TestCase):
             )
 
             with patch.object(automation_api, 'automation_service', service):
-                from foundation.error_model import ApiError
+                from foundation.web.error_model import ApiError
 
                 expired = self.request_for('alice')
                 with self.assertRaises(ApiError) as denied:
@@ -1096,7 +1096,7 @@ class HumanOnlyRunSurfaceTests(unittest.TestCase):
         request.state.current_user = CurrentUser(
             id='id-alice', username='alice', role='user'
         )
-        from foundation.error_model import ApiError
+        from foundation.web.error_model import ApiError
 
         with TemporaryDirectory() as tmp:
             service = build_service(tmp)

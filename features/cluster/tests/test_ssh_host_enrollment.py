@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import paramiko
 
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 from foundation.ssh_runtime.security import (
     scan_ssh_host_keys,
     trust_scanned_ssh_host_keys,

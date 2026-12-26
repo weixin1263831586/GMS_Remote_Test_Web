@@ -8,8 +8,8 @@ from dataclasses import asdict, is_dataclass
 from typing import Any
 
 from features.assistant import session_store
-from foundation.redaction import redact_sensitive_data
-from foundation.timestamps import elapsed_seconds, parse_utc, utc_iso_seconds_offset
+from foundation.observability.timestamps import elapsed_seconds, parse_utc, utc_iso_seconds_offset
+from foundation.security.redaction import redact_sensitive_data
 
 
 _logger = logging.getLogger(__name__)

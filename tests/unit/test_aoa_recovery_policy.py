@@ -12,7 +12,7 @@ from foundation.aoa.recovery_policy import (
     require_verified_recovery,
     target_firmware_context,
 )
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 from tests.aoa_fixtures import firmware_declaration, verified_mapping
 
 

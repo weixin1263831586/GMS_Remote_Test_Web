@@ -16,11 +16,11 @@ from features.automation.run_system_events import (
 )
 from features.automation.service import AutomationService
 from features.automation.tests.run_seed import seed_run
-from foundation.error_model import ApiError
-from foundation.system_event_port import (
+from foundation.ports.system_event import (
     configure_run_system_event_recorder,
     record_run_system_event,
 )
+from foundation.web.error_model import ApiError
 
 
 def _request_for(owner='alice'):

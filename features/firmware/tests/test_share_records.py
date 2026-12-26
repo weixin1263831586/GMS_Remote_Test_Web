@@ -74,7 +74,7 @@ def test_share_records_use_private_atomic_storage(tmp_path, monkeypatch):
         raise OSError("publication failed")
 
     with monkeypatch.context() as patch:
-        patch.setattr("foundation.private_config.os.replace", fail_replace)
+        patch.setattr("foundation.config.private.os.replace", fail_replace)
         with pytest.raises(OSError, match="publication failed"):
             shares_api._save_records([{"id": "second"}])
     assert shares_api._load_records() == original

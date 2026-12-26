@@ -14,8 +14,8 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import quote, unquote
 
-from foundation.cache import TTLCache
-from foundation.timestamps import utc_iso
+from foundation.observability.timestamps import utc_iso
+from foundation.storage.cache import TTLCache
 
 
 _COMMIT_URL = re.compile(

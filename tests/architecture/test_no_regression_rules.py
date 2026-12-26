@@ -113,7 +113,7 @@ class PersonalEnvironmentHardcodeTests(unittest.TestCase):
                                 and pattern == r"172\.16\.\d+\.\d+"):
                             # Standard RFC 1918 network, not a deployment address.
                             continue
-                        if (relative == "foundation/gms_assistant_url.py"
+                        if (relative == "foundation/net/gms_assistant_url.py"
                                 and line.strip().replace("'", '"') in {
                                     '"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",',
                                     '"172.16.0.0/12",',
@@ -182,7 +182,7 @@ class SharedUtilityOwnershipTests(unittest.TestCase):
                 continue
             for path in sorted(base.rglob("*.py")):
                 relative = path.relative_to(ROOT).as_posix()
-                if "__pycache__" in path.parts or "/tests/" in relative or relative == "foundation/common_utils.py":
+                if "__pycache__" in path.parts or "/tests/" in relative or relative == "foundation/tradefed/common_utils.py":
                     continue
                 for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
                     if pattern.match(line):
@@ -190,7 +190,7 @@ class SharedUtilityOwnershipTests(unittest.TestCase):
         self.assertEqual(
             offenders,
             [],
-            "Use foundation.common_utils.strip_ansi_codes instead of redefining ANSI strippers:\n"
+            "Use foundation.tradefed.common_utils.strip_ansi_codes instead of redefining ANSI strippers:\n"
             + "\n".join(offenders),
         )
 
@@ -203,7 +203,7 @@ class SharedUtilityOwnershipTests(unittest.TestCase):
                 continue
             for path in sorted(base.rglob("*.py")):
                 relative = path.relative_to(ROOT).as_posix()
-                if "__pycache__" in path.parts or "/tests/" in relative or relative == "foundation/security.py":
+                if "__pycache__" in path.parts or "/tests/" in relative or relative == "foundation/security/__init__.py":
                     continue
                 for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
                     if pattern.match(line):
@@ -224,7 +224,7 @@ class SharedUtilityOwnershipTests(unittest.TestCase):
                 continue
             for path in sorted(base.rglob("*.py")):
                 relative = path.relative_to(ROOT).as_posix()
-                if "__pycache__" in path.parts or "/tests/" in relative or relative == "foundation/files.py":
+                if "__pycache__" in path.parts or "/tests/" in relative or relative == "foundation/storage/files.py":
                     continue
                 for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
                     if pattern.match(line):
@@ -232,7 +232,7 @@ class SharedUtilityOwnershipTests(unittest.TestCase):
         self.assertEqual(
             offenders,
             [],
-            "Use foundation.files.sha256_file instead of redefining file SHA-256 helpers:\n"
+            "Use foundation.storage.files.sha256_file instead of redefining file SHA-256 helpers:\n"
             + "\n".join(offenders),
         )
 

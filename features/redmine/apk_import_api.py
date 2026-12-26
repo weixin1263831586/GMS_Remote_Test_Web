@@ -26,8 +26,8 @@ from features.auth import principal_actor_id, require_agent_scope
 from features.redmine.evidence.service import EvidenceError
 from features.redmine.evidence.store import owner_evidence_store
 from features.users import owner_id_from_request
-from foundation.files import sha256_file
-from foundation.responses import error_response, success_response
+from foundation.storage.files import sha256_file
+from foundation.web.responses import error_response, success_response
 
 
 router = APIRouter(prefix="/api/redmine-agent")

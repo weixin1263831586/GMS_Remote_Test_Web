@@ -39,8 +39,9 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from foundation.database import connect_readonly, connect_sqlite
-from foundation.processes import process_is_alive, process_start_token
+from foundation.observability.timestamps import utc_now
+from foundation.proc.processes import process_is_alive, process_start_token
+from foundation.storage.database import connect_readonly, connect_sqlite
 from foundation.task_runtime.lifecycle import (
     TaskIdentity,
     TaskPhase,
@@ -53,7 +54,6 @@ from foundation.task_runtime.lifecycle import (
     task_kind,
     validate_transition,
 )
-from foundation.timestamps import utc_now
 
 
 SCHEMA_VERSION = 3

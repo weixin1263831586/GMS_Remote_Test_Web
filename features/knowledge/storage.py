@@ -15,12 +15,12 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
-from foundation.database import sqlite_transaction
-from foundation.files import sha256_file
-from foundation.redaction import redact_sensitive_text
+from foundation.observability.timestamps import register_sqlite_time_functions, utc_iso
 from foundation.retrieval import PASSAGE_SIZE, passage_match, split_document
-from foundation.sqlite_store import SqliteStore
-from foundation.timestamps import register_sqlite_time_functions, utc_iso
+from foundation.security.redaction import redact_sensitive_text
+from foundation.storage.database import sqlite_transaction
+from foundation.storage.files import sha256_file
+from foundation.storage.sqlite_store import SqliteStore
 
 from .schema import KNOWLEDGE_REQUIRED_TABLES, initialize_knowledge_schema
 from .versions import KnowledgeVersionMixin

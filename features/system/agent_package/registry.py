@@ -39,11 +39,11 @@ from fastapi import Request
 from fastapi.responses import Response
 
 from features.system.agent_package.builder import build_package_bytes, payload_files, read_declared_version
-from foundation.config_paths import runtime_data_root
-from foundation.database import connect_sqlite
-from foundation.error_model import ApiError, record_internal_error
-from foundation.responses import error_response
-from foundation.runtime_env import env_get
+from foundation.config.paths import runtime_data_root
+from foundation.config.runtime_env import env_get
+from foundation.storage.database import connect_sqlite
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.responses import error_response
 
 
 try:
@@ -196,7 +196,7 @@ def _unsigned_in_production() -> bool:
     or becoming unreadable at runtime. Development keeps SHA-only serving
     (signing stays opt-in until first production enrollment).
     """
-    from foundation.runtime_settings import is_production_environment
+    from foundation.config.runtime_settings import is_production_environment
 
     return is_production_environment()
 
@@ -311,7 +311,7 @@ async def agent_bootstrap_installer(request: Request):
     # Production never hands out a SHA-only bootstrap —
     # without the pinned verify key the first download cannot verify.
     from features.system.agent_package.signing import skill_verify_key_b64
-    from foundation.runtime_settings import is_production_environment
+    from foundation.config.runtime_settings import is_production_environment
 
     verify_key = skill_verify_key_b64()
     if not verify_key and is_production_environment():
@@ -571,7 +571,7 @@ async def agent_install_sh(request: Request):
     """
     from urllib.parse import urlsplit
 
-    from foundation.runtime_settings import is_production_environment
+    from foundation.config.runtime_settings import is_production_environment
 
     server_url = str(request.base_url).rstrip("/")
     parsed = urlsplit(server_url)
@@ -612,7 +612,7 @@ async def agent_ca_cert(request: Request):
     (正规 CA 部署) > secrets/certs/gms-local.crt(旧叶子自签部署)。
     """
 
-    from foundation.config_paths import certificates_path
+    from foundation.config.paths import certificates_path
 
     candidates: list[Path] = []
     env_file = env_get("GMS_CONTROLLER_CA_FILE", "")

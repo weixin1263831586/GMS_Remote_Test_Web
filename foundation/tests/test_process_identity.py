@@ -4,7 +4,7 @@ import subprocess
 import sys
 import time
 
-from foundation.processes import process_identity_matches, process_start_token
+from foundation.proc.processes import process_identity_matches, process_start_token
 
 
 def test_live_process_matches_only_its_own_start_time():

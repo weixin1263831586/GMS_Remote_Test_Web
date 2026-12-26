@@ -10,7 +10,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from bootstrap.application import create_app
 from bootstrap.dependencies import build_services
-from foundation.runtime_settings import RuntimeSettings
+from foundation.config.runtime_settings import RuntimeSettings
 
 
 class BootstrapTests(unittest.TestCase):
@@ -75,7 +75,7 @@ class BootstrapTests(unittest.TestCase):
             # The module-level audit singleton bound to the repo's real
             # data root at import time — swap in a fresh, empty one so the
             # audit-chain gate passes and the SIGNING gate is what fires.
-            from foundation.security_audit import SecurityAuditLogger
+            from foundation.security.audit import SecurityAuditLogger
 
             fresh_audit = SecurityAuditLogger(
                 str(Path(data_root) / 'audit.jsonl')
@@ -131,7 +131,7 @@ class BootstrapTests(unittest.TestCase):
                 'GMS_SKILL_SIGNING_KEY_FILE': key_path,
                 'GMS_DATA_ROOT': data_root,
             }
-            from foundation.security_audit import SecurityAuditLogger
+            from foundation.security.audit import SecurityAuditLogger
 
             fresh_audit = SecurityAuditLogger(
                 str(Path(data_root) / 'audit.jsonl')

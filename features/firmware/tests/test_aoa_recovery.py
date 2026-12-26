@@ -72,7 +72,7 @@ class FirmwareAoaRouteTests(unittest.TestCase):
         assert calls == ["flash", "aoa"]
 
     def test_preflight_conflict_is_409_and_never_flashes(self):
-        from foundation.error_model import ApiError
+        from foundation.web.error_model import ApiError
 
         response, calls = self.burn(preflight_error=ApiError.conflict("USB port changed"))
         assert response.status_code == 409, response.text

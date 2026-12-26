@@ -6,7 +6,7 @@ from html import escape
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
-from foundation.timestamps import parse_utc
+from foundation.observability.timestamps import parse_utc
 
 from .models import CATEGORIES
 from .periods import PERIODS

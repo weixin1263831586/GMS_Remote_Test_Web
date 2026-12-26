@@ -62,6 +62,7 @@ MIGRATED = (
     "features/knowledge/external/android_internals.py",
     "features/knowledge/storage.py",
     "features/knowledge/versions.py",
+    "features/mcp/tasks.py",
     "features/ops/disk_artifacts.py",
     "features/ops/store.py",
     "features/gms/gerrit_match.py",
@@ -86,8 +87,8 @@ MIGRATED = (
     "features/test_execution/logs.py",
     "features/test_execution/logs_api.py",
     "features/users/workspace_context.py",
-    "foundation/device_claims.py",
-    "foundation/security_audit.py",
+    "foundation/devices/claims.py",
+    "foundation/security/audit.py",
 )
 
 
@@ -138,7 +139,7 @@ def test_migrated_modules_use_foundation_timestamp_contract():
         source = (ROOT / relative).read_text(encoding="utf-8")
         for line in _datetime_calls(source, {"now", "fromisoformat"}):
             failures.append(f"{relative}:{line}")
-    assert not failures, "Use foundation.timestamps: " + ", ".join(failures)
+    assert not failures, "Use foundation.observability.timestamps: " + ", ".join(failures)
 
 
 def test_application_has_no_direct_datetime_now_outside_timestamps():
@@ -146,11 +147,11 @@ def test_application_has_no_direct_datetime_now_outside_timestamps():
     for directory in ("foundation", "features", "worker", "bootstrap"):
         for path in sorted((ROOT / directory).rglob("*.py")):
             relative = path.relative_to(ROOT).as_posix()
-            if "tests" in path.relative_to(ROOT).parts or path.name.startswith("test_") or relative == "foundation/timestamps.py":
+            if "tests" in path.relative_to(ROOT).parts or path.name.startswith("test_") or relative == "foundation/observability/timestamps.py":
                 continue
             for line in _datetime_calls(path.read_text(encoding="utf-8"), {"now"}):
                 failures.append(f"{relative}:{line}")
-    assert not failures, "Use foundation.timestamps (utc_now / local_clock): " + ", ".join(failures)
+    assert not failures, "Use foundation.observability.timestamps (utc_now / local_clock): " + ", ".join(failures)
 
 
 def test_migrated_browser_views_use_shared_timestamp_parser():
@@ -169,8 +170,52 @@ def test_migrated_browser_views_use_shared_timestamp_parser():
     assert not failures, "Use parseTimestampMillis from web/static/js/utils.js: " + ", ".join(failures)
 
 
+_FROMISOFORMAT_ALLOWED: frozenset[str] = frozenset()
+_LOCALE_FORMATTER_ALLOWED: frozenset[str] = frozenset()
+
+
+def test_application_has_no_direct_datetime_fromisoformat_outside_allowlist():
+    failures = []
+    seen = set()
+    for directory in ("foundation", "features", "worker", "bootstrap"):
+        for path in sorted((ROOT / directory).rglob("*.py")):
+            relative = path.relative_to(ROOT).as_posix()
+            if "tests" in path.relative_to(ROOT).parts or path.name.startswith("test_") or relative == "foundation/observability/timestamps.py":
+                continue
+            lines = _datetime_calls(path.read_text(encoding="utf-8"), {"fromisoformat"})
+            if lines:
+                seen.add(relative)
+                if relative not in _FROMISOFORMAT_ALLOWED:
+                    failures.append(f"{relative}:{lines[0]}")
+    assert not failures, "Use foundation.observability.timestamps (parse_utc): " + ", ".join(failures)
+    stale = sorted(_FROMISOFORMAT_ALLOWED - seen)
+    assert not stale, f"Remove migrated modules from _FROMISOFORMAT_ALLOWED: {stale}"
+
+
+def test_browser_views_use_shared_timestamp_formatter_outside_allowlist():
+    failures = []
+    seen = set()
+    for root in (ROOT / "web/static/js", ROOT / "features"):
+        for path in sorted(root.rglob("*.js")):
+            relative = path.relative_to(ROOT).as_posix()
+            if (
+                {"vendor", "lib", "tests"} & set(path.relative_to(ROOT).parts)
+                or relative == "web/static/js/utils.js"
+            ):
+                continue
+            source = path.read_text(encoding="utf-8")
+            if ".toLocaleTimeString(" in source or ".toLocaleDateString(" in source:
+                seen.add(relative)
+                if relative not in _LOCALE_FORMATTER_ALLOWED:
+                    failures.append(relative)
+    assert not failures, "Use formatLocalTimestamp from web/static/js/utils.js: " + ", ".join(failures)
+    stale = sorted(_LOCALE_FORMATTER_ALLOWED - seen)
+    assert not stale, f"Remove migrated scripts from _LOCALE_FORMATTER_ALLOWED: {stale}"
+
+
 def test_migrated_browser_views_use_shared_timestamp_formatter():
     for relative in (
+        "features/automation/ui/state.js",
         "features/cluster/ui/dash-render.js",
         "web/static/js/pages/device-debug-review.js",
         "web/static/js/pages/device-deployment-review.js",

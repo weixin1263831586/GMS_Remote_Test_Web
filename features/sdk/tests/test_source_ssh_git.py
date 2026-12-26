@@ -50,7 +50,7 @@ class _GatewayExecutor:
 
     def run(self, ssh, command, timeout=30, get_pty=False, *, stdout_sink=None,
             should_cancel=None, input_text=None):
-        from foundation.command_result import CommandResult
+        from foundation.proc.command_result import CommandResult
 
         result = ssh.execute_command(ssh, command, timeout)
         if stdout_sink is not None and result.stdout:
@@ -84,7 +84,7 @@ def _remote_git_handler(grep_stdout: str = "", grep_code: int = 0,
                         show_stdout: str = "", show_code: int = 0,
                         truncated: bool = False):
     def handler(command: str, timeout: int):
-        from foundation.command_result import CommandResult
+        from foundation.proc.command_result import CommandResult
 
         tokens = shlex.split(command)
         assert tokens[:4] == ["git", "--no-optional-locks", "-C", "/remote/sdk"], command
@@ -197,7 +197,7 @@ class SSHGitProviderTests(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 502)
 
     def test_executor_failure_is_502_not_caller_status(self):
-        from foundation.command_result import CommandResult
+        from foundation.proc.command_result import CommandResult
 
         gateway = _FakeSSHGateway(
             lambda command, timeout: CommandResult(code=-1, stderr="secret channel", timed_out=False)
@@ -209,7 +209,7 @@ class SSHGitProviderTests(unittest.TestCase):
         self.assertNotIn("secret", str(ctx.exception))
 
     def test_remote_timeout_maps_504(self):
-        from foundation.command_result import CommandResult
+        from foundation.proc.command_result import CommandResult
 
         gateway = _FakeSSHGateway(
             lambda command, timeout: CommandResult(code=-1, timed_out=True)
@@ -338,7 +338,7 @@ class SSHGitMultiRepoTests(unittest.TestCase):
 
     def _handler(self, grep_stdout: str = "", heads_stdout: str = "",
                  show_stdout: str = "", show_code: int = 0):
-        from foundation.command_result import CommandResult
+        from foundation.proc.command_result import CommandResult
 
         def handler(command: str, timeout: int):
             self.executed.append(command)
@@ -701,7 +701,7 @@ class SSHGitMultiRepoTests(unittest.TestCase):
         import threading
 
         from features.sdk import source_ssh_git as mod
-        from foundation.command_result import CommandResult
+        from foundation.proc.command_result import CommandResult
 
         first_finished = threading.Event()
 
@@ -738,7 +738,7 @@ class SSHGitMultiRepoTests(unittest.TestCase):
     def test_repo_failure_keeps_later_hits_and_marks_coverage_incomplete(self):
         import subprocess
 
-        from foundation.command_result import CommandResult
+        from foundation.proc.command_result import CommandResult
 
         command = self.provider._shard_grep_command("needle", "", (self.REPO_FB, self.REPO_KERN))
         # 首仓 rev-parse 模拟 timeout 的 124（INCOMPLETE + continue），
@@ -770,7 +770,7 @@ class SSHGitMultiRepoTests(unittest.TestCase):
 
     def test_discover_enumerates_and_caches_in_process(self):
         def handler(command: str, timeout: int):
-            from foundation.command_result import CommandResult
+            from foundation.proc.command_result import CommandResult
 
             if command.lstrip().startswith("find "):
                 # 模拟远端输出（发现模板已剪除 .repo，这里只返回干净清单）。
@@ -793,7 +793,7 @@ class SSHGitMultiRepoTests(unittest.TestCase):
             sum(1 for c in self.executed if c.lstrip().startswith("find ")), find_count)
 
     def test_discover_zero_repos_maps_502(self):
-        from foundation.command_result import CommandResult
+        from foundation.proc.command_result import CommandResult
 
         def handler(command: str, timeout: int):
             if command.lstrip().startswith("find "):
@@ -806,7 +806,7 @@ class SSHGitMultiRepoTests(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 502)
 
     def test_shard_failure_partial_results_limited(self):
-        from foundation.command_result import CommandResult
+        from foundation.proc.command_result import CommandResult
 
         # 两个分片：kernel 分片 SSH 失败 → frameworks 部分结果 + limited。
         def handler(command: str, timeout: int):
@@ -845,7 +845,7 @@ class SSHGitMultiRepoTests(unittest.TestCase):
         from concurrent.futures import Future
 
         from features.sdk import source_ssh_git as mod
-        from foundation.command_result import CommandResult
+        from foundation.proc.command_result import CommandResult
 
         repos = tuple(f"/remote/sdk/r{i:02d}" for i in range(3))
         finished, pending = Future(), Future()
@@ -908,7 +908,7 @@ class SSHGitWorkspaceManifestTests(unittest.TestCase):
 
     def _handler(self, manifest_dir: bool = True, commit: str = ""):
         def handler(command: str, timeout: int):
-            from foundation.command_result import CommandResult
+            from foundation.proc.command_result import CommandResult
 
             if command.startswith("test -d "):
                 stdout = "__GMS_MANIFEST_DIR__\n" if manifest_dir else ""
@@ -970,7 +970,7 @@ class SSHGitWorkspacePinTests(unittest.TestCase):
         wanted_commit = "d" * 40
 
         def handler(command: str, timeout: int):
-            from foundation.command_result import CommandResult
+            from foundation.proc.command_result import CommandResult
 
             if command.startswith("test -d "):
                 return CommandResult(stdout="__GMS_MANIFEST_DIR__\n", code=0)
@@ -1084,7 +1084,7 @@ class _FakeByteExecutor:
 
     def run(self, ssh, command, timeout=30, get_pty=False, *, stdout_sink=None,
             should_cancel=None, input_text=None):
-        from foundation.command_result import CommandResult
+        from foundation.proc.command_result import CommandResult
 
         self.commands.append(command)
         if stdout_sink is not None:

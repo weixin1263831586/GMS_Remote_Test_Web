@@ -10,13 +10,13 @@ import shlex
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from foundation.redaction import is_sensitive_field, redact_sensitive_data
+from foundation.security.redaction import is_sensitive_field, redact_sensitive_data
 from foundation.task_runtime.execution_spec import (
     ExecutionSpecError,
     build_argv_from_spec,
     build_preview_argv,
 )
-from foundation.test_execution_options import PREPARATION_TEMPLATES
+from foundation.tradefed.execution_options import PREPARATION_TEMPLATES
 
 from .build_inputs import build_parameters, has_build_config
 from .models import TERMINAL_STATUSES

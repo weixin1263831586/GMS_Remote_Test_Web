@@ -25,7 +25,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from foundation.private_config import write_atomic_bytes, write_atomic_text
+from foundation.config.private import write_atomic_bytes, write_atomic_text
 
 
 _LOCK = threading.Lock()
@@ -152,7 +152,7 @@ def _store_file_lock(target: Path):
 
     ``_LOCK`` 只保证单进程内互斥；多 Uvicorn Worker 进程并发执行
     「读入 → 更新 → 替换」时会发生后写覆盖先写。
-    与 ``foundation/security_audit.py`` 同款 ``fcntl.flock`` 侧车锁，
+    与 ``foundation/security/audit.py`` 同款 ``fcntl.flock`` 侧车锁，
     使读改写序列在部署内的多个进程之间串行化。文件锁本身不保护
     ``load_anchors()`` 的纯读路径——``os.replace`` 原子替换保证读者
     看到完整的新旧文件之一。

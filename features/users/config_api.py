@@ -19,15 +19,15 @@ from features.auth import (
     require_elevated_admin_when_auth_required,
     require_human_principal_when_auth_required,
 )
-from foundation import runtime_env
-from foundation.error_model import ApiError
-from foundation.errors import handle_api_errors
-from foundation.gms_assistant_url import normalize_assistant_url
-from foundation.private_config import atomic_write_json
-from foundation.processes import run_checked_command
-from foundation.responses import success_response
-from foundation.runtime_env import env_get
-from foundation.static_routes import apply_static_routes
+from foundation.config import runtime_env
+from foundation.config.private import atomic_write_json
+from foundation.config.runtime_env import env_get
+from foundation.net.gms_assistant_url import normalize_assistant_url
+from foundation.proc.processes import run_checked_command
+from foundation.web.error_model import ApiError
+from foundation.web.errors import handle_api_errors
+from foundation.web.responses import success_response
+from foundation.web.static_routes import apply_static_routes
 
 from . import runtime
 from .clients import (
@@ -267,6 +267,7 @@ def _config_view(request: Request) -> dict:
             or wifi.get("encrypted_password")
             or wifi.get("password")
         )
+    safe_config["wifi_profiles"] = config_manager.list_wifi_profiles()
     return safe_config
 
 
@@ -282,7 +283,72 @@ async def get_client_config(
     )}
     wifi = config.get("wifi") or {}
     public["wifi"] = {"ssid": wifi.get("ssid", ""), "password": "", "has_password": bool(wifi.get("has_password"))}
+    public["wifi_profiles"] = list(config.get("wifi_profiles") or [])
     return JSONResponse(content=public)
+
+
+@router.get("/api/config/wifi-profiles")
+@handle_api_errors
+async def list_wifi_profiles_api(
+    _user: CurrentUser | None = Depends(require_authenticated_user_when_auth_required),
+):
+    """Return all configured and historically connected Wi-Fi profiles (without plaintext passwords)."""
+    profiles = config_manager.list_wifi_profiles()
+    default_ssid = next((item["ssid"] for item in profiles if item.get("is_default")), "")
+    return success_response(
+        message=None,
+        wifi_profiles=profiles,
+        default_ssid=default_ssid,
+    )
+
+
+@router.post("/api/config/wifi-profiles")
+@handle_api_errors
+async def upsert_wifi_profile_api(
+    req: dict,
+    _user: CurrentUser | None = Depends(require_human_principal_when_auth_required),
+):
+    """Save or update a Wi-Fi profile in encrypted runtime storage."""
+    if not isinstance(req, dict):
+        return ApiError.bad_request("请求体必须是 JSON 对象").to_response()
+    ssid = str(req.get("ssid") or "").strip()
+    password = req.get("password")
+    if not ssid:
+        return ApiError.bad_request("Wi-Fi 名称不能为空").to_response()
+    try:
+        profile = config_manager.upsert_wifi_profile(
+            ssid,
+            password=str(password) if password is not None else None,
+            mark_used=bool(req.get("mark_used", False)),
+            source="saved",
+        )
+    except ValueError as exc:
+        return ApiError.bad_request(str(exc)).to_response()
+    return success_response(
+        message=f"已保存 Wi-Fi 配置: {ssid}",
+        profile=profile,
+        wifi_profiles=config_manager.list_wifi_profiles(),
+    )
+
+
+@router.delete("/api/config/wifi-profiles")
+@handle_api_errors
+async def delete_wifi_profile_api(
+    ssid: str = "",
+    _user: CurrentUser | None = Depends(require_human_principal_when_auth_required),
+):
+    """Remove a saved/historical Wi-Fi profile from runtime storage."""
+    clean_ssid = str(ssid or "").strip()
+    if not clean_ssid:
+        return ApiError.bad_request("请指定要删除的 Wi-Fi 名称").to_response()
+    deleted = config_manager.delete_wifi_profile(clean_ssid)
+    if not deleted:
+        return ApiError.not_found(f"未找到可删除的历史 Wi-Fi 配置: {clean_ssid}").to_response()
+    return success_response(
+        message=f"已移除历史 Wi-Fi 配置: {clean_ssid}",
+        ssid=clean_ssid,
+        wifi_profiles=config_manager.list_wifi_profiles(),
+    )
 
 
 @router.get("/api/config/opengrok")

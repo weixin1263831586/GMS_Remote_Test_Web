@@ -9,9 +9,9 @@ from datetime import timedelta
 from urllib.parse import urlsplit, urlunsplit
 
 from features.auth import AGENT_ROLE, auth_service, automation_granted_capabilities, is_machine_principal
-from foundation.redaction import redact_sensitive_text
-from foundation.secrets import decrypt_secret, encrypt_secret
-from foundation.timestamps import utc_now
+from foundation.observability.timestamps import utc_now
+from foundation.security.redaction import redact_sensitive_text
+from foundation.security.secrets import decrypt_secret, encrypt_secret
 
 from .build_inputs import resolve_run_patch_identity_sync
 from .models import TERMINAL_STATUSES, AutomationRunCreateRequest

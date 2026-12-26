@@ -6,7 +6,7 @@
                     <button type="button" class="modal-window-minimize" data-click="minimizeTestResultsModal" aria-label="缩小测试结果列表" title="缩小测试结果列表"><span aria-hidden="true" class="modal-window-minimize-glyph">−</span></button>
                     <button type="button" class="modal-close" aria-label="关闭测试结果列表" title="关闭测试结果列表" data-click="closeTestResultsModal">&times;</button>
                 </div>
-            <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H740" vector-effect="non-scaling-stroke"/></svg></div>
+            {% include 'components/modal-header-rule-compact.html' %}</div>
             <div class="modal-body modal-workarea modal-workarea--compact">
                 <div class="test-results-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter">
                     <span id="test-results-modal-status" class="modal-muted ui-toolbar-grow">点击某一行测试结果可跳转到对应目录</span>

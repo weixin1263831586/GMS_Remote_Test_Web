@@ -5,8 +5,8 @@ import sqlite3
 import uuid
 from typing import Any
 
-from foundation.database import sqlite_transaction
-from foundation.timestamps import utc_iso
+from foundation.observability.timestamps import utc_iso
+from foundation.storage.database import sqlite_transaction
 
 
 def _id() -> str:

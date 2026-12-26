@@ -9,7 +9,7 @@ from __future__ import annotations
 import subprocess
 import unittest
 
-from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND, wake_screen_result
+from foundation.devices.action_spec import WAKE_SCREEN_SHELL_COMMAND, wake_screen_result
 
 
 # Captured from a Rockchip rk3588 Android 17 device after KEYCODE_WAKEUP.

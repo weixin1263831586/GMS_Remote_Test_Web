@@ -23,7 +23,7 @@ from fastapi.responses import JSONResponse
 
 from features.auth import CurrentUser, require_role
 from foundation.auth import AGENT_ROLE, same_origin
-from foundation.product import APPLICATION_VERSION
+from foundation.media.product import APPLICATION_VERSION
 
 from .catalog import (
     DEFAULT_PROTOCOL_VERSION,
@@ -165,6 +165,17 @@ def _resolve_request_options(
     return toolsets, readonly
 
 
+def _parse_optional_int(raw: Any, *, field_name: str, default: int) -> int:
+    if raw is None or raw == "":
+        return default
+    if isinstance(raw, bool):
+        raise ValueError(f"Invalid integer for '{field_name}': {raw!r}")
+    try:
+        return int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid integer for '{field_name}': {raw!r}") from exc
+
+
 async def _execute_tool_call(
     *,
     request: Request,
@@ -177,11 +188,12 @@ async def _execute_tool_call(
 
     if tool_name == MCP_SEARCH_TOOL_NAME:
         try:
+            limit = _parse_optional_int(raw_arguments.get("limit"), field_name="limit", default=10)
             search_result = mcp_catalog.search_tools(
                 query=str(raw_arguments.get("query") or ""),
                 domain=str(raw_arguments.get("domain") or "all"),
                 readonly_only=bool(raw_arguments.get("readonly_only") or readonly),
-                limit=int(raw_arguments.get("limit") or 10),
+                limit=limit,
             )
         except ValueError as exc:
             return {
@@ -357,7 +369,10 @@ async def _handle_jsonrpc_message(
         task_id = str(params.get("taskId") or "").strip()
         if not task_id:
             return _jsonrpc_error(req_id, -32602, "Invalid params: missing taskId"), protocol_version
-        wait_ms = int(params.get("waitMs") or 0)
+        try:
+            wait_ms = _parse_optional_int(params.get("waitMs"), field_name="waitMs", default=0)
+        except ValueError as exc:
+            return _jsonrpc_error(req_id, -32602, f"Invalid params: {exc}"), protocol_version
         record, call_result = await mcp_task_manager.get_result(
             task_id,
             principal.resource_owner_id,
@@ -531,12 +546,18 @@ async def mcp_post_toolsets_readonly(
 @router.delete("/mcp")
 @router.get("/mcp/readonly")
 @router.delete("/mcp/readonly")
+async def mcp_stateless_405_default(
+    _principal: CurrentUser = Depends(require_role("admin", "user", AGENT_ROLE)),
+) -> Response:
+    return _stateless_method_not_allowed()
+
+
 @router.get("/mcp/x/{toolsets}")
 @router.delete("/mcp/x/{toolsets}")
 @router.get("/mcp/x/{toolsets}/readonly")
 @router.delete("/mcp/x/{toolsets}/readonly")
-async def mcp_stateless_405(
-    toolsets: str | None = None,
+async def mcp_stateless_405_toolsets(
+    toolsets: str,
     _principal: CurrentUser = Depends(require_role("admin", "user", AGENT_ROLE)),
 ) -> Response:
     _ = toolsets

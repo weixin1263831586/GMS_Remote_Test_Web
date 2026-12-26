@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse, urlsplit
 
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
 from foundation.security import parse_optional_int as _as_int
 from foundation.security import positive_int as _positive_int
 

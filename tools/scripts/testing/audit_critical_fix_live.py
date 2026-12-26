@@ -25,8 +25,8 @@ from features.gms.parsers.critical import _cf_month_link, parse_gms_bulletins
 from features.gms.parsing import text_content
 from features.gms.sources import SOURCES
 from features.gms.update_records import bulletin_detail_coverage
-from foundation.database import connect_readonly
-from foundation.outbound import create_http_session
+from foundation.net.outbound import create_http_session
+from foundation.storage.database import connect_readonly
 from tools.scripts.testing.resolve_soak_host_config import resolve
 
 

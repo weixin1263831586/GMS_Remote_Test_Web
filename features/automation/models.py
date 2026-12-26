@@ -7,8 +7,14 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind, validate_transition
-from foundation.timestamps import utc_iso_precise as utc_now_iso
+from foundation.observability.timestamps import utc_iso_precise as utc_now_iso
+from foundation.task_runtime.lifecycle import (
+    TaskKindContract,
+    TaskPhase,
+    TaskScope,
+    register_task_kind,
+    validate_transition,
+)
 
 
 RUN_STATUS_QUEUED = "queued"

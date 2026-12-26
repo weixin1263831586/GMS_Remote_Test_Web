@@ -9,7 +9,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
-from foundation.processes import run_local_command
+from foundation.proc.processes import run_local_command
 
 
 _workspace: tempfile.TemporaryDirectory | None = None
@@ -22,7 +22,7 @@ _sandbox_home: tempfile.TemporaryDirectory | None = None
 
 def _temp_root() -> str:
     """Scratch parent inside the runtime data tree, not the system temp dir."""
-    from foundation.config_paths import runtime_tmp_root
+    from foundation.config.paths import runtime_tmp_root
 
     root = str(runtime_tmp_root())
     os.makedirs(root, exist_ok=True)

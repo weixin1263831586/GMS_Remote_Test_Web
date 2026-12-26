@@ -1,4 +1,4 @@
-"""Architecture rule: SQLite connections come only from foundation.database.
+"""Architecture rule: SQLite connections come only from foundation.storage.database.
 
 Every first-party process (Web, Worker, CLI, maintenance script) must open
 SQLite through the shared factory so WAL/busy-timeout/read-only/transaction
@@ -21,7 +21,7 @@ SCAN_DIRS = ("features", "foundation", "worker", "scripts", "bootstrap", "tools/
 
 # file -> (reason, safety constraint, regression test)
 ALLOWED_DIRECT_CONNECT: dict[str, tuple[str, str, str]] = {
-    "foundation/database.py": (
+    "foundation/storage/database.py": (
         "the shared connection factory itself",
         "only place that may call sqlite3.connect; covered by tests/unit/test_foundation_boundaries.py",
         "tests/unit/test_foundation_boundaries.py",
@@ -31,7 +31,7 @@ ALLOWED_DIRECT_CONNECT: dict[str, tuple[str, str, str]] = {
         "opens source read-only through a mode=ro URI and a fresh target; never touches schema",
         "tests/reliability/test_backup_tool.py",
     ),
-    "foundation/partner_android.py": (
+    "foundation/security/partner_android.py": (
         "reads the user's *browser* cookie store, not a platform database",
         "only mode=ro / immutable=1 URIs with a 2s timeout; the browser owns the file and "
         "holds it exclusively, so platform pragmas (WAL/foreign_keys) must not be applied",
@@ -91,14 +91,14 @@ class DatabaseBoundaryTests(unittest.TestCase):
                     continue
                 for lineno in _direct_connect_calls(tree):
                     violations.append(
-                        f"{relative}:{lineno} sqlite3.connect(); use foundation.database "
+                        f"{relative}:{lineno} sqlite3.connect(); use foundation.storage.database "
                         "(open_sqlite / connect_sqlite / connect_readonly / open_initialized_sqlite)"
                     )
         self.assertEqual(parse_errors, [], "unparseable files in database-boundary scan dirs")
         self.assertEqual(
             violations,
             [],
-            "direct sqlite3.connect() outside foundation.database:\n" + "\n".join(violations),
+            "direct sqlite3.connect() outside foundation.storage.database:\n" + "\n".join(violations),
         )
 
 

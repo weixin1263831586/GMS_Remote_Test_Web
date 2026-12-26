@@ -2,12 +2,12 @@
 
 管理员在 Web「用户管理 → Agent 接入」面板选择编译服务器并绑定某个 SDK
 根目录后，记录落到 ``configs/secrets/sdk_sources/user_sources.json``
-（canonical 路径见 :func:`foundation.config_paths.sdk_user_sources_path`）：
+（canonical 路径见 :func:`foundation.config.paths.sdk_user_sources_path`）：
 
 - 与静态 ``sdk_sources.providers`` 配置合并进入 registry（见
   :func:`features.sdk.source_provider.initialize_source_runtime`），
   不改写部署 config.json；
-- SSH 口令经 :mod:`foundation.secrets` Fernet 加密存储，任何读路径都
+- SSH 口令经 :mod:`foundation.security.secrets` Fernet 加密存储，任何读路径都
   不回明文；文件 0600，写入走 原子 tmp + ``os.replace``；
 - 跨进程互斥：threading.RLock + fcntl 文件锁（Web 双 worker / 独立
   daily-brief Worker 并发写同一文件）；
@@ -29,10 +29,10 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from foundation.private_config import write_atomic_text
-from foundation.process_sync import hold_sync_lock
-from foundation.secrets import decrypt_secret, encrypt_secret
-from foundation.timestamps import utc_iso
+from foundation.config.private import write_atomic_text
+from foundation.observability.timestamps import utc_iso
+from foundation.proc.sync import hold_sync_lock
+from foundation.security.secrets import decrypt_secret, encrypt_secret
 
 
 logger = logging.getLogger(__name__)

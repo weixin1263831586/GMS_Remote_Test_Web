@@ -11,8 +11,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import paramiko
 
-from foundation.command_result import CommandResult
-from foundation.error_model import ApiError
+from foundation.proc.command_result import CommandResult
+from foundation.web.error_model import ApiError
 from tests.support.cluster_doubles import service_double
 
 
@@ -233,9 +233,9 @@ class WorkerDeploymentTests(unittest.TestCase):
 
         self.assertIn("worker/app.py", names)
         self.assertIn("foundation/__init__.py", names)
-        self.assertIn("foundation/networking.py", names)
-        self.assertIn("foundation/transport_contract.py", names)
-        self.assertIn("foundation/fastboot_workflow.py", names)
+        self.assertIn("foundation/net/networking.py", names)
+        self.assertIn("foundation/net/transport_contract.py", names)
+        self.assertIn("foundation/devices/fastboot_workflow.py", names)
         self.assertNotIn("worker/fastboot_workflow.py", names)
 
         installer = (
@@ -258,7 +258,7 @@ class WorkerDeploymentTests(unittest.TestCase):
 
         self.assertIn("scripts/native/install_gms_worker_native.sh", names)
         self.assertIn("worker/app.py", names)
-        self.assertIn("foundation/native_tools.py", names)
+        self.assertIn("foundation/media/native_tools.py", names)
         for name in (
             "SHA256SUMS",
             "gms-process-inventory",
@@ -268,7 +268,7 @@ class WorkerDeploymentTests(unittest.TestCase):
 
     def test_compiled_worker_bundle_has_only_native_members(self):
         from features.cluster.deployment.api import add_worker_runtime
-        from foundation.native_tools import write_compiled_worker_manifest
+        from foundation.media.native_tools import write_compiled_worker_manifest
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -484,7 +484,7 @@ class DeploymentFailureMappingTests(unittest.TestCase):
 
     def test_installer_timeout_and_failure_hide_output(self):
         from features.cluster.deployment.api import _installer_failure
-        from foundation.command_result import CommandResult
+        from foundation.proc.command_result import CommandResult
 
         timed_out = _installer_failure(CommandResult(
             stdout="token=sekret", stderr="", code=-1, timed_out=True,

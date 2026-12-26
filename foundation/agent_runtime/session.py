@@ -13,7 +13,8 @@ from typing import Any
 
 from foundation.agent_runtime.errors import classify_failure
 from foundation.agent_runtime.process import read_bounded, terminate_process_tree
-from foundation.processes import start_async_process
+from foundation.proc.processes import start_async_process
+from foundation.task_runtime.tasks import poll_until_async
 
 
 logger = logging.getLogger(__name__)
@@ -131,8 +132,10 @@ async def _await_until_stop(invoke: Callable[[], asyncio.Future], timeout_second
 
 
 async def _poll_stop(stop: Callable[[], bool]) -> None:
-    while not stop():  # noqa: ASYNC110  # 轮询外部同步回调，无 asyncio.Event
-        await asyncio.sleep(0.05)
+    async def _probe() -> tuple[bool, None]:
+        return bool(stop()), None
+
+    await poll_until_async(_probe, timeout=float("inf"), interval=0.05)
 
 
 class _HeadlessStoppedError(Exception):

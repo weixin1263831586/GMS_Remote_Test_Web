@@ -15,7 +15,7 @@ class AdvancementPausedTests(unittest.TestCase):
             store = OpsStore(Path(tmp) / "ops.sqlite3")
             store.set_flag("advancement_paused", True, updated_by="admin")
             with mock.patch(
-                "foundation.automation_port.advancement_paused", return_value=True
+                "foundation.ports.automation.advancement_paused", return_value=True
             ), mock.patch.object(
                 worker, "_resolve_services", return_value=(None, None)
             ) as resolver:
@@ -32,7 +32,7 @@ class AdvancementPausedTests(unittest.TestCase):
         auto = mock.MagicMock()
         auto.worker_tick.return_value = None
         with mock.patch(
-            "foundation.automation_port.advancement_paused",
+            "foundation.ports.automation.advancement_paused",
             return_value=False,
         ):
             result = worker.advance_runs_sync(
@@ -45,7 +45,7 @@ class AdvancementPausedTests(unittest.TestCase):
         from features.automation import worker
 
         with mock.patch(
-            "foundation.automation_port.advancement_paused",
+            "foundation.ports.automation.advancement_paused",
             side_effect=RuntimeError("boom"),
         ):
             auto = mock.MagicMock()
@@ -80,7 +80,7 @@ class AdvancementPausedTests(unittest.TestCase):
 
         auto.worker_tick.side_effect = tick
         with mock.patch(
-            "foundation.automation_port.advancement_paused",
+            "foundation.ports.automation.advancement_paused",
             side_effect=check_paused,
         ):
             result = worker.advance_runs_sync(

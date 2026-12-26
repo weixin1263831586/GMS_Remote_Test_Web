@@ -11,8 +11,8 @@ import aiohttp
 
 from features.auth import CurrentUser
 from features.reports import source_api
-from foundation.outbound import ResolvedOutboundTarget, UnsafeOutboundURL
-from foundation.outbound_aiohttp import PinnedOutboundResolver
+from foundation.net.outbound import ResolvedOutboundTarget, UnsafeOutboundURL
+from foundation.net.outbound_aiohttp import PinnedOutboundResolver
 
 
 class ReportDownloadDnsTests(unittest.IsolatedAsyncioTestCase):
@@ -49,7 +49,7 @@ class ReportDownloadDnsTests(unittest.IsolatedAsyncioTestCase):
 
         for rebound_ip in ("127.0.0.1", "10.0.0.1"):
             with self.subTest(rebound_ip=rebound_ip), patch(
-                "foundation.outbound.socket.getaddrinfo", side_effect=[
+                "foundation.net.outbound.socket.getaddrinfo", side_effect=[
                     [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
                     [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (rebound_ip, 443))],
                 ],

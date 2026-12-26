@@ -34,9 +34,9 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any
 
-from foundation.error_model import API_ERROR_CODES, ApiError
-from foundation.processes import run_checked_command
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
+from foundation.proc.processes import run_checked_command
+from foundation.web.error_model import API_ERROR_CODES, ApiError
 
 
 logger = logging.getLogger(__name__)

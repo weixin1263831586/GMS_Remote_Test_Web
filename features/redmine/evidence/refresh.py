@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from foundation.private_config import write_atomic_bytes
+from foundation.config.private import write_atomic_bytes
 
 
 logger = logging.getLogger(__name__)

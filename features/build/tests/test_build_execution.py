@@ -17,7 +17,7 @@ from features.build.service import (
     BuildNotFoundError,
     BuildService,
 )
-from foundation.database import open_write_sqlite
+from foundation.storage.database import open_write_sqlite
 
 
 def test_local_build_job_completes_and_discovers_artifact(tmp_path: Path):

@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from foundation.private_config import config_file_stamp
+from foundation.config.private import config_file_stamp
 
 from .source_codesearch import CodesearchProvider
 from .source_local_git import LocalGitProvider
@@ -174,7 +174,7 @@ def initialize_source_runtime(config: dict[str, Any] | None = None) -> str:
         from foundation.config import config_manager
 
         config = config_manager.load_config()
-    from foundation.secrets import derive_application_key
+    from foundation.security.secrets import derive_application_key
 
     secret = derive_application_key("gms-sdk-source-v1:")
     _REGISTRY_SECRET = secret
@@ -188,7 +188,7 @@ def user_source_store() -> UserSourceStore:
     global _USER_STORE
     if _USER_STORE is None:
         from foundation.config import settings
-        from foundation.config_paths import sdk_user_sources_path
+        from foundation.config.paths import sdk_user_sources_path
 
         _USER_STORE = UserSourceStore(
             sdk_user_sources_path(settings.project_root)

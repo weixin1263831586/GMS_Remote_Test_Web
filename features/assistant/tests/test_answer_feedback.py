@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from features.assistant import api, session_store
-from foundation.error_model import register_api_error_handler
+from foundation.web.error_model import register_api_error_handler
 
 
 def test_answer_feedback_is_owner_scoped_idempotent_and_keeps_the_original_message(tmp_path, monkeypatch):

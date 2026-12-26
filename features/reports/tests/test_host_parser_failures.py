@@ -99,7 +99,7 @@ class HostLogFailureExtractionTests(unittest.TestCase):
         self.assertEqual(sts_report.test_type, "STS")
 
     def test_merge_report_test_type_preserves_gts_variants_without_blocking_cross_suite(self):
-        from foundation.tradefed_report_type import merge_report_test_type
+        from foundation.tradefed.report_type import merge_report_test_type
 
         self.assertEqual(merge_report_test_type("GTS-ROOT", "GTS"), "GTS-ROOT")
         self.assertEqual(merge_report_test_type("GTS-INTERACTIVE", "GTS"), "GTS-INTERACTIVE")

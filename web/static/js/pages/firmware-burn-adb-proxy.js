@@ -9,9 +9,10 @@ async function openAdbProxyModal() {
     const message = document.getElementById('adb-proxy-message');
     const submit = document.getElementById('adb-proxy-connect-submit');
     if (!assignments || !message || !submit) return;
-    const hadRenderedAssignments = assignments.dataset.loaded === 'true';
-    assignments.setAttribute('aria-busy', 'true');
-    if (!hadRenderedAssignments) assignments.textContent = '正在读取接入状态...';
+    const hadRenderedAssignments = window.RemoteDeviceAccessModal.setAssignmentsBusy(
+        assignments,
+        true
+    );
     message.textContent = '正在读取设备来源和接入主机...';
     submit.disabled = true;
     ModalManager.open('adb-proxy-modal');
@@ -22,6 +23,7 @@ async function openAdbProxyModal() {
         renderAdbProxyAssignments();
         renderAdbProxyHosts();
         updateAdbProxyButton();
+        void refreshAdbProxySourceCapabilities({signal});
     } catch (error) {
         if (signal.aborted || error.name === 'AbortError') return;
         if (!hadRenderedAssignments) assignments.textContent = '接入状态读取失败';
@@ -38,51 +40,89 @@ function closeAdbProxyModal() {
 
 function adbProxySelectionSnapshot() {
     const deviceSelect = document.getElementById('adb-proxy-source-devices');
+    const snapshot = window.RemoteDeviceAccessModal.captureSelectSnapshot(deviceSelect);
     return {
         sourceWorkerId: document.getElementById('adb-proxy-source-host')?.value || '',
         targetWorkerId: document.getElementById('adb-proxy-target-host')?.value || '',
-        knownDeviceSerials: new Set(
-            Array.from(deviceSelect?.options || []).map(option => option.value).filter(Boolean)
-        ),
-        selectedDeviceSerials: new Set(
-            Array.from(deviceSelect?.selectedOptions || []).map(option => option.value).filter(Boolean)
-        ),
+        knownDeviceSerials: snapshot.known,
+        selectedDeviceSerials: snapshot.selected,
     };
 }
 
+let adbProxyModalPoller = null;
+
 function stopAdbProxyDeviceRefresh() {
-    adbProxyDevicePolling?.stop();
+    adbProxyModalPoller?.stop();
+    adbProxyModalPoller = null;
     adbProxyDevicePolling = null;
 }
 
 function startAdbProxyDeviceRefresh() {
     stopAdbProxyDeviceRefresh();
-    adbProxyDevicePolling = window.gmsStartPolling(async signal => {
-        if (adbProxyOperationRunning || document.getElementById('adb-proxy-assignments')?.getAttribute('aria-busy') === 'true') return;
+    const onTick = async signal => {
         const selection = adbProxySelectionSnapshot();
-        try {
-            const status = await apiCall(
-                '/api/adb-forward/status',
-                'GET',
-                null,
-                {background: true, silentToast: true, signal}
-            );
-            if (adbProxyOperationRunning || signal.aborted) return;
-            adbProxyStatus = status;
-            state.adbForwardRunning = Boolean(adbProxyStatus.connected);
-            renderAdbProxyAssignments();
-            renderAdbProxyHosts(selection);
-            updateAdbProxyButton();
-        } catch (error) {
-            if (!signal.aborted) debugLog('[ADB Proxy] automatic source refresh failed:', error.message);
-        }
-    }, {interval: DEVICE_ROUTING_REFRESH_INTERVAL_MS, signal: window.GmsDocumentAbort?.signal});
-    ModalManager.onClose('adb-proxy-modal', stopAdbProxyDeviceRefresh);
+        const status = await apiCall(
+            '/api/adb-forward/status',
+            'GET',
+            null,
+            {background: true, silentToast: true, signal}
+        );
+        if (adbProxyOperationRunning || signal?.aborted) return;
+        adbProxyStatus = status;
+        state.adbForwardRunning = Boolean(adbProxyStatus.connected);
+        renderAdbProxyAssignments();
+        renderAdbProxyHosts(selection);
+        updateAdbProxyButton();
+    };
+    adbProxyModalPoller = window.RemoteDeviceAccessModal.createModalPoller({
+        modalId: 'adb-proxy-modal',
+        intervalMs: () => DEVICE_ROUTING_REFRESH_INTERVAL_MS,
+        isPaused: () => (
+            adbProxyOperationRunning
+            || document.getElementById('adb-proxy-assignments')?.getAttribute('aria-busy') === 'true'
+        ),
+        onTick,
+        onError: error => debugLog('[ADB Proxy] automatic source refresh failed:', error.message),
+    });
+    adbProxyDevicePolling = adbProxyModalPoller.start();
     return adbProxyDevicePolling;
 }
 
+let adbProxySourceInventoryIndex = null;
+
+async function refreshAdbProxySourceCapabilities(options = {}) {
+    if (!window.RemoteDeviceAccessModal?.fetchSourceHostInventory) return;
+    try {
+        adbProxySourceInventoryIndex = await window.RemoteDeviceAccessModal.fetchSourceHostInventory(
+            [],
+            options
+        );
+        const sourceSelect = document.getElementById('adb-proxy-source-host');
+        if (sourceSelect) {
+            window.RemoteDeviceAccessModal.applySourceCapabilityLabels(
+                sourceSelect,
+                adbProxySourceInventoryIndex
+            );
+        }
+    } catch (error) {
+        if (!options.signal?.aborted) {
+            debugLog('[ADB Proxy] unified source capability refresh failed:', error.message);
+        }
+    }
+}
+
 function adbProxyHostLabel(host) {
-    return host.worker_id || '未知 Worker';
+    const base = host.worker_id || '未知 Worker';
+    if (window.RemoteDeviceAccessModal && adbProxySourceInventoryIndex) {
+        const entry = window.RemoteDeviceAccessModal.lookupSourceHostEntry(
+            adbProxySourceInventoryIndex,
+            host.worker_id
+        );
+        if (entry) {
+            return window.RemoteDeviceAccessModal.formatSourceHostLabel(base, entry);
+        }
+    }
+    return base;
 }
 
 function toggleAdbProxyUbuntuSource(forceOpen) {

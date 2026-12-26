@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from features.devices.adb.proxy_service import ADBProxyService
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 from tests.support.cluster_doubles import service_double
 
 

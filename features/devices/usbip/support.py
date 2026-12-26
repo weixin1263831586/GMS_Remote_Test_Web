@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import Request
 
 from features.users import get_client_display_id_from_request
-from foundation.networking import split_host_port
+from foundation.net.networking import split_host_port
 
 from .. import runtime
 from ..adb.api import (
@@ -23,6 +23,7 @@ from ..adb.api import (
     stop_adb_forward as stop_adb_forward,
 )
 from ..monitor import invalidate_device_cache
+from ..transport import store as transport_store
 from ..utils import DeviceUtils
 from .access import usbip_request_user
 from .assignments import (
@@ -83,7 +84,7 @@ def _local_worker_id() -> str:
     return get_local_worker_id()
 
 def _known_usbip_sources() -> dict[str, dict[str, Any]]:
-    """Merge in-memory and runtime-config USB/IP device source maps."""
+    """Merge in-memory, canonical cluster assignments, and legacy source maps."""
     with runtime.global_state.usbip_devices_source_lock:
         sources = dict(runtime.global_state.usbip_devices_source)
     sources.update(getattr(usbip_manager, "device_sources", {}) or {})
@@ -91,17 +92,23 @@ def _known_usbip_sources() -> dict[str, dict[str, Any]]:
     persisted = runtime_config.get("usbip_devices_source") or {}
     if isinstance(persisted, dict):
         sources.update(persisted)
+    # Canonical usbip_cluster_assignments take precedence for local worker records.
+    canonical = transport_store.derive_local_usbip_sources(
+        _usbip_assignments(),
+        local_worker_id=_local_worker_id(),
+    )
+    sources.update(canonical)
     return sources
 
 def _adb_proxy_target_assignments(worker_id: str) -> list[dict]:
     """Return persisted ADB Proxy routes that currently target a Worker."""
     from ..adb.proxy_service import adb_proxy_service
 
-    return [
-        item
-        for item in adb_proxy_service.assignments().values()
-        if str(item.get("target_worker_id") or "") == worker_id
-    ]
+    routes, _serials, _conflicts = transport_store.inspect_adb_proxy_target_routes(
+        adb_proxy_service.assignments(),
+        target_worker_id=worker_id,
+    )
+    return routes
 
 def annotate_cluster_usbip_devices(
     devices: list[dict], worker_id: str = ""

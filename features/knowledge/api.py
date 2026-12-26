@@ -24,26 +24,26 @@ from fastapi.responses import HTMLResponse, Response
 from features.auth import require_elevated_admin, require_human_principal, require_human_principal_when_auth_required
 from foundation.ai import model_catalog_fingerprint
 from foundation.documents import DocumentParseError, document_api_error
-from foundation.error_model import ApiError
-from foundation.errors import handle_api_errors
-from foundation.evidence_delivery import (
+from foundation.observability.evidence_delivery import (
     PinnedEvidence,
     discard_pinned_evidence,
     pinned_evidence_handoff,
     pinned_evidence_response,
 )
-from foundation.files import (
+from foundation.retrieval import embedding_configuration_issue
+from foundation.security.redaction import redact_sensitive_data
+from foundation.storage.files import (
     EvidenceDigestMismatchError,
     EvidenceFileChangedError,
     evidence_byte_page,
     open_regular_file,
 )
-from foundation.redaction import redact_sensitive_data
-from foundation.request_cancel import request_cancellation
-from foundation.responses import error_response, success_response
-from foundation.retrieval import embedding_configuration_issue
-from foundation.tasks import run_owned_thread
+from foundation.task_runtime.tasks import run_owned_thread
 from foundation.transfer.uploads import save_upload_to_path
+from foundation.web.error_model import ApiError
+from foundation.web.errors import handle_api_errors
+from foundation.web.request_cancel import request_cancellation
+from foundation.web.responses import error_response, success_response
 
 from .evidence_bundle import retrieve_personal_bundle
 from .markdown_bundle import bundle_assets, read_bundle_asset

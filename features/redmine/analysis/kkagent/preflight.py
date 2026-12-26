@@ -15,8 +15,8 @@ import shutil
 from dataclasses import dataclass, field
 
 from features.kkagent import child_env, settle_reader_future, terminate_process_tree
-from foundation.processes import start_async_process
-from foundation.tasks import run_owned_task
+from foundation.proc.processes import start_async_process
+from foundation.task_runtime.tasks import run_owned_task
 
 from .trace import ToolTrace
 

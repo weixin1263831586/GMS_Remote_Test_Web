@@ -19,11 +19,11 @@ from features.automation.convergence_evidence import extract_log_evidence
 from features.automation.convergence_wake import ConvergenceWakeDispatcher
 from features.devices.serial.service import SerialConsoleService
 from features.devices.serial.storage import BindingStore
-from foundation.database import connect_sqlite, open_write_sqlite, sqlite_transaction
-from foundation.serial_port import register_serial_tail_provider
-from foundation.sqlite_store import SqliteStore
-from foundation.tasks import get_bulkhead_limiter, run_in_bulkhead
-from foundation.websocket_registry import send_public, send_to_owner
+from foundation.devices.serial_port import register_serial_tail_provider
+from foundation.net.websocket_registry import send_public, send_to_owner
+from foundation.storage.database import connect_sqlite, open_write_sqlite, sqlite_transaction
+from foundation.storage.sqlite_store import SqliteStore
+from foundation.task_runtime.tasks import get_bulkhead_limiter, run_in_bulkhead
 
 
 # ---------------------------------------------------------------------------

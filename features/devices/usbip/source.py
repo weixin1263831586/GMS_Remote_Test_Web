@@ -7,7 +7,7 @@ import re
 import time
 from typing import Any
 
-from foundation.networking import parse_host_address, split_host_port
+from foundation.net.networking import parse_host_address, split_host_port
 from foundation.ssh_runtime.connection import open_ssh_connection
 from foundation.ssh_runtime.pool import SSHConnectionPool, SSHLease, close_ssh, connection_pool_key
 

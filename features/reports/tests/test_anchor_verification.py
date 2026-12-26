@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from features.reports import anchor_verification as av
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 def _hit(title: str, anchors: list[dict]) -> dict:

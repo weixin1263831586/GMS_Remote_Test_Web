@@ -8,6 +8,7 @@ from foundation.aoa.certification import matching_case
 from foundation.aoa.display import MAX_SAFE_INPUT_ERROR_PX, rect, standard_inverse, standard_point
 from foundation.aoa.profile import MAX_AOA_OPERATION_SECONDS, parse_profile_commands
 from foundation.aoa.semantics import validate_plan
+from foundation.task_runtime.tasks import poll_until
 
 from .aoa_control import register, unregister, wait_if_paused
 from .aoa_observation import ObservationUnavailableError, Observer
@@ -98,19 +99,31 @@ def run_semantic_sequence(serial, commands, options, *, on_event=None, on_progre
             return
         until = clock() + timeout
         unavailable = None
-        while True:
+
+        def _probe() -> tuple[bool, None]:
+            nonlocal until, unavailable
             before_gate = clock()
             gate()
             until += clock() - before_gate
             try:
                 if observer.evaluate(condition, max(0.1, min(5, until - clock()))):
-                    return
+                    return True, None
             except ObservationUnavailableError as exc:
                 unavailable = exc
             tick()
             if clock() >= until:
                 raise AoaError(str(unavailable) if unavailable else "语义页面断言超时；请检查当前页面与模板")
-            sleep(min(0.25, max(0, until - clock())))
+            return False, None
+
+        ready, _ = poll_until(
+            _probe,
+            timeout=max(0.0, deadline - clock()),
+            interval=0.25,
+            monotonic=clock,
+            sleep=sleep,
+        )
+        if not ready:
+            raise AoaError(str(unavailable) if unavailable else "语义页面断言超时；请检查当前页面与模板")
 
     if control_id:
         register(control_id)

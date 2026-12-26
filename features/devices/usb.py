@@ -4,7 +4,7 @@ import re
 from collections.abc import Iterable, Iterator
 from typing import Any
 
-from foundation.common_utils import strip_ansi_codes
+from foundation.tradefed.common_utils import strip_ansi_codes
 
 
 # Rockchip devices re-enumerate with different USB identities while crossing

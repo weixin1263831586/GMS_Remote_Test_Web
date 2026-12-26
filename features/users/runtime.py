@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, TypedDict
 
 from typing_extensions import Unpack
 
-from foundation.runtime_contracts import SSHAsyncManagerContract, UserStateContract, UserStateProvider
+from foundation.config.runtime_contracts import SSHAsyncManagerContract, UserStateContract, UserStateProvider
 
 
 if TYPE_CHECKING:

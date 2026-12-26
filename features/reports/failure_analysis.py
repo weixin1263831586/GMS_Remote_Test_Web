@@ -16,7 +16,7 @@ from foundation.ai import (
     provider_catalog,
     stopped_gateway_result,
 )
-from foundation.redaction import redact_sensitive_text
+from foundation.security.redaction import redact_sensitive_text
 
 
 logger = logging.getLogger(__name__)

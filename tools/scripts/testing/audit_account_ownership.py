@@ -20,7 +20,7 @@ if __package__ in {None, ""}:
 
     sys.path.insert(0, str(find_repo_root()))
 
-from foundation.database import connect_readonly
+from foundation.storage.database import connect_readonly
 
 
 def ident(name: str) -> str:

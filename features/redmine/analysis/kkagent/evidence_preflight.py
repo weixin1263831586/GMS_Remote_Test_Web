@@ -21,7 +21,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from features.kkagent import child_env, settle_reader_future, terminate_process_tree
-from foundation.processes import start_async_process
+from foundation.proc.processes import start_async_process
+from foundation.task_runtime.tasks import poll_until_async
 
 from .preflight import GMS_SELFCHECK_SCRIPT
 
@@ -97,10 +98,17 @@ def _summary_trace(
 
 async def _wait_cancel_flag(should_cancel: Callable[[], bool]) -> bool:
     """轮询持久化取消标志；命中后以完成态唤醒 asyncio.wait。"""
-    while True:
-        await asyncio.sleep(CANCEL_POLL_SECONDS)
-        if should_cancel():
-            return True
+    await asyncio.sleep(CANCEL_POLL_SECONDS)
+
+    async def _probe() -> tuple[bool, None]:
+        return bool(should_cancel()), None
+
+    ready, _ = await poll_until_async(
+        _probe,
+        timeout=float("inf"),
+        interval=CANCEL_POLL_SECONDS,
+    )
+    return ready
 
 
 async def _run_readonly_command(

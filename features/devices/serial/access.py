@@ -9,9 +9,9 @@ from typing import Any
 from fastapi import Request
 
 from features.auth import CurrentUser, auth_service
-from foundation.error_model import ApiError
 from foundation.ports.cluster import get_local_worker_id
-from foundation.security_audit import security_audit_logger
+from foundation.security.audit import security_audit_logger
+from foundation.web.error_model import ApiError
 
 from ..locks import device_lock_manager
 

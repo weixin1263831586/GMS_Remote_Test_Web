@@ -35,10 +35,10 @@ from features.auth import (
     require_human_principal,
 )
 from foundation.aoa.recovery_policy import require_firmware_digest
-from foundation.error_model import ApiError
-from foundation.files import controller_artifact_roots, sha256_file
-from foundation.firmware_flash_policy import validate_staged_firmware_options
+from foundation.devices.firmware_flash_policy import validate_staged_firmware_options
+from foundation.storage.files import controller_artifact_roots, sha256_file
 from foundation.transfer import get_active_transfer_store
+from foundation.web.error_model import ApiError
 
 from ..api import _authenticate, _require_cluster_enabled, service
 from ..config import configured_max_bytes

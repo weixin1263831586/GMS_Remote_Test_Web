@@ -21,10 +21,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from foundation.outbound import open_outbound, resolve_outbound_target
-from foundation.processes import run_checked_command
-from foundation.runtime_env import env_get
-from foundation.transport_policy import ARTIFACT_TRANSFER
+from foundation.config.runtime_env import env_get
+from foundation.net.outbound import open_outbound, resolve_outbound_target
+from foundation.net.transport_policy import ARTIFACT_TRANSFER
+from foundation.proc.processes import run_checked_command
 
 from .config import WorkerConfig, _is_production
 

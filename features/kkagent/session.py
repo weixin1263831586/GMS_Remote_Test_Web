@@ -11,7 +11,7 @@ from foundation.agent_runtime.session import (
     extract_turn_events,
     run_headless_turn_with_runtime,
 )
-from foundation.processes import start_async_process
+from foundation.proc.processes import start_async_process
 
 
 async def run_headless_turn(
@@ -22,7 +22,7 @@ async def run_headless_turn(
     max_turns: int = 2,
     timeout_seconds: int = TURN_TIMEOUT_SECONDS,
     on_line: Callable[[str], None] | None = None,
-    stop: Callable[[str], bool] | Callable[[], bool] | None = None,
+    stop: Callable[[], bool] | None = None,
 ) -> HeadlessTurnResult:
     return await run_headless_turn_with_runtime(
         prompt,

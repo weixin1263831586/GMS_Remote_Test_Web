@@ -4,7 +4,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind
+from foundation.task_runtime.lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind
 
 
 JOB_QUEUED = "queued"

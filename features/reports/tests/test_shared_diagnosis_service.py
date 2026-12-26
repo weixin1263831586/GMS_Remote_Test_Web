@@ -172,8 +172,8 @@ async def test_cancel_request_stays_running_until_stop_is_confirmed(monkeypatch,
     import asyncio
     import threading
 
-    from foundation.database import connect_sqlite
     from foundation.diagnosis import DiagnosisRepository
+    from foundation.storage.database import connect_sqlite
 
     repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
     started = asyncio.Event()
@@ -228,8 +228,8 @@ async def test_cancel_request_stays_running_until_stop_is_confirmed(monkeypatch,
 
 @pytest.mark.asyncio
 async def test_reclaimed_checkpoint_recollects_evidence_without_current_verifier(monkeypatch, tmp_path):
-    from foundation.database import connect_sqlite
     from foundation.diagnosis import DiagnosisRepository
+    from foundation.storage.database import connect_sqlite
 
     repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
     report = {'id': 'rep-1', 'updated_at': '2026-12-10T00:00:00Z'}
@@ -399,7 +399,7 @@ async def test_lost_lease_reaches_the_active_model_stop_predicate(monkeypatch, t
     import time
 
     from foundation.diagnosis import DiagnosisRepository
-    from foundation.tasks import LeaseLostError, TaskLeaseScope
+    from foundation.task_runtime.tasks import LeaseLostError, TaskLeaseScope
 
     repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
     _wire_diagnosis_service(monkeypatch, repository, source=Mock(return_value=[]))

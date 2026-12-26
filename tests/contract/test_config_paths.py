@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from foundation.config_paths import (
+from foundation.config.paths import (
     automation_profiles_path,
     owner_config_path,
     runtime_config_path,

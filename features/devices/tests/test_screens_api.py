@@ -7,7 +7,7 @@ from unittest.mock import patch
 from features.devices import screens_api
 from features.devices import support as device_support
 from features.devices.models import DeviceActionRequest
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 class FakeConfigManager:

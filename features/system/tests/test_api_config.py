@@ -38,7 +38,7 @@ class SystemApiConfigTests(unittest.TestCase):
                              "/public/agents/new/chat")
 
     def test_assistant_url_validation(self):
-        from foundation.gms_assistant_url import normalize_assistant_url
+        from foundation.net.gms_assistant_url import normalize_assistant_url
         url = "http://172.16.14.248:5173/public/agents/new/chat"
         self.assertEqual(normalize_assistant_url(url), url)
         for invalid in ("http://example.org/chat", "http://169.254.169.254/chat",

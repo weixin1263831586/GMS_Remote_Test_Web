@@ -1,6 +1,6 @@
 """Architecture rule: no direct shell-string execution in business code.
 
-``shell=True`` must stay confined to the audited foundation/processes.py boundary.
+``shell=True`` must stay confined to the audited foundation/proc/processes.py boundary.
 Build templates use the same helper after validation.
 
 Any new ``shell=True`` elsewhere (raw subprocess/os.system/os.popen) fails
@@ -16,14 +16,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ALLOWED_SHELL_TRUE_FILES = {
-    "foundation/processes.py",
+    "foundation/proc/processes.py",
 }
 # The process executor is the only module that may call subprocess. Callers
 # that need a live handle use open_process_group; short commands use
 # run_local_command / run_checked_command; file-sized stdout uses
 # run_output_file; detached services use start_detached_process.
 RAW_SUBPROCESS_ALLOWLIST = {
-    "foundation/processes.py",
+    "foundation/proc/processes.py",
 }
 _RAW_SUBPROCESS_ATTRS = {"run", "Popen", "call", "check_output", "check_call"}
 SCAN_DIRS = ("features", "foundation", "worker", "bootstrap")
@@ -76,7 +76,7 @@ class _ShellTrueVisitor(ast.NodeVisitor):
         if isinstance(func, ast.Name) and func.id in self.shell_calls:
             self.violations.append(
                 f"{self.path}:{node.lineno} {func.id}() is a shell-string API; "
-                "use foundation.processes.run_local_command instead"
+                "use foundation.proc.processes.run_local_command instead"
             )
         self.generic_visit(node)
 
@@ -86,7 +86,7 @@ class _ShellTrueVisitor(ast.NodeVisitor):
             if node.attr in {"system", "popen"}:
                 self.violations.append(
                     f"{self.path}:{node.lineno} {node.value.id}.{node.attr}() is a shell-string API; "
-                    "use foundation.processes.run_local_command instead"
+                    "use foundation.proc.processes.run_local_command instead"
                 )
         self.generic_visit(node)
 
@@ -132,7 +132,6 @@ class ShellExecutionBoundaryTests(unittest.TestCase):
 
     def test_migrated_async_process_consumers_use_foundation(self):
         for relative in (
-            "foundation/agent_runtime/session.py",
             "features/redmine/analysis/kkagent/analyzer.py",
             "features/redmine/analysis/kkagent/evidence_preflight.py",
             "features/test_execution/suite_tasks.py",
@@ -141,8 +140,30 @@ class ShellExecutionBoundaryTests(unittest.TestCase):
             calls = [node.func for node in ast.walk(tree) if isinstance(node, ast.Call)]
             self.assertFalse(any(isinstance(func, ast.Attribute) and
                                  func.attr == "create_subprocess_exec" for func in calls), relative)
-            self.assertTrue(any(isinstance(node, ast.Name) and
-                                node.id == "start_async_process" for node in ast.walk(tree)), relative)
+            self.assertTrue(any(isinstance(func, ast.Name) and
+                                func.id == "start_async_process" for func in calls), relative)
+
+        # foundation/agent_runtime/session.py injects start_async_process as the default
+        # process_starter parameter on run_headless_turn_with_runtime.
+        session_rel = "foundation/agent_runtime/session.py"
+        session_tree = ast.parse((ROOT / session_rel).read_text(encoding="utf-8"))
+        session_calls = [node.func for node in ast.walk(session_tree) if isinstance(node, ast.Call)]
+        self.assertFalse(any(isinstance(func, ast.Attribute) and
+                             func.attr == "create_subprocess_exec" for func in session_calls), session_rel)
+        bound_default = False
+        for node in ast.walk(session_tree):
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "run_headless_turn_with_runtime":
+                for arg, default in zip(node.args.kwonlyargs, node.args.kw_defaults):
+                    if (
+                        arg.arg == "process_starter"
+                        and isinstance(default, ast.Name)
+                        and default.id == "start_async_process"
+                    ):
+                        bound_default = True
+        self.assertTrue(
+            bound_default,
+            f"{session_rel}: run_headless_turn_with_runtime must default process_starter=start_async_process",
+        )
 
     def test_raw_subprocess_calls_are_registered_exceptions(self):
         """Only the process executor may call subprocess.
@@ -173,7 +194,7 @@ class ShellExecutionBoundaryTests(unittest.TestCase):
         self.assertEqual(
             unregistered,
             {},
-            "raw subprocess call outside foundation.processes; use "
+            "raw subprocess call outside foundation.proc.processes; use "
             "run_local_command / run_checked_command / run_output_file / "
             "open_process_group / start_detached_process:\n"
             + "\n".join(f"{path}: {calls}" for path, calls in unregistered.items()),

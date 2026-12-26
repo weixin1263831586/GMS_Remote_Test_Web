@@ -2,7 +2,7 @@
 
 A module that exists only in the working tree passes every local test and then
 breaks the Controller on the next fresh clone or pull — that is exactly how
-``foundation/transport_policy.py`` reached ``main``: the commit staged the
+``foundation/net/transport_policy.py`` reached ``main``: the commit staged the
 change with ``git add -u``, which records modifications to tracked files only,
 so the new file was never added and ``import`` failed after deployment.
 

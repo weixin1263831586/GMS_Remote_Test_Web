@@ -552,7 +552,7 @@ def test_failure_classification_uses_caller_settings_context(stderr, max_turns, 
 @pytest.mark.asyncio
 async def test_restricted_runtime_isolates_host_home_and_restores_it(catalog, tmp_path, monkeypatch):
     """Host plugins, skills and MCP servers must not reach a JSON-only turn."""
-    from foundation.processes import CommandResult
+    from foundation.proc.processes import CommandResult
 
     source = _host_with_role_models(tmp_path)
     monkeypatch.setenv('GMS_ASSISTANT_KKAGENT_CONFIG', str(source))

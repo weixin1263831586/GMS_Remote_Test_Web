@@ -1,7 +1,7 @@
 """Cross-process sync exclusion and stale-lock recovery."""
 import multiprocessing
 
-from foundation.process_sync import release_sync_lock, sync_lock_held, try_acquire_sync_lock
+from foundation.proc.sync import release_sync_lock, sync_lock_held, try_acquire_sync_lock
 
 
 def _check_from_child(path, results):

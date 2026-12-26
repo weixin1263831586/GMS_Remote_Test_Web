@@ -18,8 +18,8 @@ import os
 import shlex
 import uuid
 
-from foundation.error_model import ApiError
 from foundation.transfer.artifact_commit import backup_path, pending_path
+from foundation.web.error_model import ApiError
 
 from . import runtime
 

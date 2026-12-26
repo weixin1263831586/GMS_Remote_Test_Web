@@ -7,8 +7,8 @@ from typing import Annotated
 from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import JSONResponse
 
-from foundation.errors import handle_api_errors
-from foundation.responses import error_response, success_response
+from foundation.web.errors import handle_api_errors
+from foundation.web.responses import error_response, success_response
 
 from . import reconnect, runtime
 from .bootloader_api import (

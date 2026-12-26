@@ -14,10 +14,10 @@ from features.reports.task_contract import (
     ReportParseTracker,
     compute_report_input_digests,
 )
-from foundation.database import connect_sqlite
-from foundation.error_model import ApiError
-from foundation.task_registry import TaskRegistry, TaskRegistryError
+from foundation.storage.database import connect_sqlite
 from foundation.task_runtime.mirror import bind_task_registry
+from foundation.task_runtime.registry import TaskRegistry, TaskRegistryError
+from foundation.web.error_model import ApiError
 
 
 _XML = """<?xml version="1.0" encoding="UTF-8"?>

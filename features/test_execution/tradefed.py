@@ -14,10 +14,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-from foundation.common_utils import strip_ansi_codes
-from foundation.processes import open_process_group
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
+from foundation.proc.processes import open_process_group
 from foundation.task_runtime.execution_spec import find_tradefed_binary_in_dir
+from foundation.tradefed.common_utils import strip_ansi_codes
 
 from . import runtime
 

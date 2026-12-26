@@ -37,7 +37,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
 
-from foundation.cache import TTLCache
+from foundation.storage.cache import TTLCache
 
 
 # A page sequence re-uses the blob within seconds; the short TTL keeps memory

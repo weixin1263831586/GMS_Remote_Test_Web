@@ -20,7 +20,7 @@ from features.system.host.terminal.service import (
     handle_terminal_input,
 )
 from features.system.state import global_state
-from foundation.device_claims import DeviceClaimRegistry
+from foundation.devices.claims import DeviceClaimRegistry
 from tests.support.cluster_doubles import service_double
 from tests.websocket_fixtures import rejected_websocket_messages
 

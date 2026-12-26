@@ -16,7 +16,7 @@ from features.cluster.device_operations.execution import (
     release_current_operation_claim,
 )
 from features.cluster.repository import ClusterRepository
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 from worker.config import WorkerConfig
 from worker.runtime import WorkerRuntime
 

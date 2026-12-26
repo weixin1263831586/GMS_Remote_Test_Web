@@ -12,7 +12,7 @@ from features.assistant import project_agent as agent
 from features.assistant import session_log
 from features.assistant.kkagent_bridge import BridgeTurnResult
 from features.assistant.response import ToolResult
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 @pytest.fixture

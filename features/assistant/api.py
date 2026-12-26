@@ -112,9 +112,9 @@ from features.assistant.workspace import (
 )
 from features.auth import principal_actor_id, require_human_principal_when_auth_required
 from features.users import get_client_id_from_request, owner_id_from_request
-from foundation.error_model import ApiError
-from foundation.responses import error_response, success_response
-from foundation.timestamps import utc_iso_seconds_offset
+from foundation.observability.timestamps import utc_iso_seconds_offset
+from foundation.web.error_model import ApiError
+from foundation.web.responses import error_response, success_response
 
 
 logger = logging.getLogger(__name__)
@@ -199,7 +199,7 @@ class _AssistantTurnSlots:
 
     @staticmethod
     def _limits() -> tuple[int, int]:
-        from foundation.runtime_env import env_get
+        from foundation.config.runtime_env import env_get
 
         def _parse(name: str, default: int) -> int:
             raw = str(env_get(name, str(default)) or str(default)).strip()

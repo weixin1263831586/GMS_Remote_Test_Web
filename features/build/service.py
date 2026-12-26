@@ -111,16 +111,16 @@ from features.build.provenance import (
 )
 from features.build.repository import BuildConfigRepository, BuildStore
 from features.build.runtime_passwords import RuntimePasswordStore
-from foundation.cache import TTLCache
-from foundation.files import (
+from foundation.observability.timestamps import elapsed_seconds
+from foundation.observability.timestamps import utc_iso as utc_now_iso
+from foundation.proc.sync import release_sync_lock, try_acquire_sync_lock
+from foundation.storage.cache import TTLCache
+from foundation.storage.files import (
     EvidenceFileChangedError,
     evidence_byte_page,
     sha256_file,
     verified_evidence_file_page,
 )
-from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
-from foundation.timestamps import elapsed_seconds
-from foundation.timestamps import utc_iso as utc_now_iso
 
 
 logger = logging.getLogger(__name__)

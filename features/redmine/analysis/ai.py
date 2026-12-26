@@ -10,7 +10,6 @@ from typing import Any
 
 from features.redmine.analysis import AI_MODEL_MAX_TOKENS, AI_MODEL_TIMEOUT, _truncate
 from features.redmine.config import config_manager
-from foundation import runtime_env
 from foundation.ai import (
     CompletionRequest,
     ModelGateway,
@@ -20,6 +19,7 @@ from foundation.ai import (
     post_chat,
     resolve_direct_mode,
 )
+from foundation.config import runtime_env
 
 
 logger = logging.getLogger(__name__)

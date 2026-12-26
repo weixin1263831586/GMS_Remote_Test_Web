@@ -6,7 +6,7 @@ from features.devices.adb.operations import (
     reboot_with_runner,
 )
 from features.devices.manager import DeviceManager
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 class RecordingRunner:
@@ -160,8 +160,8 @@ class RebootDeviceFastbootPathTests(unittest.TestCase):
         )
 
     def test_factory_reset_refuses_without_claim_or_journal_before_ssh(self):
-        from foundation.error_model import ApiError
-        from foundation.remote_execution import bind_remote_execution_journal
+        from foundation.net.remote_execution import bind_remote_execution_journal
+        from foundation.web.error_model import ApiError
 
         ssh_manager = _FakeSshManager({})
         manager = DeviceManager(
@@ -190,7 +190,7 @@ class FactoryResetDeviceWorkflowTests(unittest.TestCase):
         import tempfile
         from pathlib import Path
 
-        from foundation.remote_execution import (
+        from foundation.net.remote_execution import (
             bind_remote_claim_verifier,
             bind_remote_execution_journal,
         )
@@ -241,7 +241,7 @@ class FactoryResetDeviceWorkflowTests(unittest.TestCase):
 
     def test_factory_reset_stops_before_erase_when_claim_is_superseded(self):
         """占用在 fastbootd 后被接管：禁止继续擦除，按 409 冲突中止。"""
-        from foundation.error_model import ApiError
+        from foundation.web.error_model import ApiError
 
         fencing = {'current': True}
 

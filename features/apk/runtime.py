@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, TypedDict
 from typing_extensions import Unpack
 
 from foundation.config import ConfigManager
-from foundation.runtime_contracts import ApkStateContract, ClientIdResolver
+from foundation.config.runtime_contracts import ApkStateContract, ClientIdResolver
 
 
 if TYPE_CHECKING:

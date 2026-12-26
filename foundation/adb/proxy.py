@@ -17,10 +17,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-from foundation.processes import open_process_group, run_checked_command
-from foundation.runtime_env import env_get
-from foundation.tasks import run_periodic_sync
-from foundation.transport_contract import execute_transport, transport_result
+from foundation.config.runtime_env import env_get
+from foundation.net.transport_contract import execute_transport, transport_result
+from foundation.proc.processes import open_process_group, run_checked_command
+from foundation.task_runtime.tasks import poll_until, run_periodic_sync
 
 
 ADB_PROXY_VERSION = "0.4.5"
@@ -559,20 +559,25 @@ def _wait_for_devices_gone(
     wanted = [serial for serial in devices if serial]
     if not wanted:
         return
-    deadline = time.monotonic() + timeout
-    while True:
+
+    def _probe() -> tuple[bool, None]:
         try:
             visible = {item.get("serial") for item in _adb_devices_safe()}
         except (OSError, subprocess.TimeoutExpired, RuntimeError):
             visible = set()
-        if not any(
+        gone = not any(
             serial in visible or f"{backend_name}:{serial}" in visible
             for serial in wanted
-        ):
-            return
-        if time.monotonic() >= deadline:
-            return
-        time.sleep(0.25)
+        )
+        return gone, None
+
+    poll_until(
+        _probe,
+        timeout=timeout,
+        interval=0.25,
+        monotonic=time.monotonic,
+        sleep=time.sleep,
+    )
 
 
 def _target_disconnect(payload: dict[str, Any]) -> dict[str, Any]:

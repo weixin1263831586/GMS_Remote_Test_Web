@@ -8,17 +8,17 @@ from typing import Any
 
 from fastapi import APIRouter, Header, Query, Request
 
-from foundation.command_result import CommandResult
-from foundation.common_utils import strip_ansi_codes
-from foundation.device_action_spec import notified_device_actions
-from foundation.error_model import ApiError
-from foundation.remote_execution import (
+from foundation.devices.action_spec import notified_device_actions
+from foundation.net.remote_execution import (
     device_result_unconfirmed,
     load_remote_execution,
     observe_remote_execution,
     reconcile_remote_execution,
     request_remote_stop,
 )
+from foundation.proc.command_result import CommandResult
+from foundation.tradefed.common_utils import strip_ansi_codes
+from foundation.web.error_model import ApiError
 
 from .api import _authenticate, require_command_access, service
 from .models import CommandAck, CommandEventBatch

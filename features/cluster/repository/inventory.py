@@ -7,11 +7,11 @@ import sqlite3
 from collections.abc import Mapping
 from typing import Any
 
-from foundation.events import (
+from foundation.observability.events import (
     EVENT_WORKER_AVAILABILITY_CHANGED,
     event_bus,
 )
-from foundation.timestamps import utc_iso
+from foundation.observability.timestamps import utc_iso
 
 from ..config import ClusterConfig, normalize_max_jobs
 from ..state_machine import InvalidJobTransitionError
@@ -270,7 +270,7 @@ class ClusterInventoryRepositoryMixin:
             worker["revoked_attempt_ids"] = sorted(revoked_attempt_ids)
         # Notify WebSocket clients that worker state has changed so the
         # frontend can refresh cluster views without polling.
-        from foundation.events import EVENT_WORKER_UPDATED, event_bus
+        from foundation.observability.events import EVENT_WORKER_UPDATED, event_bus
 
         event_bus.emit(EVENT_WORKER_UPDATED, {"worker_id": worker_id, "status": status})
         # A heartbeat arriving while the stored status is still offline means

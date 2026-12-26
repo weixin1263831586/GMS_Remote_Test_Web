@@ -29,7 +29,7 @@ from starlette.requests import Request
 from features.assistant.executor import ActionExecutor
 from features.assistant.tools import registry
 from features.auth import CurrentUser
-from foundation.routing_introspection import flatten_app_routes as flatten_routes
+from foundation.web.routing_introspection import flatten_app_routes as flatten_routes
 
 
 @pytest.fixture

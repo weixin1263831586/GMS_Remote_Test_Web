@@ -20,15 +20,15 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
 
-from foundation.command_result import remote_work_unconfirmed
-from foundation.error_model import ApiError
-from foundation.remote_execution import (
+from foundation.net.remote_execution import (
     begin_remote_execution,
     observe_remote_execution,
     public_remote_execution,
 )
-from foundation.responses import error_response, success_response
-from foundation.task_lifecycle import TaskResourceScope
+from foundation.proc.command_result import remote_work_unconfirmed
+from foundation.task_runtime.lifecycle import TaskResourceScope
+from foundation.web.error_model import ApiError
+from foundation.web.responses import error_response, success_response
 
 from .source_flash import SourceFlashError
 

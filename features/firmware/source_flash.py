@@ -33,18 +33,18 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from foundation.command_result import CommandResult
-from foundation.networking import parse_host_address, split_host_port
-from foundation.remote_execution import (
+from foundation.net.networking import parse_host_address, split_host_port
+from foundation.net.remote_execution import (
     begin_remote_execution,
     observe_remote_execution,
     public_remote_execution,
     reconcile_remote_execution,
     remote_confirmation,
 )
+from foundation.proc.command_result import CommandResult
 from foundation.ssh_runtime.connection import open_bulk_sftp_channel, open_sftp_channel, open_ssh_connection
 from foundation.ssh_runtime.pool import close_ssh
-from foundation.tasks import run_owned_thread
+from foundation.task_runtime.tasks import run_owned_thread
 
 from . import runtime
 

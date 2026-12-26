@@ -13,8 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from foundation.files import sha256_file
-from foundation.private_config import atomic_write_json
+from foundation.config.private import atomic_write_json
+from foundation.storage.files import sha256_file
 from foundation.transfer.uploads import (
     DEFAULT_FIRMWARE_CHUNK_BYTES,
     DEFAULT_FIRMWARE_CONCURRENCY,

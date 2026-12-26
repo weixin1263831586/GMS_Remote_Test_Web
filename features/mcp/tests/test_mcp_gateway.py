@@ -24,7 +24,7 @@ from features.mcp.catalog import (
     mcp_catalog,
     sanitize_tool_arguments,
 )
-from features.mcp.tasks import extract_elicitation, mcp_task_manager
+from features.mcp.tasks import McpTaskManager, extract_elicitation, mcp_task_manager
 
 
 def _origin(scheme: str, host: str, path: str = "") -> str:
@@ -457,3 +457,64 @@ def test_create_app_mcp_middleware_integration(monkeypatch):
     assert {"ServiceBearer": []} in mcp_sec
     assert {"SessionCookie": []} in mcp_sec
     assert {"ServiceBearer": []} in cfg_sec
+    assert "parameters" not in schema["paths"]["/mcp"]["get"]
+    assert "parameters" not in schema["paths"]["/mcp/readonly"]["get"]
+
+
+def test_invalid_limit_and_wait_ms_return_structured_errors(mcp_app):
+    app, _ = mcp_app
+    client = TestClient(app)
+
+    bad_limit = client.post(
+        "/mcp",
+        json=_rpc(
+            "tools/call",
+            {"name": MCP_SEARCH_TOOL_NAME, "arguments": {"query": "device", "limit": "not-an-int"}},
+        ),
+    )
+    assert bad_limit.status_code == 200
+    assert bad_limit.json()["result"]["isError"] is True
+    assert "Invalid integer" in bad_limit.json()["result"]["structuredContent"]["error"]
+
+    bool_limit = client.post(
+        "/mcp",
+        json=_rpc(
+            "tools/call",
+            {"name": MCP_SEARCH_TOOL_NAME, "arguments": {"query": "device", "limit": True}},
+        ),
+    )
+    assert bool_limit.status_code == 200
+    assert bool_limit.json()["result"]["isError"] is True
+
+    bad_wait = client.post(
+        "/mcp",
+        json=_rpc("tasks/result", {"taskId": "mcpt_nonexistent", "waitMs": "abc"}),
+    )
+    assert bad_wait.status_code == 200
+    assert bad_wait.json()["error"]["code"] == -32602
+
+
+def test_task_manager_get_result_propagates_caller_cancellation():
+    async def _scenario() -> None:
+        manager = McpTaskManager()
+        gate = asyncio.Event()
+
+        async def _slow_tool() -> dict[str, object]:
+            await gate.wait()
+            return {"ok": True}
+
+        record = manager.submit(
+            owner_id="alice",
+            tool_name="slow_tool",
+            coro_factory=_slow_tool,
+        )
+        waiter = asyncio.create_task(manager.get_result(record.task_id, "alice", wait_ms=5_000))
+        await asyncio.sleep(0.02)
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        # Background task itself was shielded and remains active until cleaned up.
+        assert record._runner is not None and not record._runner.cancelled()
+        manager.clear()
+
+    asyncio.run(_scenario())

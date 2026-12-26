@@ -26,21 +26,10 @@ _PYTHON_ALLOWED = {
     "foundation/ports/cluster.py",  # the single source of truth
 }
 
-# Client scripts keep the literal as a bootstrap-missing fallback only; they
-# must not use it as a standalone assignment of a business variable.
+# Client scripts delegate to window.GmsWorkspace.localWorkerId(); only
+# workspace-context.js keeps the literal as the single bootstrap-missing fallback.
 _JS_ALLOWED = {
-    "web/static/js/workspace-context.js",  # fallback inside bootstrap chain
-    "web/static/js/shell/workspace-devices.js",  # fallback at chain tail
-    # 2026-09-30 automation 领域拆分：fallback 字面量随顶层状态迁至 state.js。
-    "features/automation/ui/state.js",
-    "features/cluster/ui/page.js",  # fallback inside bootstrap chain
-    # 2026-09-30 cluster 领域拆分：fallback 字面量随顶层状态迁至 state.js。
-    "features/cluster/ui/state.js",
-    # 2026-09 CSP 前置迁移：shell.html 内联脚本拆出，default 视图沿用
-    # 既有 fallback（__GMS_BOOTSTRAP__ 注入后即被覆盖）。
-    # 2026-09-30 shell-main 领域拆分：fallback 字面量随设备 config 查看节
-    # 迁至 shell-device-config-viewer.js。
-    "web/static/js/shell/shell-device-config-viewer.js",
+    "web/static/js/workspace-context.js",  # single JS fallback inside bootstrap chain
 }
 
 
@@ -95,6 +84,19 @@ class LocalWorkerIdHardcodeTests(unittest.TestCase):
             "hardcoded Controller worker ID found outside the allowlist; "
             "read window.__GMS_BOOTSTRAP__.localWorkerId instead. "
             f"Offenders: {offenders}",
+        )
+
+    def test_js_allowlist_has_no_stale_entries(self):
+        stale = [
+            relative
+            for relative in sorted(_JS_ALLOWED)
+            if not (ROOT / relative).is_file()
+            or HARDCODED_WORKER_ID not in (ROOT / relative).read_text(encoding="utf-8")
+        ]
+        self.assertEqual(
+            stale,
+            [],
+            f"stale entries in _JS_ALLOWED no longer reference {HARDCODED_WORKER_ID!r}: {stale}",
         )
 
     def test_get_local_worker_id_falls_back_to_default(self):

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from foundation import host_metrics
+from foundation.proc import host_metrics
 
 
 def test_host_metrics_separate_cpu_usage_from_load_and_use_data_filesystem(monkeypatch, tmp_path):

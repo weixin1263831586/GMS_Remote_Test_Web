@@ -30,19 +30,19 @@ from features.redmine.scheduler import (
 from features.system.notifications import bind_event_bus_loop, unbind_event_bus_loop
 from features.system.state import global_state
 from foundation.config import CLEANUP_INTERVAL_SECONDS
-from foundation.device_locks import device_lock_manager
+from foundation.devices.locks import device_lock_manager
 from foundation.diagnosis import DiagnosisRepository, bind_diagnosis_repository
-from foundation.loop_watchdog import start_loop_watchdog, stop_loop_watchdog
-from foundation.process_sync import controller_process_lock
-from foundation.remote_execution import (
+from foundation.net.remote_execution import (
     bind_remote_claim_verifier,
     bind_remote_execution_journal,
     default_remote_execution_journal,
     reconcile_persisted_remote_executions,
 )
+from foundation.observability.timestamps import utc_iso
+from foundation.proc.loop_watchdog import start_loop_watchdog, stop_loop_watchdog
+from foundation.proc.sync import controller_process_lock
 from foundation.task_runtime.mirror import flush_registered_task_outboxes
-from foundation.tasks import run_owned_thread, run_periodic
-from foundation.timestamps import utc_iso
+from foundation.task_runtime.tasks import run_owned_thread, run_periodic
 
 
 logger = logging.getLogger(__name__)
@@ -150,7 +150,7 @@ _knowledge_sync_cursor = 0
 
 
 def _parse_knowledge_batch_size() -> int:
-    from foundation.runtime_env import env_get
+    from foundation.config.runtime_env import env_get
 
     raw = str(env_get("GMS_KNOWLEDGE_SYNC_BATCH_SIZE", "20") or "20").strip()
     try:
@@ -268,8 +268,8 @@ def _scoped_usb_event_for_owner(event: dict, owner_id: str, lock_owners: dict[st
 
 
 async def _dispatch_usb_events(app) -> None:
-    from foundation.device_locks import device_lock_manager
-    from foundation.websocket_registry import notification_owners, send_to_owner
+    from foundation.devices.locks import device_lock_manager
+    from foundation.net.websocket_registry import notification_owners, send_to_owner
 
     while True:
         try:
@@ -405,8 +405,8 @@ def create_lifespan(services: AppServices):
         with controller_process_lock(services.settings.data_root):
             app.state.services = services
             initialize_runtime_data(services)
-            from foundation.task_registry import default_registry_path, task_registry
             from foundation.task_runtime.mirror import bind_task_registry
+            from foundation.task_runtime.registry import default_registry_path, task_registry
 
             bind_task_registry(task_registry(default_registry_path(services.settings.data_root)))
             bind_remote_execution_journal(default_remote_execution_journal(services.settings.data_root))
@@ -436,7 +436,7 @@ def create_lifespan(services: AppServices):
                 # Recoverable kinds declare startup recovery in their own task
                 # contract; bootstrap only asks the registry to close each one.
                 from bootstrap.task_kinds import register_task_kinds
-                from foundation.task_lifecycle import startup_recovery_kinds
+                from foundation.task_runtime.lifecycle import startup_recovery_kinds
                 from foundation.task_runtime.mirror import bound_task_registry
 
                 register_task_kinds()
@@ -516,7 +516,7 @@ def create_lifespan(services: AppServices):
                 _periodic_task_recovery(diagnosis_repository, services.settings.data_root)
             )
             # 事件循环卡死观测：卡死 >30s 时由 C 级定时器 dump 全部线程栈
-            # （见 foundation/loop_watchdog.py 的模块注释）。
+            # （见 foundation/proc/loop_watchdog.py 的模块注释）。
             loop_watchdog_task = await start_loop_watchdog()
             redmine_task = start_redmine_agent_scheduler(services.redmine)
             from features.system.host.desktop import create_novnc_client_session
@@ -528,7 +528,7 @@ def create_lifespan(services: AppServices):
             except Exception:
                 logger.exception('Failed to auto-start local VNC')
             try:
-                from foundation.static_routes import apply_static_routes_async
+                from foundation.web.static_routes import apply_static_routes_async
 
                 apply_static_routes_async()
             except Exception:
@@ -640,7 +640,7 @@ def create_lifespan(services: AppServices):
                 _run_sync_cleanup('bind_remote_claim_verifier', lambda: bind_remote_claim_verifier(None))
                 _run_sync_cleanup('bind_remote_execution_journal', lambda: bind_remote_execution_journal(None))
                 try:
-                    from foundation.security_audit import security_audit_logger
+                    from foundation.security.audit import security_audit_logger
 
                     security_audit_logger.shutdown(timeout=5.0)
                 except Exception:

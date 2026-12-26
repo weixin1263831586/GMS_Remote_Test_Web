@@ -18,10 +18,10 @@ from features.knowledge import (
     recall_owner_policy_imports,
     recall_web_references,
 )
-from foundation.config_paths import sanitize_owner_id
-from foundation.database import connect_readonly
-from foundation.error_model import ApiError
+from foundation.config.paths import sanitize_owner_id
 from foundation.retrieval import summarize_evidence
+from foundation.storage.database import connect_readonly
+from foundation.web.error_model import ApiError
 
 from .users import owner_redmine_root
 

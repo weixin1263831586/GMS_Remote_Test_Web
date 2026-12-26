@@ -1,1 +1,76 @@
-"""Transport compatibility policy and normalized read-only registry."""
+"""Unified device transport control-plane contracts, store, state & registry."""
+
+from .registry import (
+    build_transport_records,
+    incompatible_test_devices,
+    test_transport_requirement,
+)
+from .sources import build_source_host_inventory
+from .state import (
+    ACTIVE_ADB_PROXY_STATES,
+    ACTIVE_USBIP_STATES,
+    DEGRADED_TRANSPORT_STATES,
+    DISCONNECTING_TRANSPORT_STATES,
+    FAILED_TRANSPORT_STATES,
+    ONLINE_PROTOCOL_STATES,
+    PENDING_TRANSPORT_STATES,
+    PENDING_USBIP_STATES,
+    READY_TRANSPORT_STATES,
+    TRANSPORT_ADB_PROXY,
+    TRANSPORT_LOCAL_USB,
+    TRANSPORT_USBIP,
+    TransportReconciler,
+    normalize_transport_state,
+    readiness_for_state,
+)
+from .store import (
+    ADB_PROXY_ASSIGNMENTS_KEY,
+    USBIP_ASSIGNMENTS_KEY,
+    USBIP_LEGACY_SOURCES_KEY,
+    derive_local_usbip_sources,
+    inspect_adb_proxy_target_routes,
+    load_adb_proxy_assignments,
+    load_usbip_assignments,
+    next_transport_generation,
+    prune_legacy_usbip_sources,
+    save_adb_proxy_assignments,
+    save_usbip_assignments,
+    transport_assignment_lock,
+    validate_adb_proxy_against_usbip,
+)
+
+
+__all__ = [
+    "ACTIVE_ADB_PROXY_STATES",
+    "ACTIVE_USBIP_STATES",
+    "ADB_PROXY_ASSIGNMENTS_KEY",
+    "DEGRADED_TRANSPORT_STATES",
+    "DISCONNECTING_TRANSPORT_STATES",
+    "FAILED_TRANSPORT_STATES",
+    "ONLINE_PROTOCOL_STATES",
+    "PENDING_TRANSPORT_STATES",
+    "PENDING_USBIP_STATES",
+    "READY_TRANSPORT_STATES",
+    "TRANSPORT_ADB_PROXY",
+    "TRANSPORT_LOCAL_USB",
+    "TRANSPORT_USBIP",
+    "USBIP_ASSIGNMENTS_KEY",
+    "USBIP_LEGACY_SOURCES_KEY",
+    "TransportReconciler",
+    "build_source_host_inventory",
+    "build_transport_records",
+    "derive_local_usbip_sources",
+    "incompatible_test_devices",
+    "inspect_adb_proxy_target_routes",
+    "load_adb_proxy_assignments",
+    "load_usbip_assignments",
+    "next_transport_generation",
+    "normalize_transport_state",
+    "prune_legacy_usbip_sources",
+    "readiness_for_state",
+    "save_adb_proxy_assignments",
+    "save_usbip_assignments",
+    "test_transport_requirement",
+    "transport_assignment_lock",
+    "validate_adb_proxy_against_usbip",
+]

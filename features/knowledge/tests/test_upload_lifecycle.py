@@ -10,9 +10,9 @@ import pytest
 from fastapi import HTTPException
 
 from features.knowledge import upload_progress as progress
-from foundation.error_model import ApiError
-from foundation.task_registry import TaskRegistry
 from foundation.task_runtime.mirror import bind_task_registry
+from foundation.task_runtime.registry import TaskRegistry
+from foundation.web.error_model import ApiError
 
 
 @pytest.fixture(autouse=True)
@@ -100,7 +100,7 @@ def test_failed_registration_never_starts_import(monkeypatch):
     registry.get.return_value = None
     registry.register.side_effect = OSError('disk unavailable')
     monkeypatch.setattr(progress, '_registry', lambda: registry)
-    monkeypatch.setattr('foundation.task_execution.bound_task_registry', lambda: registry)
+    monkeypatch.setattr('foundation.task_runtime.execution.bound_task_registry', lambda: registry)
     with pytest.raises(ApiError) as error, progress.track_upload('owner', 'd' * 32, actor_id='owner'):
         pytest.fail('unregistered import must not execute')
     assert error.value.status_code == 503
@@ -110,7 +110,7 @@ def test_failed_registration_never_starts_import(monkeypatch):
 
 
 def test_import_cannot_enter_saving_after_fence_is_lost(isolated_task_registry):
-    from foundation.database import connect_sqlite
+    from foundation.storage.database import connect_sqlite
 
     with progress.track_upload('owner', 'e' * 32, actor_id='owner'):
         progress.report_upload('parsing', 30)
@@ -126,7 +126,7 @@ def test_import_cannot_enter_saving_after_fence_is_lost(isolated_task_registry):
 
 
 def test_import_cannot_finalize_after_fence_is_lost(isolated_task_registry):
-    from foundation.database import connect_sqlite
+    from foundation.storage.database import connect_sqlite
 
     with progress.track_upload('owner', '1' * 32, actor_id='owner'):
         progress.report_upload('parsing', 30)
@@ -223,7 +223,7 @@ def test_committed_import_recovers_after_executor_exit(
     expected_status,
 ):
     from features.knowledge.storage import POLICY_IMPORT_SOURCE, KnowledgeStore
-    from foundation.database import connect_sqlite
+    from foundation.storage.database import connect_sqlite
 
     store = KnowledgeStore(tmp_path / 'knowledge.db', tmp_path / 'attachments')
     space = store.default_space_id('owner', 'gms')
@@ -269,7 +269,7 @@ def test_committed_import_recovers_after_executor_exit(
 
 def test_revoked_import_cannot_commit_document_or_receipt(tmp_path, isolated_task_registry):
     from features.knowledge.storage import KnowledgeStore
-    from foundation.database import connect_sqlite
+    from foundation.storage.database import connect_sqlite
 
     store = KnowledgeStore(tmp_path / 'knowledge.db', tmp_path / 'attachments')
     space = store.default_space_id('owner', 'gms')
@@ -302,7 +302,7 @@ def test_revoked_import_cannot_commit_document_or_receipt(tmp_path, isolated_tas
 
 def test_doc_commit_ok_task_finalize_write_fail_reconciles_cleanly(tmp_path, monkeypatch, isolated_task_registry):
     from features.knowledge.storage import KnowledgeStore
-    from foundation.database import connect_sqlite
+    from foundation.storage.database import connect_sqlite
 
     store = KnowledgeStore(tmp_path / 'knowledge.db', tmp_path / 'attachments')
     space = store.default_space_id('owner', 'gms')
@@ -351,7 +351,7 @@ def test_attachment_publish_fail_rolls_back_doc_fts_and_receipt(tmp_path, monkey
     import shutil
 
     from features.knowledge.storage import KnowledgeStore
-    from foundation.database import connect_sqlite
+    from foundation.storage.database import connect_sqlite
 
     store = KnowledgeStore(tmp_path / 'knowledge.db', tmp_path / 'attachments')
     space = store.default_space_id('owner', 'gms')
@@ -387,7 +387,7 @@ def test_fts_index_update_fail_rolls_back_doc_attachment_and_receipt(tmp_path, m
     import sqlite3
 
     from features.knowledge.storage import KnowledgeStore
-    from foundation.database import connect_sqlite
+    from foundation.storage.database import connect_sqlite
 
     store = KnowledgeStore(tmp_path / 'knowledge.db', tmp_path / 'attachments')
     space = store.default_space_id('owner', 'gms')
@@ -433,7 +433,7 @@ def test_controller_crash_before_commit_and_after_finalizing(tmp_path, monkeypat
     import hashlib
 
     from features.knowledge.storage import KnowledgeStore
-    from foundation.database import connect_sqlite
+    from foundation.storage.database import connect_sqlite
 
     store = KnowledgeStore(tmp_path / 'knowledge.db', tmp_path / 'attachments')
     space = store.default_space_id('owner', 'gms')
@@ -493,8 +493,8 @@ def test_decode_cancel_and_lease_loss_right_before_receipt_stage_publish_nothing
     isolated_task_registry,
 ):
     from features.knowledge.storage import KnowledgeStore
-    from foundation.database import connect_sqlite
     from foundation.documents.progress import DocumentDecodeCancelledError
+    from foundation.storage.database import connect_sqlite
 
     store = KnowledgeStore(tmp_path / 'knowledge.db', tmp_path / 'attachments')
     space = store.default_space_id('owner', 'gms')

@@ -4,8 +4,8 @@ import asyncio
 import re
 from urllib.parse import urlsplit
 
-from foundation.redaction import redact_sensitive_data
 from foundation.retrieval import collect_answer_evidence, validate_grounded_answer
+from foundation.security.redaction import redact_sensitive_data
 
 
 KNOWLEDGE_TOOLS = frozenset({"knowledge_search", "knowledge_ask", "android_internals_search"})

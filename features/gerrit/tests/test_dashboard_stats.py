@@ -120,7 +120,7 @@ class GerritDashboardStatsTests(unittest.TestCase):
         writer = Mock()
         writer.wait_closed = AsyncMock()
         hostile_host = "gerrit.example"
-        from foundation.outbound import ResolvedOutboundTarget
+        from foundation.net.outbound import ResolvedOutboundTarget
         target = ResolvedOutboundTarget("https://gerrit.example/", hostile_host, 443, ("93.184.216.34",))
 
         with patch.object(api, "resolve_gerrit_target", return_value=target), patch.object(

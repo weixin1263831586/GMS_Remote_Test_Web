@@ -13,8 +13,8 @@ bootstrap does for the Controller process.
 import pytest
 
 from features.automation.models import AutomationRunCreateRequest
-from foundation.task_registry import task_registry
 from foundation.task_runtime.mirror import bind_task_registry
+from foundation.task_runtime.registry import task_registry
 
 
 TEST_OWNER = 'owner-fixture'

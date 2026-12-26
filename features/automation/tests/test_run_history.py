@@ -12,7 +12,7 @@ from features.automation.models import AutomationRunCreateRequest
 from features.automation.repository import AutomationStore
 from features.automation.run_history import report_snapshot
 from features.automation.service import AutomationService
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 @pytest.fixture

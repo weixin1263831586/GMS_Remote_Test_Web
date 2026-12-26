@@ -81,7 +81,8 @@ def test_static_shell_dialogs_share_perimeter_and_header_fragments():
         assert "{% include 'components/modal-perimeter.html' %}" in source, file.name
         assert 'class="tech-frame"' not in source, file.name
         if file.name == "test-results.html":
-            assert "M0 15H490L506 1H740" in source
+            assert "{% include 'components/modal-header-rule-compact.html' %}" in source, file.name
+            assert 'class="tech-header-rule"' not in source, file.name
         else:
             assert "{% include 'components/modal-header-rule.html' %}" in source, file.name
             assert 'class="tech-header-rule"' not in source, file.name
@@ -115,10 +116,10 @@ def test_feature_static_dialogs_use_shared_perimeter_placeholder():
         assert 'class="tech-frame"' not in source, rel
         assert "tech-corner-mark" not in source, rel
         if rel == "features/automation/ui/page.html":
-            # workflow-pane-create has a 2-button header (minimize + close) using the H740 rail.
+            # workflow-pane-create has a 2-button header (minimize + close) using the compact rail component.
             assert source.count("{{MODAL_HEADER_RULE}}") == len(dialogs) - 1, rel
-            assert len(re.findall(r'class="tech-header-rule"', source)) == 1, rel
-            assert "M0 15H490L506 1H740" in source, rel
+            assert source.count("{{MODAL_HEADER_RULE_COMPACT}}") == 1, rel
+            assert 'class="tech-header-rule"' not in source, rel
         else:
             assert source.count("{{MODAL_HEADER_RULE}}") == len(dialogs), rel
             assert 'class="tech-header-rule"' not in source, rel
@@ -142,10 +143,18 @@ def test_feature_static_dialogs_declare_dialog_aria_semantics():
         for tag in roots:
             assert 'role="dialog"' in tag, f"{rel}: missing role=dialog on {tag}"
             assert 'aria-modal="true"' in tag, f"{rel}: missing aria-modal=true on {tag}"
+    gms_html = (ROOT / "features/gms/ui/page.html").read_text(encoding="utf-8")
+    gms_dialogs = re.findall(r"<dialog\b[^>]*>", gms_html)
+    assert gms_dialogs, "features/gms/ui/page.html must declare a native <dialog> element"
+    for tag in gms_dialogs:
+        assert "aria-labelledby=" in tag, f"features/gms/ui/page.html: missing aria-labelledby on {tag}"
 
 
 def test_review_login_panel_uses_shared_modal_frame_and_semantics():
-    source = (ROOT / "features/devices/support.py").read_text(encoding="utf-8")
+    support_py = (ROOT / "features/devices/support.py").read_text(encoding="utf-8")
+    assert "review-login-panel.html" in support_py
+    assert 'id="review-login-modal"' not in support_py, "review-login-modal HTML must live in a template, not Python"
+    source = (ROOT / "features/devices/ui/review-login-panel.html").read_text(encoding="utf-8")
     assert "{{MODAL_PERIMETER}}" in source
     assert "{{MODAL_HEADER_RULE}}" in source
     assert 'id="review-login-modal" class="modal" role="dialog" aria-modal="true"' in source

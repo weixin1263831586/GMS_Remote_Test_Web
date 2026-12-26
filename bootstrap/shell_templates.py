@@ -10,7 +10,7 @@ from markupsafe import Markup
 from starlette.templating import Jinja2Templates
 
 from bootstrap.shell_assets import ShellRuntimeBundle, ShellStylesBundle
-from foundation.browser_assets import StaticAssetVersioner
+from foundation.web.browser_assets import StaticAssetVersioner
 
 
 _INCLUDE = re.compile(r"{%\s*include\s+(['\"])([^'\"]+)\1\s*%}")

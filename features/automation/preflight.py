@@ -26,12 +26,12 @@ from typing import Any
 from features.auth import AutomationCapabilityError, sign_scoped_payload, verify_scoped_payload
 from features.automation.build_inputs import resolve_run_patch_identity
 from foundation import config as _config
-from foundation.database import sqlite_transaction
-from foundation.error_model import ApiError
-from foundation.sqlite_store import SqliteStore
-from foundation.task_lifecycle import TaskPhase
-from foundation.task_progress import TaskStageReporter, task_stage_snapshot
-from foundation.task_registry import (
+from foundation.observability.timestamps import try_parse_utc, utc_iso, utc_now
+from foundation.storage.database import sqlite_transaction
+from foundation.storage.sqlite_store import SqliteStore
+from foundation.task_runtime.lifecycle import TaskPhase
+from foundation.task_runtime.progress import TaskStageReporter, task_stage_snapshot
+from foundation.task_runtime.registry import (
     LEASE_TTL,
     TaskExecution,
     TaskRecord,
@@ -39,8 +39,8 @@ from foundation.task_registry import (
     TaskRegistryError,
     default_registry_path,
 )
-from foundation.tasks import TaskLeaseScope
-from foundation.timestamps import try_parse_utc, utc_iso, utc_now
+from foundation.task_runtime.tasks import TaskLeaseScope
+from foundation.web.error_model import ApiError
 
 
 PREFLIGHT_STAGES = {

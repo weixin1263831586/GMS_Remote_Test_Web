@@ -31,7 +31,7 @@ from foundation.ai import (
 from foundation.ai import (
     probe_provider as probe_provider_health,
 )
-from foundation.redaction import redact_sensitive_text
+from foundation.security.redaction import redact_sensitive_text
 
 
 logger = logging.getLogger(__name__)

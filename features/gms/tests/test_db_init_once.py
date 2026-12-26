@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from features.gms import mainline_queries, queries, repository
-from foundation import database
+from foundation.storage import database
 
 
 class GmsUpdateInitOnceTests(unittest.TestCase):

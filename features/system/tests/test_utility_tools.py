@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from features.system import assets, utility_tools_api
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 class UtilityToolsTests(unittest.TestCase):

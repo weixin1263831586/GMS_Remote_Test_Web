@@ -9,9 +9,9 @@ from features.auth import (
     CurrentUser,
     require_human_principal_when_auth_required,
 )
-from foundation.error_model import ApiError
-from foundation.errors import handle_api_errors
-from foundation.responses import success_response
+from foundation.web.error_model import ApiError
+from foundation.web.errors import handle_api_errors
+from foundation.web.responses import success_response
 
 
 router = APIRouter()

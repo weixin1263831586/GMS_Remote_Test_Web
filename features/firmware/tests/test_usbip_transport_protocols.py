@@ -13,8 +13,8 @@ from features.firmware.usbip_transport import (
     wait_for_rockusb_loader_exit,
     wait_for_single_rockusb_loader,
 )
-from foundation.command_result import CommandResult
-from foundation.error_model import ApiError
+from foundation.proc.command_result import CommandResult
+from foundation.web.error_model import ApiError
 
 
 PROBE_OUTPUT = (

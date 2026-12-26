@@ -114,6 +114,53 @@ class ResolveEmailConfigTests(unittest.TestCase):
             cfg = resolve_email_config(manager)
         self.assertEqual(cfg["smtp_host"], "global.host")
 
+    def test_legacy_global_redmine_dashboard_email_fallback_and_smtp_override(self):
+        from features.email.config import resolve_email_config
+
+        legacy_only = {
+            "redmine_dashboard": {
+                "email": {"smtp_host": "legacy.host", "smtp_port": 465, "enabled": False}
+            }
+        }
+        with mock.patch(
+            "foundation.config.config_manager.load_config", return_value=legacy_only
+        ):
+            cfg = resolve_email_config(None)
+        self.assertEqual(cfg["smtp_host"], "legacy.host")
+        self.assertFalse(cfg["enabled"])
+
+        both = {
+            "redmine_dashboard": {
+                "email": {"smtp_host": "legacy.host", "username": "legacy@x.com", "enabled": False}
+            },
+            "smtp": {"smtp_host": "canonical.host", "enabled": True},
+        }
+        with mock.patch(
+            "foundation.config.config_manager.load_config", return_value=both
+        ):
+            cfg = resolve_email_config(None)
+        self.assertEqual(cfg["smtp_host"], "canonical.host")
+        self.assertEqual(cfg["username"], "legacy@x.com")
+        self.assertTrue(cfg["enabled"])
+
+    def test_owner_canonical_smtp_overrides_legacy_owner_redmine_email(self):
+        from features.email.config import resolve_email_config
+
+        global_config = {"smtp": {"smtp_host": "global.host", "smtp_port": 465}}
+        owner = _manager({
+            "redmine_dashboard": {
+                "email": {"smtp_host": "legacy-owner.host", "username": "legacy@owner.com"}
+            },
+            "smtp": {"smtp_host": "canonical-owner.host", "smtp_port": 587},
+        })
+        with mock.patch(
+            "foundation.config.config_manager.load_config", return_value=global_config
+        ):
+            cfg = resolve_email_config(owner)
+        self.assertEqual(cfg["smtp_host"], "canonical-owner.host")
+        self.assertEqual(cfg["smtp_port"], 587)
+        self.assertEqual(cfg["username"], "legacy@owner.com")
+
 
 if __name__ == "__main__":
     unittest.main()

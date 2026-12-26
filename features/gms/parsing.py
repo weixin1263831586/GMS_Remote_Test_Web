@@ -12,7 +12,7 @@ from urllib.parse import urljoin
 
 from lxml import html
 
-from foundation.html_tables import expand_html_table, leading_header_count
+from foundation.web.html_tables import expand_html_table, leading_header_count
 
 from .models import LinkInfo
 

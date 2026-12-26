@@ -11,8 +11,6 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from features.auth import CurrentUser, require_elevated_admin
 from features.system.host.ssh import ssh_manager
 from foundation.config import config_manager
-from foundation.error_model import ApiError, record_internal_error
-from foundation.responses import error_response, success_response
 from foundation.ssh_runtime.connection import open_bulk_sftp_channel
 from foundation.transfer import get_active_transfer_store, upload_via_ssh
 from foundation.transfer.uploads import (
@@ -21,6 +19,8 @@ from foundation.transfer.uploads import (
     save_upload_to_path,
     upload_temp_root,
 )
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.responses import error_response, success_response
 
 from .service import resolve_authorized_terminal_target
 

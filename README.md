@@ -121,8 +121,8 @@ gms-rt-system-selfcheck --json
 | Linux USB/IP | 支持设备共享、分配与重连；完整固件烧写尚不支持，执行时拒绝 |
 | ADB Proxy | ADB 与测试；不提供 Fastboot、RockUSB 或 AOA HID 通道 |
 
-[USB/IP 选型](docs/usbip/overview.md)、[烧写流程](docs/usbip/firmware-flashing.md)和
-[AOA 用户指南](docs/aoa/user-guide.md)给出具体条件；USB 传输能力不代表特定板型已完成真机验收。
+[USB/IP 选型](docs/features/devices/usbip-overview.md)、[烧写流程](docs/features/devices/firmware-flashing.md)和
+[AOA 用户指南](docs/features/aoa/user-guide.md)给出具体条件；USB 传输能力不代表特定板型已完成真机验收。
 
 ## 仓库与开发
 
@@ -146,10 +146,10 @@ gms-rt-system-selfcheck --json
 完整目录见 [docs/README.md](docs/README.md)，常用入口：
 
 - [生产部署](docs/deployment/production.md)与[配置迁移](docs/deployment/configuration.md)。
-- [自动工坊运行、团队权限与设备释放](docs/automation.md)。
-- [AOA 工作台](docs/aoa/user-guide.md)与[Redmine 每日晨报](docs/redmine-daily-brief.md)。
+- [自动工坊运行、团队权限与设备释放](docs/features/automation.md)与[统一邮件网关](docs/features/email.md)。
+- [AOA 工作台](docs/features/aoa/user-guide.md)与[Redmine 每日晨报](docs/features/redmine-daily-brief.md)。
 - [Agent 概览](docs/agent/overview.md)、[CLI 使用](docs/cli/examples.md)和[命令参考](docs/cli/command-reference.md)。
-- [平台安全模型](docs/security.md)与[ADR 索引](docs/architecture/adr/README.md)。
+- [平台安全模型](docs/security.md)、[统一 AI 与缓存底座](docs/architecture/foundation-ai-and-cache.md)及[ADR 索引](docs/architecture/adr/README.md)。
 
 ## License
 

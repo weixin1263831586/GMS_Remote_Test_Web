@@ -10,12 +10,13 @@ from typing import Any, TypedDict
 
 from typing_extensions import Unpack
 
-from foundation.database import sqlite_transaction
-from foundation.device_claims import DeviceClaimRegistry
+from foundation.config.runtime_contracts import resolve_test_task_identity
+from foundation.devices.claims import DeviceClaimRegistry
+from foundation.observability.timestamps import utc_iso as utc_now
 from foundation.ports.cluster import ACTIVE_JOB_STATUSES
-from foundation.runtime_contracts import resolve_test_task_identity
-from foundation.sqlite_store import SqliteStore
-from foundation.task_lifecycle import idempotency_key, validate_transition
+from foundation.storage.database import sqlite_transaction
+from foundation.storage.sqlite_store import SqliteStore
+from foundation.task_runtime.lifecycle import idempotency_key, validate_transition
 from foundation.task_runtime.mirror import (
     bound_task_registry,
     ensure_task_outbox,
@@ -26,7 +27,6 @@ from foundation.task_runtime.mirror import (
     stage_task_mirror,
     summarize_task_outbox,
 )
-from foundation.timestamps import utc_iso as utc_now
 
 from ..admission import worker_admission_state
 from ..config import normalize_max_jobs
@@ -163,7 +163,7 @@ class ClusterRepository(
                     result[key] = {}
         payload = result.get("payload")
         if isinstance(payload, dict) and payload.get("action") == "wifi" and "wifi_password_ciphertext" in payload:
-            from foundation.secrets import decrypt_secret
+            from foundation.security.secrets import decrypt_secret
 
             payload["password"] = decrypt_secret(payload.pop("wifi_password_ciphertext"))
         return result

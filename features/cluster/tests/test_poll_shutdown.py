@@ -6,7 +6,7 @@ import pytest
 from fastapi import Request
 
 from features.cluster import commands_api
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 from tests.support.cluster_doubles import service_double
 
 

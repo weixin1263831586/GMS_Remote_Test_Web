@@ -20,7 +20,7 @@ from features.assistant.route_invocation import (
 )
 from features.assistant.session_registry import AgentRequestShim
 from features.assistant.tools import registry
-from foundation.routing_introspection import flatten_app_routes
+from foundation.web.routing_introspection import flatten_app_routes
 
 
 _SECRET_PARAM_RE = re.compile(r"password|secret|token|private_key|api_key", re.IGNORECASE)

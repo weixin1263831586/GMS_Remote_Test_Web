@@ -7,7 +7,7 @@ import selectors
 import subprocess
 import time
 
-from foundation.processes import open_process_group
+from foundation.proc.processes import open_process_group
 
 from .source_provider_contract import MAX_BLOB_BYTES, SourceProviderError
 

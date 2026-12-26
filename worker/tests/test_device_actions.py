@@ -10,8 +10,8 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from foundation.command_result import CommandResult
-from foundation.outbound import ResolvedOutboundTarget, UnsafeOutboundURLError
+from foundation.net.outbound import ResolvedOutboundTarget, UnsafeOutboundURLError
+from foundation.proc.command_result import CommandResult
 from worker.android_inspection import _aapt2_path
 from worker.config import WorkerConfig
 from worker.device_actions import execute_device_action, execute_usbip_action, flash_firmware
@@ -134,7 +134,7 @@ def test_wake_screen_targets_only_selected_devices_and_reports_failures():
         "worker.device_actions.run_local_command", side_effect=responses
     ) as run:
         result = execute_device_action("wake_screen", ["worker-246:ABC", "worker-246:DEF"])
-    from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND
+    from foundation.devices.action_spec import WAKE_SCREEN_SHELL_COMMAND
 
     assert [call.args[0] for call in run.call_args_list] == [
         ["adb", "-s", "ABC", "shell", WAKE_SCREEN_SHELL_COMMAND],
@@ -207,8 +207,8 @@ def test_factory_reset_fails_when_fastbootd_not_reachable():
 
     # 等待窗口缩到 1s：sleep 已被置空，deadline 仍基于真实 monotonic，
     # 否则该测试会空转真实 90s。常量随共享工作流落在 foundation，
-    # 必须 patch foundation.fastboot_workflow 而不是 worker 模块。
-    with patch("foundation.fastboot_workflow.FACTORY_RESET_FASTBOOTD_WAIT_SECONDS", 1), \
+    # 必须 patch foundation.devices.fastboot_workflow 而不是 worker 模块。
+    with patch("foundation.devices.fastboot_workflow.FACTORY_RESET_FASTBOOTD_WAIT_SECONDS", 1), \
         patch("worker.device_actions.probe_devices", return_value=probe), patch(
         "worker.device_actions.run_local_command", side_effect=run_side_effect
     ), patch("worker.device_actions.time.sleep"):
@@ -1183,7 +1183,7 @@ def test_adb_reconnect_rebuilds_half_dead_transport():
 def test_adb_reconnect_survives_missing_or_hung_adb():
     from worker.device_actions import _adb_reconnect
 
-    with patch("foundation.processes.subprocess.Popen", side_effect=OSError("no adb")):
+    with patch("foundation.proc.processes.subprocess.Popen", side_effect=OSError("no adb")):
         assert _adb_reconnect("ABC") is False
     with patch("worker.device_actions.run_local_command",
                return_value=CommandResult(code=-1, stderr="Command timed out", timed_out=True)):

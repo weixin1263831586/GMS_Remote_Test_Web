@@ -15,9 +15,9 @@ from features.auth import principal_actor_id
 from features.reports import ReportDiagnosisRequest, test_report_db
 from features.test_execution import SuiteApkAnalyzeRequest
 from features.users import owner_id_from_request
-from foundation.error_model import record_internal_error
-from foundation.tasks import run_owned_thread
-from foundation.timestamps import utc_iso
+from foundation.observability.timestamps import utc_iso
+from foundation.task_runtime.tasks import run_owned_thread
+from foundation.web.error_model import record_internal_error
 
 
 logger = logging.getLogger(__name__)

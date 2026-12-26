@@ -48,14 +48,24 @@ def imported_symbols(path: Path) -> list[tuple[str, str]]:
 
 class DependencyRuleTests(unittest.TestCase):
     def test_retrieval_is_independent_of_business_features(self):
+        self.assertFalse(
+            (ROOT / 'features' / 'retrieval').exists(),
+            'Retired hollow directory features/retrieval must not exist',
+        )
+        self.assertFalse(
+            (ROOT / 'features' / 'diagnosis').exists(),
+            'Retired hollow directory features/diagnosis must not exist',
+        )
+        checked = 0
         offenders = []
-        for path in (ROOT / 'features' / 'retrieval').rglob('*.py'):
+        for path in (ROOT / 'foundation' / 'retrieval').rglob('*.py'):
             if 'tests' in path.relative_to(ROOT).parts:
                 continue
+            checked += 1
             for name in imports(path):
-                if name == 'features' or (name.startswith('features.')
-                                          and name.split('.')[1] != 'retrieval') or name == 'bootstrap' or name.startswith('bootstrap.'):
+                if name == 'features' or name.startswith('features.') or name == 'bootstrap' or name.startswith('bootstrap.'):
                     offenders.append((str(path.relative_to(ROOT)), name))
+        self.assertGreater(checked, 0, 'foundation/retrieval must contain production modules to verify')
         self.assertEqual(offenders, [])
 
     def test_foundation_never_imports_features(self):
@@ -136,7 +146,7 @@ class DependencyRuleTests(unittest.TestCase):
     def test_bootstrap_never_imports_foundation_private_symbols(self):
         """``bootstrap`` may only use foundation's public API surface.
 
-        ``foundation.secrets._load_key`` style imports couple the composition
+        ``foundation.security.secrets._load_key`` style imports couple the composition
         root to implementation details; if a capability is needed, foundation
         must expose it (e.g. ``derive_application_key``).
         """
@@ -218,7 +228,7 @@ class DependencyRuleTests(unittest.TestCase):
             )
         }
         self.assertNotIn('repository', attributes)
-        # ``claims`` publishes ``foundation.device_claims.DeviceClaimRegistry``,
+        # ``claims`` publishes ``foundation.devices.claims.DeviceClaimRegistry``,
         # a foundation contract rather than cluster storage, so it stays.
         claims_property = next(
             node for node in service_contract.body
@@ -272,7 +282,7 @@ class DependencyRuleTests(unittest.TestCase):
                 relative = path.relative_to(ROOT).as_posix()
                 if '/tests/' in relative or '__pycache__' in relative:
                     continue
-                if relative.startswith('features/cluster/') or relative == 'foundation/cluster_port.py':
+                if relative.startswith('features/cluster/'):
                     continue
                 for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
                     if (
@@ -305,3 +315,18 @@ class DependencyRuleTests(unittest.TestCase):
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and '.sqlite3' in node.value
         ]
         self.assertEqual(hardcoded, [])
+
+    def test_foundation_root_flat_modules_do_not_grow(self):
+        """New foundation capabilities belong in foundation/<domain>/ subpackages, not flat root files."""
+        allowed_root_modules: frozenset[str] = frozenset()
+        actual = {
+            path.name
+            for path in (ROOT / 'foundation').glob('*.py')
+            if path.name != '__init__.py'
+        }
+        added = sorted(actual - allowed_root_modules)
+        self.assertEqual(
+            added,
+            [],
+            f'New flat modules under foundation/ are disallowed; place them in a domain subpackage: {added}',
+        )

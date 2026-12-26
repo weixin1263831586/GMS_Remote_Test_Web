@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
 
 from .config import normalize_max_jobs
 

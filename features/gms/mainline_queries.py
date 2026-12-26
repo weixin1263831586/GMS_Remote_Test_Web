@@ -9,7 +9,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse
 
 from features.auth import browser_session_page
-from foundation.browser_assets import business_asset_response
+from foundation.web.browser_assets import business_asset_response
 
 from .mainline_records import escape_like
 from .repository import DB_PATH, connect

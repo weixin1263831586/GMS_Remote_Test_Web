@@ -18,8 +18,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from foundation.adb.inspection import EXPORT_PREFIXES, validate_export_path
-from foundation.processes import run_checked_command, run_output_file
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
+from foundation.proc.processes import run_checked_command, run_output_file
 
 
 _EXPORT_PREFIXES = EXPORT_PREFIXES

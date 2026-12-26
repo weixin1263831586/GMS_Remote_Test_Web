@@ -13,8 +13,8 @@ from PIL import Image, ImageOps
 
 from features.users import runtime as users_runtime
 from foundation.ai import ModelGateway, select_strict_local_provider
-from foundation.error_model import ApiError
-from foundation.responses import error_response, success_response
+from foundation.web.error_model import ApiError
+from foundation.web.responses import error_response, success_response
 
 from .session_log import _append_message, _append_step, _persist_transcript, session_payload, update_step
 from .session_store import save_session_images

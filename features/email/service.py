@@ -31,19 +31,116 @@ from features.email.message import (
     split_emails,
 )
 from features.email.store import get_email_outbox_store
-from features.email.transport import SmtpSettings, smtp_deliver
-from foundation.runtime_env import env_get
+from features.email.transport import SmtpSettings, smtp_deliver, smtp_probe
+from foundation.config.runtime_env import env_get
 
 
 logger = logging.getLogger(__name__)
 
+# 全仓邮件通道单一事实源（供 service、outbox API 与测试共用）。
+EMAIL_CHANNELS: tuple[str, ...] = (
+    "manual",
+    "automation",
+    "ops",
+    "redmine_reminder",
+    "update_radar",
+)
+# 后台非交互通道默认开启轻量瞬态重试，避免瞬时网络抖动直接丢弃告警。
+BACKGROUND_RETRY_CHANNELS: frozenset[str] = frozenset(
+    {"automation", "ops", "update_radar"}
+)
+BACKGROUND_SMTP_MAX_RETRIES = 2
+
 # 对外兼容导出：老调用方（redmine 透传、旧测试 patch 目标）继续可用。
 __all__ = [
+    "EMAIL_CHANNELS",
     "normalize_email_addresses",
+    "probe_smtp_config",
     "resolve_email_config",
     "send_email",
     "split_emails",
 ]
+
+
+def _resolve_smtp_settings(
+    email_cfg: dict[str, Any],
+    *,
+    require_from_addr: bool = True,
+) -> tuple[SmtpSettings | None, dict[str, Any] | None]:
+    """将配置字典校验并归一化为 SmtpSettings，失败时返回统一错误结构。"""
+    smtp_host = str(email_cfg.get("smtp_host") or "").strip()
+    default_from = str(email_cfg.get("default_from_addr") or "").strip()
+    from_addr = str(
+        email_cfg.get("from_addr") or email_cfg.get("username") or default_from
+    ).strip()
+    if not smtp_host:
+        return None, {
+            "sent": False,
+            "mode": "unconfigured",
+            "error": "SMTP 未配置：请在设置中保存 SMTP 配置，或由管理员通过 POST /api/email/smtp 写入全局配置",
+        }
+
+    username = str(email_cfg.get("username") or "").strip()
+    password = email_password(email_cfg)
+    is_qiye_163 = smtp_host.lower().endswith("qiye.163.com")
+    # 163 企业邮要求发件人与登录账号一致；缺省（default_from）或与账号不符时，强制对齐
+    if is_qiye_163 and username and (
+        not from_addr or from_addr == default_from or from_addr != username
+    ):
+        from_addr = username
+    smtp_port = int(email_cfg.get("smtp_port") or 465)
+    use_ssl = bool(email_cfg.get("use_ssl", smtp_port == 465))
+    use_tls = bool(email_cfg.get("use_tls", not use_ssl and smtp_port != 465))
+    timeout = int(email_cfg.get("timeout") or 10)
+
+    # 163 企业邮必须使用独立 SMTP 授权码。
+    if is_qiye_163 and (not username or not password):
+        return None, {
+            "sent": False,
+            "mode": "unconfigured",
+            "error": "163 企业邮箱 SMTP 需要用户名和授权码（注意：是邮箱 SMTP 授权码，不是 Redmine 登录密码），请在设置中填写",
+        }
+
+    if require_from_addr:
+        safe_from = normalize_email_addresses(from_addr)
+        if not safe_from or len(safe_from) != 1:
+            return None, {"sent": False, "mode": "invalid", "error": "发件人邮箱地址无效"}
+        from_addr = safe_from[0]
+
+    return (
+        SmtpSettings(
+            host=smtp_host,
+            port=smtp_port,
+            from_addr=from_addr,
+            username=username,
+            password=password,
+            use_ssl=use_ssl,
+            use_tls=use_tls,
+            timeout=timeout,
+        ),
+        None,
+    )
+
+
+def probe_smtp_config(
+    *,
+    manager=None,
+    override_cfg: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """测试当前生效（或提交预览）的 SMTP 配置连通性与登录认证，不发送邮件。"""
+    email_cfg = resolve_email_config(manager)
+    if override_cfg:
+        for key, value in override_cfg.items():
+            if value is None:
+                continue
+            if isinstance(value, str) and not value.strip():
+                continue
+            email_cfg[key] = value
+    settings, err = _resolve_smtp_settings(email_cfg, require_from_addr=False)
+    if err is not None:
+        return {"ok": False, "mode": err["mode"], "error": err["error"]}
+    assert settings is not None
+    return smtp_probe(settings)
 
 
 def send_email(
@@ -62,6 +159,7 @@ def send_email(
     username: str = "",
     ref_type: str = "",
     ref_id: str = "",
+    max_retries: int | None = None,
 ) -> dict[str, Any]:
     """发送一封邮件并写入发件台账。
 
@@ -85,6 +183,11 @@ def send_email(
     SMTP 配置）、``invalid``（收件人/发件人/主题非法）、``smtp``（发送错误）。
     成功时附带 ``to/cc/recipients/from_addr`` 与附件缺失/拦截清单。
     """
+    effective_retries = (
+        BACKGROUND_SMTP_MAX_RETRIES
+        if max_retries is None and channel in BACKGROUND_RETRY_CHANNELS
+        else max(0, int(max_retries or 0))
+    )
     result = _send_pipeline(
         to,
         subject,
@@ -95,6 +198,7 @@ def send_email(
         allowed_attachment_roots=allowed_attachment_roots,
         sender_name=sender_name,
         manager=manager,
+        max_retries=effective_retries,
     )
     _record_outbox(
         result,
@@ -124,6 +228,7 @@ def _send_pipeline(
     allowed_attachment_roots: list[str | os.PathLike[str]] | None,
     sender_name: str | None,
     manager,
+    max_retries: int = 0,
 ) -> dict[str, Any]:
     """执行一次发送，返回结果字典（不发台账）。"""
     email_cfg = resolve_email_config(manager)
@@ -142,33 +247,10 @@ def _send_pipeline(
             "error": "邮件功能已全局关闭（email.enabled=false 或 GMS_EMAIL_ENABLED=0）",
         }
 
-    smtp_host = str(email_cfg.get("smtp_host") or "").strip()
-    default_from = str(email_cfg.get("default_from_addr") or "").strip()
-    from_addr = str(email_cfg.get("from_addr") or email_cfg.get("username") or default_from).strip()
-    if not smtp_host:
-        return {
-            "sent": False,
-            "mode": "unconfigured",
-            "error": "SMTP 未配置：请在 Redmine 看板「设置 → SMTP」保存，或由管理员通过 POST /api/email/smtp 写入全局配置",
-        }
-
-    username = str(email_cfg.get("username") or "").strip()
-    password = email_password(email_cfg)
-    is_qiye_163 = smtp_host.lower().endswith("qiye.163.com")
-    # 163 企业邮要求发件人与登录账号一致；缺省（default_from）或与账号不符时，强制对齐
-    if is_qiye_163 and username and (not from_addr or from_addr == default_from or from_addr != username):
-        from_addr = username
-    use_ssl = bool(email_cfg.get("use_ssl", int(email_cfg.get("smtp_port") or 465) == 465))
-    use_tls = bool(email_cfg.get("use_tls", not use_ssl and int(email_cfg.get("smtp_port") or 465) != 465))
-    timeout = int(email_cfg.get("timeout") or 10)
-
-    # 163 企业邮必须使用独立 SMTP 授权码。
-    if is_qiye_163 and (not username or not password):
-        return {
-            "sent": False,
-            "mode": "unconfigured",
-            "error": "163 企业邮箱 SMTP 需要用户名和授权码（注意：是邮箱 SMTP 授权码，不是 Redmine 登录密码），请在 Redmine 看板「设置 → SMTP」中填写",
-        }
+    settings, cfg_error = _resolve_smtp_settings(email_cfg, require_from_addr=False)
+    if cfg_error is not None:
+        return cfg_error
+    assert settings is not None
 
     final_to_list = normalize_email_addresses(to)
     final_cc_list = normalize_email_addresses(cc)
@@ -176,16 +258,16 @@ def _send_pipeline(
         return {"sent": False, "mode": "invalid", "error": "收件人邮箱地址无效"}
     if not final_to_list:
         return {"sent": False, "mode": "invalid", "error": "收件人列表为空"}
-    safe_from = normalize_email_addresses(from_addr)
+    safe_from = normalize_email_addresses(settings.from_addr)
     if not safe_from or len(safe_from) != 1:
         return {"sent": False, "mode": "invalid", "error": "发件人邮箱地址无效"}
-    from_addr = safe_from[0]
+    settings.from_addr = safe_from[0]
     subject = safe_header_text(subject)
     if not subject:
         return {"sent": False, "mode": "invalid", "error": "邮件主题为空"}
 
     message, envelope = build_mime_message(
-        from_addr=from_addr,
+        from_addr=settings.from_addr,
         display_name=safe_header_text(sender_name or email_cfg.get("sender_name")) or None,
         to_list=final_to_list,
         cc_list=final_cc_list,
@@ -196,17 +278,12 @@ def _send_pipeline(
         allowed_attachment_roots=allowed_attachment_roots,
     )
 
-    settings = SmtpSettings(
-        host=smtp_host,
-        port=int(email_cfg.get("smtp_port") or 465),
-        from_addr=from_addr,
-        username=username,
-        password=password,
-        use_ssl=use_ssl,
-        use_tls=use_tls,
-        timeout=timeout,
-    )
-    delivered = smtp_deliver(settings, message, envelope["recipients"])
+    if max_retries > 0:
+        delivered = smtp_deliver(
+            settings, message, envelope["recipients"], max_retries=max_retries
+        )
+    else:
+        delivered = smtp_deliver(settings, message, envelope["recipients"])
 
     result: dict[str, Any] = dict(delivered)
     result.setdefault("error", None)

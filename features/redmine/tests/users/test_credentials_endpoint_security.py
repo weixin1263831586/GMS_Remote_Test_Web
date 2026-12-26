@@ -118,7 +118,7 @@ class CredentialsEndpointSecurityTests(unittest.TestCase):
                 return event
 
         audit_patch = patch.object(
-            __import__("foundation.security_audit", fromlist=["security_audit_logger"]),
+            __import__("foundation.security.audit", fromlist=["security_audit_logger"]),
             "security_audit_logger",
             _AuditLogger(),
         )

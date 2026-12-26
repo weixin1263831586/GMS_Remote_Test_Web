@@ -14,7 +14,7 @@ import pytest
 from features.devices import manager as manager_module
 from features.devices.manager import DeviceManager
 from foundation.adb import suppression as shared
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 @pytest.fixture(autouse=True)

@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from features.cluster import api as cluster_api
 from features.cluster import control_aoa_playback
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 from .api_hardening_fixture import ClusterApiHardeningFixture
 

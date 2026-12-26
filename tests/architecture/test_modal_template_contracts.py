@@ -298,13 +298,14 @@ def test_route_probe_and_review_login_reuse_shared_modal_ui():
     cases = (ROOT / "web/static/css/modal-tech-cases.css").read_text(encoding="utf-8")
     review = (ROOT / "web/static/css/device-deployment-review.css").read_text(encoding="utf-8")
     support = (ROOT / "features/devices/support.py").read_text(encoding="utf-8")
+    review_login_panel = (ROOT / "features/devices/ui/review-login-panel.html").read_text(encoding="utf-8")
     for suffix in (".modal-content", ".modal-header", ".modal-close", ".route-check-corner", ".route-check-actions"):
         assert "#route-check-dialog " + suffix not in layout
         assert "#route-check-dialog " + suffix not in cases
     assert "#review-login-modal .modal-content" not in review
-    assert 'class="modal-content modal-xs tech-dialog tech-dialog--review-login"' in support
-    assert 'class="modal-body modal-stack"' in support
-    assert 'form="review-login-form"' in support
+    assert 'class="modal-content modal-xs tech-dialog tech-dialog--review-login"' in review_login_panel
+    assert 'class="modal-body modal-stack"' in review_login_panel
+    assert 'form="review-login-form"' in review_login_panel
     assert support.index("/static/js/modal-lifecycle.js") < support.index("/static/js/modal.js")
 
 

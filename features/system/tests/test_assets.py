@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from features.system import assets, tools_data_api
 from features.system.icon_fetcher import FaviconResolver, IconFetcher
-from foundation.command_result import CommandResult
-from foundation.outbound import ResolvedOutboundTarget
+from foundation.net.outbound import ResolvedOutboundTarget
+from foundation.proc.command_result import CommandResult
 
 
 class FileListingTests(unittest.TestCase):

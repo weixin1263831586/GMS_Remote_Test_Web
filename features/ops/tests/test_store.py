@@ -13,7 +13,7 @@ class OpsStoreTests(unittest.TestCase):
         return OpsStore(Path(tmp) / "ops/ops.sqlite3")
 
     def test_incident_result_matches_shared_contract(self):
-        from foundation.ops_port import IncidentResult, OpsEvent
+        from foundation.ports.ops import IncidentResult, OpsEvent
 
         with TemporaryDirectory() as tmp:
             store = self._store(tmp)

@@ -15,25 +15,25 @@ from pydantic import BaseModel, Field
 from features.auth import principal_actor_id, require_elevated_admin_when_auth_required
 from features.devices import device_fencing_owner_id, device_lock_manager
 from features.test_execution import get_default_suites_path
-from foundation.command_result import CommandResult, remote_work_unconfirmed
-from foundation.common_utils import strip_ansi_codes
-from foundation.error_model import ApiError, record_internal_error
-from foundation.fastboot_workflow import (
+from foundation.devices.fastboot_workflow import (
     FastbootPreparer,
     build_gsi_burn_argv,
     diagnose_gsi_burn_failure,
 )
-from foundation.remote_execution import (
+from foundation.net.remote_execution import (
     begin_remote_execution,
     observe_remote_execution,
     public_remote_execution,
 )
-from foundation.responses import error_response, success_response
+from foundation.net.websocket_registry import has_notification_target
+from foundation.proc.command_result import CommandResult, remote_work_unconfirmed
 from foundation.ssh_runtime.connection import sftp_session
 from foundation.ssh_runtime.executor import ssh_executor
-from foundation.task_lifecycle import TaskResourceScope
-from foundation.tasks import run_owned_task, run_owned_thread
-from foundation.websocket_registry import has_notification_target
+from foundation.task_runtime.lifecycle import TaskResourceScope
+from foundation.task_runtime.tasks import run_owned_task, run_owned_thread
+from foundation.tradefed.common_utils import strip_ansi_codes
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.responses import error_response, success_response
 
 from . import runtime, task_contract
 from .api_helpers import DeviceClaimKeepalive as _DeviceClaimKeepalive

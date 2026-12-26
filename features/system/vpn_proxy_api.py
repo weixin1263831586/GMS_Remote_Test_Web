@@ -24,11 +24,11 @@ from features.auth import (
     require_authenticated_user_when_auth_required,
     require_elevated_admin,
 )
-from foundation.error_model import ApiError
-from foundation.errors import handle_api_errors
-from foundation.outbound import open_outbound, resolve_outbound_target
-from foundation.processes import run_checked_command
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
+from foundation.net.outbound import open_outbound, resolve_outbound_target
+from foundation.proc.processes import run_checked_command
+from foundation.web.error_model import ApiError
+from foundation.web.errors import handle_api_errors
 
 
 router = APIRouter(prefix="/api/tools/vpn-proxy", tags=["vpn-proxy"])

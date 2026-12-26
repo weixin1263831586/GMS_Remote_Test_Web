@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
 from features.auth import CurrentUser, require_human_principal, require_permission
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 from .convergence import (
     ConvergenceService,

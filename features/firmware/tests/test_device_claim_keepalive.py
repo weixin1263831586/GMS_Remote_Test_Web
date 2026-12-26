@@ -13,8 +13,8 @@ import pytest
 
 from features.devices import device_lock_manager
 from features.firmware.api_helpers import DeviceClaimKeepalive as _DeviceClaimKeepalive
-from foundation.device_claims import DeviceClaimRegistry
-from foundation.error_model import ApiError
+from foundation.devices.claims import DeviceClaimRegistry
+from foundation.web.error_model import ApiError
 
 
 def _lock(owner: str, serial: str, *, source: str) -> tuple[bool, list[dict]]:
@@ -27,7 +27,7 @@ def _lock(owner: str, serial: str, *, source: str) -> tuple[bool, list[dict]]:
 def test_claim_keepalive_extends_a_claim_past_its_ttl():
     from datetime import timedelta
 
-    from foundation.timestamps import utc_iso, utc_now
+    from foundation.observability.timestamps import utc_iso, utc_now
 
     locked, _ = _lock("owner-a", "RK3572", source="firmware:owner-a")
     assert locked
@@ -69,7 +69,7 @@ def test_claim_keepalive_reports_a_claim_it_no_longer_holds():
     )
     assert keepalive.lost is False
 
-    from foundation.device_locks import device_lock_manager as manager
+    from foundation.devices.locks import device_lock_manager as manager
 
     released, _ = manager.unlock_device(
         "RK3572", "owner-a", source_id="firmware:owner-a",

@@ -12,7 +12,7 @@ from starlette.requests import Request
 from features.auth import CurrentUser
 from features.devices import api as devices_api
 from features.devices import device_lock_manager
-from foundation.cache import TTLCache
+from foundation.storage.cache import TTLCache
 
 
 def _request(username: str) -> Request:

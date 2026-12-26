@@ -9,9 +9,9 @@ from fastapi.responses import JSONResponse
 
 from features.auth import require_elevated_admin
 from features.users import get_client_display_id_from_request
-from foundation.error_model import ApiError, record_internal_error
-from foundation.responses import error_response, success_response
 from foundation.ssh_runtime.client import find_device_host_password
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.responses import error_response, success_response
 
 from .. import runtime
 from ..support import DeviceSSHConnection

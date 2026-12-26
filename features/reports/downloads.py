@@ -14,9 +14,9 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from foundation.error_model import ApiError
 from foundation.ports import cluster as cluster_port
-from foundation.tasks import run_owned_thread
+from foundation.task_runtime.tasks import run_owned_thread
+from foundation.web.error_model import ApiError
 
 from .display import report_display_name, tradefed_result_folder_name
 

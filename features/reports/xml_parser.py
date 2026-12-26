@@ -4,7 +4,7 @@ import logging
 
 from lxml import etree
 
-from foundation.tradefed_report_type import report_test_type
+from foundation.tradefed.report_type import report_test_type
 
 from .models import TestFailure, TestReport
 

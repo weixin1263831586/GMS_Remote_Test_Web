@@ -3,7 +3,7 @@
 import asyncio
 import logging
 
-from foundation.log_setup import (
+from foundation.observability.log_setup import (
     _CorrelatedFormatter,
     call_in_context,
     correlated_logs,

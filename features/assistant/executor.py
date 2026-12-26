@@ -21,9 +21,9 @@ from features.devices import device_lock_manager, device_manager
 from features.test_execution import read_test_status
 from features.users import owner_id_from_request
 from foundation.config import config_manager
-from foundation.error_model import ApiError, format_validation_errors
-from foundation.redaction import redact_sensitive_text
-from foundation.tasks import run_owned_thread
+from foundation.security.redaction import redact_sensitive_text
+from foundation.task_runtime.tasks import run_owned_thread
+from foundation.web.error_model import ApiError, format_validation_errors
 
 from .executor_domain_handlers import (
     _CATEGORY_LABELS as _CATEGORY_LABELS,

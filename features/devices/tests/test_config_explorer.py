@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from features.devices.configuration import config_explorer
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 class ConfigExplorerTests(unittest.TestCase):

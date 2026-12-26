@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from features.auth import get_authenticated_user
 from features.users import owner_id_from_request
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 from .storage import PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE
 

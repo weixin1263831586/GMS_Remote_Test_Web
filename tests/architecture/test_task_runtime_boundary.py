@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import ast
-import importlib
 from pathlib import Path
 
 
@@ -31,23 +30,16 @@ def test_foundation_task_runtime_has_no_upward_imports() -> None:
     assert not violations, "Upward imports in foundation/task_runtime:\n" + "\n".join(violations)
 
 
-def test_task_runtime_aliases_preserve_module_identity() -> None:
-    pairs = [
-        ("foundation.tasks", "foundation.task_runtime.tasks"),
-        ("foundation.task_execution", "foundation.task_runtime.execution"),
-        ("foundation.task_lifecycle", "foundation.task_runtime.lifecycle"),
-        ("foundation.task_progress", "foundation.task_runtime.progress"),
-        ("foundation.task_registry", "foundation.task_runtime.registry"),
-    ]
-    for legacy, canonical in pairs:
-        assert importlib.import_module(legacy) is importlib.import_module(canonical)
-
-
 def test_retired_task_runtime_shims_are_absent() -> None:
     retired = (
-        "foundation/task_mirror.py",
-        "foundation/job_env.py",
-        "foundation/execution_spec.py",
+        'foundation/task_mirror.py',
+        'foundation/job_env.py',
+        'foundation/execution_spec.py',
+        'foundation/tasks.py',
+        'foundation/task_execution.py',
+        'foundation/task_lifecycle.py',
+        'foundation/task_progress.py',
+        'foundation/task_registry.py',
     )
     remaining = [p for p in retired if (REPO_ROOT / p).exists()]
-    assert not remaining, f"Retired task_runtime shims still present: {remaining}"
+    assert not remaining, f'Retired task_runtime shims still present: {remaining}'

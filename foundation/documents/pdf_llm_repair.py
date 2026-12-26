@@ -26,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from foundation.runtime_env import env_flag, env_get
+from foundation.config.runtime_env import env_flag, env_get
 
 
 logger = logging.getLogger(__name__)

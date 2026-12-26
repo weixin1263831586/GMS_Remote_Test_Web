@@ -189,5 +189,11 @@
   "wifi": {
     "password": "str",
     "ssid": "str"
-  }
+  },
+  "wifi_profiles": [
+    {
+      "password": "str",
+      "ssid": "str"
+    }
+  ]
 }

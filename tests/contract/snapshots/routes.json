@@ -1381,6 +1381,24 @@
   },
   {
     "methods": [
+      "DELETE"
+    ],
+    "path": "/api/config/wifi-profiles"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/config/wifi-profiles"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/config/wifi-profiles"
+  },
+  {
+    "methods": [
       "POST"
     ],
     "path": "/api/desktop/novnc/access"
@@ -1819,6 +1837,12 @@
   },
   {
     "methods": [
+      "GET"
+    ],
+    "path": "/api/devices/transport/sources"
+  },
+  {
+    "methods": [
       "POST"
     ],
     "path": "/api/devices/ui/layout"
@@ -1882,6 +1906,12 @@
       "POST"
     ],
     "path": "/api/email/smtp"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/email/smtp/test"
   },
   {
     "methods": [

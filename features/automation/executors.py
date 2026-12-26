@@ -43,16 +43,16 @@ from foundation.aoa.recovery_policy import (
     confirmed_bootloader_application,
     recovery_correlation,
 )
+from foundation.config.runtime_env import env_get
 from foundation.diagnosis.version import device_version_from_properties
-from foundation.outbound import create_http_session
+from foundation.net.outbound import create_http_session
+from foundation.net.remote_execution import device_result_unconfirmed
+from foundation.observability.timestamps import parse_utc, utc_iso, utc_now
 
 # 活跃态清单唯一事实源（与 cluster state_machine 同源设计）；内联副本已收口。
 from foundation.ports import cluster as cluster_port
 from foundation.ports.cluster import ACTIVE_JOB_STATUSES, worker_devices, worker_suites
-from foundation.remote_execution import device_result_unconfirmed
-from foundation.runtime_env import env_get
-from foundation.test_execution_options import matches_device_selector, validate_execution_options
-from foundation.timestamps import parse_utc, utc_iso, utc_now
+from foundation.tradefed.execution_options import matches_device_selector, validate_execution_options
 
 
 def _pending_mutation_receipt(checkpoint: dict, *, reason: str) -> dict:
@@ -107,12 +107,12 @@ def _cluster_tls_profile() -> tuple[str, str]:
     worker 一致：GMS_CONTROLLER_CA / 集群配置里的 controller_url
     与 controller_ca，配置路径同样支持 GMS_CLUSTER_CONFIG 覆盖。
     """
-    from foundation.config_paths import cluster_config_path
+    from foundation.config.paths import cluster_config_path
 
     root = Path(__file__).resolve().parents[2]
     default_path = cluster_config_path(root)
     if not default_path.is_file() and env_get("GMS_CLUSTER_CONFIG") is None:
-        from foundation.config_paths import example_config_path
+        from foundation.config.paths import example_config_path
 
         default_path = example_config_path(root, "cluster.json")
     path = Path(env_get("GMS_CLUSTER_CONFIG", default_path))
@@ -135,7 +135,7 @@ def _local_tls_certificate() -> str:
     gms-local.crt 是 CA 签发的叶子证书，不能代替信任锚。
     缺少本机 CA 时保留系统信任链校验，不降级为跳过校验。
     """
-    from foundation.config_paths import certificates_path
+    from foundation.config.paths import certificates_path
 
     override = env_get("GMS_CONTROLLER_CA_FILE", "").strip()
     if override:
@@ -429,7 +429,7 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                                 # background; keep polling instead of failing
                                 # the same-build identity check too early.
                                 return {**result, "building": True, "evidence_pending": True}
-                            from foundation.firmware_flash_policy import debug_boot_image_name
+                            from foundation.devices.firmware_flash_policy import debug_boot_image_name
 
                             gsi_plan = _run_test_plan(run).get("gsi") or {}
                             expected_debug_name = debug_boot_image_name(gsi_plan.get("gki", True))
@@ -552,7 +552,7 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
         if not share_id:
             return {"success": False, "error": "flash.firmware_share_id is empty"}
         from features.firmware import resolve_firmware_share_record
-        from foundation.redaction import redact_sensitive_text
+        from foundation.security.redaction import redact_sensitive_text
 
         try:
             result = resolve_firmware_share_record(
@@ -1100,7 +1100,7 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
             receipt = state.get("build_receipt") or {}
             vendor = receipt.get("vendor_artifact") or {}
             base_path = Path(str(run.get("artifact_path") or "."))
-            from foundation.firmware_flash_policy import debug_boot_image_name
+            from foundation.devices.firmware_flash_policy import debug_boot_image_name
 
             expected_debug_name = debug_boot_image_name(gsi.get("gki", True))
             vendor_path = str(vendor.get("path") or "").strip()
@@ -1147,7 +1147,7 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
             if status != "completed" or result.get("success") is not True or device_result_unconfirmed(result):
                 return {"success": False, "reconcile_required": True, **receipt,
                         "error": command.get("error") or result.get("error") or "GSI completion not confirmed"}
-            from foundation.firmware_flash_policy import validate_gsi_execution_receipt
+            from foundation.devices.firmware_flash_policy import validate_gsi_execution_receipt
 
             try:
                 identity = json.loads(run.get("devices_json") or "[]")[0]
@@ -1426,7 +1426,7 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
     def connect_wifi(self, run: dict[str, Any]) -> dict[str, Any]:
         """Resume the existing lease-protected device action, never launch an independent ADB path."""
         from features.automation.plan_models import workflow_wifi_ssid
-        from foundation.timestamps import try_parse_utc, utc_now
+        from foundation.observability.timestamps import try_parse_utc, utc_now
 
         ssid = workflow_wifi_ssid(_run_test_plan(run))
         worker_id = str(run.get("worker_id") or "")

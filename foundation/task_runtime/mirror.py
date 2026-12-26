@@ -14,8 +14,8 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from foundation.database import connect_readonly, connect_sqlite
-from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
+from foundation.proc.sync import release_sync_lock, try_acquire_sync_lock
+from foundation.storage.database import connect_readonly, connect_sqlite
 from foundation.task_runtime.lifecycle import idempotency_key, normalize_progress, task_kind
 from foundation.task_runtime.registry import (
     TaskCapacityError,

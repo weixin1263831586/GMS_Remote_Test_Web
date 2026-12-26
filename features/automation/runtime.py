@@ -7,7 +7,7 @@ from pathlib import Path
 from features.automation.repository import AutomationStore
 from features.automation.service import AutomationService
 from foundation.config import settings
-from foundation.config_paths import automation_profiles_path
+from foundation.config.paths import automation_profiles_path
 from foundation.ports.cluster import get_cluster_service
 
 

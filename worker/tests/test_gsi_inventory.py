@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 from worker.device_actions import browse_directory, copy_image_into, flash_gsi
 from worker.suite_actions import scan_suites, suite_details
 
@@ -217,7 +217,7 @@ def test_copy_image_into_rejects_sources_outside_allowed_roots(tmp_path: Path) -
 
 
 def test_ats_gsi_execution_receipt_binds_bytes_and_target(tmp_path):
-    from foundation.firmware_flash_policy import validate_gsi_execution_receipt
+    from foundation.devices.firmware_flash_policy import validate_gsi_execution_receipt
 
     firmware_dir = tmp_path / "firmware"
     firmware_dir.mkdir()

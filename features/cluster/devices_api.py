@@ -11,7 +11,7 @@ from features.auth import (
     ensure_agent_worker_allowed,
     require_authenticated_user_when_auth_required,
 )
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 from .api import service
 

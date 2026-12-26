@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from features.devices import manager as device_manager_module
 from features.devices.manager import _blocked_adb_from_ps, has_blocked_adb_process
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 def _ps(*rows: str) -> str:

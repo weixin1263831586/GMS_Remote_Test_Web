@@ -22,8 +22,8 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
-from foundation.config_paths import config_root
-from foundation.private_config import atomic_write_json
+from foundation.config.paths import config_root
+from foundation.config.private import atomic_write_json
 
 from .users import owner_user_map_path
 

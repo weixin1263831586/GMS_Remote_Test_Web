@@ -12,13 +12,17 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
-from foundation.host_metrics import collect_host_metrics
-from foundation.process_inventory import discover_tradefed_processes
-from foundation.runtime_env import env_get
-from foundation.tasks import run_periodic_sync, start_daemon_thread
-from foundation.timestamps import parse_utc, utc_iso, utc_now
-from worker.device_actions import aoa_capabilities, probe_devices
-from worker.suite_actions import scan_suite_roots, tradefed_launcher_families
+from foundation.config.runtime_env import env_get
+from foundation.observability.timestamps import parse_utc, utc_iso, utc_now
+from foundation.ports.local_worker import (
+    aoa_capabilities,
+    probe_devices,
+    scan_suite_roots,
+    tradefed_launcher_families,
+)
+from foundation.proc.host_metrics import collect_host_metrics
+from foundation.proc.inventory import discover_tradefed_processes
+from foundation.task_runtime.tasks import run_periodic_sync, start_daemon_thread
 
 from .config import ClusterConfig, normalize_max_jobs
 from .repository import ClusterRepository

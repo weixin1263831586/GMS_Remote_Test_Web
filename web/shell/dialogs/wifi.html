@@ -5,17 +5,24 @@
                 <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="closeWifiModal">&times;</button>
             {% include 'components/modal-header-rule.html' %}</div>
             <div class="modal-body">
-<p class="tech-intro">填写目标设备需要连接的 Wi-Fi 网络。</p>
+<p class="tech-intro">输入或从历史配置中选择目标设备需要连接的 Wi-Fi 网络。</p>
                 <form id="wifi-form" data-submit="submitWifiConfig" data-prevent autocomplete="off">
-                <section class="tech-form-section tech-form-section--wifi tech-aligned-fields" aria-label="无线网络"><div class="modal-form-row tech-structured-row tech-field-card">
+                <section class="tech-form-section tech-form-section--wifi tech-aligned-fields" aria-label="无线网络"><div class="modal-form-row tech-structured-row tech-field-card wifi-ssid-card">
                     <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#wifi"></use></svg></span>
                     <label for="wifi-ssid">Wi-Fi 名称:</label>
-                    <input type="text" id="wifi-ssid" data-modal-initial-focus placeholder="留空使用 config.wifi.ssid" autocomplete="off" />
+                    <div class="wifi-combobox" id="wifi-ssid-combobox">
+                        <div class="wifi-combobox-input-wrap">
+                            <input type="text" id="wifi-ssid" data-modal-initial-focus placeholder="输入或下拉选择 Wi-Fi 名称 (SSID)" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="wifi-ssid-listbox" />
+                            <button type="button" class="wifi-combobox-toggle" id="wifi-ssid-toggle" aria-label="展开历史 Wi-Fi 列表" title="展开/收起历史 Wi-Fi 列表" tabindex="-1"><svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                        </div>
+                        <div class="wifi-combobox-dropdown" id="wifi-ssid-listbox" role="listbox" hidden></div>
+                    </div>
                 </div>
                 <div class="modal-form-row tech-structured-row tech-field-card">
                     <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#lock"></use></svg></span>
                     <label for="wifi-password">Wi-Fi 密码:</label>
                     <span class="password-input-wrap"><input type="password" id="wifi-password" placeholder="请输入 Wi-Fi 密码" autocomplete="off" /><button type="button" class="password-visibility-toggle" data-click="togglePasswordVisibility" data-r0="el" aria-controls="wifi-password" aria-label="显示密码" title="显示密码"></button></span>
+                    <p class="tech-form-help wifi-profile-hint" id="wifi-profile-hint" hidden></p>
                 </div></section>
                 </form>
             </div>

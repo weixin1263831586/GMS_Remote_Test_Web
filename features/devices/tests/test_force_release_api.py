@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from features.auth import CurrentUser
 from features.devices.operations import api as operations_api
 from features.devices.operations.api import force_release_device_lock
-from foundation.device_locks import DeviceLockManager
+from foundation.devices.locks import DeviceLockManager
 from tests.support.cluster_doubles import service_double
 
 

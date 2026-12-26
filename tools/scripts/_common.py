@@ -52,7 +52,7 @@ def local_health_status(url: str, *, timeout: float = 1.0) -> int | None:
     address policy are the same as production, and a transient connection
     failure returns ``None`` instead of raising (the caller keeps polling).
     """
-    from foundation.outbound import UnsafeOutboundURL, open_outbound, resolve_outbound_target
+    from foundation.net.outbound import UnsafeOutboundURL, open_outbound, resolve_outbound_target
 
     try:
         target = resolve_outbound_target(url, allowed_private_hosts={"127.0.0.1", "localhost"})

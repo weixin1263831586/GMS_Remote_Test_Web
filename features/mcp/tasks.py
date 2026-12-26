@@ -16,7 +16,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from foundation.timestamps import utc_iso
+from foundation.observability.timestamps import utc_iso
 
 
 DEFAULT_TASK_TTL_MS = 15 * 60 * 1000
@@ -228,7 +228,12 @@ class McpTaskManager:
                     await asyncio.wait_for(asyncio.shield(record._runner), timeout=timeout_s)
                 else:
                     await asyncio.to_thread(record._done.wait, timeout_s)
-            except (asyncio.TimeoutError, asyncio.CancelledError, RuntimeError, Exception):
+            except asyncio.TimeoutError:
+                pass
+            except asyncio.CancelledError:
+                if not record._runner.cancelled():
+                    raise
+            except RuntimeError:
                 pass
         return record, record.result
 

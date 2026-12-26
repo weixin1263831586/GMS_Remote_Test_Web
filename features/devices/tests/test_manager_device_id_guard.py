@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import MagicMock
 
 from features.devices.manager import DeviceManager
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 class DeviceIdGuardTests(unittest.TestCase):

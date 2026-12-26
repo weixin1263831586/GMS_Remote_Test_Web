@@ -303,6 +303,10 @@ flowchart LR
 | 门禁 | 文件 | 防什么 |
 | --- | --- | --- |
 | Controller/Worker 精确边界 | `tests/architecture/test_controller_worker_boundary.py` | 文件级 allowlist 被内部蔓延；allowlist 僵尸条目 |
+| AI 底层内核边界 | `tests/architecture/test_ai_boundary.py` | 业务域绕过 `foundation/ai/` 自建大模型客户端或反向导入 |
+| 本地缓存边界 | `tests/architecture/test_cache_boundary.py` | 绕过 `foundation/cache/` 退回无界全局字典或破坏分层 |
+| 邮件网关边界 | `tests/architecture/test_email_boundary.py` | 业务域绕过 `features/email/` 直调 `smtplib` 或私配 SMTP |
+| 文档站内链接守卫 | `tests/architecture/test_docs_links.py` | `README.md` 与 `docs/**/*.md` 相对路径死链或回指已迁移旧路径 |
 | Assistant 动态依赖 | `tests/architecture/test_assistant_dynamic_imports.py` | 字符串通道绕过跨 feature gate；死通道复辟 |
 | 公共表面可解析 | `tests/contract/test_feature_public_surfaces.py` | 声明为 public ≠ 真正可 import |
 | 错误出口契约 | `tests/architecture/test_api_error_semantics.py` | 异常文本泄漏；record_internal_error 旧用法回潮 |
@@ -318,5 +322,6 @@ flowchart LR
   （诊断不设预算的原则边界）
 - [ADR-0014 External knowledge federation](adr/0014-external-knowledge-federation.md)
   （证据分级 P0–P5、license 边界）
-- [Redmine Daily Brief](../redmine-daily-brief.md)（编排全景）
+- [ADR-0040 统一本地大模型底层内核下沉至 foundation/ai/](adr/0040-foundation-ai-unified-kernel.md)（[统一 AI 与本地缓存底座](foundation-ai-and-cache.md)）
+- [Redmine Daily Brief](../features/redmine-daily-brief.md)（编排全景）
 - [架构总览](overview.md)

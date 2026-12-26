@@ -26,15 +26,14 @@ from fastapi.responses import (
 from yarl import URL
 
 from features.auth import browser_session_page
-from foundation import runtime_env
-from foundation.config import config_manager
-from foundation.gms_assistant_url import (
+from foundation.config import config_manager, runtime_env
+from foundation.net.gms_assistant_url import (
     assistant_is_loopback,
     assistant_transport_allowed,
     assistant_url_parts,
 )
-from foundation.outbound import resolve_outbound_target, url_hostname
-from foundation.outbound_aiohttp import pinned_http_session
+from foundation.net.outbound import resolve_outbound_target, url_hostname
+from foundation.net.outbound_aiohttp import pinned_http_session
 
 
 logger = logging.getLogger(__name__)

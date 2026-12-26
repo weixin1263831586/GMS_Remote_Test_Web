@@ -23,7 +23,6 @@ from features.auth import (
     ensure_agent_worker_allowed,
     get_authenticated_user,
 )
-from foundation.error_model import ApiError, record_internal_error
 from foundation.ports import cluster as cluster_port
 from foundation.ports.cluster import (
     acquire_operation_claim,
@@ -34,7 +33,8 @@ from foundation.ports.cluster import (
     worker_record,
 )
 from foundation.security import is_safe_device_id
-from foundation.tasks import start_daemon_thread
+from foundation.task_runtime.tasks import start_daemon_thread
+from foundation.web.error_model import ApiError, record_internal_error
 
 from .. import runtime
 from ..debug.identity import inspect_apk, installed_identity, invalidate_installed_identity

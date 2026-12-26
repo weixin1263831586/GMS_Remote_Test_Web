@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from features.cluster import api
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 def test_update_config_reports_the_real_restart_result_and_writes_atomically(tmp_path):
@@ -25,7 +25,7 @@ def test_update_config_reports_the_real_restart_result_and_writes_atomically(tmp
 
     with (
         patch.dict("os.environ", {"GMS_WORKER_CONFIG": str(config_path)}),
-        patch("foundation.processes.run_local_command", return_value=Restart(True)) as run,
+        patch("foundation.proc.processes.run_local_command", return_value=Restart(True)) as run,
     ):
         result = api._update_local_worker_config({"max_jobs": 2})
     assert result == {"updated": {"max_jobs": 2}, "restarted": True}
@@ -36,7 +36,7 @@ def test_update_config_reports_the_real_restart_result_and_writes_atomically(tmp
 
     with (
         patch.dict("os.environ", {"GMS_WORKER_CONFIG": str(config_path)}),
-        patch("foundation.processes.run_local_command", return_value=Restart(False)),
+        patch("foundation.proc.processes.run_local_command", return_value=Restart(False)),
     ):
         result = api._update_local_worker_config({"max_jobs": 5})
     # The write succeeded; the restart failure is reported instead of being hidden.
@@ -50,7 +50,7 @@ def test_update_config_rejects_invalid_values_without_writing(tmp_path):
     config_path.write_text('{"max_jobs": 1}', encoding="utf-8")
     with (
         patch.dict("os.environ", {"GMS_WORKER_CONFIG": str(config_path)}),
-        patch("foundation.processes.run_local_command") as run,
+        patch("foundation.proc.processes.run_local_command") as run,
         pytest.raises(ApiError) as error,
     ):
         api._update_local_worker_config({"max_jobs": "many"})

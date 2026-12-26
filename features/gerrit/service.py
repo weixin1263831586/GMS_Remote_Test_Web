@@ -14,10 +14,10 @@ from urllib.parse import quote, urlencode
 import aiohttp
 
 from features.gerrit.config import MAX_QUERY_PAGE_SIZE
-from foundation.outbound import ResolvedOutboundTarget, UnsafeOutboundURL, resolve_outbound_target
-from foundation.outbound_aiohttp import pinned_http_session
-from foundation.processes import start_async_process, terminate_process_tree
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
+from foundation.net.outbound import ResolvedOutboundTarget, UnsafeOutboundURL, resolve_outbound_target
+from foundation.net.outbound_aiohttp import pinned_http_session
+from foundation.proc.processes import start_async_process, terminate_process_tree
 
 
 def resolve_gerrit_target(url: str) -> ResolvedOutboundTarget:

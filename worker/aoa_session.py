@@ -10,6 +10,7 @@ from typing import Any
 from foundation.aoa import profile as aoa_profile
 from foundation.aoa.hid_mode import hid_registrations
 from foundation.aoa.profile import MAX_AOA_OPERATION_SECONDS
+from foundation.task_runtime.tasks import poll_until
 
 from .aoa_control import register, unregister, wait_if_paused
 from .aoa_diagnostics import record_failure
@@ -159,14 +160,29 @@ class AoaSession:
         timeout = min(deadline, self.clock() + 20.0)
         logger.warning('AOA connection changed before input: port=%s old=%s new=%s',
                        bound_port(), original, usb_generation(current))
-        while not self._candidate_ready(current, original):
+        first_check = True
+
+        def _probe_candidate() -> tuple[bool, None]:
+            nonlocal current, first_check
+            if not first_check:
+                current = self._find()
+            first_check = False
+            if self._candidate_ready(current, original):
+                return True, None
             if current is not None and current is not self.device:
                 self._dispose_best_effort(current, 'reconnect poll')
             validate_binding()
-            if self.clock() >= timeout:
-                raise self.error_type('USB reconnect timed out before input; reconcile required')
-            self.sleep(min(0.25, timeout - self.clock()))
-            current = self._find()
+            return False, None
+
+        ready, _ = poll_until(
+            _probe_candidate,
+            timeout=max(0.0, timeout - self.clock()),
+            interval=0.25,
+            monotonic=self.clock,
+            sleep=self.sleep,
+        )
+        if not ready:
+            raise self.error_type('USB reconnect timed out before input; reconcile required')
         validate_binding()
         if self.clock() >= timeout:
             raise self.error_type('USB reconnect budget exceeded before input; reconcile required')

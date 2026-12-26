@@ -24,12 +24,12 @@ from fastapi.testclient import TestClient
 
 from features.auth import CurrentUser
 from features.firmware import api, firmware_api, runtime, task_contract
-from foundation.command_result import CommandResult
-from foundation.database import connect_readonly, connect_sqlite
-from foundation.error_model import ApiError
-from foundation.task_lifecycle import registered_task_kinds, task_kind
-from foundation.task_registry import TaskRegistry
+from foundation.proc.command_result import CommandResult
+from foundation.storage.database import connect_readonly, connect_sqlite
+from foundation.task_runtime.lifecycle import registered_task_kinds, task_kind
 from foundation.task_runtime.mirror import bind_task_registry
+from foundation.task_runtime.registry import TaskRegistry
+from foundation.web.error_model import ApiError
 
 
 class FirmwareBurnContractTests(unittest.TestCase):

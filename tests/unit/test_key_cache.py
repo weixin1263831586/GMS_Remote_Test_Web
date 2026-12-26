@@ -5,7 +5,8 @@ from threading import Barrier
 import pytest
 from cryptography.fernet import Fernet
 
-from foundation import secrets, security_audit
+from foundation.security import audit as security_audit
+from foundation.security import secrets
 
 
 @pytest.fixture(params=['secret', 'audit'])

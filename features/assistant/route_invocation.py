@@ -20,8 +20,8 @@ from features.assistant.response import ToolResult, api_error_result, http_error
 from features.assistant.response import format_payload as _format_payload
 from features.assistant.response import json_body as _json_body
 from features.assistant.tools import AgentTool
-from foundation.error_model import ApiError, sqlite_dependency_error
-from foundation.runtime_contracts import TestStartRequest
+from foundation.config.runtime_contracts import TestStartRequest
+from foundation.web.error_model import ApiError, sqlite_dependency_error
 
 
 logger = logging.getLogger(__name__)
@@ -228,7 +228,7 @@ def query_params_for_tool(tool: AgentTool, params: dict[str, Any]) -> dict[str, 
 
 def _get_global_app_routes() -> list | None:
     """Return flattened routes registered by the composition root (may be None in isolated unit tests)."""
-    from foundation.routing_introspection import bound_app_routes
+    from foundation.web.routing_introspection import bound_app_routes
 
     return bound_app_routes()
 
@@ -299,13 +299,13 @@ async def enforce_route_dependencies(
        the HTTP route the tool stands in for, which also covers modules
        that re-export or thin-wrap an endpoint implemented elsewhere).
     2. Endpoint identity against the live route table (fastapi 0.141+
-       requires ``foundation.routing_introspection.flatten_app_routes``
+       requires ``foundation.web.routing_introspection.flatten_app_routes``
        to unwrap the lazy ``_IncludedRouter`` entries).
     3. The assembled application's routes when ``request.app`` is absent.
     4. Module-level ``APIRouter`` attributes of `module` — fallback when
        no application route table is available.
     """
-    from foundation.routing_introspection import flatten_app_routes
+    from foundation.web.routing_introspection import flatten_app_routes
 
     if request is not None:
         app = getattr(request, "app", None)

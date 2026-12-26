@@ -45,11 +45,11 @@ from features.auth import (
     require_human_principal_when_auth_required,
 )
 from foundation.config import settings
-from foundation.config_paths import build_servers_path
-from foundation.error_model import API_ERROR_CODES, ApiError
-from foundation.errors import handle_api_errors
-from foundation.runtime_env import env_get
-from foundation.timestamps import parse_utc
+from foundation.config.paths import build_servers_path
+from foundation.config.runtime_env import env_get
+from foundation.observability.timestamps import parse_utc
+from foundation.web.error_model import API_ERROR_CODES, ApiError
+from foundation.web.errors import handle_api_errors
 
 from .source_provider import reload_source_runtime, user_source_store
 from .source_user_store import (

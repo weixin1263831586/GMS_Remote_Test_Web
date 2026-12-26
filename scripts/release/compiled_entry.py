@@ -17,7 +17,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from foundation.runtime_env import env_get, env_require
+from foundation.config.runtime_env import env_get, env_require
 
 
 def release_root() -> Path:
@@ -396,7 +396,7 @@ def worker() -> int:
 
 
 def _validate_smoke_routes(app) -> set[str]:
-    from foundation.routing_introspection import flatten_app_routes
+    from foundation.web.routing_introspection import flatten_app_routes
 
     routes = {route.path for route in flatten_app_routes(app) if getattr(route, "path", "")}
     needed = {"/api/auth/status", "/api/auth/setup", *REQUIRED_PAGE_ROUTES}

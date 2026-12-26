@@ -21,7 +21,7 @@ from features.gms.radar.models import CATEGORIES, RadarConfig, next_scan
 from features.gms.radar.repository import ACCOUNT_SCOPE, SYSTEM_SCOPE, RadarStore
 from features.gms.radar.scanning import batch_changes, inventory_counts
 from features.gms.radar.service import RadarService
-from foundation.error_model import ApiError, register_api_error_handler
+from foundation.web.error_model import ApiError, register_api_error_handler
 
 
 def instant(text):
@@ -410,8 +410,8 @@ def test_notification_policies_include_scan_errors(store, notify, summary, expec
 
 @pytest.mark.parametrize('recover', [False, True])
 def test_radar_task_registry_retains_owner_on_finish_and_recovery(store, tmp_path, recover, monkeypatch):
-    from foundation.task_registry import TaskRegistry
     from foundation.task_runtime import mirror as task_mirror
+    from foundation.task_runtime.registry import TaskRegistry
 
     registry = TaskRegistry(tmp_path / 'tasks.sqlite3')
     monkeypatch.setattr(task_mirror, '_registry', registry)
@@ -431,8 +431,8 @@ def test_radar_task_registry_retains_owner_on_finish_and_recovery(store, tmp_pat
 
 @pytest.mark.parametrize('recover', [False, True])
 def test_radar_outbox_replays_committed_states_after_registry_unavailable(store, tmp_path, recover, monkeypatch):
-    from foundation.task_registry import TaskRegistry
     from foundation.task_runtime import mirror as task_mirror
+    from foundation.task_runtime.registry import TaskRegistry
 
     monkeypatch.setattr(task_mirror, '_registry', None)
     run_id = store.claim('manual', owner_id='owner-a', actor_id='actor-a', scope=ACCOUNT_SCOPE)
@@ -775,8 +775,8 @@ def test_admin_configuration_roundtrip_and_private_recipient_masking(client, sto
 
 def test_api_declares_account_scope_for_admin_and_system_scope_for_dev_mode(client, store, monkeypatch, tmp_path):
     from features.auth import access
-    from foundation.task_registry import TaskRegistry
     from foundation.task_runtime import mirror as task_mirror
+    from foundation.task_runtime.registry import TaskRegistry
 
     registry = TaskRegistry(tmp_path / 'tasks.sqlite3')
     monkeypatch.setattr(task_mirror, '_registry', registry)
@@ -904,7 +904,7 @@ def test_change_truncation_and_run_retention(store, monkeypatch):
 
 
 def test_radar_reservation_uses_the_single_manual_process_lock(tmp_path, monkeypatch):
-    from foundation.process_sync import release_sync_lock, sync_lock_held, try_acquire_sync_lock
+    from foundation.proc.sync import release_sync_lock, sync_lock_held, try_acquire_sync_lock
 
     db = tmp_path / 'gms_update.sqlite3'
     monkeypatch.setattr(scanning.service, 'DB_PATH', db)
@@ -928,7 +928,7 @@ def test_radar_reservation_uses_the_single_manual_process_lock(tmp_path, monkeyp
 
 
 def test_recovery_preserves_other_process_scan_and_thread_start_failure_releases_locks(store, monkeypatch):
-    from foundation.process_sync import release_sync_lock, sync_lock_held, try_acquire_sync_lock
+    from foundation.proc.sync import release_sync_lock, sync_lock_held, try_acquire_sync_lock
 
     descriptor = try_acquire_sync_lock(store.scan_lock)
     try:

@@ -10,7 +10,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from foundation.archives import extract_system_archive
+from foundation.storage.archives import extract_system_archive
 
 from .service import DERIVED_TEXT_MAX_CHARS, EXTRACT_TIMEOUT_SECONDS, TEXT_KIND_EXTENSIONS
 from .store import EvidenceStore

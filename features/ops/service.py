@@ -14,7 +14,7 @@ import threading
 from typing import Any
 
 from foundation.config import settings
-from foundation.ops_port import IncidentResult
+from foundation.ports.ops import IncidentResult
 
 from .store import OPS_FLAG_PAUSED, OpsStore
 

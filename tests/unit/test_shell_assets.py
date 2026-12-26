@@ -13,7 +13,7 @@ from starlette.testclient import TestClient
 
 from bootstrap.shell_assets import RUNTIME_PATH, STYLES_PATH, ShellAsset, ShellStaticFiles
 from bootstrap.shell_templates import create_shell_templates
-from foundation.browser_assets import StaticAssetVersioner
+from foundation.web.browser_assets import StaticAssetVersioner
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -163,7 +163,7 @@ def test_runtime_scripts_cannot_move_across_another_dependency(tmp_path):
 
 
 def test_static_asset_urls_are_versioned_by_content_digest(tmp_path):
-    from foundation.browser_assets import StaticAssetVersioner
+    from foundation.web.browser_assets import StaticAssetVersioner
 
     static = tmp_path / "static"
     (static / "js").mkdir(parents=True)
@@ -322,7 +322,7 @@ def test_scoped_external_or_commented_imports_keep_browser_semantics(tmp_path, i
 
 
 def test_standalone_and_shell_use_same_content_version_for_shared_script():
-    from foundation.browser_assets import version_browser_assets
+    from foundation.web.browser_assets import version_browser_assets
 
     shared = '<script src="/static/js/browser-session.js?v=old-workspace"></script>'
     expected = hashlib.sha256((ROOT / "web/static/js/browser-session.js").read_bytes()).hexdigest()[:12]
@@ -383,7 +383,7 @@ def test_asset_digest_includes_referenced_image(tmp_path):
 def test_business_asset_urls_share_version_mapping_and_response():
     from types import SimpleNamespace
 
-    from foundation.browser_assets import business_asset_response
+    from foundation.web.browser_assets import business_asset_response
 
     versioner = StaticAssetVersioner(ROOT / "web/static")
     for url in (
@@ -426,7 +426,7 @@ def test_business_asset_digest_changes_after_content_update(tmp_path):
 
 
 def test_browser_deployment_generation_is_content_derived(tmp_path):
-    from foundation.browser_assets import browser_deployment_generation
+    from foundation.web.browser_assets import browser_deployment_generation
 
     asset = tmp_path / "web/static/js/runtime.js"
     asset.parent.mkdir(parents=True)

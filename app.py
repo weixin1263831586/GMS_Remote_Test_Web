@@ -13,7 +13,7 @@ import uvicorn  # noqa: E402
 from bootstrap.application import create_app  # noqa: E402
 from bootstrap.http_protocol import ShutdownHttpProtocol  # noqa: E402
 from foundation.config import settings  # noqa: E402
-from foundation.log_setup import configure_stderr_logging  # noqa: E402
+from foundation.observability.log_setup import configure_stderr_logging  # noqa: E402
 
 
 # systemd 启动走 uvicorn CLI，不会执行 __main__ 分支；此前应用自身的

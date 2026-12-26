@@ -51,8 +51,8 @@ from features.automation.models import (
     RUN_STATUS_WIFI_FAILED,
     utc_now_iso,
 )
-from foundation.remote_execution import device_result_unconfirmed
-from foundation.timestamps import utc_iso, utc_now
+from foundation.net.remote_execution import device_result_unconfirmed
+from foundation.observability.timestamps import utc_iso, utc_now
 
 
 def _run_has_build(run: dict[str, Any]) -> bool:

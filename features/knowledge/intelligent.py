@@ -13,8 +13,7 @@ from foundation.ai import (
     resolve_task_route,
 )
 from foundation.config import config_manager
-from foundation.policy_evidence import PolicyEvidence
-from foundation.redaction import redact_sensitive_text
+from foundation.observability.policy_evidence import PolicyEvidence
 from foundation.retrieval import (
     IntelligentRAG,
     IntelligentSource,
@@ -25,6 +24,7 @@ from foundation.retrieval import (
     passage_token,
     split_document,
 )
+from foundation.security.redaction import redact_sensitive_text
 
 from .external.web_sources import WebKnowledgeProvider
 from .personal_semantic import _redacted_body, _revision, retrieve_personal_contexts

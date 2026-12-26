@@ -18,9 +18,9 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from foundation.process_sync import hold_sync_lock
+from foundation.proc.sync import hold_sync_lock
 from foundation.retrieval import VectorIndex
-from foundation.sqlite_store import SqliteStore
+from foundation.storage.sqlite_store import SqliteStore
 
 
 logger = logging.getLogger(__name__)

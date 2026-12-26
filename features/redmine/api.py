@@ -15,7 +15,16 @@ from features.auth import (
     require_authenticated_user,
     require_human_principal_when_auth_required,
 )
-from features.email import send_email
+from features.email import (
+    MAX_BODY_CHARS,
+    MAX_SUBJECT_CHARS,
+    build_smtp_payload,
+    enforce_send_rate_limit,
+    mask_smtp_config,
+    resolve_email_config,
+    save_owner_smtp_config,
+    send_email,
+)
 from features.redmine.analysis.reporting import IssueReporting
 from features.redmine.config import config_manager
 from features.redmine.dashboard import (
@@ -43,11 +52,10 @@ from features.redmine.scheduler import get_scheduler_config
 from features.redmine.service import RedmineService
 from features.redmine.utils import attachment_content_disposition, sanitize_attachment_filename
 from features.users import owner_id_from_request
-from foundation.cache import TTLCache
 from foundation.config import settings
-from foundation.error_model import record_internal_error
-from foundation.responses import error_response
-from foundation.secrets import encrypt_secret
+from foundation.storage.cache import TTLCache
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.responses import error_response
 
 
 logger = logging.getLogger(__name__)
@@ -100,18 +108,11 @@ def get_redmine_dashboard_config_for_request(request: Request) -> dict[str, Any]
 
 
 def _public_dashboard_config(cfg: dict[str, Any]) -> dict[str, Any]:
-    """读回表面遮蔽 SMTP 凭据：密文不外发，已配置以 "***" 表示。"""
+    """读回表面遮蔽 SMTP 凭据：统一委托 features.email.mask_smtp_config。"""
     email = cfg.get("email") if isinstance(cfg, dict) else None
     if not isinstance(email, dict):
         return cfg
-    public_email = {
-        key: value
-        for key, value in email.items()
-        if key not in {"password", "encrypted_password"}
-    }
-    if email.get("password") or email.get("encrypted_password"):
-        public_email["password"] = "***"
-    return {**cfg, "email": public_email}
+    return {**cfg, "email": mask_smtp_config(email)}
 
 
 def _get_redmine_stats_config(request: Request | None = None) -> dict[str, Any]:
@@ -683,12 +684,13 @@ def _effective_stale_days(request: Request) -> int:
 
 @router.post("/reminders/email")
 async def send_department_reminder_email(request: Request):
-    user = require_authenticated_user(request)
-    if not user.has_permission("email.send"):
+    principal = require_authenticated_user(request)
+    if not principal.has_permission("email.send"):
         return error_response(
             "没有发送邮件的权限 (email.send)",
             status_code=403,
         )
+    enforce_send_rate_limit(principal.username)
     body = await request.json()
     user_id = str(body.get("user_id") or "").strip()
     issue_ids = [str(item or "").strip() for item in body.get("issue_ids") or [] if str(item or "").strip()]
@@ -696,10 +698,13 @@ async def send_department_reminder_email(request: Request):
         return error_response("user_id is required", status_code=400)
     if not issue_ids:
         return error_response("issue_ids are required", status_code=400)
-    user = next((item for item in _load_user_map_for_request(request) if str(item.get("id") or "").strip() == user_id), None)
-    if not user:
+    target_user = next(
+        (item for item in _load_user_map_for_request(request) if str(item.get("id") or "").strip() == user_id),
+        None,
+    )
+    if not target_user:
         return error_response("user not found", status_code=404)
-    to_addr = str(user.get("email") or "").strip()
+    to_addr = str(target_user.get("email") or "").strip()
     if not to_addr:
         return error_response("user email is not configured", status_code=400)
 
@@ -711,18 +716,36 @@ async def send_department_reminder_email(request: Request):
     base_url = _get_redmine_base_url(request)
     issues = [{"issue_id": issue_id} for issue_id in issue_ids]
     url_text = issue_url_text(issues, base_url)
-    subject = (
-        str(body.get("subject") or "").strip()
-        or f"Redmine 超{stale_days}天未回复提醒 - {user.get('name') or user_id}"
+    subject = " ".join(
+        (
+            str(body.get("subject") or "").strip()
+            or f"Redmine 超{stale_days}天未回复提醒 - {target_user.get('name') or user_id}"
+        ).split()
     )
     intro = (
         str(body.get("intro") or "").strip()
         or f"以下 Redmine 问题已超过 {stale_days} 天未回复，请及时处理："
     )
     body_text = intro + "\n\n" + url_text
+    if len(subject) > MAX_SUBJECT_CHARS:
+        return error_response(
+            f"主题过长(最多 {MAX_SUBJECT_CHARS} 字符)", status_code=400
+        )
+    if len(body_text) > MAX_BODY_CHARS:
+        raise ApiError.payload_too_large(f"正文过大(最多 {MAX_BODY_CHARS} 字符)")
     manager = get_redmine_config_for_request(request)
+    ref_id = ",".join(issue_ids[:20])
     try:
-        result = await asyncio.to_thread(_send_reminder_email, to_addr, subject, body_text, manager)
+        result = await asyncio.to_thread(
+            _send_reminder_email,
+            to_addr,
+            subject,
+            body_text,
+            manager,
+            owner_id=principal.resource_owner_id,
+            username=principal.username,
+            ref_id=ref_id,
+        )
     except Exception:
         message = record_internal_error(
             logger, "发送提醒邮件", "_send_reminder_email failed"
@@ -779,10 +802,13 @@ async def get_stats_config(request: Request):
     gerrit_cfg = manager.get_gerrit_dashboard_config()
     if gerrit_cfg.get("rest_password"):
         gerrit_cfg = {**gerrit_cfg, "rest_password": "***"}
-    email_cfg = (config.get("redmine_dashboard") or {}).get("email") or {}
+    email_cfg = resolve_email_config(manager)
+    dashboard_public = _public_dashboard_config(dashboard_cfg)
+    if email_cfg:
+        dashboard_public = {**dashboard_public, "email": mask_smtp_config(email_cfg)}
     return {"success": True, "data": {
         **stats_cfg,
-        "dashboard": _public_dashboard_config(dashboard_cfg),
+        "dashboard": dashboard_public,
         "gerrit_dashboard": gerrit_cfg,
         "redmine": {"base_url": manager.get_redmine_base_url(config)},
         "email_mode": "smtp" if email_cfg.get("smtp_host") else "smtp_unconfigured",
@@ -848,62 +874,76 @@ async def update_stats_config(request: Request):
 
 @router.post("/config/email")
 async def update_email_config(request: Request):
-    """Update SMTP email config from the settings UI."""
+    """Update per-owner SMTP email config (delegated to features.email.config)."""
+    # Writes converge onto canonical top-level ``smtp``; legacy ``redmine_dashboard.email`` remains read-only fallback.
     require_human_principal_when_auth_required(request)
     body = await request.json()
     manager = get_redmine_config_for_request(request)
-    config = manager.load_config()
-    dashboard = config.get("redmine_dashboard") or {}
-    email = dashboard.get("email") or {}
-    if "smtp_host" in body:
-        email["smtp_host"] = str(body["smtp_host"] or "").strip()
-    if "smtp_port" in body:
-        try:
-            email["smtp_port"] = int(body["smtp_port"] or 465)
-        except (TypeError, ValueError):
-            return error_response("smtp_port 必须是整数", status_code=400)
-    if "from_addr" in body:
-        email["from_addr"] = str(body["from_addr"] or "").strip()
-    if "username" in body:
-        email["username"] = str(body["username"] or "").strip()
-    if "password" in body:
-        new_pass = str(body["password"] or "").strip()
-        # "***" 哨兵表示 UI 未修改，不得覆盖已存凭据。
-        if new_pass and new_pass != "***":
-            email["encrypted_password"] = encrypt_secret(new_pass)
-    # Preserve legacy credentials when only non-secret settings change.
-    if email.get("password") and not email.get("encrypted_password"):
-        email["encrypted_password"] = encrypt_secret(str(email["password"]))
-    # 保存路径上永远不再落明文。
-    email.pop("password", None)
-    if email.get("smtp_port") == 465:
-        email["use_ssl"] = True
-        email.pop("use_tls", None)
-    else:
-        email["use_tls"] = True
-        email.pop("use_ssl", None)
-    dashboard["email"] = email
-    if not manager.save_redmine_dashboard_config(dashboard):
-        return error_response("failed to save email config", status_code=503)
-    public_email = {
-        key: value
-        for key, value in email.items()
-        if key != "encrypted_password"
+    owner_runtime = manager.get_runtime_config() or {}
+    existing: dict[str, Any] = {
+        **((owner_runtime.get("redmine_dashboard") or {}).get("email") or {}),
+        **(owner_runtime.get("smtp") or {}),
     }
-    public_email["password"] = (
-        "***" if email.get("encrypted_password") else ""
-    )
+
+    raw_port = body.get("smtp_port", None) if "smtp_port" in body else None
+    if raw_port == "":
+        raw_port = 465
+    if "use_ssl" in body and body.get("use_ssl") is not None:
+        use_ssl: bool | None = bool(body.get("use_ssl"))
+    else:
+        effective_port = raw_port if raw_port is not None else existing.get("smtp_port", 465)
+        try:
+            use_ssl = int(effective_port) == 465
+        except (TypeError, ValueError):
+            use_ssl = None
+
+    try:
+        email = build_smtp_payload(
+            existing,
+            smtp_host=body.get("smtp_host") if "smtp_host" in body else None,
+            smtp_port=raw_port,
+            username=body.get("username") if "username" in body else None,
+            from_addr=body.get("from_addr") if "from_addr" in body else None,
+            sender_name=body.get("sender_name") if "sender_name" in body else None,
+            password=body.get("password") if "password" in body else None,
+            use_ssl=use_ssl,
+        )
+    except ValueError as exc:
+        return error_response(str(exc), status_code=400)
+
+    if not save_owner_smtp_config(manager, email):
+        return error_response("failed to save email config", status_code=503)
+    public_email = mask_smtp_config(email, include_empty_password=True)
     return {"success": True, "data": {"email": public_email, "email_mode": "smtp" if email.get("smtp_host") else "unconfigured"}}
 
 
-def _send_reminder_email(to_addr: str, subject: str, body: str, manager=None) -> dict[str, Any]:
+def _send_reminder_email(
+    to_addr: str,
+    subject: str,
+    body: str,
+    manager=None,
+    *,
+    owner_id: str = "",
+    username: str = "",
+    ref_id: str = "",
+) -> dict[str, Any]:
     """发送部门提醒邮件。
 
     SMTP 发送逻辑（含 163 企业邮兼容、SSL/TLS 判定、认证错误兜底）已统一到
-    :func:`features.email.send_email`，这里仅做透传，保持调用方与返回
-    结构 ``{"sent", "mode", "error"}`` 不变。
+    :func:`features.email.send_email`，这里补齐 ``redmine_reminder`` 通道与
+    owner/ref 归因，同时保持对外返回结构 ``{"sent", "mode", "error"}`` 不变。
     """
     selected_manager = manager or config_manager
-    result = send_email(to_addr, subject, body, manager=selected_manager)
+    result = send_email(
+        to_addr,
+        subject,
+        body,
+        manager=selected_manager,
+        channel="redmine_reminder",
+        owner_id=owner_id,
+        username=username,
+        ref_type="redmine_issue",
+        ref_id=ref_id,
+    )
     # 仅保留对外约定的字段（sent/mode/error），丢弃 send_email 附加的明细
     return {"sent": result["sent"], "mode": result["mode"], "error": result.get("error")}

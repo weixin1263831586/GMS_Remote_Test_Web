@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 from starlette.requests import Request
 
 from features.system.security_audit_utils import summarize_audit_request
-from foundation.security_audit import SecurityAuditLogger
+from foundation.security.audit import SecurityAuditLogger
 
 
 class SecurityAuditIntegrityTests(unittest.TestCase):

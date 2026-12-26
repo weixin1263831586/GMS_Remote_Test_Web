@@ -8,8 +8,8 @@ from urllib.parse import quote, urljoin, urlparse
 
 from requests.exceptions import ConnectionError, RequestException, SSLError, Timeout
 
-from foundation.outbound import create_http_session, same_http_origin
-from foundation.transport_policy import SERVICE_REST, transport_error_from_exception
+from foundation.net.outbound import create_http_session, same_http_origin
+from foundation.net.transport_policy import SERVICE_REST, transport_error_from_exception
 
 
 class JenkinsClient:

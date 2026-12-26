@@ -25,10 +25,10 @@ from urllib.parse import urlsplit
 import requests
 from requests.adapters import HTTPAdapter
 
-from foundation.cache import TTLCache
-from foundation.outbound import create_http_session
-from foundation.redaction import redact_sensitive_text
+from foundation.net.outbound import create_http_session
 from foundation.security import positive_int as _positive_int
+from foundation.security.redaction import redact_sensitive_text
+from foundation.storage.cache import TTLCache
 
 from .schema import (
     API_FORMAT_ANTHROPIC,

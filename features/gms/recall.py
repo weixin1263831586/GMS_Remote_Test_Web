@@ -9,8 +9,8 @@ import sqlite3
 from pathlib import Path
 
 from foundation.config import settings
-from foundation.database import connect_readonly
-from foundation.timestamps import utc_iso
+from foundation.observability.timestamps import utc_iso
+from foundation.storage.database import connect_readonly
 
 from .mainline_records import escape_like, query_security_patches_by_cve
 from .parsing import matched_excerpt, reference_term_matches

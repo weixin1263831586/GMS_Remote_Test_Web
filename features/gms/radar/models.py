@@ -7,8 +7,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, Field, HttpUrl, field_validator, model_validator
 
 from features.email import normalize_email_addresses
-from foundation.timestamps import next_wall_occurrence, utc_iso
-from foundation.timestamps import utc_now as utc_now
+from foundation.observability.timestamps import next_wall_occurrence, utc_iso
+from foundation.observability.timestamps import utc_now as utc_now
 
 
 UTC = timezone.utc

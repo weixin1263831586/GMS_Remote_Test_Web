@@ -1,7 +1,7 @@
 """Device lock facade and identity-aware display-name resolver.
 
 The lock implementation and singleton live in
-:mod:`foundation.device_locks`; this module adds the display-name resolver
+:mod:`foundation.devices.locks`; this module adds the display-name resolver
 built from platform identity (users / auth).
 """
 
@@ -10,7 +10,7 @@ from __future__ import annotations
 import contextlib
 
 from features.auth import auth_service
-from foundation.device_locks import (
+from foundation.devices.locks import (
     DeviceLockManager,
     configure_display_name_resolver,
     device_lock_manager,

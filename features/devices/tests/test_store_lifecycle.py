@@ -9,7 +9,7 @@ from features.devices.debug import service as debug_service
 from features.devices.debug.store import DebugStore
 from features.devices.deployment import service as deployment_service
 from features.devices.deployment.store import DeploymentStore
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 from tests.support.cluster_doubles import service_double
 
 

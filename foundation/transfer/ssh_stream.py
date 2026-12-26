@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from foundation.processes import open_process_group
+from foundation.proc.processes import open_process_group
 from foundation.transfer.uploads import DEFAULT_SSH_TRANSFER_READ_BYTES
 
 

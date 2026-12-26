@@ -1,7 +1,7 @@
 """users_api / config_api 已分类失败出口的统一信封契约。
 
 失败响应统一为 ``{success, error, code}``，HTTP 状态与 code 由
-foundation.error_model 的单一错误码表绑定。未挂 @handle_api_errors 的路由
+foundation.web.error_model 的单一错误码表绑定。未挂 @handle_api_errors 的路由
 直接返回 ``ApiError(...).to_response()``；挂了装饰器的路由抛出 ApiError，
 由装饰器转换成同一信封。
 """
@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 import features.users.config_api as config_api
 import features.users.users_api as users_api
 from features.auth import CurrentUser
-from foundation.error_model import register_api_error_handler
+from foundation.web.error_model import register_api_error_handler
 
 
 class _JsonRequest:

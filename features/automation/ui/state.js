@@ -59,8 +59,9 @@ let toastTimer = null;
 let atsWorkspaceContext = {};
 let applyingWorkspaceContext = false;
 let atsLocalWorkerId = String(
-    (window.__GMS_BOOTSTRAP__ && window.__GMS_BOOTSTRAP__.localWorkerId)
-    || 'ats-worker-controller'
+    (window.GmsWorkspace && typeof window.GmsWorkspace.localWorkerId === 'function' && window.GmsWorkspace.localWorkerId())
+    || (window.__GMS_BOOTSTRAP__ && window.__GMS_BOOTSTRAP__.localWorkerId)
+    || ''
 );
 let pendingBuildWorkspace = '';
 let pendingBuildLunchTarget = '';

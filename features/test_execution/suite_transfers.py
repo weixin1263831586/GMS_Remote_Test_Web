@@ -15,13 +15,13 @@ import time
 import uuid
 from typing import Any
 
-from foundation.archives import (
+from foundation.storage.archives import (
     derive_suite_dir_name_from_archive,
     is_complete_archive_file,
     sanitize_suite_dir_name,
 )
-from foundation.error_model import ApiError
 from foundation.task_runtime.mirror import bound_task_registry
+from foundation.web.error_model import ApiError
 
 from . import runtime, suite_remote_publish, suite_tasks
 from .suites import get_default_suites_path, is_config_host_local

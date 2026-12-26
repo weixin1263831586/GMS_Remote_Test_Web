@@ -123,17 +123,98 @@ class AppServices:
     redmine: RedmineService
 
 
+def register_local_worker_port() -> None:
+    """Wire ``foundation.ports.local_worker`` to same-host ``worker.*`` modules.
+
+    Uses late attribute lookup on the imported ``worker.*`` modules so tests
+    that patch ``worker.device_actions.*`` or ``worker.suite_actions.*`` keep
+    working transparently without coupling ``features/cluster/`` to ``worker/``.
+    """
+    from foundation.ports.local_worker import configure_local_worker_port
+
+    def _aoa_capabilities():
+        import worker.device_actions as da
+
+        return da.aoa_capabilities()
+
+    def _probe_devices(*, include_details: bool = False):
+        import worker.device_actions as da
+
+        return da.probe_devices(include_details=include_details)
+
+    def _execute_device_action(action, devices, options, **kwargs):
+        import worker.device_actions as da
+
+        return da.execute_device_action(action, devices, options, **kwargs)
+
+    def _browse_directory(path, *, default_path=None, allowed_roots=None):
+        import worker.device_actions as da
+
+        return da.browse_directory(path, default_path=default_path, allowed_roots=allowed_roots)
+
+    def _scan_suite_roots(roots):
+        import worker.suite_actions as sa
+
+        return sa.scan_suite_roots(roots)
+
+    def _tradefed_launcher_families(roots):
+        import worker.suite_actions as sa
+
+        return sa.tradefed_launcher_families(roots)
+
+    def _execute_suite_action(config, payload):
+        import worker.suite_actions as sa
+
+        return sa.execute_suite_action(config, payload)
+
+    def _prepare_suite_export(config, payload):
+        import worker.suite_actions as sa
+
+        return sa.prepare_suite_export(config, payload)
+
+    def _import_suite_report(config, archive, target_suite_path, report_name):
+        import worker.suite_actions as sa
+
+        return sa.import_suite_report(config, archive, target_suite_path, report_name)
+
+    def _read_runtime_config():
+        import worker.config as wc
+
+        return wc.read_runtime_config()
+
+    def _update_runtime_config(updates):
+        import worker.config as wc
+
+        return wc.update_runtime_config(updates)
+
+    configure_local_worker_port(
+        aoa_capabilities=_aoa_capabilities,
+        probe_devices=_probe_devices,
+        execute_device_action=_execute_device_action,
+        browse_directory=_browse_directory,
+        scan_suite_roots=_scan_suite_roots,
+        tradefed_launcher_families=_tradefed_launcher_families,
+        execute_suite_action=_execute_suite_action,
+        prepare_suite_export=_prepare_suite_export,
+        import_suite_report=_import_suite_report,
+        read_runtime_config=_read_runtime_config,
+        update_runtime_config=_update_runtime_config,
+    )
+
+
 def _wire_cross_feature_services(runtime_settings: RuntimeSettings = settings) -> None:
     """Connect cross-feature seams that features cannot wire themselves.
 
     - cluster / automation: register the foundation access ports that
       devices / reports / system / test_execution / users consume.
+    - local_worker: same-host Controller -> Worker delegators.
     - email: per-request owner config manager (SMTP credentials live in the
       redmine config tree).
     - redmine: per-owner agent analyzer factories (reports / assistant).
     - device locks: identity-aware owner display-name resolver.
     """
     register_cluster_port()
+    register_local_worker_port()
     register_worker_status_port()
     register_run_system_event_port()
     register_devices_port()
@@ -155,11 +236,11 @@ def _wire_cross_feature_services(runtime_settings: RuntimeSettings = settings) -
 
     register_firmware_ports()
     # 依赖倒置：磁盘卫生需要"非终态 run 集合"保护暂存固件（fail-closed），
-    # automation 经 foundation.automation_port 反向提供，避免 ops→automation
+    # automation 经 foundation.ports.automation 反向提供，避免 ops→automation
     # 内部模块直连闭合跨 feature 依赖。
     from features.automation import get_automation_service
     from features.automation.repository import AutomationStore
-    from foundation.automation_port import configure_active_run_ids_provider
+    from foundation.ports.automation import configure_active_run_ids_provider
 
     def _active_automation_run_ids() -> set[str]:
         if runtime_settings.data_root.resolve() == settings.data_root.resolve():

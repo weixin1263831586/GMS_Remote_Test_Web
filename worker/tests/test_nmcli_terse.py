@@ -1,4 +1,4 @@
-from foundation.networking import parse_vpn_connection_names
+from foundation.net.networking import parse_vpn_connection_names
 
 
 def test_vpn_parser_handles_nmcli_escaping_and_active_state():

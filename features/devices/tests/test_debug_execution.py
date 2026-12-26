@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from features.devices.debug import execution as debug_execution
 from features.devices.debug.execution import focused_window
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 class FocusedWindowTests(unittest.TestCase):

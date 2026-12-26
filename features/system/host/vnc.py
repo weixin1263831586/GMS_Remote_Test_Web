@@ -18,13 +18,13 @@ import time
 import uuid
 from typing import Any
 
-from foundation.common_utils import CommonUtils
 from foundation.config import config_manager, get_ubuntu_user
-from foundation.networking import is_local_host
-from foundation.novnc import NOVNC_WEB_PORT, novnc_http_ready, novnc_url
-from foundation.processes import command_reports_running, run_checked_command, start_detached_process
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
+from foundation.media.novnc import NOVNC_WEB_PORT, novnc_http_ready, novnc_url
+from foundation.net.networking import is_local_host
+from foundation.proc.processes import command_reports_running, run_checked_command, start_detached_process
 from foundation.ssh_runtime.connection import sftp_session
+from foundation.tradefed.common_utils import CommonUtils
 
 from .ssh import ssh_manager
 

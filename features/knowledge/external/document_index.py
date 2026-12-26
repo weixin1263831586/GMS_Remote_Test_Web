@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from lxml import html
 
-from foundation.html_tables import expand_html_table, leading_header_count
+from foundation.web.html_tables import expand_html_table, leading_header_count
 
 
 WEB_INDEX_LAYOUT = "sections-v4"

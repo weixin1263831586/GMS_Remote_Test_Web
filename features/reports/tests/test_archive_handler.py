@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from features.reports.archive import ReportAnalyzer, ReportFileHandler
-from foundation.archives import copy_archive_member
+from foundation.storage.archives import copy_archive_member
 
 
 class ReportFileHandlerTests(unittest.TestCase):

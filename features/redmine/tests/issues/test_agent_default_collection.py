@@ -15,7 +15,7 @@ from features.redmine.analysis.ai import IssueModelAnalysis
 from features.redmine.analysis.reporting import IssueReporting
 from features.redmine.repository import RedmineAgentDB
 from features.redmine.service import RedmineService
-from foundation.timestamps import local_clock
+from foundation.observability.timestamps import local_clock
 
 
 SUBJECT = "CtsSecurityTestCases testFailsAcrossUsers FAILURE"

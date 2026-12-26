@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from features.cluster import api as cluster_api
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 class LocalFileBrowseRootsTests(unittest.TestCase):

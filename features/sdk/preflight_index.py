@@ -1,7 +1,7 @@
 """Cross-process singleflight and owner-scoped preflight/SDK identity index.
 
 Coordinates concurrent SSH probes and compatibility checks across worker
-processes using ``foundation.process_sync.hold_sync_lock`` and persists
+processes using ``foundation.proc.sync.hold_sync_lock`` and persists
 verified non-secret results in an atomic SQLite WAL index under ``data_root``.
 """
 
@@ -19,10 +19,10 @@ from pathlib import Path
 from typing import Any
 
 from foundation import config as _config
-from foundation.database import sqlite_transaction
-from foundation.process_sync import hold_sync_lock, sync_lock_busy
-from foundation.sqlite_store import SqliteStore
-from foundation.timestamps import try_parse_utc, utc_iso, utc_now
+from foundation.observability.timestamps import try_parse_utc, utc_iso, utc_now
+from foundation.proc.sync import hold_sync_lock, sync_lock_busy
+from foundation.storage.database import sqlite_transaction
+from foundation.storage.sqlite_store import SqliteStore
 
 
 _METRICS_LOCK = threading.Lock()

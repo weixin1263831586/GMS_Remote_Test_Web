@@ -2,7 +2,7 @@ import json
 
 from features.assistant import api
 from features.assistant.session_log import session_payload
-from foundation.security_audit import SecurityAuditLogger
+from foundation.security.audit import SecurityAuditLogger
 
 
 def test_parameters_messages_steps_responses_and_audit_hide_credentials(tmp_path):

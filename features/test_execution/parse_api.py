@@ -12,7 +12,7 @@ from features.auth import (
 from features.test_execution.models import (
     TestParseArgsRequest,
 )
-from foundation.responses import error_response
+from foundation.web.responses import error_response
 
 from .parse_service import ParseArgsError, parsed_test_args_response
 

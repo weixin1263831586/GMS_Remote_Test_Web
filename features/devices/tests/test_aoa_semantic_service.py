@@ -7,7 +7,7 @@ import pytest
 from features.devices.aoa.certifications import AoaCertificationStore
 from features.devices.aoa.mapping_service import authorize_semantic_options, semantic_options
 from features.devices.aoa.service import AoaProfileStore
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 from tests.aoa_semantic_fixtures import reference, semantic_template
 
 

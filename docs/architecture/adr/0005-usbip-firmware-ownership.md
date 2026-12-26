@@ -67,4 +67,4 @@ Ubuntu/Linux 来源支持设备共享、分配与重连，但在 Linux Source �
 - Windows Source 主机需要额外部署 Source Agent（交互桌面会话常驻 + 计划任务自启动），并要求 SSH 地址为 `user@host` 形式以定位队列目录。
 - 完整固件烧写仅支持 Windows 来源的 USB/IP 设备；Linux 来源设备的完整烧写在 backend 落地前不可用（API 返回 409）。
 - 烧写期间设备对平台不可见（watchdog 已暂停）；必须保证结束路径（含异常）对称恢复 pause 与重连，否则设备最长 2 小时无法自动回归。
-- 操作细节与排障见 [docs/usbip/firmware-flashing.md](../../usbip/firmware-flashing.md) 与 [docs/usbip/troubleshooting.md](../../usbip/troubleshooting.md)。
+- 操作细节与排障见 [docs/features/devices/firmware-flashing.md](../../features/devices/firmware-flashing.md) 与 [docs/features/devices/troubleshooting.md](../../features/devices/troubleshooting.md)。

@@ -44,13 +44,13 @@ from features.gerrit.service import (
 )
 from features.redmine import load_redmine_user_map_for_owner
 from features.users import owner_id_from_request
-from foundation.browser_assets import business_asset_response
-from foundation.cache import TTLCache
-from foundation.error_model import ApiError
-from foundation.outbound import UnsafeOutboundURL
-from foundation.processes import start_async_process, terminate_process_tree
-from foundation.responses import error_response
-from foundation.timestamps import utc_iso
+from foundation.net.outbound import UnsafeOutboundURL
+from foundation.observability.timestamps import utc_iso
+from foundation.proc.processes import start_async_process, terminate_process_tree
+from foundation.storage.cache import TTLCache
+from foundation.web.browser_assets import business_asset_response
+from foundation.web.error_model import ApiError
+from foundation.web.responses import error_response
 
 
 router = APIRouter(prefix="/api/gerrit-dashboard")

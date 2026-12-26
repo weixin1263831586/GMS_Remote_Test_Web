@@ -1,4 +1,4 @@
-"""foundation/error_model.py 的全局错误模型回归测试。"""
+"""foundation/web/error_model.py 的全局错误模型回归测试。"""
 
 import sqlite3
 import unittest
@@ -7,8 +7,8 @@ from unittest.mock import Mock
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from foundation.error_model import API_ERROR_CODES, ApiError, register_api_error_handler
-from foundation.errors import handle_api_errors
+from foundation.web.error_model import API_ERROR_CODES, ApiError, register_api_error_handler
+from foundation.web.errors import handle_api_errors
 
 
 class ApiErrorCodeTableTests(unittest.TestCase):
@@ -161,7 +161,7 @@ class HandlerIntegrationTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 404)
 
     def test_internal_error_message_hides_exception_and_carries_request_id(self):
-        from foundation.error_model import internal_error_message
+        from foundation.web.error_model import internal_error_message
 
         first = internal_error_message('烧写固件')
         second = internal_error_message('烧写固件')
@@ -175,7 +175,7 @@ class HandlerIntegrationTests(unittest.TestCase):
         self.assertTrue(all(part not in first for part in ('Secret', '/home/')))
 
     def test_record_internal_error_logs_the_returned_request_id(self):
-        from foundation.error_model import record_internal_error
+        from foundation.web.error_model import record_internal_error
 
         logger = Mock()
         message = record_internal_error(
@@ -196,7 +196,7 @@ class HandlerIntegrationTests(unittest.TestCase):
         self.assertTrue(kwargs['exc_info'])
 
     def test_record_internal_error_without_context_has_empty_suffix(self):
-        from foundation.error_model import record_internal_error
+        from foundation.web.error_model import record_internal_error
 
         logger = Mock()
         message = record_internal_error(logger, '烧写固件', 'firmware burn error')
@@ -209,7 +209,7 @@ class HandlerIntegrationTests(unittest.TestCase):
         self.assertTrue(kwargs['exc_info'])
 
     def test_record_internal_error_placeholder_mismatch_cannot_crash(self):
-        from foundation.error_model import record_internal_error
+        from foundation.web.error_model import record_internal_error
 
         logger = Mock()
         # 旧契约下占位符与参数错配会让 logging 抛 "not all arguments

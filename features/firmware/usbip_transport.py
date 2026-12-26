@@ -6,7 +6,6 @@ import asyncio
 import contextlib
 import logging
 import shlex
-import time
 
 from features.devices import (
     DeviceUtils,
@@ -20,8 +19,9 @@ from features.devices import (
     schedule_usbip_reconnect,
     usbip_source_host_for_device,
 )
-from foundation.error_model import ApiError
-from foundation.websocket_registry import has_notification_target
+from foundation.net.websocket_registry import has_notification_target
+from foundation.task_runtime.tasks import poll_until_async
+from foundation.web.error_model import ApiError
 
 from . import runtime
 
@@ -141,18 +141,20 @@ async def wait_for_single_rockusb_loader(
     A failed Worker probe is never treated as "no loaders": it keeps the
     gate closed so a transient adb/SSH failure cannot open the burn path.
     """
-    deadline, last_detail = time.monotonic() + max(1, timeout), ""
-    while True:
-        probes_ok, loaders, last_detail = await asyncio.to_thread(
+    async def _probe() -> tuple[bool, str]:
+        probes_ok, loaders, detail = await asyncio.to_thread(
             _probe_rockusb_loader_serials, ssh
         )
         if probes_ok and loaders == [target_serial]:
             if await asyncio.to_thread(_loader_node_accessible, ssh, target_serial):
-                return True, last_detail
-            last_detail = USB_ACCESS_PENDING
-        if time.monotonic() >= deadline:
-            return False, last_detail
-        await asyncio.sleep(max(0.1, interval))
+                return True, detail
+            return False, USB_ACCESS_PENDING
+        return False, detail
+
+    ok, detail = await poll_until_async(
+        _probe, timeout=max(1, timeout), interval=max(0.1, interval)
+    )
+    return ok, str(detail or "")
 
 
 async def wait_for_rockusb_loader_exit(
@@ -168,16 +170,16 @@ async def wait_for_rockusb_loader_exit(
     a transient SSH/adb failure into a fake success): the verification keeps
     waiting until the deadline.
     """
-    deadline, last_detail = time.monotonic() + max(1, timeout), ""
-    while True:
-        probes_ok, loaders, last_detail = await asyncio.to_thread(
+    async def _probe() -> tuple[bool, str]:
+        probes_ok, loaders, detail = await asyncio.to_thread(
             _probe_rockusb_loader_serials, ssh
         )
-        if probes_ok and target_serial not in loaders:
-            return True, last_detail
-        if time.monotonic() >= deadline:
-            return False, last_detail
-        await asyncio.sleep(max(0.1, interval))
+        return (probes_ok and target_serial not in loaders), detail
+
+    ok, detail = await poll_until_async(
+        _probe, timeout=max(1, timeout), interval=max(0.1, interval)
+    )
+    return ok, str(detail or "")
 
 
 async def wait_for_adb_devices(
@@ -185,9 +187,8 @@ async def wait_for_adb_devices(
     timeout: float = 120, interval: float = 2,
 ) -> tuple[bool, list[str]]:
     expected = set(expected_devices)
-    deadline = time.monotonic() + max(1, timeout)
-    observed: list[str] = []
-    while True:
+
+    async def _probe() -> tuple[bool, list[str]]:
         adb_result = await asyncio.to_thread(
             runtime.ssh_manager.execute_command, ssh, "adb devices", timeout=8
         )
@@ -195,11 +196,12 @@ async def wait_for_adb_devices(
         observed = sorted(
             serial for serial, state in states.items() if state == "device"
         )
-        if expected.issubset(observed):
-            return True, observed
-        if time.monotonic() >= deadline:
-            return False, observed
-        await asyncio.sleep(max(0.1, interval))
+        return expected.issubset(observed), observed
+
+    ok, observed = await poll_until_async(
+        _probe, timeout=max(1, timeout), interval=max(0.1, interval)
+    )
+    return ok, list(observed or [])
 
 
 

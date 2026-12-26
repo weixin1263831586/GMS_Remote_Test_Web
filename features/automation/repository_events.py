@@ -15,7 +15,7 @@ from features.automation.run_system_events import (
     sanitize_system_message,
     system_event_from_run_event,
 )
-from foundation.database import sqlite_transaction
+from foundation.storage.database import sqlite_transaction
 
 
 class AutomationEventStoreMixin:

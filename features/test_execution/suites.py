@@ -5,7 +5,7 @@ import os
 from typing import Any
 
 from foundation.config import config_manager as default_config_manager
-from foundation.config_paths import default_suites_path
+from foundation.config.paths import default_suites_path
 
 from . import runtime
 

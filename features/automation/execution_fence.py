@@ -17,10 +17,10 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from foundation.task_lifecycle import idempotency_key
-from foundation.task_registry import TaskExecution, TaskRegistryError
+from foundation.observability.timestamps import utc_now
+from foundation.task_runtime.lifecycle import idempotency_key
 from foundation.task_runtime.mirror import bound_task_registry
-from foundation.timestamps import utc_now
+from foundation.task_runtime.registry import TaskExecution, TaskRegistryError
 
 from .models import AUTOMATION_RUN
 

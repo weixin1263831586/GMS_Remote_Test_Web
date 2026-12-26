@@ -19,10 +19,10 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
-from foundation.command_result import CommandResult
 from foundation.config import settings
-from foundation.processes import run_checked_command, run_local_command
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
+from foundation.proc.command_result import CommandResult
+from foundation.proc.processes import run_checked_command, run_local_command
 from foundation.security import quote_device_shell_arg
 
 

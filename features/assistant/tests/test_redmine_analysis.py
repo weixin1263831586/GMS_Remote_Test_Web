@@ -15,7 +15,7 @@ from features.assistant.kkagent_bridge import BridgeTurnResult
 from features.assistant.session_log import _append_message, _append_step
 from features.assistant.tools import registry
 from features.auth import CurrentUser
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 def request():

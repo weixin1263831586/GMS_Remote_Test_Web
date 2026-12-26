@@ -52,7 +52,7 @@ def test_default_and_invalid_historical_options_keep_custom_budgets_disabled():
 def test_queue_budget_compares_offset_aware_instants(monkeypatch):
     from datetime import datetime, timezone
 
-    from foundation import timestamps
+    from foundation.observability import timestamps
 
     monkeypatch.setattr(timestamps, 'utc_now', lambda: datetime(2026, 11, 30, 9, 0, tzinfo=timezone.utc))
     run = {'id': 'run', 'status': 'queued', 'created_at': '2026-11-30T16:50:00+08:00',

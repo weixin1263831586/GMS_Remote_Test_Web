@@ -18,7 +18,7 @@ SCAN_DIRS = ("features", "foundation", "worker", "bootstrap", "scripts", "tools/
 # Each row identifies one existing construction site by file, qualified
 # function and constructor. Repeated identical calls also fail the gate.
 REGISTERED_TRANSPORTS = {
-    ("foundation/outbound_aiohttp.py", "create_async_http_session", "aiohttp.ClientSession"):
+    ("foundation/net/outbound_aiohttp.py", "create_async_http_session", "aiohttp.ClientSession"):
         "Authoritative async HTTP client factory",
 }
 
@@ -96,7 +96,7 @@ class HttpClientBoundaryTests(unittest.TestCase):
         for scan_dir in SCAN_DIRS:
             for path in sorted((ROOT / scan_dir).rglob("*.py")):
                 relative = path.relative_to(ROOT).as_posix()
-                if "tests" in path.relative_to(ROOT).parts or relative == "foundation/outbound.py":
+                if "tests" in path.relative_to(ROOT).parts or relative == "foundation/net/outbound.py":
                     continue
                 tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
                 for scope, transport, line in _transport_calls(tree):

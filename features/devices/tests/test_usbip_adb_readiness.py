@@ -4,7 +4,7 @@ import types
 import unittest
 from unittest.mock import patch
 
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 class _StubSSHManager:

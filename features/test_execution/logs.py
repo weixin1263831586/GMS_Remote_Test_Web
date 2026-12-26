@@ -12,8 +12,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
-from foundation.runtime_env import env_get
-from foundation.timestamps import local_clock
+from foundation.config.runtime_env import env_get
+from foundation.observability.timestamps import local_clock
 
 
 logger = logging.getLogger(__name__)
@@ -23,7 +23,7 @@ class TestLogsManager:
     """测试日志管理器"""
 
     def __init__(self):
-        from foundation.config_paths import runtime_tmp_root
+        from foundation.config.paths import runtime_tmp_root
 
         runtime_tmp = runtime_tmp_root()
         # 运行期日志与下载统一落在 data 树内，便于按目录整体清理。

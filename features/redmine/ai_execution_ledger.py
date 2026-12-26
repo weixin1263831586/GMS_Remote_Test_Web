@@ -53,8 +53,14 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from foundation.database import connect_sqlite
-from foundation.task_lifecycle import (
+from foundation.observability.timestamps import (
+    elapsed_seconds,
+    parse_utc,
+    register_sqlite_time_functions,
+    utc_iso,
+)
+from foundation.storage.database import connect_sqlite
+from foundation.task_runtime.lifecycle import (
     TaskKindContract,
     TaskPhase,
     TaskScope,
@@ -72,13 +78,7 @@ from foundation.task_runtime.mirror import (
     stage_task_mirror,
     summarize_task_outbox,
 )
-from foundation.tasks import renew_lease_until_lost
-from foundation.timestamps import (
-    elapsed_seconds,
-    parse_utc,
-    register_sqlite_time_functions,
-    utc_iso,
-)
+from foundation.task_runtime.tasks import renew_lease_until_lost
 
 
 logger = logging.getLogger(__name__)

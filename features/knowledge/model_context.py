@@ -6,7 +6,7 @@ import re
 from urllib.parse import urlsplit
 
 from foundation.config import config_manager
-from foundation.redaction import redact_sensitive_text
+from foundation.security.redaction import redact_sensitive_text
 
 
 def public_cdd_context(hits, *, limit=4):

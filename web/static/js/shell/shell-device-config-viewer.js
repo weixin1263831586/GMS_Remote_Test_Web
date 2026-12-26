@@ -1,6 +1,6 @@
         // ==================== 设备 config 资源查看（弹框）====================
         let dcfgDeviceSerial = null;
-        let dcfgWorkerId = 'ats-worker-controller';
+        let dcfgWorkerId = '';
         let dcfgRequestGeneration = 0;
         let dcfgQueryRequestId = 0;
         let dcfgOverrideLoadId = 0;

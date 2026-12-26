@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from foundation.error_model import ApiError
 from foundation.task_runtime.execution_spec import (
     ExecutionSpecError,
     find_tradefed_binary_in_dir,
@@ -24,6 +23,7 @@ from foundation.task_runtime.execution_spec import (
 from foundation.task_runtime.execution_spec import (
     canonicalize_execution_spec as _canonicalize_execution_spec,
 )
+from foundation.web.error_model import ApiError
 
 
 def canonicalize_execution_spec(

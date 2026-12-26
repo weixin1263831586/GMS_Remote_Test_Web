@@ -13,11 +13,11 @@ from typing import Any
 from fastapi import APIRouter, Body, Request
 
 from features.auth import require_human_principal_when_auth_required
-from foundation.error_model import ApiError
+from foundation.config.private import atomic_write_json
 from foundation.ports import cluster as cluster_port
 from foundation.ports.cluster import ClusterServiceContract, worker_devices
-from foundation.private_config import atomic_write_json
-from foundation.responses import success_response
+from foundation.web.error_model import ApiError
+from foundation.web.responses import success_response
 
 from . import runtime
 from .clients import owner_id_from_request

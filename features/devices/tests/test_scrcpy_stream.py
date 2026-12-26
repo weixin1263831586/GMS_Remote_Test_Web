@@ -19,8 +19,8 @@ from features.devices.aoa.api import router as aoa_router
 from features.devices.locks import DeviceLockManager
 from features.devices.operations import claims as operation_claims
 from features.devices.scrcpy_stream import ScrcpySession, server_jar_path
-from foundation.command_result import CommandResult
-from foundation.error_model import register_api_error_handler
+from foundation.proc.command_result import CommandResult
+from foundation.web.error_model import register_api_error_handler
 from tests.support.cluster_doubles import service_double
 
 
@@ -70,7 +70,7 @@ def fake_adb_env(monkeypatch, tmp_path):
     server_jar = tmp_path / "scrcpy-server"
     server_jar.write_bytes(b"fake-scrcpy-server")
     monkeypatch.setattr(
-        "foundation.scrcpy_runtime.ensure_scrcpy_server_jar",
+        "foundation.media.scrcpy_runtime.ensure_scrcpy_server_jar",
         lambda _cache_dir: server_jar,
     )
 
@@ -128,7 +128,7 @@ def test_server_jar_is_resolved_through_lazy_runtime(monkeypatch, tmp_path):
     jar = tmp_path / "scrcpy-server"
     jar.write_bytes(b"verified-server")
     monkeypatch.setattr(
-        "foundation.scrcpy_runtime.ensure_scrcpy_server_jar",
+        "foundation.media.scrcpy_runtime.ensure_scrcpy_server_jar",
         lambda _cache_dir: jar,
     )
     monkeypatch.setattr(scrcpy_stream, "_server_cache_dir", lambda: tmp_path)
@@ -177,7 +177,7 @@ def test_start_stream_retries_push_failure(fake_adb_env, monkeypatch):
 
 
 def test_start_stream_reports_upstream_failure(monkeypatch, fake_adb_env):
-    from foundation.error_model import ApiError
+    from foundation.web.error_model import ApiError
 
     def dead_adb(serial, *args, timeout=15):
         return CommandResult(code=1, stdout="", stderr="no device")
@@ -529,7 +529,7 @@ def test_stream_ws_closes_without_session(client, monkeypatch):
 def test_stream_access_rejects_foreign_session_or_exclusive_claim(
         monkeypatch, session_owner, claim_owner, source_type):
     from features.devices.aoa import api as aoa_api
-    from foundation.error_model import ApiError
+    from foundation.web.error_model import ApiError
 
     monkeypatch.setattr(aoa_api, "require_human_principal",
                         lambda _: SimpleNamespace(resource_owner_id="owner-1"))
@@ -545,7 +545,7 @@ def test_stream_access_rejects_foreign_session_or_exclusive_claim(
 
 
 def test_stream_reuse_rejects_another_owner(monkeypatch):
-    from foundation.error_model import ApiError
+    from foundation.web.error_model import ApiError
 
     monkeypatch.setattr(scrcpy_stream, "_ensure_reaper", lambda: None)
     monkeypatch.setattr(scrcpy_stream, "_sessions", {"serial": SimpleNamespace(owner_id="alice", stop=lambda: None)})
@@ -637,7 +637,7 @@ def test_start_repushes_the_server_jar_removed_by_the_test_harness(monkeypatch, 
     jar = tmp_path / "scrcpy-server"
     jar.write_bytes(b"fake-scrcpy-server")
     monkeypatch.setattr(
-        "foundation.scrcpy_runtime.ensure_scrcpy_server_jar",
+        "foundation.media.scrcpy_runtime.ensure_scrcpy_server_jar",
         lambda _cache_dir: jar,
     )
     monkeypatch.setattr(scrcpy_stream, "_server_cache_dir", lambda: tmp_path)

@@ -11,7 +11,7 @@ from unittest.mock import patch
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import serialization
 
-from foundation.runtime_config_store import RuntimeConfigStore
+from foundation.config.runtime_store import RuntimeConfigStore
 
 
 class GerritConfigTests(unittest.TestCase):

@@ -2,7 +2,7 @@
 import pytest
 
 from features.devices.aoa.service import AoaProfileStore
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 def test_comment_roundtrip_preserves_commands_and_owner_isolation(tmp_path):

@@ -23,8 +23,8 @@ def run_restart(
     # Exercise the actual environment/path loaders, without importing deployment
     # config, connecting to hosts, or touching the running service's files.
     for relative in (
-        "bootstrap/env_loader.py", "foundation/config_paths.py",
-        "foundation/runtime_settings.py", "foundation/private_config.py", "foundation/runtime_env.py",
+        "bootstrap/env_loader.py", "foundation/config/paths.py",
+        "foundation/config/runtime_settings.py", "foundation/config/private.py", "foundation/config/runtime_env.py",
         "scripts/deployment/update_systemd_tls.py", "scripts/deployment/python_runtime.sh",
     ):
         target = project / relative

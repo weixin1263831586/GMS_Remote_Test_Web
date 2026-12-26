@@ -656,7 +656,10 @@ function _stopFileProgressTimer() {
 
 function _startFileProgressTimer() {
     if (releaseFileProgressTimer !== null) return;
-    if (typeof window.GmsResources?.interval !== 'function') return;
+    if (typeof window.GmsResources?.interval !== 'function') {
+        console.warn('[logging] GmsResources.interval unavailable; file progress timer skipped');
+        return;
+    }
     releaseFileProgressTimer = window.GmsResources.interval(() => {
         if (fileProgressStartedAt === null || fileProgressLastTone !== 'active' || !fileProgressLastLabel) {
             _stopFileProgressTimer();

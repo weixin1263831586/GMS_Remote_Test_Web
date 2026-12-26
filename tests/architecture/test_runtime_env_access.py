@@ -3,10 +3,10 @@
 Inline ``os.getenv("GMS_...")`` in a feature made a secret's read site
 unfindable (three modules could read the same key with three defaults) and made
 fail-closed behavior depend on every caller remembering it. Secrets and the
-``GMS_*`` runtime flags now live behind ``foundation.runtime_env``.
+``GMS_*`` runtime flags now live behind ``foundation.config.runtime_env``.
 
 Structure overrides for configuration-declared keys belong to
-``foundation.config.ConfigManager`` and paths to ``foundation.config_paths``;
+``foundation.config.ConfigManager`` and paths to ``foundation.config.paths``;
 this gate covers the secret-like and runtime-flag reads that were ad hoc.
 """
 
@@ -106,7 +106,7 @@ class RuntimeEnvAccessTests(unittest.TestCase):
             for path in sorted(base.rglob("*.py")):
                 parts = path.relative_to(ROOT).parts
                 if ("tests" in parts or path.name.startswith("test_")
-                        or path.relative_to(ROOT).as_posix() == "foundation/runtime_env.py"):
+                        or path.relative_to(ROOT).as_posix() == "foundation/config/runtime_env.py"):
                     continue
                 for number, key in _direct_reads(path.read_text(encoding="utf-8"), names):
                     offenders.append(f"{path.relative_to(ROOT)}:{number}: {key}")
@@ -116,7 +116,7 @@ class RuntimeEnvAccessTests(unittest.TestCase):
         offenders = self._offenders(CONTROLLER_DIRS, None)
         self.assertEqual(
             offenders, [],
-            "read GMS_* through foundation.runtime_env "
+            "read GMS_* through foundation.config.runtime_env "
             "(env_get / env_require / env_flag / env_int / env_secret):\n"
             + "\n".join(offenders),
         )
@@ -142,7 +142,7 @@ class RuntimeEnvAccessTests(unittest.TestCase):
         self.assertEqual(list(_direct_reads("os.environ['GMS_PDF_PYTHON'] = 'python'")), [])
 
     def test_env_get_preserves_blank_and_missing_values(self):
-        from foundation.runtime_env import env_get, env_require
+        from foundation.config.runtime_env import env_get, env_require
 
         environ = {"GMS_SET": " value ", "GMS_BLANK": ""}
         self.assertEqual(env_get("GMS_SET", "default", environ=environ), " value ")
@@ -154,7 +154,7 @@ class RuntimeEnvAccessTests(unittest.TestCase):
             env_require("GMS_MISSING", environ=environ)
 
     def test_the_accessor_never_logs_or_echoes_a_value(self):
-        source = (ROOT / "foundation/runtime_env.py").read_text(encoding="utf-8")
+        source = (ROOT / "foundation/config/runtime_env.py").read_text(encoding="utf-8")
         for forbidden in ("logger.", "print(", "logging."):
             self.assertNotIn(forbidden, source, "runtime_env must not emit values")
 

@@ -9,10 +9,10 @@ from typing import Any
 
 import paramiko
 
-from foundation.common_utils import CommonUtils
-from foundation.error_model import record_internal_error
-from foundation.secrets import decrypt_secret
+from foundation.security.secrets import decrypt_secret
 from foundation.ssh_runtime.connection import open_ssh_connection
+from foundation.tradefed.common_utils import CommonUtils
+from foundation.web.error_model import record_internal_error
 
 
 logger = logging.getLogger(__name__)

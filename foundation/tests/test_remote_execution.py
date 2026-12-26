@@ -2,9 +2,7 @@
 
 import pytest
 
-from foundation.command_result import CommandResult
-from foundation.error_model import ApiError
-from foundation.remote_execution import (
+from foundation.net.remote_execution import (
     RemoteExecution,
     _stored_remote_execution,
     begin_remote_execution,
@@ -17,6 +15,8 @@ from foundation.remote_execution import (
     remote_confirmation,
     request_remote_stop,
 )
+from foundation.proc.command_result import CommandResult
+from foundation.web.error_model import ApiError
 
 
 CLAIM = {"claim_id": "lease-1", "claim_generation": 3}
@@ -145,7 +145,7 @@ def test_irreversible_execution_requires_the_device_claim_that_authorised_it():
 
 
 def test_irreversible_execution_verifies_live_claim_and_distinct_task_generation(tmp_path):
-    from foundation.device_claims import DeviceClaimRegistry
+    from foundation.devices.claims import DeviceClaimRegistry
 
     registry = DeviceClaimRegistry(tmp_path / "claims.sqlite3")
     acquired, records = registry.acquire(

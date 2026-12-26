@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from features.cluster.device_operations.api import _wait_for_command
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 def _failed_repository(result: dict, error: str):

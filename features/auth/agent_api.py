@@ -12,8 +12,8 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from foundation.auth.constants import AGENT_SCOPES, CurrentUser
-from foundation.error_model import ApiError
-from foundation.responses import error_response
+from foundation.web.error_model import ApiError
+from foundation.web.responses import error_response
 
 from .access import (
     get_authenticated_user,
@@ -133,7 +133,7 @@ async def auth_agent_enroll(request: Request, req: dict):
     # Use the trusted-proxy-aware resolver — behind nginx/Traefik
     # every enrollment would otherwise share the proxy's IP and one build
     # server's failures rate-limit all the others.
-    from foundation.networking import get_client_ip
+    from foundation.net.networking import get_client_ip
 
     source_ip = get_client_ip(request)
     retry_after = auth_service.auth_retry_after("agent-enroll", "code", source_ip)

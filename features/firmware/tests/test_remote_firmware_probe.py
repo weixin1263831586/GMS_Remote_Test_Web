@@ -9,8 +9,8 @@ import pytest
 
 from features.firmware import api_helpers, burn_helpers, firmware_api
 from features.firmware.upload_transport import controller_firmware_for_source_flash
-from foundation.command_result import CommandResult
-from foundation.error_model import ApiError
+from foundation.proc.command_result import CommandResult
+from foundation.web.error_model import ApiError
 
 
 class _Ssh:

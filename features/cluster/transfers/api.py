@@ -27,8 +27,8 @@ from features.reports import (
     test_report_db,
     tradefed_result_folder_name,
 )
-from foundation.archives import is_complete_archive_file
-from foundation.error_model import ApiError, record_internal_error
+from foundation.storage.archives import is_complete_archive_file
+from foundation.web.error_model import ApiError, record_internal_error
 
 from ..api import _authenticate, _require_cluster_enabled, service
 from ..config import configured_max_bytes
@@ -118,18 +118,15 @@ def _known_suite(worker_id: str, suite_path: str) -> dict:
 
 
 def _local_worker_config(data_root: Path):
-    from worker.config import WorkerConfig
+    from foundation.ports.local_worker import LocalWorkerConfig
 
     from ..local_bridge import _suite_roots
 
-    config = WorkerConfig.__new__(WorkerConfig)
-    config.suite_roots = _suite_roots()
-    config.data_root = data_root
-    return config
+    return LocalWorkerConfig(suite_roots=_suite_roots(), data_root=data_root)
 
 
 def _complete_local_report_export(transfer: dict) -> dict:
-    from worker.suite_actions import prepare_suite_export
+    from foundation.ports.local_worker import prepare_suite_export
 
     metadata = transfer.get("metadata") or {}
     config = _local_worker_config(_report_copy_local_root())
@@ -186,7 +183,7 @@ def _complete_local_report_export(transfer: dict) -> dict:
 
 
 def _import_report_to_local_worker(transfer: dict) -> dict:
-    from worker.suite_actions import import_suite_report
+    from foundation.ports.local_worker import import_suite_report
 
     metadata = transfer.get("metadata") or {}
     source = (_transfer_root() / str(transfer.get("relative_path") or "")).resolve()

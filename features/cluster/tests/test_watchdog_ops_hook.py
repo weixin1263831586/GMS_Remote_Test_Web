@@ -16,7 +16,7 @@ class WatchdogHookTests(unittest.TestCase):
         repository.list_worker_tests.return_value = []
         service = ClusterService(repository, offline_seconds=45)
         with mock.patch(
-            "foundation.ops_port.record_incident",
+            "foundation.ports.ops.record_incident",
             return_value={"event": {}, "suppressed": False},
         ) as incident:
             service.list_workers()
@@ -35,7 +35,7 @@ class WatchdogHookTests(unittest.TestCase):
         repository.list_worker_tests.return_value = []
         service = ClusterService(repository, offline_seconds=45)
         with mock.patch(
-            "foundation.ops_port.record_incident", side_effect=RuntimeError("boom")
+            "foundation.ports.ops.record_incident", side_effect=RuntimeError("boom")
         ):
             workers = service.list_workers()  # must not raise
         self.assertEqual(workers[0]["status"], "offline")

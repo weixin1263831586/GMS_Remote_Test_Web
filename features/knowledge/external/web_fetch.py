@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request
 
-from foundation.outbound import open_outbound, resolve_outbound_target
+from foundation.net.outbound import open_outbound, resolve_outbound_target
 
 
 MAX_BYTES = 12 * 1024 * 1024

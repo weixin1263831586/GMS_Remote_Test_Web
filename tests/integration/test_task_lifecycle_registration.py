@@ -24,8 +24,8 @@ import features.test_execution.suite_tasks
 from features.gms.repository import connect as connect_gms
 from features.gms.sources import SOURCES
 from features.redmine.repository import RedmineAgentDB
-from foundation.database import connect_sqlite
-from foundation.task_lifecycle import (
+from foundation.storage.database import connect_sqlite
+from foundation.task_runtime.lifecycle import (
     TaskPhase,
     can_cancel,
     can_resume,
@@ -35,8 +35,8 @@ from foundation.task_lifecycle import (
     task_kind,
     validate_transition,
 )
-from foundation.task_registry import TaskRegistry
 from foundation.task_runtime.mirror import bind_task_registry, flush_task_outbox
+from foundation.task_runtime.registry import TaskRegistry
 
 
 class RegisteredContractTests(unittest.TestCase):

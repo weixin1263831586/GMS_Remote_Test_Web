@@ -19,7 +19,7 @@ from features.cluster.config import ClusterConfig
 from features.cluster.models import WorkerHeartbeat
 from features.cluster.repository import ClusterRepository
 from features.cluster.service import ClusterService
-from foundation.log_setup import correlated_logs
+from foundation.observability.log_setup import correlated_logs
 
 
 class ClusterRepositoryTests(unittest.TestCase):
@@ -173,7 +173,7 @@ class ClusterRepositoryTests(unittest.TestCase):
         cluster_api.cluster_service = ClusterService(self.repo)
         try:
             app = FastAPI()
-            from foundation.error_model import register_api_error_handler
+            from foundation.web.error_model import register_api_error_handler
             register_api_error_handler(app)
             app.include_router(cluster_api.router)
             with patch(
@@ -250,7 +250,7 @@ class ClusterRepositoryTests(unittest.TestCase):
         cluster_api.cluster_service = ClusterService(self.repo)
         try:
             app = FastAPI()
-            from foundation.error_model import register_api_error_handler
+            from foundation.web.error_model import register_api_error_handler
             register_api_error_handler(app)
             app.include_router(cluster_api.router)
             with patch.object(
@@ -285,7 +285,7 @@ class ClusterRepositoryTests(unittest.TestCase):
         cluster_api.cluster_service = ClusterService(self.repo)
         try:
             app = FastAPI()
-            from foundation.error_model import register_api_error_handler
+            from foundation.web.error_model import register_api_error_handler
             register_api_error_handler(app)
             app.include_router(cluster_api.router)
             with TestClient(app) as client:
@@ -334,7 +334,7 @@ class ClusterRepositoryTests(unittest.TestCase):
         cluster_api.cluster_service = ClusterService(self.repo)
         try:
             app = FastAPI()
-            from foundation.error_model import register_api_error_handler
+            from foundation.web.error_model import register_api_error_handler
             register_api_error_handler(app)
             app.include_router(cluster_api.router)
             tokens_path = Path(self.temp.name) / "cluster.json"
@@ -365,7 +365,7 @@ class ClusterRepositoryTests(unittest.TestCase):
         cluster_api.cluster_service = ClusterService(self.repo)
         try:
             app = FastAPI()
-            from foundation.error_model import register_api_error_handler
+            from foundation.web.error_model import register_api_error_handler
             register_api_error_handler(app)
             app.include_router(cluster_api.router)
             with patch.dict(
@@ -600,7 +600,7 @@ class ClusterRepositoryTests(unittest.TestCase):
         cluster_api.cluster_service = ClusterService(self.repo)
         try:
             app = FastAPI()
-            from foundation.error_model import register_api_error_handler
+            from foundation.web.error_model import register_api_error_handler
             register_api_error_handler(app)
             app.include_router(cluster_api.router)
             with patch("features.cluster.jobs.api._authenticate", return_value=None), TestClient(app) as client:
@@ -661,7 +661,7 @@ class ClusterRepositoryTests(unittest.TestCase):
         cluster_api.cluster_service = ClusterService(self.repo)
         try:
             app = FastAPI()
-            from foundation.error_model import register_api_error_handler
+            from foundation.web.error_model import register_api_error_handler
             register_api_error_handler(app)
             app.include_router(cluster_api.router)
             with patch("features.cluster.artifacts_api._authenticate", return_value=None), TestClient(app) as client:
@@ -758,7 +758,7 @@ class ClusterRepositoryTests(unittest.TestCase):
         cluster_api.cluster_service = ClusterService(self.repo)
         try:
             app = FastAPI()
-            from foundation.error_model import register_api_error_handler
+            from foundation.web.error_model import register_api_error_handler
             register_api_error_handler(app)
             app.include_router(cluster_api.router)
             with patch(
@@ -965,7 +965,7 @@ class ClusterRepositoryTests(unittest.TestCase):
         cluster_api.cluster_service = ClusterService(self.repo)
         try:
             app = FastAPI()
-            from foundation.error_model import register_api_error_handler
+            from foundation.web.error_model import register_api_error_handler
             register_api_error_handler(app)
             app.include_router(cluster_api.router)
             tokens_path = Path(self.temp.name) / "cluster.json"
@@ -1008,7 +1008,7 @@ class ClusterRepositoryTests(unittest.TestCase):
         cluster_api.cluster_service = svc
         try:
             app = FastAPI()
-            from foundation.error_model import register_api_error_handler
+            from foundation.web.error_model import register_api_error_handler
             register_api_error_handler(app)
             app.include_router(cluster_api.router)
             with TestClient(app) as client:

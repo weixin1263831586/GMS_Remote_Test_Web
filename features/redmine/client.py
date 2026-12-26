@@ -29,9 +29,16 @@ from features.redmine.utils import (
     extract_redmine_issue_id_from_text,
     to_iso8601,
 )
-from foundation.cache import TTLCache
-from foundation.outbound_aiohttp import create_async_http_session
-from foundation.timestamps import as_utc, instant_order_key, local_calendar_date, local_clock, try_parse_utc, utc_iso
+from foundation.net.outbound_aiohttp import create_async_http_session
+from foundation.observability.timestamps import (
+    as_utc,
+    instant_order_key,
+    local_calendar_date,
+    local_clock,
+    try_parse_utc,
+    utc_iso,
+)
+from foundation.storage.cache import TTLCache
 
 
 logger = logging.getLogger(__name__)

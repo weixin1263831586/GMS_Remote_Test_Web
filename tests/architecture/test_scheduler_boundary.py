@@ -1,4 +1,4 @@
-"""Architecture rule: periodic background loops come from foundation.tasks.
+"""Architecture rule: periodic background loops come from foundation.task_runtime.tasks.
 
 A function that keeps running an unbounded ``while`` loop with a sleep or a
 ``wait()`` in its body is either a periodic loop (a scheduler) or one of the
@@ -6,7 +6,7 @@ registered loop kinds that are not schedulers: waiting for a condition with a
 deadline, relaying a stream, a per-task heartbeat, a watchdog, or the main loop
 of a dedicated process.
 
-Periodic loops must use ``foundation.tasks.run_periodic`` (asyncio),
+Periodic loops must use ``foundation.task_runtime.tasks.run_periodic`` (asyncio),
 ``run_periodic_sync`` (threads) or ``WallClockTrigger`` for fixed local times,
 so pacing, stop handling, error isolation and the missed-run policy come from
 one contract instead of being re-derived per loop. New unregistered loops fail
@@ -46,8 +46,7 @@ ALLOWED_LOOPS: dict[tuple[str, str], tuple[str, str, str]] = {
     ("foundation/documents/parser.py", "_parse_isolated"): (
         OPERATION_POLL, "forwards decoder progress while one isolated PDF parse is in flight", "features/knowledge/tests",
     ),
-    ("foundation/fastboot_workflow.py", "_wait_for_mode"): (CONDITION, "polls adb/fastboot until the device reaches a mode", "features/firmware/tests"),
-    ("foundation/loop_watchdog.py", "_watch"): (WATCHDOG, "measures event-loop lag around its own sleep", "tests/unit/test_loop_watchdog.py"),
+    ("foundation/proc/loop_watchdog.py", "_watch"): (WATCHDOG, "measures event-loop lag around its own sleep", "tests/unit/test_loop_watchdog.py"),
     ("foundation/ssh_runtime/executor.py", "run"): (PUMP, "drains a Paramiko channel until exit and deadline", "features/system/tests/test_ssh_executor.py"),
     ("foundation/ssh_runtime/executor.py", "run_stream"): (PUMP, "streaming drain of a Paramiko channel", "features/system/tests/test_ssh_executor.py"),
     ("features/assistant/test_runs.py", "_monitor_agent_run"): (OPERATION_POLL, "watches one assistant test run until a terminal state; ends with the run", "features/assistant/tests"),
@@ -57,34 +56,18 @@ ALLOWED_LOOPS: dict[tuple[str, str], tuple[str, str, str]] = {
     ("features/build/api.py", "_event_stream"): (PUMP, "streams one build log over SSE until client disconnect or log completion", "features/build/tests"),
     ("features/devices/aoa/api.py", "record_stream_ws"): (PUMP, "receive side of one AOA record WebSocket; ends with the socket", "features/devices/tests"),
     ("features/firmware/upload_transport.py", "upload_firmware_to_test_host"): (OPERATION_POLL, "reports progress while one upload is in flight", "features/firmware/tests"),
-    ("features/firmware/local_flash.py", "_wait_erase_location"): (CONDITION, "probes rockusb loader/maskrom location until deadline", "features/firmware/tests"),
-    ("features/firmware/usbip_transport.py", "wait_for_single_rockusb_loader"): (CONDITION, "waits for exactly one rockusb loader", "features/firmware/tests"),
-    ("features/firmware/usbip_transport.py", "wait_for_rockusb_loader_exit"): (CONDITION, "waits for the loader device to leave", "features/firmware/tests"),
-    ("features/firmware/usbip_transport.py", "wait_for_adb_devices"): (CONDITION, "waits for adb devices to reappear", "features/firmware/tests"),
     ("foundation/ai/transport.py", "post_chat"): (OPERATION_POLL, "watches one provider POST in flight so a stop can close the session early", "features/kkagent/tests"),
-    ("foundation/agent_runtime/session.py", "_poll_stop"): (HEARTBEAT, "watches one headless invocation for its stop signal", "features/kkagent/tests"),
     ("features/redmine/analysis/kkagent/analyzer.py", "_run_configured_stream"): (PUMP, "reads stdout/stderr of one analyzer process until EOF or deadline", "features/redmine/tests"),
-    ("features/redmine/analysis/kkagent/evidence_preflight.py", "_wait_cancel_flag"): (HEARTBEAT, "watches one preflight process for cancellation", "features/redmine/tests"),
     ("features/redmine/daily_brief/cancellation.py", "analyze_with_persisted_cancel"): (HEARTBEAT, "watches one analysis for a persisted cancel flag", "features/redmine/tests"),
     ("features/redmine/daily_brief/worker.py", "worker_loop"): (PROCESS_MAIN, "dedicated worker process: lease-claimed jobs, per-owner fairness, stop-event-interruptible idle", "features/redmine/tests"),
     ("features/redmine/daily_brief/worker.py", "retry_source_init"): (HEARTBEAT, "retries source initialisation for the life of the worker process", "features/redmine/tests"),
-    ("features/redmine/evidence/service.py", "wait_for_snapshot"): (CONDITION, "waits for one snapshot to finish", "features/redmine/tests"),
     ("features/system/api.py", "websocket_endpoint"): (PUMP, "receive loop of one client WebSocket with heartbeat; ends with the socket", "tests/integration"),
-    ("features/system/host/ssh.py", "_healthy"): (CONDITION, "probes one SSH connection with a deadline", "features/system/tests"),
-    ("features/system/host/terminal/output.py", "_terminate_child"): (CONDITION, "waits for a terminal child to exit after SIGTERM", "features/system/tests"),
     ("features/system/host/terminal/output.py", "run"): (PUMP, "terminal output pump of one session", "features/system/tests"),
     ("features/test_execution/status_api.py", "log_stream"): (PUMP, "streams one owner-bound durable job event cursor until terminal", "features/test_execution/tests"),
-    ("foundation/adb/proxy.py", "_wait_for_devices_gone"): (CONDITION, "waits for proxied devices to disappear", "worker/tests"),
-    ("worker/device_actions.py", "_wait_until_single_loader"): (CONDITION, "waits for exactly one rockusb loader after reboot loader", "worker/tests"),
-    ("worker/aoa_actions.py", "_wait_adb_state"): (CONDITION, "waits for one adb state", "worker/tests"),
-    ("worker/aoa_semantics.py", "run_semantic_sequence"): (CONDITION, "runs one semantic step until its condition holds", "worker/tests"),
-    ("worker/aoa_semantics.py", "wait_condition"): (CONDITION, "waits for one semantic condition", "worker/tests"),
     ("worker/aoa_session.py", "debug_steps"): (HEARTBEAT, "executes the steps of one AOA debug session", "worker/tests"),
-    ("worker/aoa_session.py", "prepare"): (CONDITION, "polls USB re-enumeration until a replacement AOA handle is ready or deadline expires", "worker/tests"),
     ("worker/app.py", "run"): (PROCESS_MAIN, "Worker process main loop: register, heartbeat, poll and ack commands", "worker/tests"),
     ("worker/command_events.py", "_run"): (PUMP, "ordered batch uploader of the command event queue", "worker/tests"),
     ("worker/device_actions.py", "flash_firmware"): (OPERATION_POLL, "reports progress while one burn is in flight", "worker/tests"),
-    ("worker/firmware_recovery.py", "wait_for_boot_identity"): (CONDITION, "waits for a device to boot", "worker/tests"),
     ("bootstrap/lifecycle.py", "_dispatch_usb_events"): (PUMP, "forwards queued USB events to WebSocket clients", "tests/integration"),
 }
 
@@ -182,7 +165,7 @@ class SchedulerBoundaryTests(unittest.TestCase):
                     entry = ALLOWED_LOOPS.get((relative, function))
                     if entry is None:
                         violations.append(
-                            f"{relative}:{function} hand-rolled periodic loop; use foundation.tasks "
+                            f"{relative}:{function} hand-rolled periodic loop; use foundation.task_runtime.tasks "
                             "(run_periodic / run_periodic_sync / WallClockTrigger) or register it "
                             "with a documented loop kind"
                         )

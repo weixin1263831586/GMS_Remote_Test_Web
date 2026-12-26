@@ -3,9 +3,9 @@ from foundation.aoa.calibration import TouchMapping, complete_context, context_m
 from foundation.aoa.certification import FAMILY_KEYS
 from foundation.aoa.display import display_contexts
 from foundation.aoa.semantics import compile_plan, validate_plan
-from foundation.error_model import ApiError
 from foundation.ports import cluster as cluster_port
 from foundation.ports.cluster import get_cluster_service
+from foundation.web.error_model import ApiError
 
 from .calibrations import calibration_store
 from .certifications import certification_store

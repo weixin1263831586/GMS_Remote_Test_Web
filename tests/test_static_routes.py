@@ -5,8 +5,8 @@ from unittest import mock
 
 import pytest
 
-from foundation import static_routes
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
+from foundation.web import static_routes
 
 
 def _config(enabled=True, routes=None):

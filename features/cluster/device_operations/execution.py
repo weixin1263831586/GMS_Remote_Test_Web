@@ -6,11 +6,11 @@ import json
 import logging
 import subprocess
 
-from foundation.error_model import ApiError
-from foundation.remote_execution import (
+from foundation.net.remote_execution import (
     begin_remote_execution,
     finalize_device_execution,
 )
+from foundation.web.error_model import ApiError
 
 from ..operation_guards import DeviceClaimConflictError, release_current_operation_claim
 from ..operation_guards import (
@@ -164,7 +164,7 @@ def request_digest(worker_id: str, devices: list[str], payload: dict, owner_id: 
     if payload.get("verify_wifi"):
         import hmac
 
-        from foundation.secrets import derive_application_key
+        from foundation.security.secrets import derive_application_key
 
         return hmac.new(derive_application_key("wifi-operation-digest-v1"), canonical.encode(), hashlib.sha256).hexdigest()
     return hashlib.sha256(canonical.encode()).hexdigest()

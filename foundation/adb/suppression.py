@@ -28,9 +28,9 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from foundation.aoa.profile import MAX_AOA_OPERATION_SECONDS
-from foundation.config_paths import runtime_tmp_root
-from foundation.private_config import atomic_write_json
-from foundation.runtime_env import env_get
+from foundation.config.paths import runtime_tmp_root
+from foundation.config.private import atomic_write_json
+from foundation.config.runtime_env import env_get
 
 
 # One AOA session may legitimately run up to MAX_AOA_OPERATION_SECONDS;

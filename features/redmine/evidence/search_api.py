@@ -48,7 +48,7 @@ from features.redmine.evidence.service import (
     _ZIP_MEMBER_V2_RE,
 )
 from features.redmine.evidence.store import owner_evidence_store
-from foundation.errors import handle_api_errors
+from foundation.web.errors import handle_api_errors
 
 
 router = APIRouter(prefix="/api/redmine-agent")

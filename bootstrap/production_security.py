@@ -7,10 +7,10 @@ from urllib.parse import urlsplit
 from features.auth import authentication_required, secure_cookies_enabled
 from features.cluster import worker_tokens
 from features.system.agent_package.signing import skill_verify_key_b64
-from foundation.runtime_env import bootstrap_token, env_secret, env_text, metrics_token
-from foundation.runtime_settings import allowed_origins, is_production_environment
-from foundation.secrets import validate_secret_configuration
-from foundation.security_audit import security_audit_logger
+from foundation.config.runtime_env import bootstrap_token, env_secret, env_text, metrics_token
+from foundation.config.runtime_settings import allowed_origins, is_production_environment
+from foundation.security.audit import security_audit_logger
+from foundation.security.secrets import validate_secret_configuration
 
 
 def _require_secret(name: str, value: str, minimum: int = 32) -> None:

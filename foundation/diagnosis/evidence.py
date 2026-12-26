@@ -22,7 +22,7 @@ import hashlib
 import json
 import re
 
-from foundation.redaction import redact_sensitive_text
+from foundation.security.redaction import redact_sensitive_text
 
 
 _PATTERNS = (

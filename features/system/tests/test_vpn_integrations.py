@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from features.system.models import VPNConnectRequest
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 class VpnIntegrationTests(unittest.TestCase):

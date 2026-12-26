@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import shlex
 
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 from ..deployment.execution import run
 

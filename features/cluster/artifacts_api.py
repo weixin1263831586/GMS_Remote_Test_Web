@@ -12,18 +12,18 @@ from pathlib import Path
 
 from fastapi import APIRouter, Header, Query, Request
 
-from foundation.error_model import ApiError
-from foundation.evidence_delivery import (
+from foundation.config.private import atomic_binary_output
+from foundation.observability.evidence_delivery import (
     pinned_evidence_handoff,
     pinned_evidence_response,
 )
-from foundation.files import (
+from foundation.storage.files import (
     EvidenceDigestMismatchError,
     EvidenceFileChangedError,
     open_regular_file,
 )
-from foundation.private_config import atomic_binary_output
 from foundation.transfer.uploads import stream_merge_chunks
+from foundation.web.error_model import ApiError
 
 from .api import _authenticate, service
 from .config import configured_max_bytes

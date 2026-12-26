@@ -4,16 +4,17 @@ import asyncio
 import functools
 import inspect
 import logging
+from pathlib import Path
 from typing import Any
 
 from fastapi.responses import JSONResponse
 
-from foundation.error_model import ApiError
-from foundation.responses import error_response
-from foundation.responses import ssh_connection_failed_response as _ssh_connection_failed_response
+from foundation.net.websocket_registry import notification_targets, send_notification
+from foundation.observability.timestamps import utc_iso
 from foundation.ssh_runtime.connection import acquire_ssh_async
-from foundation.timestamps import utc_iso
-from foundation.websocket_registry import notification_targets, send_notification
+from foundation.web.error_model import ApiError
+from foundation.web.responses import error_response
+from foundation.web.responses import ssh_connection_failed_response as _ssh_connection_failed_response
 
 from . import runtime
 from .locks import device_lock_manager
@@ -45,21 +46,9 @@ LOGIN_ASSETS = '''<link rel="stylesheet" href="/static/css/theme.css">
 <script src="/static/js/embedded-ui/detail-list.js" defer></script>
 <script src="/static/js/pages/device-review-login.js" defer></script>'''
 
-LOGIN_PANEL = '''<div id="review-login-modal" class="modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="review-login-title">
-<section class="modal-content modal-xs tech-dialog tech-dialog--review-login" tabindex="-1">{{MODAL_PERIMETER}}
-<div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 id="review-login-title" class="modal-title">登录审批账号</h2></div><button type="button" id="review-login-close" class="modal-close" aria-label="关闭">&times;</button>{{MODAL_HEADER_RULE}}</div>
-<form id="review-login-form" class="modal-body modal-stack">
-<p id="review-login-message" class="tech-intro">请登录发起申请的 Agent 所属平台账号后查看和批准请求。</p>
-<label for="review-login-username">申请 Agent 所属平台账号</label>
-<input id="review-login-username" name="username" placeholder="平台用户名或 SSH用户@客户端IP" autocomplete="username" autofocus required>
-<label for="review-login-password">密码</label>
-<span class="password-input-wrap"><input id="review-login-password" name="password" type="password" autocomplete="current-password" required><button type="button" class="password-visibility-toggle" data-click="togglePasswordVisibility" data-r0="el" aria-controls="review-login-password" aria-label="显示密码" title="显示密码"></button></span>
-<p id="review-login-error" role="alert"></p>
-</form><div class="modal-actions tech-dialog-actions">
-<span class="tech-footer-decoration" aria-hidden="true"></span>
-<button id="review-login-cancel" type="button" data-busy-size="plain">暂不登录</button>
-<button id="review-login-submit" class="btn-primary" form="review-login-form" type="submit" data-busy-size="long">登录并返回审批</button>
-</div></section></div>'''
+LOGIN_PANEL = (
+    Path(__file__).resolve().parent / "ui" / "review-login-panel.html"
+).read_text(encoding="utf-8").strip()
 
 
 def iter_websocket_targets() -> list[tuple[str, Any]]:
@@ -407,7 +396,7 @@ async def broadcast_device_lock_update(device_ids: list | None = None):
         lock_msg = {'type': 'device_lock_update', 'devices': device_updates}
 
         # Also emit via EventBus so event-bus listeners are notified.
-        from foundation.events import EVENT_DEVICE_LOCK_CHANGED, event_bus
+        from foundation.observability.events import EVENT_DEVICE_LOCK_CHANGED, event_bus
 
         event_bus.emit(
             EVENT_DEVICE_LOCK_CHANGED,

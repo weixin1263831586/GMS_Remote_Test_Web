@@ -3,9 +3,9 @@
 from features.redmine.ai_execution_ledger import AIExecutionLedger
 from features.redmine.daily_brief.models import DailyBriefRun
 from features.redmine.daily_brief.repository import DailyBriefRepository, new_run_id
-from foundation.database import open_write_sqlite
-from foundation.task_registry import TaskRegistry
+from foundation.storage.database import open_write_sqlite
 from foundation.task_runtime.mirror import bind_task_registry, flush_task_outbox, stage_task_mirror
+from foundation.task_runtime.registry import TaskRegistry
 
 
 def _statuses(registry: TaskRegistry, owner_id: str, kind: str) -> list[str]:

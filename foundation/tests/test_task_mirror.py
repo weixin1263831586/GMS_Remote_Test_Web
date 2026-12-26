@@ -11,15 +11,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from foundation.database import connect_sqlite
-from foundation.task_lifecycle import (
+from foundation.storage.database import connect_sqlite
+from foundation.task_runtime.lifecycle import (
     TaskKindContract,
     TaskPhase,
     TaskScope,
     register_task_kind,
     unregister_task_kind,
 )
-from foundation.task_registry import TaskCapacityError, TaskRegistry, TaskRegistryError
 from foundation.task_runtime.mirror import (
     bind_task_registry,
     ensure_task_outbox,
@@ -27,6 +26,7 @@ from foundation.task_runtime.mirror import (
     reconcile_task_outbox_conflict,
     stage_task_mirror,
 )
+from foundation.task_runtime.registry import TaskCapacityError, TaskRegistry, TaskRegistryError
 
 
 def _register_probe_contracts() -> None:

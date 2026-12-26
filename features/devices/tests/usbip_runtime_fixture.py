@@ -10,7 +10,7 @@ from starlette.requests import Request
 
 from features.auth import CurrentUser
 from features.devices.runtime import configure_runtime
-from foundation.cache import TTLCache
+from foundation.storage.cache import TTLCache
 
 
 global_state = SimpleNamespace(

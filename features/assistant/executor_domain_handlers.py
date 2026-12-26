@@ -7,6 +7,7 @@ import logging
 from typing import Any
 
 from features.assistant.tools import registry
+from features.kkagent import is_ai_enabled
 from features.redmine import (
     bounded_stale_days,
     display_names_from_mapping,
@@ -15,8 +16,8 @@ from features.redmine import (
     norm_name,
 )
 from features.users import owner_id_from_request
-from foundation.redaction import redact_sensitive_text
-from foundation.timestamps import local_calendar_date
+from foundation.observability.timestamps import local_calendar_date
+from foundation.security.redaction import redact_sensitive_text
 
 from .response import ToolResult
 from .response import (
@@ -93,7 +94,7 @@ class DomainQueryHandlersMixin:
             "ubuntu_user": config.get("ubuntu_user"),
             "local_server": config.get("local_server"),
             "suites_path": config.get("suites_path"),
-            "ai_enabled": bool((config.get("ai_models") or {}).get("enabled")),
+            "ai_enabled": is_ai_enabled(config),
             "opengrok": bool((config.get("opengrok") or {}).get("base_url")),
         }
         lines = [f"- {k}: {v}" for k, v in safe.items()]

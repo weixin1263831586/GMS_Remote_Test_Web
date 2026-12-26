@@ -12,7 +12,7 @@ from starlette.requests import Request
 from features.auth import CurrentUser
 from features.devices import management_api
 from features.devices.inventory import management as management_inventory
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 from tests.support.cluster_doubles import service_double
 
 

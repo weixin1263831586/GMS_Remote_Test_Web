@@ -36,13 +36,13 @@ from features.users import (
     get_client_ip,
     resolve_tailscale_device_host,
 )
-from foundation.common_utils import CommonUtils
 from foundation.config import config_manager
-from foundation.error_model import ApiError, record_internal_error
-from foundation.errors import handle_api_errors
-from foundation.processes import run_checked_command
-from foundation.responses import error_response, success_response
+from foundation.proc.processes import run_checked_command
 from foundation.ssh_runtime.connection import acquire_ssh_async
+from foundation.tradefed.common_utils import CommonUtils
+from foundation.web.error_model import ApiError, record_internal_error
+from foundation.web.errors import handle_api_errors
+from foundation.web.responses import error_response, success_response
 
 
 logger = logging.getLogger(__name__)

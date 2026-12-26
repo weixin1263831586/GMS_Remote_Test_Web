@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import ast
-import importlib
 from pathlib import Path
 
 
@@ -31,21 +30,14 @@ def test_foundation_ports_has_no_upward_imports() -> None:
     assert not violations, "Upward imports in foundation/ports:\n" + "\n".join(violations)
 
 
-def test_ports_legacy_shims_preserve_module_identity() -> None:
-    pairs = [
-        ("foundation.automation_port", "foundation.ports.automation"),
-        ("foundation.devices_port", "foundation.ports.devices"),
-        ("foundation.ops_port", "foundation.ports.ops"),
-        ("foundation.system_event_port", "foundation.ports.system_event"),
-    ]
-    for legacy, canonical in pairs:
-        assert importlib.import_module(legacy) is importlib.import_module(canonical)
-
-
 def test_retired_ports_legacy_shims_are_absent() -> None:
     retired = (
-        "foundation/cluster_port.py",
-        "foundation/cluster_contracts.py",
+        'foundation/cluster_port.py',
+        'foundation/cluster_contracts.py',
+        'foundation/automation_port.py',
+        'foundation/devices_port.py',
+        'foundation/ops_port.py',
+        'foundation/system_event_port.py',
     )
     remaining = [p for p in retired if (REPO_ROOT / p).exists()]
-    assert not remaining, f"Retired ports shims still present: {remaining}"
+    assert not remaining, f'Retired ports shims still present: {remaining}'

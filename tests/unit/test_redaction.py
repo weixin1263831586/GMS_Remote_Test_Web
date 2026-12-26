@@ -1,4 +1,4 @@
-"""Unit tests: foundation.redaction 边界行为。
+"""Unit tests: foundation.security.redaction 边界行为。
 
 覆盖外部深度评审指出的两类问题：
 - 含空格/引号的自由文本凭据此前只在第一个空格前脱敏（P1）；
@@ -13,8 +13,8 @@ import sys
 from pathlib import Path
 from unittest.mock import Mock
 
-import foundation.redaction as redaction
-from foundation.redaction import redact_sensitive_data, redact_sensitive_text
+import foundation.security.redaction as redaction
+from foundation.security.redaction import redact_sensitive_data, redact_sensitive_text
 
 
 def test_quoted_value_with_spaces_is_fully_redacted():
@@ -150,7 +150,7 @@ def test_long_identifiers_and_values_do_not_stall_redaction():
     # Run in a child so a quadratic-regex regression fails with a bounded
     # timeout instead of hanging the entire test runner.
     code = """
-from foundation.redaction import redact_sensitive_text
+from foundation.security.redaction import redact_sensitive_text
 for text in ('a' * 100_000, 'token' * 20_000, 'safe-' * 20_000):
     assert redact_sensitive_text(text) == text
 assert redact_sensitive_text('password=' + 'a' * 100_000) == 'password=***REDACTED***'

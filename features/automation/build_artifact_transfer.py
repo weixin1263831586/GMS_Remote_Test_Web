@@ -18,9 +18,9 @@ from typing import Any
 from urllib.parse import urlparse
 
 from features.automation.artifacts import open_jenkins_artifact, validate_jenkins_artifact_url
-from foundation.files import EvidenceFileChangedError
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
 from foundation.ssh_runtime.connection import stream_sftp_range
+from foundation.storage.files import EvidenceFileChangedError
 from foundation.transfer import (
     RangeCallableSource,
     publish_staged_file,
@@ -99,7 +99,7 @@ class _ArtifactStageRejectedError(Exception):
     """
 
 def _jenkins_config_from_run(run: dict[str, Any], fallback: dict[str, Any]) -> dict[str, Any]:
-    from foundation.outbound import same_http_origin
+    from foundation.net.outbound import same_http_origin
 
     jenkins = _run_jenkins_plan(run)
     config = dict(fallback or {})

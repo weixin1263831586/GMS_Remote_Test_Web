@@ -7,10 +7,10 @@ import sqlite3
 from contextlib import closing, contextmanager
 from datetime import timedelta
 
-from foundation.database import connect_readonly
-from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
-from foundation.sqlite_store import SqliteStore
-from foundation.timestamps import utc_iso, utc_now
+from foundation.observability.timestamps import utc_iso, utc_now
+from foundation.proc.sync import release_sync_lock, try_acquire_sync_lock
+from foundation.storage.database import connect_readonly
+from foundation.storage.sqlite_store import SqliteStore
 
 from .conflicts import SCAN_LAYOUT, scan_conflicts
 from .intelligence import understand_passages

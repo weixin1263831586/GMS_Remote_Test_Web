@@ -4,10 +4,10 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from foundation.archives import safe_extract_member_path
-from foundation.database import connect_sqlite
-from foundation.files import create_zip_from_directory
-from foundation.networking import parse_host_address
+from foundation.net.networking import parse_host_address
+from foundation.storage.archives import safe_extract_member_path
+from foundation.storage.database import connect_sqlite
+from foundation.storage.files import create_zip_from_directory
 from foundation.transfer.uploads import (
     copy_fileobj_to_path,
     merge_files_to_path,

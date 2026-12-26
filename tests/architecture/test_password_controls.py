@@ -4,7 +4,7 @@ from pathlib import Path
 
 from lxml import html
 
-from foundation.browser_assets import version_browser_assets
+from foundation.web.browser_assets import version_browser_assets
 
 
 ROOT = Path(__file__).resolve().parents[2]

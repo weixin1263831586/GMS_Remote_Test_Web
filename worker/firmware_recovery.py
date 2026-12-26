@@ -13,6 +13,7 @@ from foundation.aoa.recovery_policy import (
     require_firmware_digest,
     require_verified_recovery,
 )
+from foundation.task_runtime.tasks import poll_until
 
 from .aoa_usb import same_physical_usb_port
 
@@ -150,7 +151,13 @@ def wait_for_boot_identity(device_ids: list[str], port: str, delay: int, command
     # 初始锚定 absent（烧写后设备必然缺席），进入时不打"已等待 0 秒"噪音。
     last_situation = "absent"
     last_progress_at = started
-    while True:
+    last_device: dict = {}
+    last_state = None
+
+    def _probe() -> tuple[bool, None]:
+        nonlocal ready_since, absent_since, halfdead_since, boot_completed_at
+        nonlocal last_boot_probe_at, kick_count, last_kick_at
+        nonlocal last_situation, last_progress_at, last_device, last_state
         validate()
         now = time.monotonic()
         attached = {item["serial"]: item for item in probe()}
@@ -165,6 +172,8 @@ def wait_for_boot_identity(device_ids: list[str], port: str, delay: int, command
             )
         device = entry if same_port else {}
         state = device.get("state")
+        last_device = device
+        last_state = state
         ready = (device.get("transport") != "adb_proxy"
                  and state in _PASSABLE_STATES)
         if state == "unresponsive":
@@ -210,11 +219,11 @@ def wait_for_boot_identity(device_ids: list[str], port: str, delay: int, command
                             })
                 if (boot_completed_at is not None
                         and now - boot_completed_at >= _BOOT_COMPLETED_SETTLE_SECONDS):
-                    return
+                    return True, None
             settled_ready = now - ready_since
             elapsed_total = now - started
             if settled_ready >= delay or (elapsed_total >= delay and settled_ready >= min_settle):
-                return
+                return True, None
         else:
             boot_completed_at = None
             last_boot_probe_at = None
@@ -243,8 +252,7 @@ def wait_for_boot_identity(device_ids: list[str], port: str, delay: int, command
                         "phase": "waiting_boot", "index": 0, "total": command_count,
                         "command": f"已等待 {elapsed} 秒，等待设备在原 USB 端口 {port} 稳定就绪",
                     })
-                time.sleep(1)
-                continue
+                return False, None
             if situation == "absent":
                 text = (f"设备从原端口 {port} 消失（重枚举中），继续等待"
                         if last_situation != "absent" else
@@ -272,7 +280,15 @@ def wait_for_boot_identity(device_ids: list[str], port: str, delay: int, command
                 last_progress_at = now
                 on_event({"phase": "waiting_boot", "index": 0,
                           "total": command_count, "command": text})
-        time.sleep(1)
+        return False, None
+
+    poll_until(
+        _probe,
+        timeout=float("inf"),
+        interval=1.0,
+        monotonic=lambda: 0.0,
+        sleep=time.sleep,
+    )
 
 
 def validate_preflash(snapshot: dict, devices: list[str], validate, probe, *, firmware_sha256="") -> None:
@@ -404,7 +420,7 @@ def validate_manual_gsi_preflash(snapshot, devices, validate, probe, hashes, gki
 
 def recover_manual_gsi(flash_result, snapshot, devices, validate, execute, on_event=None, **kwargs):
     """Reuse the recovery executor; skip HID when ADB is healthy."""
-    from foundation.processes import run_local_command
+    from foundation.proc.processes import run_local_command
 
     from .device_actions import probe_devices
 

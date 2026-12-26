@@ -7,8 +7,8 @@ import time
 import uuid
 from pathlib import Path
 
-from foundation.error_model import ApiError
-from foundation.sqlite_store import SqliteStore
+from foundation.storage.sqlite_store import SqliteStore
+from foundation.web.error_model import ApiError
 
 
 class DebugStore(SqliteStore):

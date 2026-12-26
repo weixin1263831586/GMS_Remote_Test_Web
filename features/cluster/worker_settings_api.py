@@ -10,7 +10,7 @@ from features.auth import (
     require_elevated_admin_when_auth_required,
     require_role_when_auth_required,
 )
-from foundation.error_model import ApiError, record_internal_error
+from foundation.web.error_model import ApiError, record_internal_error
 
 from .api import _run_worker_command, service
 

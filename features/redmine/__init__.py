@@ -4,7 +4,7 @@ from typing import Any
 from fastapi import Path, Query, Request
 from fastapi.responses import JSONResponse
 
-from foundation.failure_identity import failure_identity
+from foundation.observability.failure_identity import failure_identity
 
 from .agent import RESOLVED_STATUSES
 from .api import (

@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 from features.redmine.analysis import MAX_FAILURE_LINES, _truncate
-from foundation.timestamps import utc_iso
+from foundation.observability.timestamps import utc_iso
 
 
 _ERROR_LINE_PATTERNS = [

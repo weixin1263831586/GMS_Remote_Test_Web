@@ -264,6 +264,7 @@
       "automation-wifi-enabled",
       "automation-wifi-ssid",
       "automation-wifi-ssid-field",
+      "automation-wifi-ssid-options",
       "automation-worker",
       "build-architecture",
       "build-artifact-rules",
@@ -455,7 +456,9 @@
     ]
   },
   "devices-console": {
-    "handlers": [],
+    "handlers": [
+      "togglePasswordVisibility"
+    ],
     "ids": [
       "baudrate-options",
       "binding-baudrate",
@@ -485,7 +488,17 @@
       "ports-section",
       "ports-tab",
       "refresh-ports",
-      "refresh-status"
+      "refresh-status",
+      "review-login-cancel",
+      "review-login-close",
+      "review-login-error",
+      "review-login-form",
+      "review-login-message",
+      "review-login-modal",
+      "review-login-password",
+      "review-login-submit",
+      "review-login-title",
+      "review-login-username"
     ]
   },
   "gerrit-dashboard": {
@@ -2114,7 +2127,11 @@
       "wifi-form",
       "wifi-modal",
       "wifi-password",
-      "wifi-ssid"
+      "wifi-profile-hint",
+      "wifi-ssid",
+      "wifi-ssid-combobox",
+      "wifi-ssid-listbox",
+      "wifi-ssid-toggle"
     ]
   }
 }

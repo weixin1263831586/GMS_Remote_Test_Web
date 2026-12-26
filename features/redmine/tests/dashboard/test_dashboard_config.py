@@ -7,8 +7,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from features.redmine.config import RedmineConfig as ConfigManager
-from foundation.runtime_config_store import RuntimeConfigStore
-from foundation.secrets import encrypt_secret
+from foundation.config.runtime_store import RuntimeConfigStore
+from foundation.security.secrets import encrypt_secret
 from tests.contract.snapshot_tools import read_shell_bundle
 
 

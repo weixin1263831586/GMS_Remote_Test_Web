@@ -5,8 +5,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from foundation import database
-from foundation.database import (
+from foundation.storage import database
+from foundation.storage.database import (
     connect_readonly,
     ensure_schema,
     invalidate_schema,
@@ -15,7 +15,7 @@ from foundation.database import (
     open_write_sqlite,
     sqlite_transaction,
 )
-from foundation.error_model import sqlite_dependency_error
+from foundation.web.error_model import sqlite_dependency_error
 
 
 def test_transaction_rolls_back_and_closes_connection_after_failure(tmp_path):

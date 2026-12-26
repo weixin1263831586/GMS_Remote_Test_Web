@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from features.cluster.repository import ClusterRepository
-from foundation.events import (
+from foundation.observability.events import (
     EVENT_WORKER_AVAILABILITY_CHANGED,
     event_bus,
 )

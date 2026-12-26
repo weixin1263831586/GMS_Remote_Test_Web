@@ -16,11 +16,11 @@ from fastapi import APIRouter, Request
 from features.auth import require_human_principal_when_auth_required
 from features.users import owner_id_from_request
 from foundation.config import TOOLS_DATA_FILE
-from foundation.error_model import ApiError
-from foundation.errors import handle_api_errors
-from foundation.private_config import write_private_json
-from foundation.responses import error_response, success_response
-from foundation.timestamps import parse_utc, utc_iso
+from foundation.config.private import write_private_json
+from foundation.observability.timestamps import parse_utc, utc_iso
+from foundation.web.error_model import ApiError
+from foundation.web.errors import handle_api_errors
+from foundation.web.responses import error_response, success_response
 
 
 logger = logging.getLogger(__name__)

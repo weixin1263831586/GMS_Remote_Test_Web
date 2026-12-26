@@ -6,9 +6,9 @@ from typing import Any
 from urllib.parse import urlparse
 
 from foundation.config import ConfigManager, settings
-from foundation.config_paths import ensure_owner_config_dir
-from foundation.secrets import decrypt_secret, encrypt_secret
-from foundation.timestamps import utc_iso
+from foundation.config.paths import ensure_owner_config_dir
+from foundation.observability.timestamps import utc_iso
+from foundation.security.secrets import decrypt_secret, encrypt_secret
 
 from .dashboard import (
     denormalize_redmine_dashboard_config,

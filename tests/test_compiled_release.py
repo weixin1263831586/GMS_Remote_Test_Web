@@ -14,8 +14,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from foundation.native_tools import compiled_worker_members, write_compiled_worker_manifest
-from foundation.runtime_settings import RuntimeSettings
+from foundation.config.runtime_settings import RuntimeSettings
+from foundation.media.native_tools import compiled_worker_members, write_compiled_worker_manifest
 from scripts.release import build_binary_release as release_builder
 from scripts.release import compiled_entry
 from scripts.release.verify_binary_tree import inspect

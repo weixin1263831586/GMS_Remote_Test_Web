@@ -14,8 +14,8 @@ import subprocess
 import tempfile
 from typing import Any, BinaryIO
 
-from foundation.files import evidence_byte_page, sha256_stream
-from foundation.processes import run_checked_command, run_output_file
+from foundation.proc.processes import run_checked_command, run_output_file
+from foundation.storage.files import evidence_byte_page, sha256_stream
 
 from .source_byte_cache import CachedBlob, byte_cache_key, source_byte_cache
 from .source_git_search import grep_matches

@@ -17,7 +17,7 @@ from features.email.service import send_email, split_emails
 
 def _fake_manager(email_cfg: dict):
     """构造一个内存 config manager，load_config 返回给定 email 段。"""
-    from foundation.secrets import encrypt_secret
+    from foundation.security.secrets import encrypt_secret
 
     stored = dict(email_cfg)
     if "password" in stored and "encrypted_password" not in stored:
@@ -53,7 +53,7 @@ class EmailPasswordResolutionTests(unittest.TestCase):
 
     def test_encrypted_password_is_decrypted(self):
         from features.email.config import email_password
-        from foundation.secrets import encrypt_secret
+        from foundation.security.secrets import encrypt_secret
 
         cfg = {"encrypted_password": encrypt_secret("smtp-auth-code")}
         self.assertEqual(email_password(cfg), "smtp-auth-code")
@@ -317,6 +317,53 @@ class SendEmailTests(unittest.TestCase):
         self.assertTrue(result["sent"])
         smtp.starttls.assert_called_once()
         smtp.login.assert_called_once()
+
+    @patch("features.email.transport.time.sleep")
+    @patch("features.email.transport.smtplib.SMTP_SSL")
+    def test_background_channel_retries_transient_disconnect(self, smtp_cls, sleep_mock):
+        smtp = smtp_cls.return_value.__enter__.return_value
+        smtp.sendmail.side_effect = [
+            smtplib.SMTPServerDisconnected("connection lost"),
+            {},
+        ]
+        result = send_email(
+            "a@x.com",
+            "告警",
+            "正文",
+            manager=_fake_manager(QIYE_CFG),
+            channel="ops",
+        )
+        self.assertTrue(result["sent"])
+        self.assertEqual(smtp.sendmail.call_count, 2)
+        sleep_mock.assert_called_once()
+
+    @patch("features.email.transport.time.sleep")
+    @patch("features.email.transport.smtplib.SMTP_SSL")
+    def test_background_channel_does_not_retry_auth_failure(self, smtp_cls, sleep_mock):
+        smtp = smtp_cls.return_value.__enter__.return_value
+        smtp.login.side_effect = smtplib.SMTPAuthenticationError(535, b"bad auth")
+        result = send_email(
+            "a@x.com",
+            "告警",
+            "正文",
+            manager=_fake_manager(QIYE_CFG),
+            channel="automation",
+        )
+        self.assertFalse(result["sent"])
+        self.assertEqual(smtp.login.call_count, 1)
+        sleep_mock.assert_not_called()
+
+    @patch("features.email.transport.smtplib.SMTP_SSL")
+    def test_probe_smtp_config_checks_connection_without_sending(self, smtp_cls):
+        from features.email.service import probe_smtp_config
+
+        smtp = smtp_cls.return_value.__enter__.return_value
+        res = probe_smtp_config(manager=_fake_manager(QIYE_CFG))
+        self.assertTrue(res["ok"])
+        smtp.ehlo.assert_called_once()
+        smtp.login.assert_called_once_with("me@rock-chips.com", "smtp-auth-code")
+        smtp.noop.assert_called_once()
+        smtp.sendmail.assert_not_called()
 
 
 if __name__ == "__main__":

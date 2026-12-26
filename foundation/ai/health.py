@@ -7,9 +7,9 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from foundation.cache import TTLCache
-from foundation.outbound import create_http_session
-from foundation.redaction import redact_sensitive_text
+from foundation.net.outbound import create_http_session
+from foundation.security.redaction import redact_sensitive_text
+from foundation.storage.cache import TTLCache
 
 from .schema import (
     auth_headers,
@@ -23,7 +23,7 @@ from .schema import (
 
 
 class ProviderCircuitBreaker:
-    """Lightweight provider circuit breaker backed by ``foundation.cache.TTLCache``."""
+    """Lightweight provider circuit breaker backed by ``foundation.storage.cache.TTLCache``."""
 
     def __init__(self, *, failure_threshold: int = 3, open_ttl: float = 30.0) -> None:
         self._failure_threshold = max(1, int(failure_threshold))

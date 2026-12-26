@@ -30,7 +30,7 @@ from _common import find_repo_root
 
 sys.path.insert(0, str(find_repo_root()))
 
-from foundation.outbound import create_http_session
+from foundation.net.outbound import create_http_session
 
 
 UNITS = {"proxy": "rk-vpn-proxy.service",

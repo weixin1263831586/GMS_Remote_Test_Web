@@ -12,9 +12,9 @@ import time
 from pathlib import Path, PurePosixPath
 
 from features.build.executor import BuildExecutionError, SshTmuxBuildBackend
-from foundation.files import sha256_file
-from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
-from foundation.timestamps import utc_iso
+from foundation.observability.timestamps import utc_iso
+from foundation.proc.sync import release_sync_lock, try_acquire_sync_lock
+from foundation.storage.files import sha256_file
 
 
 _SUFFIXES = ("log", "sh", "rc", "done")

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from features.test_execution import tradefed_results
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 
 
 class TradefedResultCacheTests(unittest.TestCase):
@@ -41,7 +41,7 @@ class TradefedResultCacheTests(unittest.TestCase):
         self.assertFalse(payload["cached"])
 
     def test_entries_expire_and_the_cache_stays_bounded(self):
-        from foundation.cache import TTLCache
+        from foundation.storage.cache import TTLCache
 
         original = tradefed_results._result_cache
         tradefed_results._result_cache = TTLCache(60, max_entries=tradefed_results._CACHE_MAX_ENTRIES)

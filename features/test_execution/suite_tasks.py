@@ -13,21 +13,21 @@ import tempfile
 import time
 from typing import Any
 
-from foundation.archives import (
-    derive_suite_dir_name_from_archive,
-    is_complete_archive_file,
-    sanitize_suite_dir_name,
-)
-from foundation.database import sqlite_transaction
-from foundation.processes import (
+from foundation.proc.processes import (
     process_identity_matches,
     process_start_token,
     settle_reader_future,
     start_async_process,
     terminate_process_tree,
 )
-from foundation.sqlite_store import SqliteStore
-from foundation.task_lifecycle import (
+from foundation.storage.archives import (
+    derive_suite_dir_name_from_archive,
+    is_complete_archive_file,
+    sanitize_suite_dir_name,
+)
+from foundation.storage.database import sqlite_transaction
+from foundation.storage.sqlite_store import SqliteStore
+from foundation.task_runtime.lifecycle import (
     TaskKindContract,
     TaskPhase,
     TaskScope,
@@ -37,7 +37,6 @@ from foundation.task_lifecycle import (
     task_identity,
     validate_transition,
 )
-from foundation.task_registry import TaskRegistryError
 from foundation.task_runtime.mirror import (
     bound_task_registry,
     ensure_task_outbox,
@@ -48,7 +47,8 @@ from foundation.task_runtime.mirror import (
     stage_task_mirror,
     summarize_task_outbox,
 )
-from foundation.tasks import run_owned_task, start_background_task
+from foundation.task_runtime.registry import TaskRegistryError
+from foundation.task_runtime.tasks import run_owned_task, start_background_task
 from foundation.transfer.artifact_commit import (
     backup_path,
     pending_path,

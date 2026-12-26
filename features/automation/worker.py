@@ -14,12 +14,12 @@ import threading
 import time
 from typing import Any
 
-from foundation.automation_port import AutomationWorkerStatus
 from foundation.config import config_manager
-from foundation.runtime_env import env_get
-from foundation.tasks import run_periodic, start_background_task
-from foundation.test_execution_options import validate_execution_options
-from foundation.timestamps import elapsed_seconds, utc_iso
+from foundation.config.runtime_env import env_get
+from foundation.observability.timestamps import elapsed_seconds, utc_iso
+from foundation.ports.automation import AutomationWorkerStatus
+from foundation.task_runtime.tasks import run_periodic, start_background_task
+from foundation.tradefed.execution_options import validate_execution_options
 
 
 logger = logging.getLogger(__name__)
@@ -414,7 +414,7 @@ def run_maintenance_sync(
     if not _last_ops_sweep_at or ops_now - _last_ops_sweep_at >= 60:
         _last_ops_sweep_at = ops_now
         try:
-            from foundation.ops_port import run_alert_sweep
+            from foundation.ports.ops import run_alert_sweep
 
             run_alert_sweep()
         except Exception:
@@ -423,7 +423,7 @@ def run_maintenance_sync(
     if not _last_disk_hygiene_at or ops_now - _last_disk_hygiene_at >= 3600:
         _last_disk_hygiene_at = ops_now
         try:
-            from foundation.ops_port import run_disk_hygiene
+            from foundation.ports.ops import run_disk_hygiene
 
             # 无人值守清扫：只动 .part 残片与过期上传临时目录；暂存固件
             # 保留给管理员显式清理（可能仍被排队回放引用）。
@@ -473,7 +473,7 @@ def _run_control_plane_sync(
     if stop_requested is not None and stop_requested.is_set():
         return {}
     try:
-        from foundation.automation_port import advancement_paused
+        from foundation.ports.automation import advancement_paused
 
         if advancement_paused():
             return {"paused_by_kill_switch": 1}
@@ -517,7 +517,7 @@ def advance_runs_sync(
     if stop_requested is not None and stop_requested.is_set():
         return {'advanced_runs': 0}
     try:
-        from foundation.automation_port import advancement_paused
+        from foundation.ports.automation import advancement_paused
 
         if advancement_paused():
             return {"advanced_runs": 0, "paused_by_kill_switch": 1}
@@ -553,7 +553,7 @@ def advance_runs_sync(
         # 每个认领边界都重查 kill-switch：暂停发生在循环中途时，
         # 不得继续认领后续 run。
         try:
-            from foundation.automation_port import advancement_paused
+            from foundation.ports.automation import advancement_paused
 
             if advancement_paused():
                 break
@@ -672,7 +672,7 @@ def _next_wake_interval_seconds(default_interval: int) -> float:
         return interval
     try:
         from features.automation.models import TERMINAL_STATUSES
-        from foundation.timestamps import parse_utc, utc_now
+        from foundation.observability.timestamps import parse_utc, utc_now
 
         now = utc_now()
         soonest = interval

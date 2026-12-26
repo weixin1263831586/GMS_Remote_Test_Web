@@ -32,7 +32,7 @@ from foundation.ai import (
     model_specs as model_specs,
 )
 from foundation.config import config_manager as _config_manager
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
 
 
 # These selectors refer to the host model table, which the catalog replaces.
@@ -174,6 +174,12 @@ _KKAGENT_CLIENT_RE = re.compile(r'^\s*client\s*=\s*["\']kkagent["\']\s*$', re.MU
 def normalize_agent_profile_name(value: Any) -> str:
     name = str(value or "").strip()
     return name if _PROFILE_NAME_RE.fullmatch(name) else ""
+
+
+def is_ai_enabled(config: dict[str, Any] | None = None) -> bool:
+    """Return whether AI models are enabled in the given config payload (or runtime config)."""
+    source = config if isinstance(config, dict) else {}
+    return bool((source.get("ai_models") or {}).get("enabled"))
 
 
 def list_agent_profiles(

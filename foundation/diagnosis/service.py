@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
-from foundation.tasks import run_owned_task
+from foundation.task_runtime.tasks import run_owned_task
 
 
 logger = logging.getLogger(__name__)

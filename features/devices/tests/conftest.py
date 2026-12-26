@@ -3,10 +3,10 @@
 import pytest
 
 from features.devices import device_lock_manager
-from foundation.device_claims import DeviceClaimRegistry
-from foundation.remote_execution import bind_remote_claim_verifier, bind_remote_execution_journal
-from foundation.task_registry import TaskRegistry
+from foundation.devices.claims import DeviceClaimRegistry
+from foundation.net.remote_execution import bind_remote_claim_verifier, bind_remote_execution_journal
 from foundation.task_runtime.mirror import bind_task_registry
+from foundation.task_runtime.registry import TaskRegistry
 
 
 @pytest.fixture(autouse=True)

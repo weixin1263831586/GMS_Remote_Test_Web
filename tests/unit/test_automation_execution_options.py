@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import pytest
 
 from features.automation.telemetry import run_progress
-from foundation.command_result import CommandResult
+from foundation.proc.command_result import CommandResult
 from foundation.task_runtime.execution_spec import ExecutionSpecError, build_argv_from_spec
-from foundation.test_execution_options import matches_device_selector, validate_execution_options
-from foundation.tradefed_progress import parse_progress_line
+from foundation.tradefed.execution_options import matches_device_selector, validate_execution_options
+from foundation.tradefed.progress import parse_progress_line
 from worker.runtime import prepare_test_devices
 
 
@@ -61,7 +61,7 @@ def test_preparation_budget_stops_before_another_command_and_reports_failure():
 
 
 def test_wake_screen_preparation_reuses_device_action_spec_and_verifies_unlock():
-    from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND
+    from foundation.devices.action_spec import WAKE_SCREEN_SHELL_COMMAND
 
     seen = []
 
@@ -199,7 +199,7 @@ def test_telemetry_stays_bound_to_owner_and_exact_attempt():
 
 
 def test_verified_wifi_requires_association_ip_and_validated_matching_network():
-    from foundation.device_action_spec import wifi_connection_verified
+    from foundation.devices.action_spec import wifi_connection_verified
 
     status = 'Wifi is connected to "Lab"\nWifiInfo: SSID: "Lab", IP: /192.168.1.20'
     good = 'NetworkAgentInfo{ Transports: WIFI Capabilities: INTERNET&VALIDATED SSID: "Lab" }'
@@ -223,7 +223,7 @@ def test_workflow_wifi_never_accepts_inline_credentials():
 
 
 def test_wifi_validation_never_uses_a_capability_name_from_ssid_or_another_transport():
-    from foundation.device_action_spec import wifi_connection_verified
+    from foundation.devices.action_spec import wifi_connection_verified
 
     status = 'Wifi is connected to "VALIDATED"\nWifiInfo: SSID: "VALIDATED", IP: /192.168.1.3'
     assert not wifi_connection_verified(

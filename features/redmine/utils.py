@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import PurePath
 from typing import Any
 
-from foundation.timestamps import try_parse_utc, utc_iso
+from foundation.observability.timestamps import try_parse_utc, utc_iso
 
 
 REDMINE_ISSUE_PATTERN = r'/issues/(\d+)'

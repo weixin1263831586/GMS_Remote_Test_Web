@@ -32,12 +32,12 @@ from features.auth import (
     require_permission_when_auth_required,
     validate_websocket_request,
 )
-from foundation.browser_assets import business_asset_response
-from foundation.error_model import ApiError
+from foundation.config.runtime_env import env_get
+from foundation.net.websocket_registry import WebSocketLimitExceededError, websocket_registry
 from foundation.ports.cluster import get_local_worker_id, run_worker_command
-from foundation.responses import success_response
-from foundation.runtime_env import env_get
-from foundation.websocket_registry import WebSocketLimitExceededError, websocket_registry
+from foundation.web.browser_assets import business_asset_response
+from foundation.web.error_model import ApiError
+from foundation.web.responses import success_response
 
 from .access import (
     SerialWriterClaim,

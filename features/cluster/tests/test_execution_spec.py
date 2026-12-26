@@ -10,13 +10,13 @@ from features.cluster.jobs.execution_spec import (
     parse_gms_auto_argv,
     resolve_gms_auto_script_path,
 )
-from foundation.error_model import ApiError
 from foundation.task_runtime.execution_spec import (
     ExecutionSpecError,
     build_device_args,
     build_preview_argv,
     find_tradefed_binary_in_dir,
 )
+from foundation.web.error_model import ApiError
 
 
 def _spec(**updates):

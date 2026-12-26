@@ -12,8 +12,8 @@ from features.auth import (
     require_elevated_admin_when_auth_required,
     require_human_principal_when_auth_required,
 )
-from foundation.errors import handle_api_errors
-from foundation.responses import error_response, success_response
+from foundation.web.errors import handle_api_errors
+from foundation.web.responses import error_response, success_response
 
 from ..support import (
     device_claim_conflict_response,

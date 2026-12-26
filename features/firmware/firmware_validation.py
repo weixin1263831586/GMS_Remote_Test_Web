@@ -6,8 +6,8 @@ import shlex
 import subprocess
 from dataclasses import dataclass
 
-from foundation.common_utils import strip_ansi_codes
-from foundation.processes import run_checked_command
+from foundation.proc.processes import run_checked_command
+from foundation.tradefed.common_utils import strip_ansi_codes
 
 
 _MAX_DIAGNOSTIC_CHARS = 1200

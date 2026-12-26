@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import pytest
 
 from features.devices import bootloader_api, device_lock_manager
-from foundation.command_result import CommandResult
-from foundation.remote_execution import load_remote_execution
+from foundation.net.remote_execution import load_remote_execution
+from foundation.proc.command_result import CommandResult
 
 
 class _RecordingSSHManager:

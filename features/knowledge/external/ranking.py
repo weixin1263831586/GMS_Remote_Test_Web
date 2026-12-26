@@ -10,10 +10,10 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 
-from foundation.timestamps import utc_now
+from foundation.observability.timestamps import parse_utc, utc_now
 
 from .base import KnowledgeHit, SourceAnchor
 
@@ -182,12 +182,10 @@ def _freshness_boost(last_verified: str, *, now: datetime | None = None) -> floa
     if not last_verified:
         return 0.0
     try:
-        verified = datetime.fromisoformat(str(last_verified)[:10])
+        verified = parse_utc(str(last_verified)[:10])
     except ValueError:
         return 0.0
     now = now or utc_now()
-    if verified.tzinfo is None:
-        verified = verified.replace(tzinfo=timezone.utc)
     age_days = max(0, (now - verified).days)
     if age_days <= 180:
         return 0.2

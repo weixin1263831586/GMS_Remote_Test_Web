@@ -11,11 +11,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import time
 
 from foundation.ports.cluster import get_local_worker_id
 
 from .. import runtime
+from ..transport import store as transport_store
+from .manager import usbip_manager
 from .persistence import (
     persist_local_usbip_sources,
     usbip_assignment_lock,
@@ -24,20 +27,12 @@ from .persistence import (
 
 def load_usbip_assignments() -> dict[str, dict]:
     """读取当前集群 assignment 快照(浅拷贝,调用方修改不影响存储)。"""
-    getter = getattr(runtime.config_manager, "get_runtime_config", None)
-    runtime_config = getter() if callable(getter) else {}
-    runtime_config = runtime_config or {}
-    assignments = runtime_config.get("usbip_cluster_assignments") or {}
-    return dict(assignments) if isinstance(assignments, dict) else {}
+    return transport_store.load_usbip_assignments(runtime.config_manager)
 
 
 def save_usbip_assignments(assignments: dict[str, dict]) -> bool:
     """持久化 assignment 快照;失败抛 RuntimeError(调用方以真值判断)。"""
-    saved = runtime.config_manager.update_runtime_config({"usbip_cluster_assignments": assignments})
-    if not saved:
-        raise RuntimeError("无法保存USB/IP集群分配状态")
-    # 成功路径必须显式返回 True，调用方以真值判断保存是否成功。
-    return True
+    return transport_store.save_usbip_assignments(runtime.config_manager, assignments)
 
 
 def usbip_assignment_key(device_host: str, busid: str) -> str:
@@ -46,13 +41,29 @@ def usbip_assignment_key(device_host: str, busid: str) -> str:
 
 def next_transport_generation(assignments: dict[str, dict]) -> int:
     """generation 单调递增:毫秒时间戳与现有最大值+1 的较大者。"""
-    return max(
-        int(time.time() * 1000),
-        max(
-            (int(item.get("generation") or 0) for item in assignments.values()),
-            default=0,
-        ) + 1,
+    return transport_store.next_transport_generation(assignments)
+
+
+def prune_stale_legacy_usbip_sources() -> list[str]:
+    """Prune legacy ``usbip_devices_source`` entries absent from active assignments.
+
+    Also clears pruned serials from in-memory caches so local device routing
+    immediately reflects the canonical assignment state.
+    """
+    pruned = transport_store.prune_legacy_usbip_sources(
+        runtime.config_manager,
+        local_worker_id=get_local_worker_id(),
     )
+    if pruned:
+        global_state = getattr(runtime, "global_state", None)
+        if global_state is not None:
+            with global_state.usbip_devices_source_lock:
+                for serial in pruned:
+                    global_state.usbip_devices_source.pop(serial, None)
+        for serial in pruned:
+            with contextlib.suppress(Exception):
+                usbip_manager.device_sources.pop(serial, None)
+    return pruned
 
 
 def prune_stale_unknown_usbip_assignments(
@@ -73,6 +84,8 @@ def prune_stale_unknown_usbip_assignments(
             for key in stale_keys:
                 assignments.pop(key, None)
             save_usbip_assignments(assignments)
+    if stale_keys:
+        prune_stale_legacy_usbip_sources()
     return stale_keys
 
 

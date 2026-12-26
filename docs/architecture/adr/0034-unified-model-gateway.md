@@ -1,6 +1,7 @@
 # ADR-0034: Unified Model Gateway under features/kkagent
 
-- 状态：已采纳（Accepted）
+- 状态：部分被取代（Superseded in part by [ADR-0040](0040-foundation-ai-unified-kernel.md)）
+- 后继说明：模型目录、直连 HTTP 客户端、通用 `UniversalAIAnalyzer` 与健康探针已下沉至 `foundation/ai/`（见 [ADR-0040](0040-foundation-ai-unified-kernel.md)）；`features/kkagent/` 保留管理 UI/API 门面与 kkagent headless 引擎编排。以下保留原始决策正文作历史记录。
 - 关联代码：`features/kkagent/`（registry/http_client/analyzer/health、
   process/errors/sandbox/config/trace/session）、
   `features/redmine/analysis/kkagent/`（领域层：analyzer/evidence_gate/trace 等）、

@@ -24,7 +24,7 @@ import shlex
 import time
 from typing import Any
 
-from foundation.networking import parse_host_address, probe_tcp_quality, split_host_port
+from foundation.net.networking import parse_host_address, probe_tcp_quality, split_host_port
 
 from ..usb import (
     ANDROID_USBIP_MARKERS,

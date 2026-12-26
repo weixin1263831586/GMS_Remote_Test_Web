@@ -3,7 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from foundation.database import connect_readonly
+from foundation.storage.database import connect_readonly
 
 from .. import service
 from ..sources import TASK_SOURCES, sources_for_tasks

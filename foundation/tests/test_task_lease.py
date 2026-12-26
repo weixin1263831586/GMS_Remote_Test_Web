@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import unittest
 
-from foundation.tasks import LeaseLostError, TaskLeaseScope, renew_lease_until_lost
+from foundation.task_runtime.tasks import LeaseLostError, TaskLeaseScope, renew_lease_until_lost
 
 
 class LeaseScopeTests(unittest.IsolatedAsyncioTestCase):

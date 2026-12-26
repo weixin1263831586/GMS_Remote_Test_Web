@@ -9,9 +9,9 @@ from typing import Any
 
 from features.redmine.config import config_manager
 from features.redmine.service import RedmineService
-from foundation.runtime_env import env_get
-from foundation.tasks import WallClockTrigger, run_periodic, start_background_task
-from foundation.timestamps import local_clock, local_zone
+from foundation.config.runtime_env import env_get
+from foundation.observability.timestamps import local_clock, local_zone
+from foundation.task_runtime.tasks import WallClockTrigger, run_periodic, start_background_task
 
 
 logger = logging.getLogger(__name__)

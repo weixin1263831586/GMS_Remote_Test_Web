@@ -9,8 +9,8 @@ import pytest
 
 from features.devices import device_lock_manager
 from features.firmware import firmware_api, runtime
-from foundation.command_result import CommandResult
-from foundation.error_model import ApiError
+from foundation.proc.command_result import CommandResult
+from foundation.web.error_model import ApiError
 
 
 @pytest.fixture(autouse=True)

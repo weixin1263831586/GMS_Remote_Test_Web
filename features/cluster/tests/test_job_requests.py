@@ -6,7 +6,7 @@ import pytest
 
 from features.cluster.jobs.requests import JOB_REQUEST_LOCK_STRIPES
 from features.cluster.repository import ClusterRepository
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 
 
 def _try_guard(db_path, outcome):

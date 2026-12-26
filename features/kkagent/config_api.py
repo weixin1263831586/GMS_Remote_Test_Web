@@ -7,8 +7,8 @@ from fastapi import APIRouter, Query, Request
 
 from foundation.ai import ModelGateway
 from foundation.config import config_manager
-from foundation.redaction import redact_sensitive_data
-from foundation.responses import error_response, success_response
+from foundation.security.redaction import redact_sensitive_data
+from foundation.web.responses import error_response, success_response
 
 from .session import KKAGENT_BINARY
 

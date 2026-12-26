@@ -1,0 +1,1 @@
+"""Consolidated foundation.net subpackage."""

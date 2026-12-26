@@ -14,17 +14,17 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
-from foundation.archives import (
+from foundation.observability.log_slicing import (
+    dedupe_log_error_entries,
+    extract_device_fatal_blocks,
+)
+from foundation.proc.processes import run_checked_command
+from foundation.storage.archives import (
     UPLOAD_ARCHIVE_EXTENSIONS,
     copy_archive_member,
     safe_extract_member_path,
 )
-from foundation.log_slicing import (
-    dedupe_log_error_entries,
-    extract_device_fatal_blocks,
-)
-from foundation.processes import run_checked_command
-from foundation.task_lifecycle import TaskResourceScope
+from foundation.task_runtime.lifecycle import TaskResourceScope
 
 from .host_parser import HostLogParser
 from .models import TestReport
@@ -61,7 +61,7 @@ class ReportAnalysisAgent:
     )
 
     def __init__(self, temp_dir: str | None = None, max_depth: int = 6, max_files: int = 2000):
-        from foundation.config_paths import runtime_tmp_root
+        from foundation.config.paths import runtime_tmp_root
 
         self.temp_dir = temp_dir or str(runtime_tmp_root())
         self.max_depth = max_depth
@@ -81,7 +81,7 @@ class ReportAnalysisAgent:
             workspace_parent = self.temp_dir
         else:
             # 传入的 workspace 根不存在时回落到运行时临时根，避免写到系统 /tmp。
-            from foundation.config_paths import runtime_tmp_root
+            from foundation.config.paths import runtime_tmp_root
 
             workspace_parent = str(runtime_tmp_root())
         workspace = tempfile.mkdtemp(prefix="report_agent_", dir=workspace_parent)
@@ -214,7 +214,7 @@ class ReportAnalysisAgent:
         command = "rar" if archive_path.lower().endswith(".rar") and shutil.which("rar") else "7z"
         if not shutil.which(command):
             raise RuntimeError(f"{command} command not found")
-        from foundation.archives import preflight_system_archive as _preflight_system_archive
+        from foundation.storage.archives import preflight_system_archive as _preflight_system_archive
 
         _preflight_system_archive(archive_path, target_dir, command)
         args = [command, "x", "-y", archive_path, target_dir + os.sep] if command == "rar" else [
@@ -227,7 +227,7 @@ class ReportAnalysisAgent:
         run_checked_command(args, timeout=120, check=True)
         # System rar/7z bypass the zip/tar safety layer; enforce the same
         # constraints post-extraction (symlinks, path traversal, bombs).
-        from foundation.archives import enforce_post_extraction_safety as _enforce_post_extraction_safety
+        from foundation.storage.archives import enforce_post_extraction_safety as _enforce_post_extraction_safety
         _enforce_post_extraction_safety(target_dir)
 
     def _analyze_expanded_files(self, files: list[str]) -> dict[str, Any] | None:

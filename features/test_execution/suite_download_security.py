@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from urllib.parse import urlparse
 
-from foundation.outbound import ResolvedOutboundTarget, resolve_outbound_target
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
+from foundation.net.outbound import ResolvedOutboundTarget, resolve_outbound_target
 
 
 def validate_suite_download_url(url: str) -> str:

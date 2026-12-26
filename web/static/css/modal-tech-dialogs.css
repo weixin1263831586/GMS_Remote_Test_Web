@@ -288,7 +288,7 @@
     width: auto;
     overflow-wrap: anywhere;
   }
-  .tech-dialog .tech-aligned-fields > .tech-field-card > :is(input:not([type=hidden]),select,textarea,.password-input-wrap,.input-with-btn) {
+  .tech-dialog .tech-aligned-fields > .tech-field-card > :is(input:not([type=hidden]),select,textarea,.password-input-wrap,.input-with-btn,.wifi-combobox) {
     width: 100%; min-width: 0; max-width: 100%;
   }
 }
@@ -303,7 +303,7 @@
     column-gap: var(--ui-spacing-sm);
     row-gap: var(--ui-field-help-gap);
   }
-  .tech-dialog .tech-aligned-fields > .tech-field-card.tech-structured-row > :is(input:not([type=hidden]),select,textarea,.password-input-wrap,.input-with-btn,.tech-form-help) {
+  .tech-dialog .tech-aligned-fields > .tech-field-card.tech-structured-row > :is(input:not([type=hidden]),select,textarea,.password-input-wrap,.input-with-btn,.wifi-combobox,.tech-form-help) {
     grid-column: 1 / -1;
     width: 100%;
     min-width: 0;
@@ -398,5 +398,86 @@
 .modal-upload-caption { margin-top: var(--ui-spacing-xs); }
 .tech-dialog .modal-icon-preview { text-align: center; margin-top: var(--ui-spacing-sm); padding: var(--ui-spacing-sm); background: var(--tech-input); border-radius: var(--ui-radius-card); }
 .modal-icon-preview-label { color: var(--text-secondary); margin-bottom: var(--ui-spacing-xs); }
+
+/* Editable Wi-Fi SSID combobox (free-text input + historical/configured dropdown). */
+.tech-dialog--wifi .modal-body { overflow: visible; }
+.tech-dialog .wifi-ssid-card { position: relative; z-index: 6; }
+.tech-dialog .wifi-combobox { position: relative; min-width: 0; width: 100%; }
+.tech-dialog .wifi-combobox-input-wrap {
+  position: relative; display: flex; align-items: center; width: 100%; min-width: 0;
+}
+.tech-dialog .wifi-combobox-input-wrap > input {
+  width: 100%; min-width: 0; padding-right: 34px;
+}
+.tech-dialog .wifi-combobox-toggle {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; min-width: 28px; min-height: 28px;
+  padding: 0; margin: 0; border: 0; border-radius: var(--ui-radius-control);
+  background: transparent; color: var(--text-secondary); cursor: pointer;
+  transition: color .15s ease, background-color .15s ease, transform .15s ease;
+}
+.tech-dialog .wifi-combobox-toggle:hover {
+  color: var(--primary-light); background: var(--tech-accent-soft);
+}
+.tech-dialog .wifi-combobox.is-open .wifi-combobox-toggle .ui-icon {
+  transform: rotate(180deg);
+}
+.tech-dialog .wifi-combobox-toggle .ui-icon {
+  width: 16px; height: 16px; transition: transform .15s ease;
+}
+.tech-dialog .wifi-combobox-dropdown {
+  position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30;
+  max-height: 196px; overflow-y: auto;
+  padding: 4px; border: 1px solid var(--tech-edge); border-radius: var(--ui-radius-card);
+  background: var(--tech-deep); box-shadow: var(--ui-modal-shadow);
+}
+.tech-dialog .wifi-combobox-option {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--ui-spacing-xs);
+  padding: 6px 8px; border-radius: var(--ui-radius-control);
+  color: var(--text-primary); cursor: pointer; user-select: none;
+}
+.tech-dialog .wifi-combobox-option:hover,
+.tech-dialog .wifi-combobox-option.is-active {
+  background: var(--tech-accent-soft);
+}
+.tech-dialog .wifi-combobox-option.is-selected {
+  border-left: 2px solid var(--primary-light); padding-left: 6px;
+}
+.tech-dialog .wifi-combobox-option-main {
+  display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1;
+}
+.tech-dialog .wifi-combobox-ssid {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.92em;
+}
+.tech-dialog .wifi-combobox-badges {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+}
+.tech-dialog .wifi-combobox-badge {
+  display: inline-block; padding: 1px 6px; border-radius: 999px;
+  font-size: 0.72em; line-height: 1.4; white-space: nowrap;
+  border: 1px solid var(--tech-edge-soft); color: var(--text-secondary); background: var(--tech-panel);
+}
+.tech-dialog .wifi-combobox-badge--default {
+  border-color: var(--primary-color); color: var(--primary-light);
+}
+.tech-dialog .wifi-combobox-badge--saved {
+  border-color: var(--success-color, var(--primary-color)); color: var(--success-color, var(--primary-light));
+}
+.tech-dialog .wifi-combobox-remove {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 22px; height: 22px; min-width: 22px; min-height: 22px;
+  padding: 0; margin: 0; border: 0; border-radius: 4px;
+  background: transparent; color: var(--text-muted); cursor: pointer; font-size: 14px; line-height: 1;
+}
+.tech-dialog .wifi-combobox-remove:hover {
+  color: var(--danger-color); background: color-mix(in srgb, var(--danger-color) 14%, transparent);
+}
+.tech-dialog .wifi-combobox-empty {
+  padding: 8px 10px; color: var(--text-muted); font-size: 0.85em; text-align: center;
+}
+.tech-dialog .wifi-profile-hint {
+  font-size: 0.82em; color: var(--text-secondary);
+}
 .modal-icon-preview-stage { width: 40px; height: 40px; margin: 0 auto; display: grid; place-items: center; }
 .modal-icon-preview-image { width: 100%; height: 100%; border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-control); object-fit: contain; }

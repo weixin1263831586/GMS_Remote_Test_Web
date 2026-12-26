@@ -106,7 +106,7 @@ async def test_variant_query_keeps_the_plan_with_a_gts_suite(native_environment)
 @pytest.mark.asyncio
 async def test_native_failure_never_turns_into_no_reports_or_confirmed_latest(native_environment):
     _, request, queue, _, _ = native_environment
-    from foundation.error_model import ApiError
+    from foundation.web.error_model import ApiError
 
     queue.side_effect = ApiError.dependency_timeout("Worker response timed out")
     outcome = await report_query.query_reports({}, request, {"test_type": "GTS", "latest": True, "worker_id": "worker-1"})

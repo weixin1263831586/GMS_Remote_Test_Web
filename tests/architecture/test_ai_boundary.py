@@ -50,10 +50,21 @@ class AIBoundaryTests(unittest.TestCase):
             if rel in allowed:
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"))
+            docstring_nodes: set[int] = set()
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if (
+                        node.body
+                        and isinstance(node.body[0], ast.Expr)
+                        and isinstance(node.body[0].value, ast.Constant)
+                        and isinstance(node.body[0].value.value, str)
+                    ):
+                        docstring_nodes.add(id(node.body[0].value))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    if id(node) in docstring_nodes:
+                        continue
                     if any(marker in node.value for marker in markers):
-                        # Ignore docstrings
                         offenders.append((rel, node.lineno, node.value[:80]))
         self.assertEqual(offenders, [])
 
@@ -100,8 +111,6 @@ class AIBoundaryTests(unittest.TestCase):
     def test_features_use_foundation_ai_instead_of_legacy_ai_runtime(self):
         offenders = []
         for path, rel in _iter_prod_py_files("features", "foundation", "bootstrap", "worker"):
-            if rel == "foundation/ai_runtime.py":
-                continue
             tree = ast.parse(path.read_text(encoding="utf-8"))
             pkg = ".".join(path.relative_to(ROOT).parent.parts)
             bad = sorted(
@@ -113,12 +122,16 @@ class AIBoundaryTests(unittest.TestCase):
                 offenders.append((rel, bad))
         self.assertEqual(offenders, [])
 
+    def test_legacy_ai_runtime_shim_is_retired(self):
+        self.assertFalse(
+            (ROOT / "foundation/ai_runtime.py").exists(),
+            "Retired foundation/ai_runtime.py shim should remain absent",
+        )
+
     def test_features_never_read_raw_ai_models_config_dict(self):
-        # executor_domain_handlers inspects the sanitized HTTP /api/config payload for status display.
-        allowed = {"features/assistant/executor_domain_handlers.py"}
         offenders = []
         for path, rel in _iter_prod_py_files("features"):
-            if rel.startswith("features/kkagent/") or rel in allowed:
+            if rel.startswith("features/kkagent/"):
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):

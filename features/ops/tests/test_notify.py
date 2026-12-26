@@ -31,7 +31,7 @@ class FormatTests(unittest.TestCase):
 class WebhookTests(unittest.TestCase):
     def setUp(self):
         dns = mock.patch(
-            "foundation.outbound.socket.getaddrinfo",
+            "foundation.net.outbound.socket.getaddrinfo",
             return_value=[(0, 0, 0, "", ("93.184.215.14", 443))],
         )
         dns.start()
@@ -90,7 +90,7 @@ class WebhookTests(unittest.TestCase):
             ("93.184.215.14", "http://localhost:9000/hook"),
         ):
             with self.subTest(url=url), mock.patch(
-                "foundation.outbound.socket.getaddrinfo",
+                "foundation.net.outbound.socket.getaddrinfo",
                 return_value=[(0, 0, 0, "", (address, 0))],
             ):
                 self.assertFalse(send_webhook({}, {"webhook_url": url})["sent"])

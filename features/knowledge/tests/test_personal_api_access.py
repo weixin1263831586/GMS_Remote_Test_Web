@@ -16,8 +16,8 @@ from features.auth import CurrentUser
 from features.knowledge import api
 from features.knowledge.service import KnowledgeService
 from features.knowledge.storage import KnowledgeStore
-from foundation import evidence_delivery
-from foundation import files as evidence_files
+from foundation.observability import evidence_delivery
+from foundation.storage import files as evidence_files
 
 
 @contextlib.contextmanager

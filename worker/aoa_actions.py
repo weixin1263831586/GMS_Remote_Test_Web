@@ -27,8 +27,9 @@ from typing import Any
 
 from foundation.aoa import profile as aoa_profile
 from foundation.aoa.calibration import TouchMapping
-from foundation.processes import run_checked_command
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
+from foundation.proc.processes import run_checked_command
+from foundation.task_runtime.tasks import poll_until
 
 from .adb_suppression import begin_suppression as _begin_adb_suppression
 from .aoa_calibration import resolve_frame_input
@@ -194,21 +195,15 @@ def _adb_io_alive(serial: str) -> bool:
 
 def _wait_adb_state(serial: str, timeout_seconds: int) -> dict[str, Any]:
     """轮询 adb，等待设备进入 device 状态（AOA 执行成功 ≠ ADB 已恢复）。"""
-    deadline = time.monotonic() + max(0, int(timeout_seconds))
-    last_state = "absent"
-    while True:
+    def _probe() -> tuple[bool, str]:
         try:
             completed = run_checked_command(["adb", "devices", "-l"], timeout=15, check=False)
         except (OSError, subprocess.TimeoutExpired):
             completed = None
         last_state = "absent"
         if completed is None:
-            last_state = "probe_failed"
             validate_binding()
-            if time.monotonic() >= deadline:
-                return _adb_wait_timeout(last_state)
-            time.sleep(2)
-            continue
+            return False, "probe_failed"
         matches = 0
         for line in (completed.stdout or "").splitlines()[1:]:
             parts = line.split()
@@ -232,12 +227,19 @@ def _wait_adb_state(serial: str, timeout_seconds: int) -> dict[str, Any]:
             # 的最后防线，与 probe_devices 的 unresponsive 判定同源）。
             last_state = "io_dead"
         validate_binding()
-        if last_state == "device":
-            return {"adb_state": "device", "adb_recovered": True,
-                    "usb_port_path": bound_port()}
-        if time.monotonic() >= deadline:
-            return _adb_wait_timeout(last_state)
-        time.sleep(2)
+        return last_state == "device", last_state
+
+    ready, last_state = poll_until(
+        _probe,
+        timeout=max(0, int(timeout_seconds)),
+        interval=2,
+        monotonic=time.monotonic,
+        sleep=time.sleep,
+    )
+    if ready:
+        return {"adb_state": "device", "adb_recovered": True,
+                "usb_port_path": bound_port()}
+    return _adb_wait_timeout(last_state or "absent")
 
 
 def _adb_wait_timeout(last_state: str) -> dict[str, Any]:

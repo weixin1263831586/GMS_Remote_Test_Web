@@ -8,8 +8,8 @@ from urllib.parse import urlsplit
 
 from starlette.requests import HTTPConnection
 
-from foundation import runtime_env
-from foundation.runtime_settings import allowed_origins, runtime_environment
+from foundation.config import runtime_env
+from foundation.config.runtime_settings import allowed_origins, runtime_environment
 from foundation.security import secrets_equal
 
 from .constants import CurrentUser

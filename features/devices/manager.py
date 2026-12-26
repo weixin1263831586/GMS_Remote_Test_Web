@@ -12,21 +12,21 @@ from typing import Any
 
 from foundation.adb import suppression as adb_suppression
 from foundation.adb.binary import adb_binary
-from foundation.command_result import CommandResult, remote_work_unconfirmed
-from foundation.error_model import ApiError
-from foundation.fastboot_workflow import factory_reset_with_runner
-from foundation.firmware_flash_policy import parse_rockusb_ld_count
-from foundation.networking import is_local_host
-from foundation.processes import run_local_command
-from foundation.remote_execution import (
+from foundation.config.runtime_env import env_get
+from foundation.devices.fastboot_workflow import factory_reset_with_runner
+from foundation.devices.firmware_flash_policy import parse_rockusb_ld_count
+from foundation.net.networking import is_local_host
+from foundation.net.remote_execution import (
     begin_remote_execution,
     bound_remote_claim_verifier,
     observe_remote_execution,
     public_remote_execution,
     reconcile_remote_execution,
 )
-from foundation.runtime_env import env_get
+from foundation.proc.command_result import CommandResult, remote_work_unconfirmed
+from foundation.proc.processes import run_local_command
 from foundation.security import is_safe_device_id
+from foundation.web.error_model import ApiError
 
 from .adb.operations import (
     RebootResult,

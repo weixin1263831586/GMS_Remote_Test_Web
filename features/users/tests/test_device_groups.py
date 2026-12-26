@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from features.users import device_groups
-from foundation.error_model import ApiError
+from foundation.web.error_model import ApiError
 from tests.support.cluster_doubles import service_double
 
 

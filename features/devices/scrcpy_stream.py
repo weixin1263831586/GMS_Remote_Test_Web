@@ -37,10 +37,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-from foundation.command_result import CommandResult
-from foundation.error_model import ApiError
-from foundation.processes import run_local_command, start_detached_process, stop_detached_process
-from foundation.tasks import run_periodic_sync, start_daemon_thread
+from foundation.proc.command_result import CommandResult
+from foundation.proc.processes import run_local_command, start_detached_process, stop_detached_process
+from foundation.task_runtime.tasks import run_periodic_sync, start_daemon_thread
+from foundation.web.error_model import ApiError
 
 
 logger = logging.getLogger(__name__)
@@ -184,7 +184,7 @@ def _server_cache_dir() -> Path:
 
 def server_jar_path() -> Path:
     """首次需要实时投屏时下载校验 scrcpy 发行包，并缓存 server jar。"""
-    from foundation.scrcpy_runtime import ensure_scrcpy_server_jar
+    from foundation.media.scrcpy_runtime import ensure_scrcpy_server_jar
 
     cache_dir = _server_cache_dir()
     try:

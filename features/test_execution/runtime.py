@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from foundation.config import ConfigManager
-from foundation.runtime_contracts import (
+from foundation.config.runtime_contracts import (
     ApiHelpProvider,
     ApkFilenameNormalizer,
     ApkTaskCreator,

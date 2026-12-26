@@ -7,10 +7,10 @@ import re
 import subprocess
 from typing import Any
 
-from foundation.command_result import CommandResult
-from foundation.networking import parse_vpn_connection_names
-from foundation.processes import run_checked_command, run_local_shell_command
-from foundation.runtime_env import env_get
+from foundation.config.runtime_env import env_get
+from foundation.net.networking import parse_vpn_connection_names
+from foundation.proc.command_result import CommandResult
+from foundation.proc.processes import run_checked_command, run_local_shell_command
 
 
 _PING_RTT_PATTERN = re.compile(r"time[=<]([\d.]+)\s*ms")

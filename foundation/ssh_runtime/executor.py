@@ -36,10 +36,10 @@ from threading import Event
 
 import paramiko
 
-from foundation.command_result import CommandResult
-from foundation.common_utils import CommonUtils
-from foundation.redaction import redact_sensitive_text
-from foundation.tasks import run_owned_thread
+from foundation.proc.command_result import CommandResult
+from foundation.security.redaction import redact_sensitive_text
+from foundation.task_runtime.tasks import run_owned_thread
+from foundation.tradefed.common_utils import CommonUtils
 
 
 logger = logging.getLogger(__name__)

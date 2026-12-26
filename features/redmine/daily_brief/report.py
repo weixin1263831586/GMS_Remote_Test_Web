@@ -12,7 +12,7 @@ import hashlib
 import json
 from typing import Any
 
-from foundation.timestamps import utc_iso
+from foundation.observability.timestamps import utc_iso
 
 from .models import DailyBriefIssue, DailyBriefRun
 from .repository import DailyBriefRepository

@@ -9,9 +9,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from foundation.private_config import atomic_write_json
-from foundation.runtime_env import env_get
-from foundation.runtime_settings import is_production_environment
+from foundation.config.private import atomic_write_json
+from foundation.config.runtime_env import env_get
+from foundation.config.runtime_settings import is_production_environment
 
 
 # Fields the cluster UI may read and change while the Worker is running.
@@ -25,7 +25,7 @@ def worker_config_path() -> Path:
 
 def _default_worker_data_root() -> Path:
     """Default Worker data root; kept as the local name used across worker/."""
-    from foundation.config_paths import local_worker_data_root
+    from foundation.config.paths import local_worker_data_root
 
     return local_worker_data_root(Path(__file__).resolve().parent.parent)
 

@@ -24,9 +24,9 @@ from typing import Any
 import pyudev
 
 from foundation.config import settings
-from foundation.serial_port import register_serial_tail_provider
-from foundation.tasks import start_daemon_thread
-from foundation.timestamps import local_clock
+from foundation.devices.serial_port import register_serial_tail_provider
+from foundation.observability.timestamps import local_clock
+from foundation.task_runtime.tasks import start_daemon_thread
 
 from .storage import (
     SUPPORTED_NEWLINES,

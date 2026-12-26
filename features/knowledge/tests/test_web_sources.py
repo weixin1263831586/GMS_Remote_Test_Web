@@ -230,7 +230,7 @@ def test_nested_requirements_and_table_context():
 
 
 def test_sync_coalesces_and_revision_read(tmp_path, monkeypatch):
-    from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
+    from foundation.proc.sync import release_sync_lock, try_acquire_sync_lock
 
     provider = WebKnowledgeProvider(tmp_path / 'web.sqlite3')
     source16 = configure(provider, 16)

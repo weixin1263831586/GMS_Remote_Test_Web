@@ -4,8 +4,9 @@ from __future__ import annotations
 import copy
 import re
 from collections.abc import Mapping, Sequence
-from datetime import datetime
 from typing import Any, Literal
+
+from foundation.observability.timestamps import parse_utc
 
 from .calibration import TouchMapping, complete_context, context_matches, convert_commands
 from .profile import parse_profile_commands
@@ -88,11 +89,12 @@ def firmware_compatibility(metadata, commands):
         value = declaration.get(key)
         if not isinstance(value, str) or not value.strip() or len(value) > 1024:
             raise ValueError(f"AOA firmware compatibility requires {key}")
+    raw_ts = declaration["validated_at"].strip()
+    if not re.search(r"(?:[Zz]|[+-]\d{2}:\d{2})$", raw_ts):
+        raise ValueError("AOA firmware validation time must include a timezone")
     try:
-        stamp = datetime.fromisoformat(declaration["validated_at"].replace("Z", "+00:00"))
-        if stamp.tzinfo is None:
-            raise ValueError()
-    except ValueError as exc:
+        parse_utc(raw_ts)
+    except (TypeError, ValueError) as exc:
         raise ValueError("AOA firmware validation time must include a timezone") from exc
     return copy.deepcopy(declaration)
 
@@ -220,7 +222,7 @@ def confirmed_firmware_replay(
     command: dict, *, run_id: str, worker_id: str, device: str, reservation_id: str,
 ) -> bool:
     """Prove a same-run flash success, not certification of screen coordinates."""
-    from foundation.remote_execution import device_result_unconfirmed
+    from foundation.net.remote_execution import device_result_unconfirmed
 
     payload = command.get("payload") or {}
     result = command.get("result") or {}
@@ -241,7 +243,7 @@ def confirmed_firmware_replay(
 
 def confirmed_bootloader_application(command: dict, device: str) -> bool:
     """Distinguish confirmed mutation from Android readiness and unknown exit."""
-    from foundation.remote_execution import device_result_unconfirmed
+    from foundation.net.remote_execution import device_result_unconfirmed
 
     result = command.get("result") or {}
     if command.get("status") not in {"completed", "failed"} or device_result_unconfirmed(result):
@@ -271,7 +273,7 @@ def partition_recovery_compatibility(metadata, commands):
         raise ValueError("Invalid GSI recovery compatibility declaration")
     if not isinstance(raw["base_sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", raw["base_sha256"]):
         raise ValueError("GSI recovery requires the exact base image SHA-256")
-    from foundation.firmware_flash_policy import gsi_partition_targets
+    from foundation.devices.firmware_flash_policy import gsi_partition_targets
 
     if not isinstance(raw["sha256"], dict):
         raise ValueError("GSI recovery requires the partition image digests")
@@ -282,11 +284,12 @@ def partition_recovery_compatibility(metadata, commands):
     if (not isinstance(raw["system_fingerprint"], str) or len(raw["system_fingerprint"]) > 512
             or ("system" in raw["sha256"] and not raw["system_fingerprint"].strip())):
         raise ValueError("GSI recovery requires the expected System fingerprint")
+    raw_ts = raw["validated_at"].strip()
+    if not re.search(r"(?:[Zz]|[+-]\d{2}:\d{2})$", raw_ts):
+        raise ValueError("GSI recovery validation time must include a timezone")
     try:
-        stamp = datetime.fromisoformat(raw["validated_at"].replace("Z", "+00:00"))
-        if stamp.tzinfo is None:
-            raise ValueError()
-    except ValueError as exc:
+        parse_utc(raw_ts)
+    except (TypeError, ValueError) as exc:
         raise ValueError("GSI recovery validation time must include a timezone") from exc
     if has_touch(commands):
         declaration = firmware_compatibility(metadata, commands)
