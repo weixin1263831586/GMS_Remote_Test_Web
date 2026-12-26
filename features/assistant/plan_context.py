@@ -11,12 +11,12 @@ import uuid
 from typing import Any
 
 from features.devices import device_lock_manager, device_manager
-from foundation.cluster_port import worker_devices, worker_suites
 from foundation.config import config_manager
+from foundation.ports.cluster import worker_devices, worker_suites
 
 
 def local_worker_id() -> str:
-    from foundation.cluster_port import get_local_worker_id
+    from foundation.ports.cluster import get_local_worker_id
 
     return get_local_worker_id()
 

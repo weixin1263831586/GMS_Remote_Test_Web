@@ -6,7 +6,7 @@ from zipfile import ZipFile
 import pytest
 
 from features.knowledge.parsers import parse_file
-from features.retrieval import split_document
+from foundation.retrieval import split_document
 
 
 @pytest.fixture(autouse=True)
@@ -58,7 +58,7 @@ def test_docx_heading_and_table_preserved_in_document_order(tmp_path):
 def test_pdf_preserves_original_page_numbers_and_ignores_empty_pages(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from foundation import document_parser
+    from foundation.documents import parser as document_parser
 
     pages = {1: 'First', 2: '', 3: 'Third'}
 
@@ -78,7 +78,7 @@ def test_pdf_preserves_original_page_numbers_and_ignores_empty_pages(tmp_path, m
 def test_pdf_recovers_corrupted_configuration_and_keeps_good_pages(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from foundation import document_parser
+    from foundation.documents import parser as document_parser
 
     calls = []
 
@@ -109,7 +109,7 @@ def test_pdf_recovers_corrupted_configuration_and_keeps_good_pages(tmp_path, mon
 def test_pdf_rejects_unrecovered_garbage_and_missing_pages(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from foundation import document_parser
+    from foundation.documents import parser as document_parser
 
     monkeypatch.setattr(document_parser, '_page_count', lambda _: 1)
     monkeypatch.setattr(
@@ -127,7 +127,7 @@ def test_pdf_rejects_unrecovered_garbage_and_missing_pages(tmp_path, monkeypatch
 
 
 def test_invalid_docx_is_not_indexed(tmp_path):
-    from foundation.document_parser import CorruptDocumentError
+    from foundation.documents.parser import CorruptDocumentError
 
     path = tmp_path / 'invalid.docx'
     path.write_text('not an archive', encoding='utf-8')
@@ -137,7 +137,7 @@ def test_invalid_docx_is_not_indexed(tmp_path):
 
 def test_parse_failures_carry_their_api_category(tmp_path):
     """Unsupported or damaged uploads are 4xx; Controller-side faults are 5xx."""
-    from foundation.document_parser import (
+    from foundation.documents.parser import (
         DocumentDependencyError,
         DocumentParseError,
         DocumentStorageError,
@@ -205,7 +205,7 @@ def test_docx_footnotes_and_endnotes_stay_with_body_and_table(tmp_path):
 def test_pdf_does_not_discard_corrupt_page_if_ocr_returns_nothing(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from foundation import document_parser
+    from foundation.documents import parser as document_parser
 
     monkeypatch.setattr(document_parser, '_page_count', lambda _: 1)
     monkeypatch.setattr(
@@ -253,7 +253,7 @@ def test_pdf_assets_are_content_addressed():
 
 def test_pdf_runtime_unavailable_is_not_an_invalid_document(tmp_path, monkeypatch):
     monkeypatch.setenv('GMS_PDF_PYTHON', str(tmp_path / 'missing-python'))
-    from foundation.document_parser import DocumentDependencyError, document_api_error
+    from foundation.documents.parser import DocumentDependencyError, document_api_error
 
     with pytest.raises(DocumentDependencyError, match='解析解释器不可用') as raised:
         parse_file(str(tmp_path / 'source.pdf'))
@@ -262,7 +262,7 @@ def test_pdf_runtime_unavailable_is_not_an_invalid_document(tmp_path, monkeypatc
 
 
 def test_pdf_explicit_decoder_selected_on_any_controller_version(tmp_path, monkeypatch):
-    from foundation import document_parser
+    from foundation.documents import parser as document_parser
 
     executable = tmp_path / 'python'
     executable.touch(mode=0o700)
@@ -280,7 +280,7 @@ def test_pdf_explicit_decoder_selected_on_any_controller_version(tmp_path, monke
 
 
 def test_pdf_native_reconciliation_only_changes_proven_whitespace_and_identifiers():
-    from foundation.pdf_native_fidelity import reconcile_text
+    from foundation.documents.pdf_native_fidelity import reconcile_text
 
     assert (
         reconcile_text('BUILD WITH GOOGLE FRP := true', 'BUILD_WITH_GOOGLE_FRP := true')
@@ -304,7 +304,7 @@ def test_pdf_native_reconciliation_only_changes_proven_whitespace_and_identifier
 
 
 def test_pdf_picture_recovery_preserves_raster_figures_and_ambiguous_regions():
-    from foundation.pdf_native_fidelity import picture_text_kind
+    from foundation.documents.pdf_native_fidelity import picture_text_kind
 
     box = (10, 10, 200, 35)
     assert picture_text_kind('固件基础配置', box, []) == 'heading'
@@ -318,8 +318,8 @@ def test_pdf_picture_recovery_preserves_raster_figures_and_ambiguous_regions():
 def test_pdf_reports_measured_page_progress_without_changing_conversion(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from foundation import document_parser
-    from foundation.document_progress import document_progress
+    from foundation.documents import parser as document_parser
+    from foundation.documents.progress import document_progress
 
     def convert(path, *, full_page=False, page_range=None, timeout=None):
         pages = {2: 'Recovered'} if full_page else {1: 'First', 2: 'Broken�', 3: ''}
@@ -346,8 +346,8 @@ def test_isolated_decoder_relays_progress_before_process_exit(tmp_path, monkeypa
     import subprocess
     from pathlib import Path
 
-    from foundation import document_parser
-    from foundation.document_progress import document_progress
+    from foundation.documents import parser as document_parser
+    from foundation.documents.progress import document_progress
 
     events = []
 
@@ -391,7 +391,7 @@ def test_isolated_decoder_relays_progress_before_process_exit(tmp_path, monkeypa
 
 
 def test_document_progress_scope_and_invalid_counters():
-    from foundation.document_progress import document_progress, emit_document_progress
+    from foundation.documents.progress import document_progress, emit_document_progress
 
     outer, inner = [], []
     with document_progress(outer.append):
@@ -409,7 +409,7 @@ def test_document_progress_scope_and_invalid_counters():
 def test_pdf_table_cells_keep_native_technical_tokens_and_soft_wraps():
     from types import SimpleNamespace
 
-    from foundation.pdf_native_fidelity import reconcile_table, reconcile_text
+    from foundation.documents.pdf_native_fidelity import reconcile_table, reconcile_text
 
     cases = [
         ('android-cts-xxx- arm _ 64.zip', 'android-cts-xxx\ufffe\r\narm_64.zip', 'android-cts-xxx-arm_64.zip'),
@@ -450,7 +450,7 @@ def test_pdf_table_cells_keep_native_technical_tokens_and_soft_wraps():
 def test_pdf_duplicate_text_picture_requires_matching_children():
     from types import SimpleNamespace
 
-    from foundation.pdf_native_fidelity import _picture_children_match, reconcile_text
+    from foundation.documents.pdf_native_fidelity import _picture_children_match, reconcile_text
 
     picture = SimpleNamespace()
     child = SimpleNamespace(text='固件基础配置')
@@ -465,7 +465,7 @@ def test_pdf_duplicate_text_picture_requires_matching_children():
 
 @pytest.mark.parametrize('pages, timeout', [(40, 600), (41, 1800)])
 def test_document_conversion_budget_follows_page_count(tmp_path, monkeypatch, pages, timeout):
-    from foundation import document_parser
+    from foundation.documents import parser as document_parser
 
     calls = []
 
@@ -481,7 +481,7 @@ def test_document_conversion_budget_follows_page_count(tmp_path, monkeypatch, pa
 
 
 def test_pdf_identifier_fallback_requires_unique_source_and_keeps_surrounding_text():
-    from foundation.pdf_native_fidelity import _reconcile_identifiers
+    from foundation.documents.pdf_native_fidelity import _reconcile_identifiers
 
     current = '$(ANDROID _ PARTNER _ GMS _ HOME)/products'
     source = '-$(ANDROID_PARTNER_GMS_HOME)/products'
@@ -489,7 +489,7 @@ def test_pdf_identifier_fallback_requires_unique_source_and_keeps_surrounding_te
     assert _reconcile_identifiers(current, source + ' ANDROID_PARTNER_GMSHOME') == current
     assert _reconcile_identifiers(current + ' ' + current, source) == current + ' ' + current
     command = 'getprop ro.vendor.api_level\ngetprop ro.vendor.build_date'
-    from foundation.pdf_native_fidelity import reconcile_text
+    from foundation.documents.pdf_native_fidelity import reconcile_text
 
     assert reconcile_text(command, command, code=True) == command
 
@@ -497,7 +497,7 @@ def test_pdf_identifier_fallback_requires_unique_source_and_keeps_surrounding_te
 def test_pdf_bookmarks_preserve_author_hierarchy(tmp_path):
     from pypdf import PdfWriter
 
-    from foundation.document_parser import _pdf_bookmarks
+    from foundation.documents.parser import _pdf_bookmarks
 
     path = tmp_path / 'bookmarks.pdf'
     writer = PdfWriter()
@@ -513,7 +513,7 @@ def test_pdf_bookmarks_preserve_author_hierarchy(tmp_path):
 
 
 def test_pdf_run_command_explicit_continuations_and_soft_wraps():
-    from foundation.pdf_native_fidelity import reconcile_text, restore_code_lines
+    from foundation.documents.pdf_native_fidelity import reconcile_text, restore_code_lines
 
     current = 'run gts \\ --module-arg Example:config-url:https://example.org/test-media.json \\ --module-arg Example:flag:true'
     source = 'run gts \\\n--module-arg Example:config-url:https://example.org/test-\nmedia.json \\\n--module-arg Example:flag:true'
@@ -528,7 +528,7 @@ def test_pdf_table_row_merge_requires_native_ruling_and_matching_cell_text(spars
     from dataclasses import dataclass, replace
     from types import SimpleNamespace
 
-    from foundation.pdf_native_fidelity import reconcile_wrapped_rows
+    from foundation.documents.pdf_native_fidelity import reconcile_wrapped_rows
 
     @dataclass
     class Box:
@@ -579,7 +579,7 @@ def test_pdf_table_row_merge_requires_native_ruling_and_matching_cell_text(spars
 
 
 def test_pdf_run_continuations_do_not_rewrite_quoted_or_escaped_arguments():
-    from foundation.pdf_native_fidelity import restore_code_lines
+    from foundation.documents.pdf_native_fidelity import restore_code_lines
 
     quoted = r'run gts --module-arg "Example:flag: \ --literal" \ --module-arg Example:flag:true'
     actual = restore_code_lines(quoted)
@@ -592,7 +592,7 @@ def test_pdf_run_continuations_do_not_rewrite_quoted_or_escaped_arguments():
 
 
 def test_pdf_run_continuations_survive_an_unconfirmed_native_hyphen():
-    from foundation.pdf_native_fidelity import reconcile_text
+    from foundation.documents.pdf_native_fidelity import reconcile_text
 
     current = 'run cts -m Media \\ --module-arg Media:configurl:fixture'
     native = 'run cts -m Media \\\r\n--module-arg Media:config\x02url:fixture'
@@ -604,7 +604,7 @@ def test_pdf_run_continuations_survive_an_unconfirmed_native_hyphen():
 def test_all_formats_honor_document_cancellation_before_decode(tmp_path, suffix):
     from threading import Event
 
-    from foundation.document_progress import DocumentDecodeCancelledError, document_cancellation
+    from foundation.documents.progress import DocumentDecodeCancelledError, document_cancellation
 
     cancelled = Event()
     cancelled.set()
@@ -614,7 +614,7 @@ def test_all_formats_honor_document_cancellation_before_decode(tmp_path, suffix)
 
 def test_html_checks_cancellation_during_traversal(tmp_path, monkeypatch):
     from features.knowledge import parsers
-    from foundation.document_progress import DocumentDecodeCancelledError
+    from foundation.documents.progress import DocumentDecodeCancelledError
 
     path = tmp_path / 'document.html'
     path.write_text('<html><body><p>first</p><p>second</p></body></html>', encoding='utf-8')
@@ -632,7 +632,7 @@ def test_html_checks_cancellation_during_traversal(tmp_path, monkeypatch):
 
 
 def test_pdf_boxed_git_diff_rejoins_mixed_layout_fragments():
-    from foundation.pdf_native_fidelity import _boxed_code_matches
+    from foundation.documents.pdf_native_fidelity import _boxed_code_matches
 
     native = (
         'Android_SDK/device/rockchip/common$ git diff prebuild.mk\n'
@@ -652,7 +652,7 @@ def test_pdf_boxed_git_diff_rejoins_mixed_layout_fragments():
 
 
 def test_pdf_boxed_test_cases_restore_native_order_and_technical_suffixes():
-    from foundation.pdf_native_fidelity import _boxed_code_matches
+    from foundation.documents.pdf_native_fidelity import _boxed_code_matches
 
     native = (
         'CtsHardwareTestCases\n'
@@ -685,7 +685,7 @@ def test_pdf_boxed_test_cases_restore_native_order_and_technical_suffixes():
 def test_pdf_boxed_code_replaces_only_contained_contiguous_siblings(monkeypatch):
     from types import SimpleNamespace
 
-    from foundation import pdf_native_fidelity as fidelity
+    from foundation.documents import pdf_native_fidelity as fidelity
 
     class Model(SimpleNamespace):
         def model_copy(self, *, update):
@@ -793,7 +793,7 @@ def test_pdf_boxed_code_replaces_only_contained_contiguous_siblings(monkeypatch)
     ],
 )
 def test_pdf_boxed_technical_code_recovers_native_blocks(native, fragments, kind):
-    from foundation.pdf_native_fidelity import (
+    from foundation.documents.pdf_native_fidelity import (
         _boxed_code_corroborated,
         _boxed_code_kind,
         _boxed_code_matches,
@@ -807,7 +807,7 @@ def test_pdf_boxed_technical_code_recovers_native_blocks(native, fragments, kind
 
 
 def test_pdf_boxed_code_never_accepts_a_shortened_or_changed_value():
-    from foundation.pdf_native_fidelity import _boxed_code_corroborated
+    from foundation.documents.pdf_native_fidelity import _boxed_code_corroborated
 
     source = 'device:/ $ getprop\n[ro.example]: [12345]\n[ro.other]: [67890]'
     assert _boxed_code_corroborated(source, ['device:/ $ getprop', '[ro.example]: [12345]'])
@@ -818,7 +818,7 @@ def test_pdf_boxed_code_never_accepts_a_shortened_or_changed_value():
 
 
 def test_pdf_boxed_glyph_geometry_restores_indentation_and_proven_make_wrap():
-    from foundation.pdf_native_fidelity import _restore_boxed_lines
+    from foundation.documents.pdf_native_fidelity import _restore_boxed_lines
 
     def glyphs(line, x, y):
         result = []
@@ -845,7 +845,7 @@ def test_pdf_boxed_glyph_geometry_restores_indentation_and_proven_make_wrap():
 
 
 def test_pdf_boxed_geometry_preserves_explicit_continuations_and_unrelated_lines():
-    from foundation.pdf_native_fidelity import _restore_boxed_lines
+    from foundation.documents.pdf_native_fidelity import _restore_boxed_lines
 
     native = 'tool$ git diff config.mk\n+VAR := $(shell expr $(BASE) - \\\n  123)\n# a real comment'
     rows = []
@@ -879,7 +879,7 @@ def test_pdf_boxed_geometry_preserves_explicit_continuations_and_unrelated_lines
     ],
 )
 def test_pdf_boxed_wrap_requires_word_overflow_and_technical_syntax(source, previous, next_line):
-    from foundation.pdf_native_fidelity import _boxed_code_kind, _restore_boxed_lines
+    from foundation.documents.pdf_native_fidelity import _boxed_code_kind, _restore_boxed_lines
 
     def glyphs(line, y):
         return [(ch, 10 + j * 2, y, 12 + j * 2, 2) for j, ch in enumerate(line)]
@@ -896,7 +896,7 @@ def test_pdf_boxed_wrap_requires_word_overflow_and_technical_syntax(source, prev
 def test_sparse_property_output_uses_local_native_evidence_not_global_overlap():
     from types import SimpleNamespace
 
-    from foundation.pdf_native_fidelity import (
+    from foundation.documents.pdf_native_fidelity import (
         _boxed_code_corroborated,
         _sparse_property_output_matches,
     )
@@ -941,7 +941,7 @@ def test_sparse_property_output_uses_local_native_evidence_not_global_overlap():
 
 
 def test_pdf_diff_fence_projection_preserves_body_and_other_languages():
-    from foundation.document_parser import _pdf_code_fence_languages
+    from foundation.documents.parser import _pdf_code_fence_languages
 
     fence = '\x60' * 3
     body = (
@@ -967,7 +967,7 @@ def test_pdf_diff_fence_projection_preserves_body_and_other_languages():
 def test_property_region_recovery_accepts_split_layout_boxes_but_rejects_changed_values(monkeypatch):
     from types import SimpleNamespace
 
-    from foundation import pdf_native_fidelity as fidelity
+    from foundation.documents import pdf_native_fidelity as fidelity
 
     class Model(SimpleNamespace):
         def model_copy(self, *, update):

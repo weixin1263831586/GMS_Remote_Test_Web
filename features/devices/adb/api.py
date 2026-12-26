@@ -12,8 +12,8 @@ from features.auth import (
     ensure_agent_worker_allowed,
     require_permission_when_auth_required,
 )
-from foundation.cluster_port import authenticate_worker
 from foundation.error_model import ApiError, record_internal_error
+from foundation.ports.cluster import authenticate_worker
 from foundation.responses import error_response
 
 from ..models import (
@@ -116,10 +116,10 @@ async def worker_adb_proxy_pair_code(
 ):
     """Return a pair code only to the target Worker holding a short-lived grant."""
     authenticate_worker(worker_id, authorization)
-    from foundation.cluster_port import require_worker_session
+    from foundation.ports.cluster import require_worker_session
 
     require_worker_session(worker_id, worker_session, worker_generation)
-    from foundation.cluster_port import get_cluster_service
+    from foundation.ports.cluster import get_cluster_service
 
     local_worker_id = get_cluster_service().config.local_worker_id
     try:

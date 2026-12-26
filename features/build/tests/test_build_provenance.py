@@ -27,7 +27,7 @@ from features.build.provenance import (
 )
 from features.build.repository import BuildStore
 from features.build.service import BuildNotFoundError, BuildService
-from foundation.diagnosis_version import SourceVersionMatch, resolve_trusted_build
+from foundation.diagnosis.version import SourceVersionMatch, resolve_trusted_build
 
 
 BUILD_PROP = "\n".join([
@@ -258,7 +258,7 @@ def test_parse_build_prop_keeps_only_version_fields():
 
 
 def test_build_prop_and_device_getprop_share_version_fields():
-    from foundation.diagnosis_version import DEVICE_VERSION_KEYS, device_version_from_getprop
+    from foundation.diagnosis.version import DEVICE_VERSION_KEYS, device_version_from_getprop
 
     properties = {key: f"value-{index}" for index, key in enumerate(DEVICE_VERSION_KEYS)}
     build_prop = "\n".join(f"{key}={value}" for key, value in properties.items())

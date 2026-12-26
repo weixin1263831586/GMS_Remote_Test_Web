@@ -7,6 +7,7 @@ from unittest import mock
 
 from features.redmine.analysis import ai as ai_module
 from features.redmine.analysis.ai import IssueModelAnalysis
+from foundation.ai import ModelCallStoppedError
 
 
 class _Response:
@@ -154,7 +155,7 @@ class ModelGatewayRoutingTests(unittest.TestCase):
         with mock.patch.object(
             ai_module,
             'post_chat',
-            side_effect=ai_module.ModelCallStoppedError(exited=False),
+            side_effect=ModelCallStoppedError(exited=False),
         ):
             raw = self.analysis.call_model_raw('primary', provider, 'prompt', stop=lambda: False)
             self.assertEqual('', raw)

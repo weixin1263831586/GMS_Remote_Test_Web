@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from features.retrieval import fuse_rankings
+from foundation.retrieval import fuse_rankings
 
 from ..knowledge.repository import RedmineKnowledgeDB
 from ..utils import detect_android_version, detect_soc_platform, similarity_level

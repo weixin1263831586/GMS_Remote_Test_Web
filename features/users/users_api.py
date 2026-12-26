@@ -17,10 +17,10 @@ from features.auth import (
     require_elevated_admin_when_auth_required,
     require_human_principal_when_auth_required,
 )
-from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.devices_port import host_local_device_inventory
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
+from foundation.ports.cluster import ACTIVE_JOB_STATUSES
 from foundation.responses import success_response
 from foundation.timestamps import parse_utc, utc_now
 
@@ -345,8 +345,8 @@ async def list_users(
 
     # 合并持久化 Worker 任务的所有者和设备租约。
     try:
-        from foundation.cluster_port import get_cluster_service
-        from foundation.cluster_port import jobs as cluster_jobs
+        from foundation.ports.cluster import get_cluster_service
+        from foundation.ports.cluster import jobs as cluster_jobs
 
         cluster_service = get_cluster_service()
         jobs = (

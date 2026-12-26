@@ -115,8 +115,8 @@ class SuiteTaskStoreTests(unittest.TestCase):
         from unittest.mock import patch
 
         from features.test_execution.suite_tasks import commit_downloaded_archive
-        from foundation import task_mirror
         from foundation.task_registry import TaskRegistry
+        from foundation.task_runtime import mirror as task_mirror
 
         registry = TaskRegistry(Path(self.temp.name) / "registry.sqlite3")
         with patch.object(task_mirror, "_registry", registry):
@@ -170,8 +170,8 @@ class SuiteTaskStoreTests(unittest.TestCase):
     def test_transfer_outbox_replays_after_registry_unavailable(self) -> None:
         from unittest.mock import patch
 
-        from foundation import task_mirror
         from foundation.task_registry import TaskRegistry
+        from foundation.task_runtime import mirror as task_mirror
 
         task = {**self.task(), "actor_id": "agent-1"}
         with patch.object(task_mirror, "_registry", None):
@@ -190,7 +190,7 @@ class SuiteTaskStoreTests(unittest.TestCase):
     def test_progress_receipts_survive_restart_without_a_state_change(self) -> None:
         from unittest.mock import patch
 
-        from foundation import task_mirror
+        from foundation.task_runtime import mirror as task_mirror
 
         self.store.create({**self.task(), "actor_id": "actor-1", "progress": 0})
         registry = task_mirror.bound_task_registry()

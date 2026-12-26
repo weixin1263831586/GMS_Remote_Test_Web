@@ -51,9 +51,9 @@ from features.assistant.workflow_draft import (
     summarize_draft,
     update_draft,
 )
-from foundation.cluster_port import worker_devices
 from foundation.error_model import record_internal_error
-from foundation.execution_spec import suite_type_for_test
+from foundation.ports.cluster import worker_devices
+from foundation.task_runtime.execution_spec import suite_type_for_test
 from foundation.tasks import finish_keyed_task
 
 

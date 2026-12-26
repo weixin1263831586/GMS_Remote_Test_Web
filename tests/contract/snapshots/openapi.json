@@ -14646,7 +14646,7 @@
     },
     "/api/config/ai": {
       "get": {
-        "description": "获取脱敏 AI 配置和可用性状态；真实模型探测必须显式请求。",
+        "description": "获取脱敏 AI 配置和可用性状态；真实模型探测必须显式请求（支持 inference / models 双模式）。",
         "parameters": [
           {
             "in": "query",
@@ -14665,6 +14665,16 @@
             "schema": {
               "default": "",
               "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "probe_mode",
+            "required": false,
+            "schema": {
+              "default": "inference",
+              "title": "Probe Mode",
               "type": "string"
             }
           }
@@ -22230,6 +22240,86 @@
           }
         },
         "summary": "Knowledgebase Stats"
+      }
+    },
+    "/api/mcp/client-config": {
+      "get": {
+        "description": "Return ready-to-paste Streamable HTTP MCP configs for supported Agents.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "client",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "title": "Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "toolsets",
+            "required": false,
+            "schema": {
+              "default": "core",
+              "title": "Toolsets",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "readonly",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Readonly",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "token_env",
+            "required": false,
+            "schema": {
+              "default": "GMS_AGENT_TOKEN",
+              "title": "Token Env",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Mcp Client Config Api Mcp Client Config Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ServiceBearer": []
+          }
+        ],
+        "summary": "Get Mcp Client Config"
       }
     },
     "/api/notifications": {
@@ -31166,6 +31256,532 @@
           }
         },
         "summary": "Radar Script"
+      }
+    },
+    "/mcp": {
+      "delete": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "toolsets",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Toolsets"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ServiceBearer": []
+          }
+        ],
+        "summary": "Mcp Stateless 405"
+      },
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "toolsets",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Toolsets"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ServiceBearer": []
+          }
+        ],
+        "summary": "Mcp Stateless 405"
+      },
+      "post": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ServiceBearer": []
+          }
+        ],
+        "summary": "Mcp Post Default"
+      }
+    },
+    "/mcp/readonly": {
+      "delete": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "toolsets",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Toolsets"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ServiceBearer": []
+          }
+        ],
+        "summary": "Mcp Stateless 405"
+      },
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "toolsets",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Toolsets"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ServiceBearer": []
+          }
+        ],
+        "summary": "Mcp Stateless 405"
+      },
+      "post": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ServiceBearer": []
+          }
+        ],
+        "summary": "Mcp Post Default Readonly"
+      }
+    },
+    "/mcp/x/{toolsets}": {
+      "delete": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "toolsets",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Toolsets"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ServiceBearer": []
+          }
+        ],
+        "summary": "Mcp Stateless 405"
+      },
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "toolsets",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Toolsets"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ServiceBearer": []
+          }
+        ],
+        "summary": "Mcp Stateless 405"
+      },
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "toolsets",
+            "required": true,
+            "schema": {
+              "title": "Toolsets",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ServiceBearer": []
+          }
+        ],
+        "summary": "Mcp Post Toolsets"
+      }
+    },
+    "/mcp/x/{toolsets}/readonly": {
+      "delete": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "toolsets",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Toolsets"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ServiceBearer": []
+          }
+        ],
+        "summary": "Mcp Stateless 405"
+      },
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "toolsets",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Toolsets"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ServiceBearer": []
+          }
+        ],
+        "summary": "Mcp Stateless 405"
+      },
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "toolsets",
+            "required": true,
+            "schema": {
+              "title": "Toolsets",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ServiceBearer": []
+          }
+        ],
+        "summary": "Mcp Post Toolsets Readonly"
       }
     },
     "/notes": {

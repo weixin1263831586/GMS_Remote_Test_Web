@@ -6,8 +6,8 @@ from features.automation.execution_fence import issue_fence
 from features.automation.repository import AutomationStore
 from features.automation.tests.run_seed import seed_run
 from foundation.database import open_write_sqlite
-from foundation.task_mirror import bind_task_registry, flush_task_outbox, stage_task_mirror
 from foundation.task_registry import TaskRegistry
+from foundation.task_runtime.mirror import bind_task_registry, flush_task_outbox, stage_task_mirror
 
 
 def test_unfenced_run_writer_is_not_a_production_entry(tmp_path):
@@ -165,7 +165,7 @@ def test_unfenced_status_write_cannot_finish_a_claimed_automation_run(tmp_path):
 
 
 def test_terminal_automation_run_records_a_diagnosis_receipt(tmp_path):
-    from features.diagnosis import DiagnosisRepository, bind_diagnosis_repository
+    from foundation.diagnosis import DiagnosisRepository, bind_diagnosis_repository
 
     repository = DiagnosisRepository(tmp_path / "diagnosis.sqlite3")
     bind_diagnosis_repository(repository)

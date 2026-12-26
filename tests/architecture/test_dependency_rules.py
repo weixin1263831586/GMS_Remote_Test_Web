@@ -178,19 +178,20 @@ class DependencyRuleTests(unittest.TestCase):
                 if '/tests/' in relative or '__pycache__' in relative or relative in allowed:
                     continue
                 for module, symbol in imported_symbols(path):
-                    if module == 'foundation.cluster_port' and symbol.startswith('register_'):
+                    if module == 'foundation.ports.cluster' and symbol.startswith('register_'):
                         offenders.append((relative, symbol))
         self.assertEqual(offenders, [])
 
     def test_cluster_port_does_not_read_repository_storage(self):
-        text = (ROOT / 'foundation' / 'cluster_port.py').read_text(encoding='utf-8')
+        text = (ROOT / 'foundation' / 'ports' / 'cluster.py').read_text(encoding='utf-8')
         self.assertNotIn('repository.db_path', text)
         self.assertNotIn('repository.claims', text)
         self.assertNotIn('def db_path', text)
 
     def test_cluster_port_exposes_no_public_repository_contract(self):
         """Port 只发布能力函数；Repository 契约本体会强迫业务依赖存储细节。"""
-        text = (ROOT / 'foundation' / 'cluster_port.py').read_text(encoding='utf-8')
+        port_path = ROOT / 'foundation' / 'ports' / 'cluster.py'
+        text = port_path.read_text(encoding='utf-8')
         tree = ast.parse(text)
         public_names = {
             node.name for node in tree.body
@@ -199,11 +200,11 @@ class DependencyRuleTests(unittest.TestCase):
         }
         leaked = sorted(name for name in public_names if 'Repository' in name)
         self.assertEqual(leaked, [], f'cluster_port leaked storage contracts: {leaked}')
-        contract_path = ROOT / 'foundation' / 'cluster_contracts.py'
+        contract_path = ROOT / 'foundation' / 'ports' / 'cluster_contracts.py'
         contract_tree = ast.parse(contract_path.read_text(encoding='utf-8'))
         self.assertIn(
-            ('foundation.cluster_contracts', 'ClusterServiceContract'),
-            imported_symbols(ROOT / 'foundation' / 'cluster_port.py'),
+            ('foundation.ports.cluster_contracts', 'ClusterServiceContract'),
+            imported_symbols(port_path),
         )
         service_contract = next(
             node for node in contract_tree.body
@@ -260,7 +261,7 @@ class DependencyRuleTests(unittest.TestCase):
         self.assertEqual(offenders, [], f'Cluster repository imported executor: {offenders}')
 
     def test_business_features_do_not_reach_cluster_repository(self):
-        """跨业务访问集群存储只能经 foundation.cluster_port 的能力函数。
+        """跨业务访问集群存储只能经 foundation.ports.cluster 的能力函数。
 
         门禁用 AST 而非字符串搜索：注释和文档里提到 ``repository`` 是允许的，
         真正的属性读取 ``<expr>.repository`` 才是越界依赖。

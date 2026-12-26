@@ -78,7 +78,7 @@ class AiConfigApiTests(unittest.TestCase):
                 SimpleNamespace(get_ai_config=lambda: self._config(), load_config=dict),
             ),
             patch(
-                "features.kkagent.analyzer.UniversalAIAnalyzer.probe_provider",
+                "foundation.ai.ModelGateway.probe",
                 return_value=probed,
             ) as probe,
         ):
@@ -95,7 +95,7 @@ class AiConfigApiTests(unittest.TestCase):
         }
         self.assertTrue(providers["glm_local"]["available"])
         self.assertIsNone(providers["remote"]["available"])
-        probe.assert_called_once_with("glm_local")
+        probe.assert_called_once_with("glm_local", mode="inference")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """Redmine 领域轨迹：证据归属 / artifact 覆盖 / 源码取证语义。
 
-通用 stream-json 消费核在 :mod:`features.kkagent.trace`（引擎侧）；
+通用 stream-json 消费核在 :mod:`foundation.agent_runtime.trace`（引擎侧）；
 本模块只做 Redmine 取证域扩展：
 
 - ``KkAgentTrace(KkAgentStreamTrace)``：追加证据域字段（issue 归属、
@@ -460,8 +460,8 @@ class KkAgentTrace(KkAgentStreamTrace):
         """引擎通用记录后的取证域富化（issue/artifact/snapshot/源码语义）。"""
         output = event.get("output")
         if any(marker in call.tool_name for marker in ("search", "references", "recall")):
-            from features.retrieval import summarize_evidence
             from foundation.redaction import redact_sensitive_data
+            from foundation.retrieval import summarize_evidence
 
             value = output
             if isinstance(value, str):

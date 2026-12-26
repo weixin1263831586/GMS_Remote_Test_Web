@@ -1,4 +1,4 @@
-from foundation.diagnosis_evidence import fault_signals
+from foundation.diagnosis.evidence import fault_signals
 
 
 def test_fault_events_return_locations_without_private_text():

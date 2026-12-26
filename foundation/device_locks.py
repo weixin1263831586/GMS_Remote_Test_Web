@@ -12,7 +12,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from foundation.cluster_port import DEFAULT_LOCAL_WORKER_ID
 from foundation.config import settings
 from foundation.device_claim_policy import (
     FORCE_RELEASE_DIRECT,
@@ -20,6 +19,7 @@ from foundation.device_claim_policy import (
     get_claim_policy,
 )
 from foundation.device_claims import DeviceClaimRegistry
+from foundation.ports.cluster import DEFAULT_LOCAL_WORKER_ID
 
 
 LOCK_TTL_SECONDS = 3600

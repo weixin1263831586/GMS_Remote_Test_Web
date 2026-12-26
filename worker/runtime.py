@@ -14,10 +14,10 @@ from pathlib import Path
 from typing import Any
 
 from foundation.database import ensure_schema, open_write_sqlite
-from foundation.job_env import filter_job_env as _filter_job_env
 from foundation.process_sync import hold_sync_lock
 from foundation.processes import open_process_group, run_local_command
 from foundation.runtime_env import env_get
+from foundation.task_runtime.job_env import filter_job_env as _filter_job_env
 from foundation.test_execution_options import PREPARATION_TEMPLATES, validate_execution_options
 
 from .config import WorkerConfig
@@ -476,10 +476,10 @@ class WorkerRuntime:
     def _validate_requested_module(self, argv: list[str]) -> None:
         """fail-fast：模块名不在套件 testcases/ 中时拒绝任务。
 
-        统一通过 ``foundation.execution_spec.parse_gms_auto_argv`` 解析
+        统一通过 ``foundation.task_runtime.execution_spec.parse_gms_auto_argv`` 解析
         ``run_GMS_Test_Auto.sh`` 参数，retry 模式与未指定模块时跳过校验。
         """
-        from foundation.execution_spec import parse_gms_auto_argv
+        from foundation.task_runtime.execution_spec import parse_gms_auto_argv
 
         parsed = parse_gms_auto_argv(argv)
         if parsed["is_retry"] or not parsed["suite_path"] or not parsed["requested_modules"]:
@@ -497,7 +497,7 @@ class WorkerRuntime:
         # 而不是信任 Controller 下发的 argv（argv 是派生数据，仅作对账）。
         spec = payload.get("execution_spec")
         if isinstance(spec, dict) and spec.get("test_type"):
-            from foundation.execution_spec import (
+            from foundation.task_runtime.execution_spec import (
                 ExecutionSpecError,
                 build_argv_from_spec,
             )

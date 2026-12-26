@@ -6,8 +6,8 @@ from pydantic import ValidationError
 from features.gms.radar.models import RadarConfig
 from features.gms.radar.repository import ACCOUNT_SCOPE, SYSTEM_SCOPE, RadarStore
 from foundation.database import open_write_sqlite
-from foundation.task_mirror import bind_task_registry, flush_task_outbox, stage_task_mirror
 from foundation.task_registry import TaskRegistry
+from foundation.task_runtime.mirror import bind_task_registry, flush_task_outbox, stage_task_mirror
 from foundation.timestamps import parse_utc
 
 

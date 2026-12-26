@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from worker.adb_proxy import (
+from foundation.adb.proxy import (
     _force_kill_adb_port,
     _restart_hub,
     _sanitize_log_line,
@@ -60,7 +60,7 @@ def test_imported_device_resolves_hub_prefixed_serial(tmp_path):
         "os.environ",
         {"GMS_ADB_PROXY_STATE_ROOT": str(tmp_path)},
     ), patch(
-        "worker.adb_proxy._managed_running", return_value=True
+        "foundation.adb.proxy._managed_running", return_value=True
     ):
         result = imported_device_for_serial("worker-source:SERIAL")
 
@@ -82,18 +82,18 @@ def test_source_start_persists_selection_but_not_pair_code(tmp_path):
         "os.environ",
         {"GMS_ADB_PROXY_STATE_ROOT": str(tmp_path)},
     ), patch(
-        "worker.adb_proxy._adb_devices", return_value=devices
+        "foundation.adb.proxy._adb_devices", return_value=devices
     ), patch(
-        "worker.adb_proxy._binary", return_value="/bin/adb-proxy"
+        "foundation.adb.proxy._binary", return_value="/bin/adb-proxy"
     ), patch(
-        "worker.adb_proxy._private_addresses",
+        "foundation.adb.proxy._private_addresses",
         return_value={"10.10.10.207"},
     ), patch(
-        "worker.adb_proxy._stop_managed", return_value=False
+        "foundation.adb.proxy._stop_managed", return_value=False
     ), patch(
-        "worker.adb_proxy._wait_tcp", return_value=True
+        "foundation.adb.proxy._wait_tcp", return_value=True
     ), patch(
-        "worker.adb_proxy.open_process_group", return_value=process
+        "foundation.adb.proxy.open_process_group", return_value=process
     ) as popen:
         result = execute_adb_proxy_action(
             "source_start",
@@ -124,7 +124,7 @@ def test_source_start_requires_target_peer_allowlist(tmp_path):
         "os.environ",
         {"GMS_ADB_PROXY_STATE_ROOT": str(tmp_path)},
     ), patch(
-        "worker.adb_proxy._adb_devices",
+        "foundation.adb.proxy._adb_devices",
         return_value=[{"serial": "SELECTED", "state": "device"}],
     ), pytest.raises(ValueError, match="target address is empty"):
         execute_adb_proxy_action(
@@ -142,7 +142,7 @@ def test_target_rejects_public_source_address(tmp_path):
         "os.environ",
         {"GMS_ADB_PROXY_STATE_ROOT": str(tmp_path)},
     ), patch(
-        "worker.adb_proxy.socket.getaddrinfo",
+        "foundation.adb.proxy.socket.getaddrinfo",
         return_value=[(None, None, None, None, ("8.8.8.8", 0))],
     ), pytest.raises(ValueError, match="内网/VPN"):
         execute_adb_proxy_action(
@@ -161,13 +161,13 @@ def test_target_rolls_back_private_state_when_hub_start_fails(tmp_path):
         "os.environ",
         {"GMS_ADB_PROXY_STATE_ROOT": str(tmp_path)},
     ), patch(
-        "worker.adb_proxy._private_bind_address",
+        "foundation.adb.proxy._private_bind_address",
         return_value="10.10.10.206",
     ), patch(
-        "worker.adb_proxy._restart_hub",
+        "foundation.adb.proxy._restart_hub",
         side_effect=RuntimeError("hub failed"),
     ), patch(
-        "worker.adb_proxy._target_disconnect",
+        "foundation.adb.proxy._target_disconnect",
         return_value={"connected": False},
     ) as rollback, pytest.raises(RuntimeError, match="hub failed"):
         execute_adb_proxy_action(
@@ -197,9 +197,9 @@ def test_recovery_restarts_persisted_source_after_host_reboot(tmp_path):
         "os.environ",
         {"GMS_ADB_PROXY_STATE_ROOT": str(tmp_path)},
     ), patch(
-        "worker.adb_proxy._managed_running", return_value=False
+        "foundation.adb.proxy._managed_running", return_value=False
     ), patch(
-        "worker.adb_proxy._source_start",
+        "foundation.adb.proxy._source_start",
         return_value={"running": True},
     ) as start:
         result = recover_managed_state(secret="worker-secret")
@@ -237,9 +237,9 @@ def test_recovery_restarts_persisted_target_after_host_reboot(tmp_path):
         "os.environ",
         {"GMS_ADB_PROXY_STATE_ROOT": str(tmp_path)},
     ), patch(
-        "worker.adb_proxy._managed_running", return_value=False
+        "foundation.adb.proxy._managed_running", return_value=False
     ), patch(
-        "worker.adb_proxy._restart_hub"
+        "foundation.adb.proxy._restart_hub"
     ) as restart:
         result = recover_managed_state(secret="unused")
 
@@ -258,32 +258,32 @@ def test_restart_hub_retries_once_on_bind_port_race(tmp_path):
         "os.environ",
         {"GMS_ADB_PROXY_STATE_ROOT": str(tmp_path)},
     ), patch(
-        "worker.adb_proxy._read_hub_config",
+        "foundation.adb.proxy._read_hub_config",
         return_value={"backend": [{"name": "b", "addr": "a", "pair_code": "p"}]},
     ), patch(
-        "worker.adb_proxy._stop_managed", return_value=False
+        "foundation.adb.proxy._stop_managed", return_value=False
     ), patch(
-        "worker.adb_proxy._force_kill_adb_port"
+        "foundation.adb.proxy._force_kill_adb_port"
     ), patch(
-        "worker.adb_proxy._binary", return_value="/bin/adb-hub"
+        "foundation.adb.proxy._binary", return_value="/bin/adb-hub"
     ), patch(
         # Popen dup's the write handle parent-side; production closes it in a
         # finally, so the fake log handle must be a closeable mock.
-        "worker.adb_proxy._process_log", return_value=MagicMock()
+        "foundation.adb.proxy._process_log", return_value=MagicMock()
     ), patch(
-        "worker.adb_proxy.open_process_group",
+        "foundation.adb.proxy.open_process_group",
         side_effect=lambda *a, **k: next(processes),
     ) as popen, patch(
-        "worker.adb_proxy._tail_log",
+        "foundation.adb.proxy._tail_log",
         return_value=["adb-hub error: failed to bind 127.0.0.1:5037: Address in use"],
     ), patch(
-        "worker.adb_proxy._wait_hub_listening", return_value=True
+        "foundation.adb.proxy._wait_hub_listening", return_value=True
     ), patch(
-        "worker.adb_proxy.time.sleep"
+        "foundation.adb.proxy.time.sleep"
     ), patch(
-        "worker.adb_proxy._wait_tcp", return_value=True
+        "foundation.adb.proxy._wait_tcp", return_value=True
     ), patch(
-        "worker.adb_proxy._wait_adb_server", return_value=(True, "")
+        "foundation.adb.proxy._wait_adb_server", return_value=(True, "")
     ):
         _restart_hub(tmp_path / "hub.toml")
 
@@ -298,22 +298,22 @@ def test_restart_hub_reports_bind_failure_without_long_wait(tmp_path):
         "os.environ",
         {"GMS_ADB_PROXY_STATE_ROOT": str(tmp_path)},
     ), patch(
-        "worker.adb_proxy._read_hub_config",
+        "foundation.adb.proxy._read_hub_config",
         return_value={"backend": [{"name": "b", "addr": "a", "pair_code": "p"}]},
     ), patch(
-        "worker.adb_proxy._stop_managed", return_value=False
+        "foundation.adb.proxy._stop_managed", return_value=False
     ), patch(
-        "worker.adb_proxy._force_kill_adb_port"
+        "foundation.adb.proxy._force_kill_adb_port"
     ), patch(
-        "worker.adb_proxy._binary", return_value="/bin/adb-hub"
+        "foundation.adb.proxy._binary", return_value="/bin/adb-hub"
     ), patch(
         # Popen dup's the write handle parent-side; production closes it in a
         # finally, so the fake log handle must be a closeable mock.
-        "worker.adb_proxy._process_log", return_value=MagicMock()
+        "foundation.adb.proxy._process_log", return_value=MagicMock()
     ), patch(
-        "worker.adb_proxy.open_process_group", return_value=crashed
+        "foundation.adb.proxy.open_process_group", return_value=crashed
     ), patch(
-        "worker.adb_proxy._tail_log",
+        "foundation.adb.proxy._tail_log",
         return_value=["adb-hub error: local adb server error: start-server failed"],
     ), pytest.raises(
         RuntimeError,
@@ -364,27 +364,27 @@ def test_restart_hub_retries_when_daemon_masks_bind_failure(tmp_path):
         "os.environ",
         {"GMS_ADB_PROXY_STATE_ROOT": str(tmp_path)},
     ), patch(
-        "worker.adb_proxy._read_hub_config",
+        "foundation.adb.proxy._read_hub_config",
         return_value={"backend": [{"name": "b", "addr": "a", "pair_code": "p"}]},
     ), patch(
-        "worker.adb_proxy._stop_managed", return_value=False
+        "foundation.adb.proxy._stop_managed", return_value=False
     ), patch(
-        "worker.adb_proxy._force_kill_adb_port"
+        "foundation.adb.proxy._force_kill_adb_port"
     ), patch(
-        "worker.adb_proxy._binary", return_value="/bin/adb-hub"
+        "foundation.adb.proxy._binary", return_value="/bin/adb-hub"
     ), patch(
         # Popen dup's the write handle parent-side; production closes it in a
         # finally, so the fake log handle must be a closeable mock.
-        "worker.adb_proxy._process_log", return_value=MagicMock()
+        "foundation.adb.proxy._process_log", return_value=MagicMock()
     ), patch(
-        "worker.adb_proxy.open_process_group",
+        "foundation.adb.proxy.open_process_group",
         side_effect=_spawn_daemon_hub(tmp_path, {1}, {2}),
     ) as popen, patch(
-        "worker.adb_proxy.time.sleep"
+        "foundation.adb.proxy.time.sleep"
     ), patch(
-        "worker.adb_proxy._wait_tcp", return_value=True
+        "foundation.adb.proxy._wait_tcp", return_value=True
     ), patch(
-        "worker.adb_proxy._wait_adb_server", return_value=(True, "")
+        "foundation.adb.proxy._wait_adb_server", return_value=(True, "")
     ):
         _restart_hub(tmp_path / "hub.toml")
 
@@ -397,30 +397,30 @@ def test_restart_hub_retries_once_when_hub_stalls_before_listening(tmp_path):
         "os.environ",
         {"GMS_ADB_PROXY_STATE_ROOT": str(tmp_path)},
     ), patch(
-        "worker.adb_proxy._read_hub_config",
+        "foundation.adb.proxy._read_hub_config",
         return_value={"backend": [{"name": "b", "addr": "a", "pair_code": "p"}]},
     ), patch(
-        "worker.adb_proxy._stop_managed", return_value=False
+        "foundation.adb.proxy._stop_managed", return_value=False
     ), patch(
-        "worker.adb_proxy._force_kill_adb_port"
+        "foundation.adb.proxy._force_kill_adb_port"
     ), patch(
-        "worker.adb_proxy._binary", return_value="/bin/adb-hub"
+        "foundation.adb.proxy._binary", return_value="/bin/adb-hub"
     ), patch(
         # Popen dup's the write handle parent-side; production closes it in a
         # finally, so the fake log handle must be a closeable mock.
-        "worker.adb_proxy._process_log", return_value=MagicMock()
+        "foundation.adb.proxy._process_log", return_value=MagicMock()
     ), patch(
-        "worker.adb_proxy.open_process_group",
+        "foundation.adb.proxy.open_process_group",
         side_effect=_spawn_daemon_hub(tmp_path, set(), {2}),
     ) as popen, patch(
-        "worker.adb_proxy._hub_startup_exited",
+        "foundation.adb.proxy._hub_startup_exited",
         return_value=(False, ""),
     ), patch(
-        "worker.adb_proxy.time.sleep"
+        "foundation.adb.proxy.time.sleep"
     ), patch(
-        "worker.adb_proxy._wait_tcp", return_value=True
+        "foundation.adb.proxy._wait_tcp", return_value=True
     ), patch(
-        "worker.adb_proxy._wait_adb_server", return_value=(True, "")
+        "foundation.adb.proxy._wait_adb_server", return_value=(True, "")
     ):
         _restart_hub(tmp_path / "hub.toml")
 
@@ -433,26 +433,26 @@ def test_restart_hub_fails_fast_when_hub_never_reaches_listening(tmp_path):
         "os.environ",
         {"GMS_ADB_PROXY_STATE_ROOT": str(tmp_path)},
     ), patch(
-        "worker.adb_proxy._read_hub_config",
+        "foundation.adb.proxy._read_hub_config",
         return_value={"backend": [{"name": "b", "addr": "a", "pair_code": "p"}]},
     ), patch(
-        "worker.adb_proxy._stop_managed", return_value=False
+        "foundation.adb.proxy._stop_managed", return_value=False
     ), patch(
-        "worker.adb_proxy._force_kill_adb_port"
+        "foundation.adb.proxy._force_kill_adb_port"
     ), patch(
-        "worker.adb_proxy._binary", return_value="/bin/adb-hub"
+        "foundation.adb.proxy._binary", return_value="/bin/adb-hub"
     ), patch(
         # Popen dup's the write handle parent-side; production closes it in a
         # finally, so the fake log handle must be a closeable mock.
-        "worker.adb_proxy._process_log", return_value=MagicMock()
+        "foundation.adb.proxy._process_log", return_value=MagicMock()
     ), patch(
-        "worker.adb_proxy.open_process_group",
+        "foundation.adb.proxy.open_process_group",
         side_effect=_spawn_daemon_hub(tmp_path, set()),
     ) as popen, patch(
-        "worker.adb_proxy._hub_startup_exited",
+        "foundation.adb.proxy._hub_startup_exited",
         return_value=(False, ""),
     ), patch(
-        "worker.adb_proxy._wait_hub_listening", return_value=False
+        "foundation.adb.proxy._wait_hub_listening", return_value=False
     ), pytest.raises(
         RuntimeError,
         match=r"adb-hub 启动超时.*监听就绪",
@@ -477,9 +477,9 @@ def test_wait_adb_server_fails_fast_on_fresh_bind_error(tmp_path):
         "os.environ",
         {"GMS_ADB_PROXY_STATE_ROOT": str(tmp_path)},
     ), patch(
-        "worker.adb_proxy._adb_devices_safe"
+        "foundation.adb.proxy._adb_devices_safe"
     ) as probe, patch(
-        "worker.adb_proxy.time.sleep"
+        "foundation.adb.proxy.time.sleep"
     ):
         ready, detail = _wait_adb_server(process, timeout=20, log_offset=0)
 
@@ -493,15 +493,15 @@ def test_force_kill_adb_port_escalates_to_kill_until_port_drains():
     listeners = [[411], [411], [], []]
     runs = []
     with patch(
-        "worker.adb_proxy._kill_adb_server"
+        "foundation.adb.proxy._kill_adb_server"
     ) as graceful, patch(
-        "worker.adb_proxy._listeners_on_loopback_port",
+        "foundation.adb.proxy._listeners_on_loopback_port",
         side_effect=lambda _port: listeners.pop(0),
     ), patch(
-        "worker.adb_proxy.run_checked_command",
+        "foundation.adb.proxy.run_checked_command",
         side_effect=lambda cmd, **kwargs: runs.append(cmd),
     ), patch(
-        "worker.adb_proxy.time.sleep"
+        "foundation.adb.proxy.time.sleep"
     ):
         _force_kill_adb_port(5037)
 
@@ -649,12 +649,12 @@ def test_target_disconnect_waits_for_removed_serials_before_return(tmp_path):
         "os.environ",
         {"GMS_ADB_PROXY_STATE_ROOT": str(tmp_path)},
     ), patch(
-        "worker.adb_proxy._restart_hub"
+        "foundation.adb.proxy._restart_hub"
     ) as restart, patch(
-        "worker.adb_proxy._adb_devices_safe",
+        "foundation.adb.proxy._adb_devices_safe",
         side_effect=[still_visible, still_visible, gone],
     ) as probe, patch(
-        "worker.adb_proxy.time.sleep"
+        "foundation.adb.proxy.time.sleep"
     ):
         result = execute_adb_proxy_action(
             "target_disconnect",
@@ -674,10 +674,10 @@ def test_wait_for_devices_gone_never_fails_the_disconnect():
     """等待只是 best-effort：超时后静默返回，不让已成功的断开报错。"""
     visible = [{"serial": "gms-src:SERIAL", "state": "device"}]
     with patch(
-        "worker.adb_proxy._adb_devices_safe",
+        "foundation.adb.proxy._adb_devices_safe",
         return_value=visible,
     ) as probe, patch(
-        "worker.adb_proxy.time.sleep"
+        "foundation.adb.proxy.time.sleep"
     ):
         _wait_for_devices_gone(["SERIAL"], "gms-src", timeout=0.5)
 
@@ -686,7 +686,7 @@ def test_wait_for_devices_gone_never_fails_the_disconnect():
 
 def test_mutating_adb_proxy_actions_hold_the_state_lock():
     """变更动作（source_start/target_connect/...）执行期间必须持有模块状态锁。"""
-    from worker import adb_proxy
+    from foundation.adb import proxy as adb_proxy
 
     observed = {}
 
@@ -697,7 +697,7 @@ def test_mutating_adb_proxy_actions_hold_the_state_lock():
         return {"transport": transport, "action": action}
 
     with patch(
-        "worker.adb_proxy.execute_transport",
+        "foundation.adb.proxy.execute_transport",
         side_effect=fake_execute_transport,
     ):
         mutating = execute_adb_proxy_action("target_connect", {"generation": 1})
@@ -713,7 +713,7 @@ def test_mutating_adb_proxy_actions_hold_the_state_lock():
 def test_recover_managed_state_skips_while_operation_in_progress(tmp_path):
     """命令进行中时恢复用非阻塞获取直接跳过，绝不阻塞心跳线程。"""
 
-    from worker import adb_proxy
+    from foundation.adb import proxy as adb_proxy
 
     (tmp_path / "source.json").write_text(
         '{"running":true,"devices":["SERIAL"],"access_token":"grant"}',
@@ -721,7 +721,7 @@ def test_recover_managed_state_skips_while_operation_in_progress(tmp_path):
     )
     with patch.dict(
         "os.environ", {"GMS_ADB_PROXY_STATE_ROOT": str(tmp_path)}
-    ), patch("worker.adb_proxy._source_start") as start, adb_proxy._STATE_LOCK:
+    ), patch("foundation.adb.proxy._source_start") as start, adb_proxy._STATE_LOCK:
         result = recover_managed_state(secret="worker-secret")
 
     assert result == {
@@ -732,7 +732,7 @@ def test_recover_managed_state_skips_while_operation_in_progress(tmp_path):
 
 
 def test_source_stop_rejects_explicit_older_generation(tmp_path):
-    from worker.adb_proxy import _source_stop
+    from foundation.adb.proxy import _source_stop
 
     (tmp_path / "source.json").write_text(
         '{"generation": 4, "running": true}',
@@ -747,7 +747,7 @@ def test_source_stop_rejects_explicit_older_generation(tmp_path):
 
 
 def test_target_disconnect_rejects_explicit_older_generation(tmp_path):
-    from worker.adb_proxy import _target_disconnect
+    from foundation.adb.proxy import _target_disconnect
 
     (tmp_path / "target.json").write_text(
         '{"imports":[{"source_worker_id":"worker-source","devices":["SERIAL"],"generation":2}]}',
@@ -763,10 +763,10 @@ def test_target_disconnect_rejects_explicit_older_generation(tmp_path):
 
 def test_sync_source_policy_skips_while_operation_in_progress(tmp_path):
     """source_start 进行中时策略刷新跳过本轮，避免用旧 source.json 踩回新策略。"""
-    from worker import adb_proxy
+    from foundation.adb import proxy as adb_proxy
 
     with patch(
-        "worker.adb_proxy._write_source_policy"
+        "foundation.adb.proxy._write_source_policy"
     ) as write, patch.dict(
         "os.environ", {"GMS_ADB_PROXY_STATE_ROOT": str(tmp_path)}
     ), adb_proxy._STATE_LOCK:

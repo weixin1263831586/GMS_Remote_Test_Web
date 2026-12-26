@@ -46,7 +46,7 @@ class DiskHygieneTests(unittest.TestCase):
         data_root = self._with_fake_data_root()
         old_img = self._stage_file(data_root, "run-1", "update.img", age_days=30)
         old_part = self._stage_file(data_root, "run-1", ".update.img.abc.part", age_days=5)
-        # foundation.uploads resolves its own settings reference (fresh import
+        # foundation.transfer.uploads resolves its own settings reference (fresh import
         # inside the function), so it does not follow the patched data_root;
         # point GMS_UPLOAD_DIR at the sandbox instead.
         upload_root = data_root / "uploads" / "gms_uploads" / "client"

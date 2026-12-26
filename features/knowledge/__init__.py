@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from features.kkagent import model_catalog_fingerprint
+from foundation.ai import model_catalog_fingerprint
 from foundation.config import config_manager
 
 from .api import page_router, router

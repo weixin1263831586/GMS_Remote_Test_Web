@@ -128,7 +128,7 @@ def _check_automation_worker() -> dict[str, Any]:
 
 def _check_local_worker() -> dict[str, Any]:
     try:
-        from foundation.cluster_port import get_cluster_service
+        from foundation.ports.cluster import get_cluster_service
 
         service = get_cluster_service()
         if not service.effective_enabled:

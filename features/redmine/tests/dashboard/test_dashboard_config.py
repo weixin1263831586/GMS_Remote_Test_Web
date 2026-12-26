@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from features.redmine.config import RedmineConfig as ConfigManager
 from foundation.runtime_config_store import RuntimeConfigStore
+from foundation.secrets import encrypt_secret
 from tests.contract.snapshot_tools import read_shell_bundle
 
 
@@ -243,13 +244,11 @@ class RedmineDashboardConfigTests(unittest.TestCase):
             configs.mkdir()
             (configs / "config.json").write_text(
                 json.dumps({
-                    "redmine_dashboard": {
-                        "email": {
-                            "smtp_host": "smtp.example.com",
-                            "smtp_port": 25,
-                            "use_tls": False,
-                            "default_from_addr": "trac@rock-chips.com",
-                        }
+                    "smtp": {
+                        "smtp_host": "smtp.example.com",
+                        "smtp_port": 25,
+                        "use_tls": False,
+                        "default_from_addr": "trac@rock-chips.com",
                     }
                 }),
                 encoding="utf-8",
@@ -300,13 +299,11 @@ class RedmineDashboardConfigTests(unittest.TestCase):
             configs.mkdir()
             (configs / "config.json").write_text(
                 json.dumps({
-                    "redmine_dashboard": {
-                        "email": {
-                            "smtp_host": "smtphz.qiye.163.com",
-                            "smtp_port": 465,
-                            "from_addr": "chaoqun.huang@rock-chips.com",
-                            "username": "chaoqun.huang@rock-chips.com",
-                        }
+                    "smtp": {
+                        "smtp_host": "smtphz.qiye.163.com",
+                        "smtp_port": 465,
+                        "from_addr": "chaoqun.huang@rock-chips.com",
+                        "username": "chaoqun.huang@rock-chips.com",
                     }
                 }),
                 encoding="utf-8",
@@ -335,14 +332,12 @@ class RedmineDashboardConfigTests(unittest.TestCase):
                 # 配置了专用 SMTP 授权码后应正常发送
                 (configs / "config.json").write_text(
                     json.dumps({
-                        "redmine_dashboard": {
-                            "email": {
-                                "smtp_host": "smtphz.qiye.163.com",
-                                "smtp_port": 465,
-                                "from_addr": "chaoqun.huang@rock-chips.com",
-                                "username": "chaoqun.huang@rock-chips.com",
-                                "password": "smtp-auth-code",
-                            }
+                        "smtp": {
+                            "smtp_host": "smtphz.qiye.163.com",
+                            "smtp_port": 465,
+                            "from_addr": "chaoqun.huang@rock-chips.com",
+                            "username": "chaoqun.huang@rock-chips.com",
+                            "encrypted_password": encrypt_secret("smtp-auth-code"),
                         }
                     }),
                     encoding="utf-8",
@@ -376,14 +371,12 @@ class RedmineDashboardConfigTests(unittest.TestCase):
             configs.mkdir()
             (configs / "config.json").write_text(
                 json.dumps({
-                    "redmine_dashboard": {
-                        "email": {
-                            "smtp_host": "smtphz.qiye.163.com",
-                            "smtp_port": 465,
-                            "from_addr": "trac@rock-chips.com",
-                            "username": "chaoqun.huang@rock-chips.com",
-                            "password": "secret",
-                        }
+                    "smtp": {
+                        "smtp_host": "smtphz.qiye.163.com",
+                        "smtp_port": 465,
+                        "from_addr": "trac@rock-chips.com",
+                        "username": "chaoqun.huang@rock-chips.com",
+                        "encrypted_password": encrypt_secret("secret"),
                     }
                 }),
                 encoding="utf-8",
@@ -425,14 +418,12 @@ class RedmineDashboardConfigTests(unittest.TestCase):
             configs.mkdir()
             (configs / "config.json").write_text(
                 json.dumps({
-                    "redmine_dashboard": {
-                        "email": {
-                            "smtp_host": "smtphz.qiye.163.com",
-                            "smtp_port": 465,
-                            "from_addr": "chaoqun.huang@rock-chips.com",
-                            "username": "chaoqun.huang@rock-chips.com",
-                            "password": "bad-secret",
-                        }
+                    "smtp": {
+                        "smtp_host": "smtphz.qiye.163.com",
+                        "smtp_port": 465,
+                        "from_addr": "chaoqun.huang@rock-chips.com",
+                        "username": "chaoqun.huang@rock-chips.com",
+                        "encrypted_password": encrypt_secret("bad-secret"),
                     }
                 }),
                 encoding="utf-8",

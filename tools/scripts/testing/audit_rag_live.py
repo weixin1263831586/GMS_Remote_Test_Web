@@ -16,9 +16,9 @@ from pathlib import Path
 
 from features.kkagent import UniversalAIAnalyzer
 from features.redmine.evidence.intelligent import SnapshotCorpus
-from features.retrieval import IntelligentRAG, evaluate_root_cause_comparison
 from foundation.config import ConfigManager
 from foundation.redaction import redact_sensitive_text
+from foundation.retrieval import IntelligentRAG, evaluate_root_cause_comparison
 
 
 def read_private(path):

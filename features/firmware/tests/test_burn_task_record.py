@@ -28,8 +28,8 @@ from foundation.command_result import CommandResult
 from foundation.database import connect_readonly, connect_sqlite
 from foundation.error_model import ApiError
 from foundation.task_lifecycle import registered_task_kinds, task_kind
-from foundation.task_mirror import bind_task_registry
 from foundation.task_registry import TaskRegistry
+from foundation.task_runtime.mirror import bind_task_registry
 
 
 class FirmwareBurnContractTests(unittest.TestCase):

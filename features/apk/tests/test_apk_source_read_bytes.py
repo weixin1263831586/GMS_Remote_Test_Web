@@ -43,8 +43,8 @@ def apk_env(tmp_path):
         apk_upload_locks_lock=threading.RLock(),
         background_tasks=set(),
     )
-    from foundation import task_mirror
     from foundation.task_registry import TaskRegistry
+    from foundation.task_runtime import mirror as task_mirror
 
     previous = replace(runtime.get_runtime())
     previous_registry = task_mirror._registry

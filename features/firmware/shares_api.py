@@ -28,8 +28,8 @@ from foundation.private_config import atomic_write_json
 from foundation.responses import error_response, success_response
 from foundation.runtime_env import env_get
 from foundation.secrets import decrypt_secret, encrypt_secret
-from foundation.ssh_connection import open_bulk_sftp_channel, open_ssh_connection, stream_sftp_range
-from foundation.ssh_pool import SSHConnectionPool, SSHLease, close_ssh, connection_pool_key
+from foundation.ssh_runtime.connection import open_bulk_sftp_channel, open_ssh_connection, stream_sftp_range
+from foundation.ssh_runtime.pool import SSHConnectionPool, SSHLease, close_ssh, connection_pool_key
 from foundation.transfer import RangeCallableSource, stage_resumable_binary
 
 from . import runtime

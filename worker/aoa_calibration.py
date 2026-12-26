@@ -2,9 +2,9 @@
 import re
 import time
 
-from foundation.aoa_certification import classify_direct_input, descriptor_sha256, validate_reference_evidence
-from foundation.aoa_display import input_displays
-from foundation.aoa_profile import AOA_TOUCH_CALIBRATION_VERSION
+from foundation.aoa.certification import classify_direct_input, descriptor_sha256, validate_reference_evidence
+from foundation.aoa.display import input_displays
+from foundation.aoa.profile import AOA_TOUCH_CALIBRATION_VERSION
 
 from .aoa_usb import bound_port, validate_binding
 

@@ -142,11 +142,11 @@ async def test_legacy_no_job_stop_route_contract_is_untouched(monkeypatch):
 
     cluster = SimpleNamespace()
     monkeypatch.setattr(
-        "foundation.cluster_port.active_jobs", lambda _cluster, _owner: [{"id": "job-only"}],
+        "foundation.ports.cluster.active_jobs", lambda _cluster, _owner: [{"id": "job-only"}],
     )
     cancel = Mock(return_value="cancelled")
-    monkeypatch.setattr("foundation.cluster_port.get_cluster_service", lambda: cluster)
-    monkeypatch.setattr("foundation.cluster_port.cancel_durable_job", cancel)
+    monkeypatch.setattr("foundation.ports.cluster.get_cluster_service", lambda: cluster)
+    monkeypatch.setattr("foundation.ports.cluster.cancel_durable_job", cancel)
 
     request = _bare_request()
     request.state.current_user = CurrentUser(id="owner", username="owner", role="user")

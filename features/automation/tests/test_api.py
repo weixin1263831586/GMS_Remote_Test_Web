@@ -24,12 +24,12 @@ from tests.support.cluster_doubles import service_double
 
 @contextmanager
 def cluster_port_snapshot():
-    """create_app() 会向 foundation.cluster_port 注册进程级 provider。
+    """create_app() 会向 foundation.ports.cluster 注册进程级 provider。
 
     不恢复快照会把真实 cluster 服务泄漏给同进程后续测试（如 devices
     心跳分支读到真库），造成跨套件顺序依赖；这里在装配后还原注册态。
     """
-    import foundation.cluster_port as port
+    import foundation.ports.cluster as port
 
     names = (
         '_cluster_service_provider', '_cancel_job', '_worker_tokens',

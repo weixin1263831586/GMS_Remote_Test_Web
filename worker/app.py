@@ -20,6 +20,9 @@ from functools import wraps
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
+from foundation.adb.proxy import capability_status as adb_proxy_capability_status
+from foundation.adb.proxy import execute_adb_proxy_action, pair_code_from_grant
+from foundation.adb.proxy import recover_managed_state as recover_adb_proxy_state
 from foundation.log_setup import configure_stderr_logging, correlated_logs
 from foundation.networking import parse_vpn_connection_names, probe_tcp_quality
 from foundation.novnc import novnc_http_ready
@@ -40,16 +43,6 @@ from foundation.runtime_env import env_get
 from foundation.tradefed_progress import parse_progress_line
 from foundation.transport_contract import TransportOperationError
 
-from .adb_proxy import (
-    capability_status as adb_proxy_capability_status,
-)
-from .adb_proxy import (
-    execute_adb_proxy_action,
-    pair_code_from_grant,
-)
-from .adb_proxy import (
-    recover_managed_state as recover_adb_proxy_state,
-)
 from .android_inspection import _aapt2_path, prepare_device_export
 from .client import ControllerClient
 from .command_events import CommandEventUploader
@@ -96,7 +89,7 @@ NOVNC_PORT = 6080
 def _adb_proxy_imports_active() -> bool:
     """本机是否有 ADB Proxy 导入设备（抑制 adb daemon 会切断它们）。"""
     try:
-        from .adb_proxy import imported_devices
+        from foundation.adb.proxy import imported_devices
 
         return bool(imported_devices())
     except (OSError, RuntimeError, ValueError):
@@ -1410,7 +1403,7 @@ class WorkerAgent:
                 if target.stat().st_size != int(spec["size_bytes"]) or actual_digest != spec["sha256"]:
                     raise ValueError("staged image checksum mismatch")
                 if payload.get("aoa_firmware_sha256"):
-                    from foundation.aoa_recovery_policy import require_firmware_digest
+                    from foundation.aoa.recovery_policy import require_firmware_digest
 
                     require_firmware_digest({"sha256": payload["aoa_firmware_sha256"]}, actual_digest)
                 _report_flash_output(
@@ -1473,7 +1466,7 @@ class WorkerAgent:
                     recover = recover_manual_gsi
                 else:
                     recover = recover_after_flash
-                from foundation.aoa_recovery_policy import format_aoa_recovery_log_line
+                from foundation.aoa.recovery_policy import format_aoa_recovery_log_line
 
                 def _report_aoa_recovery_log(event: dict) -> None:
                     line = format_aoa_recovery_log_line(event)

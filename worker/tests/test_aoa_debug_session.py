@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from foundation.aoa_profile import parse_profile_commands
+from foundation.aoa.profile import parse_profile_commands
 from worker import aoa_actions, aoa_control
 from worker.aoa_session import debug_steps
 from worker.tests.test_aoa_actions import _stall_usb

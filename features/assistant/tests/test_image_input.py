@@ -84,16 +84,18 @@ def test_visual_gateway_uses_only_enabled_local_vision_provider(fmt, capability)
 async def test_image_turn_retains_private_attachments(monkeypatch, tmp_path):
     import json
     import uuid
+    from types import SimpleNamespace
 
     from features.assistant import image_input, session_store
 
     monkeypatch.setattr(session_store, 'default_transcripts_dir', lambda: tmp_path)
     monkeypatch.setattr(image_input.users_runtime, 'config_manager', Mock())
     monkeypatch.setattr('features.knowledge.retrieve_public_cdd_context', lambda _message: [])
-    analyzer = Mock()
-    analyzer.image_provider.return_value = 'local'
-    analyzer.generate_image_analysis.return_value = {'success': True, 'content': 'Visible result'}
-    monkeypatch.setattr(image_input, 'UniversalAIAnalyzer', lambda _config: analyzer)
+    gateway = Mock()
+    gateway.complete_vision.return_value = SimpleNamespace(success=True, text='Visible result')
+    provider_state = {'name': 'local'}
+    monkeypatch.setattr(image_input, 'select_strict_local_provider', lambda *_a, **_kw: provider_state['name'])
+    monkeypatch.setattr(image_input, 'ModelGateway', lambda _config: gateway)
     current = {
         'session_id': str(uuid.uuid4()),
         'client_id': 'client-a',
@@ -105,7 +107,7 @@ async def test_image_turn_retains_private_attachments(monkeypatch, tmp_path):
     raw = image_data()
     result = await image_input.analyze_image_turn(current, 'Analyze', [raw])
     assert result.status_code == 200
-    assert analyzer.generate_image_analysis.call_count == 1
+    assert gateway.complete_vision.call_count == 1
     assert current['status'] == 'idle'
     assert current['messages'][0]['data']['image_count'] == 1
     assert current['messages'][-1]['content'] == 'Visible result'
@@ -121,10 +123,10 @@ async def test_image_turn_retains_private_attachments(monkeypatch, tmp_path):
     assert session_store.read_session_image(record, '../file', 'owner-a') is None
     assert not any(p.stat().st_mode & 0o077 for p in (tmp_path / current['session_id']).iterdir())
 
-    analyzer.image_provider.return_value = None
+    provider_state['name'] = None
     result = await image_input.analyze_image_turn(current, 'Analyze', [raw])
     assert result.status_code == 503
-    assert analyzer.generate_image_analysis.call_count == 1
+    assert gateway.complete_vision.call_count == 1
     assert len(current['messages']) == 2
     assert current['status'] == 'idle'
 
@@ -137,6 +139,7 @@ async def test_image_turn_retains_private_attachments(monkeypatch, tmp_path):
 async def test_image_turn_passes_public_context_without_persisting_body(monkeypatch, tmp_path):
     import json
     import uuid
+    from types import SimpleNamespace
 
     import features.knowledge as knowledge
     from features.assistant import image_input, session_store
@@ -145,10 +148,10 @@ async def test_image_turn_passes_public_context_without_persisting_body(monkeypa
     monkeypatch.setattr(knowledge, 'retrieve_public_cdd_context', lambda _query: context)
     monkeypatch.setattr(session_store, 'default_transcripts_dir', lambda: tmp_path)
     monkeypatch.setattr(image_input.users_runtime, 'config_manager', Mock())
-    analyzer = Mock()
-    analyzer.image_provider.return_value = 'local'
-    analyzer.generate_image_analysis.return_value = {'success': True, 'content': 'Visible result'}
-    monkeypatch.setattr(image_input, 'UniversalAIAnalyzer', lambda _config: analyzer)
+    gateway = Mock()
+    gateway.complete_vision.return_value = SimpleNamespace(success=True, text='Visible result')
+    monkeypatch.setattr(image_input, 'select_strict_local_provider', lambda *_a, **_kw: 'local')
+    monkeypatch.setattr(image_input, 'ModelGateway', lambda _config: gateway)
     current = {
         'session_id': str(uuid.uuid4()),
         'client_id': 'client-a',
@@ -158,8 +161,9 @@ async def test_image_turn_passes_public_context_without_persisting_body(monkeypa
         'steps': [],
     }
     assert (await image_input.analyze_image_turn(current, 'Analyze CDD', [image_data()])).status_code == 200
-    assert analyzer.generate_image_analysis.call_args.kwargs['retrieval_context'] == context
-    assert callable(analyzer.generate_image_analysis.call_args.kwargs['stop'])
+    extra_blocks = gateway.complete_vision.call_args.kwargs['extra_text_blocks']
+    assert extra_blocks and context[0]['reference'] in extra_blocks[0]
+    assert callable(gateway.complete_vision.call_args.kwargs['stop'])
     meta = current['messages'][-1]['data']['retrieval_context']
     assert meta['references'] == [context[0]['reference']] and not meta['coverage_complete']
     assert 'background-only' not in json.dumps(current)

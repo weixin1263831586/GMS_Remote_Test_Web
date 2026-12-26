@@ -14,8 +14,8 @@ from features.cluster.firmware_recovery import (
     release_local_firmware_recovery,
     run_local_firmware_recovery,
 )
-from foundation.cluster_port import FirmwareRecoveryResult, FrozenFirmwareRecovery, PreparedFirmwareRecovery
 from foundation.error_model import ApiError
+from foundation.ports.cluster import FirmwareRecoveryResult, FrozenFirmwareRecovery, PreparedFirmwareRecovery
 
 from .api_hardening_fixture import ClusterApiHardeningFixture
 

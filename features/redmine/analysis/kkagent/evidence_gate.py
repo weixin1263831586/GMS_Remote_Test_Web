@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from foundation.diagnosis_gate import (
+from foundation.diagnosis.gate import (
     bind_claims,
     causal_links_from_claims,
     confirmed_source_errors,

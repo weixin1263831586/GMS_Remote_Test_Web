@@ -17,13 +17,13 @@ from features.auth import (
 )
 from features.users import owner_id_from_request
 from foundation.error_model import ApiError
-from foundation.job_env import filter_job_env
 from foundation.remote_execution import (
     begin_remote_execution,
     load_remote_execution,
     public_remote_execution,
     request_remote_stop,
 )
+from foundation.task_runtime.job_env import filter_job_env
 
 from ..api import _authenticate, _require_cluster_enabled, service
 from ..models import ClusterJobCreate, JobEventBatch

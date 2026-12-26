@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import time
 
-from foundation.cluster_port import get_local_worker_id
+from foundation.ports.cluster import get_local_worker_id
 
 from .. import runtime
 from .persistence import (

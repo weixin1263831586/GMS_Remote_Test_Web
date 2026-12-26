@@ -1,7 +1,7 @@
 """Model-led retrieval tests with deterministic local model responses."""
 import json
 
-from features.retrieval import IntelligentRAG, IntelligentSource, RetrievalHit, RetrievalResult
+from foundation.retrieval import IntelligentRAG, IntelligentSource, RetrievalHit, RetrievalResult
 
 
 def response(**data):
@@ -119,7 +119,7 @@ def test_expanded_read_replaces_short_hit_with_same_reference():
 
 
 def test_cross_source_related_search_uses_only_current_literal_entities():
-    from features.retrieval import IntelligentRAG, IntelligentSource, RetrievalHit, RetrievalResult
+    from foundation.retrieval import IntelligentRAG, IntelligentSource, RetrievalHit, RetrievalResult
 
     first = RetrievalHit("first", "r1", "v1", "Mainline uses APEX.")
     other = RetrievalHit("second", "r2", "v1", "APEX contains modules.")
@@ -164,7 +164,7 @@ def test_conflict_review_requires_two_raw_citations_and_blocks_disputed_claim():
 
 
 def test_understanding_retains_grounded_relation_without_standalone_facts():
-    from features.retrieval.intelligence import understand_passages
+    from foundation.retrieval.intelligence import understand_passages
 
     text = "Android 16 supports Feature X."
     result = understand_passages(

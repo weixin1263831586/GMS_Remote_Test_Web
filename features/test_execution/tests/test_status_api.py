@@ -51,7 +51,7 @@ class TestStatusApiPolling(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(status_api.runtime.get_runtime(), "generate_help_or_continue", return_value=None),
             patch.object(status_api, "get_usb_monitor", return_value=None),
-            patch("foundation.cluster_port.get_cluster_service", return_value=service_double(repository=repository)),
+            patch("foundation.ports.cluster.get_cluster_service", return_value=service_double(repository=repository)),
         ):
             response = await status_api.get_status(request)
             payload = json.loads(response.body)
@@ -120,7 +120,7 @@ class TestLogStreamOwnerResolution(unittest.IsolatedAsyncioTestCase):
                 status_api.runtime.get_runtime(), "get_client_id_from_request",
                 return_value="agent:token-1",
             ),
-            patch("foundation.cluster_port.get_cluster_service") as cluster,
+            patch("foundation.ports.cluster.get_cluster_service") as cluster,
         ):
             cluster.return_value = service_double(repository=repository)
             response = await status_api.stream_test_logs(request)
@@ -144,7 +144,7 @@ class TestLogStreamOwnerResolution(unittest.IsolatedAsyncioTestCase):
             state=SimpleNamespace(current_user=_agent_principal("alice")),
         )
         with (
-            patch("foundation.cluster_port.get_cluster_service", return_value=service_double(repository=repository)),
+            patch("foundation.ports.cluster.get_cluster_service", return_value=service_double(repository=repository)),
         ):
             response = await status_api.stream_test_logs(request)
             self.assertEqual(response.status_code, 404)
@@ -163,7 +163,7 @@ class TestLogStreamOwnerResolution(unittest.IsolatedAsyncioTestCase):
             state=SimpleNamespace(current_user=_agent_principal("alice")),
         )
         with (
-            patch("foundation.cluster_port.get_cluster_service", return_value=service_double(repository=repository)),
+            patch("foundation.ports.cluster.get_cluster_service", return_value=service_double(repository=repository)),
             patch.object(repository, "get_job", side_effect=[running, finished]),
             patch.object(status_api.asyncio, "sleep", new_callable=AsyncMock),
         ):

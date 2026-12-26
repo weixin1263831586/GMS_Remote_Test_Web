@@ -78,7 +78,7 @@ MIGRATED = (
     "features/redmine/evidence/api.py",
     "features/redmine/evidence/store.py",
     "features/reports/repository.py",
-    "features/retrieval/understanding.py",
+    "foundation/retrieval/understanding.py",
     "features/sdk/source_user_store.py",
     "features/system/host/novnc_access.py",
     "features/system/notifications.py",

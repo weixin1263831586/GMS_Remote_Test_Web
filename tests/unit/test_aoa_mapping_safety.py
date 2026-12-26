@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from features.devices.aoa.calibrations import AoaCalibrationStore
-from foundation.aoa_calibration import TouchMapping, context_matches, convert_point, per_axis_mapping
+from foundation.aoa.calibration import TouchMapping, context_matches, convert_point, per_axis_mapping
 from tests.aoa_fixtures import verified_mapping
 
 
@@ -48,7 +48,7 @@ def test_malformed_display_context_never_matches_or_raises(display):
 
 
 def test_holdout_failure_invalidates_an_otherwise_exact_fit():
-    from foundation.aoa_calibration import mapping_from_samples
+    from foundation.aoa.calibration import mapping_from_samples
 
     m = verified_mapping()
     train = [(tuple(s["hid"]), tuple(s["cooked"])) for s in m.samples if not s["validation"]]
@@ -99,7 +99,7 @@ def test_concurrent_replacement_returns_each_successful_save_receipt(tmp_path):
 
 @pytest.mark.parametrize("case", ["duplicate-holdout", "training-overlap", "missing-display"])
 def test_calibration_policy_never_claims_verification_without_independent_evidence(case):
-    from foundation.aoa_calibration import mapping_from_samples
+    from foundation.aoa.calibration import mapping_from_samples
 
     mapping = verified_mapping()
     train = [(tuple(s["hid"]), tuple(s["cooked"])) for s in mapping.samples if not s["validation"]]

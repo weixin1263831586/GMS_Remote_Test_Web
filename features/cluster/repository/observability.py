@@ -8,7 +8,7 @@ import sqlite3
 from typing import Any
 
 from foundation.remote_execution import device_result_unconfirmed
-from foundation.task_mirror import stage_task_mirror
+from foundation.task_runtime.mirror import stage_task_mirror
 from foundation.timestamps import utc_iso
 
 from ..state_machine import InvalidJobTransitionError, validate_job_transition
@@ -329,7 +329,7 @@ class ClusterObservabilityRepositoryMixin:
 
 def _record_cluster_job_receipt(job: dict[str, Any]) -> None:
     """Best-effort diagnosis receipt after the job row has committed."""
-    from features.diagnosis import record_diagnosis_observation
+    from foundation.diagnosis import record_diagnosis_observation
 
     job_id = str(job.get("id") or "").strip()
     record_diagnosis_observation(

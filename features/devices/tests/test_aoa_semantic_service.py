@@ -135,7 +135,7 @@ def test_semantic_profile_roundtrip_and_incompatible_command_edit_rejected(tmp_p
 
 
 def test_multiple_displays_require_explicit_target_and_keep_their_own_density(monkeypatch):
-    from foundation.aoa_certification import build_certificate
+    from foundation.aoa.certification import build_certificate
 
     refs = [reference("REF-A"), reference("REF-B"), reference("REF-A", display_id=1), reference("REF-B", display_id=1)]
     for item in refs[2:]:

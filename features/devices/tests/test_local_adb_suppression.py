@@ -13,7 +13,7 @@ import pytest
 
 from features.devices import manager as manager_module
 from features.devices.manager import DeviceManager
-from foundation import adb_suppression as shared
+from foundation.adb import suppression as shared
 from foundation.command_result import CommandResult
 
 

@@ -9,7 +9,7 @@ from contextlib import suppress
 
 import paramiko
 
-from foundation.ssh_connection import open_ssh_connection, sftp_session
+from foundation.ssh_runtime.connection import open_ssh_connection, sftp_session
 
 
 class _Peer(paramiko.ServerInterface):

@@ -779,7 +779,7 @@ select option {
     display: block;
 
     line-height: 1.6;
-    margin-top: 6px;
+    margin-top: var(--ui-form-note-gap);
 }
 .config-section.config-section-notice {
     background: color-mix(in srgb, var(--warning-color) 12%, var(--card-bg));
@@ -852,7 +852,7 @@ select option {
     border-radius: 4px;
     color: var(--primary-color);
 
-    margin-top: 10px;
+    margin-top: var(--ui-form-note-gap);
     overflow-wrap: anywhere;
 }
 

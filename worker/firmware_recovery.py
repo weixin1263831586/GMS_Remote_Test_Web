@@ -4,10 +4,10 @@ from __future__ import annotations
 import subprocess
 import time
 
-from foundation.aoa_calibration import mapping_options
-from foundation.aoa_hid_mode import profile_hid_options
-from foundation.aoa_profile import commands_digest, parse_profile_commands
-from foundation.aoa_recovery_policy import (
+from foundation.aoa.calibration import mapping_options
+from foundation.aoa.hid_mode import profile_hid_options
+from foundation.aoa.profile import commands_digest, parse_profile_commands
+from foundation.aoa.recovery_policy import (
     firmware_compatibility,
     recovery_failure_reason,
     require_firmware_digest,
@@ -375,7 +375,7 @@ def base_image_evidence(snapshot, payload, probe, run):
 
 
 def validate_manual_gsi_preflash(snapshot, devices, validate, probe, hashes, gki, run):
-    from foundation.aoa_recovery_policy import (
+    from foundation.aoa.recovery_policy import (
         partition_recovery_compatibility,
         require_partition_recovery_identity,
         require_recovery_scene,

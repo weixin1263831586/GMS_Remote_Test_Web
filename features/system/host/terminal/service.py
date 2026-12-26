@@ -15,16 +15,16 @@ from starlette.websockets import WebSocketDisconnect
 
 from features.system.host.ssh import ssh_manager
 from features.system.state import global_state
-from foundation import cluster_port
-from foundation.cluster_port import (
+from foundation.config import config_manager
+from foundation.networking import is_local_host
+from foundation.ports import cluster as cluster_port
+from foundation.ports.cluster import (
     remember_seen_device,
     worker_devices,
     worker_record,
 )
-from foundation.config import config_manager
-from foundation.networking import is_local_host
 from foundation.processes import run_checked_command
-from foundation.ssh_connection import (
+from foundation.ssh_runtime.connection import (
     acquire_ssh_terminal_async,
     close_ssh_terminal_result,
     open_ssh_terminal,
@@ -174,7 +174,7 @@ def _live_adb_device_confirmed(
             "password": password,
         })
         if config_manager.is_config_host_local(probe_config):
-            from foundation.adb_binary import adb_binary
+            from foundation.adb.binary import adb_binary
 
             completed = run_checked_command([adb_binary(), "devices"], timeout=8, check=False)
             snapshot = completed.stdout or ""
@@ -367,7 +367,7 @@ async def handle_adb_shell_connect(
         # 命中（路径末尾的 adb 与 -s 之间存在词边界），启动判定不受影响。
         adb_cmd = "adb"
         if backend_mode == "local_adb":
-            from foundation.adb_binary import adb_binary
+            from foundation.adb.binary import adb_binary
 
             adb_cmd = adb_binary()
         # pty 行规程会立即回显输入，而登录 shell 仍在初始化。三条命令无
@@ -501,7 +501,7 @@ async def handle_terminal_connect(client_id: str, websocket: WebSocket, data: di
         websocket.state.terminal_connection_id = session_id
 
         if mode == 'adb':
-            from foundation.cluster_port import device_claims
+            from foundation.ports.cluster import device_claims
 
             claim_registry = device_claims(cluster)
             device_key = f"{worker_id}:{serial_no}"

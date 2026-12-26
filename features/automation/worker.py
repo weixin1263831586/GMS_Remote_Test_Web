@@ -115,7 +115,7 @@ def enforce_extra_timeouts(service, cfg: dict) -> int:
             if age is not None and age > options['queue_timeout_seconds']:
                 reason = 'Run queue timeout exceeded'
         elif run['status'] == 'test_running' and options['output_idle_timeout_seconds'] and run.get('cluster_job_id'):
-            from foundation import cluster_port
+            from foundation.ports import cluster as cluster_port
 
             try:
                 cluster = cluster_port.get_cluster_service()

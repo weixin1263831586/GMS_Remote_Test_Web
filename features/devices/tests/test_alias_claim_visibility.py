@@ -21,9 +21,9 @@ from features.cluster.repository import ClusterRepository
 from features.devices import management_api
 from features.devices.inventory.management import aliased_device_claims, merged_lock_view
 from features.devices.operations import api as operations_api
-from foundation import cluster_port
 from foundation.cache import TTLCache
 from foundation.device_locks import DeviceLockManager
+from foundation.ports import cluster as cluster_port
 from tests.support.cluster_doubles import service_double
 
 

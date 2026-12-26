@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from foundation.error_model import ApiError
 from foundation.responses import error_response
 from foundation.responses import ssh_connection_failed_response as _ssh_connection_failed_response
-from foundation.ssh_connection import acquire_ssh_async
+from foundation.ssh_runtime.connection import acquire_ssh_async
 from foundation.timestamps import utc_iso
 from foundation.websocket_registry import notification_targets, send_notification
 

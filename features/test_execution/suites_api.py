@@ -32,7 +32,7 @@ from foundation.error_model import ApiError
 from foundation.errors import TaskCapacityError, handle_api_errors
 from foundation.responses import ApiResponse
 from foundation.runtime_env import env_get
-from foundation.ssh_connection import acquire_ssh_async, open_bulk_sftp_channel, sftp_session
+from foundation.ssh_runtime.connection import acquire_ssh_async, open_bulk_sftp_channel, sftp_session
 from foundation.tasks import run_owned_thread
 
 from . import runtime

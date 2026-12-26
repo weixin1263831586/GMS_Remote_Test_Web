@@ -7,13 +7,13 @@ import logging
 import re
 from collections.abc import Callable
 
-from features.kkagent import (
-    UniversalAIAnalyzer,
-)
-from foundation.ai_runtime import (
+from foundation.ai import (
+    ModelGateway,
     call_provider_chain,
     extract_json_object,
     invoke_chat_completion,
+    post_chat,
+    provider_catalog,
     stopped_gateway_result,
 )
 from foundation.redaction import redact_sensitive_text
@@ -26,12 +26,39 @@ EMOJI_CHART = '📊'
 EMOJI_CHECK = '✅'
 
 
-class ReportFailureAnalyzer(UniversalAIAnalyzer):
-    """Report-specific analysis over the shared model gateway."""
+class ReportFailureAnalyzer:
+    """Report-specific analysis composed over ``foundation.ai.ModelGateway``."""
 
     def __init__(self, config: dict = None, source_search: Callable[[str], list[dict]] | None = None):
-        super().__init__(config)
+        self.config = config or {}
+        self.timeout = 60
+        self._gateway = ModelGateway(self.config)
         self.source_search = source_search
+
+    def get_primary_provider(self, preferred: str | None = None) -> str | None:
+        return self._gateway.get_primary_provider(preferred=preferred)
+
+    def _post_chat(
+        self,
+        url: str,
+        headers: dict,
+        data: dict,
+        api_format: str,
+        *,
+        allow_redirects: bool = True,
+        direct: bool = False,
+        stop=None,
+    ):
+        return post_chat(
+            url,
+            headers,
+            data,
+            api_format,
+            timeout=self.timeout,
+            allow_redirects=allow_redirects,
+            direct=direct,
+            stop=stop,
+        )
 
     def analyze_test_failure(
         self,
@@ -74,10 +101,9 @@ class ReportFailureAnalyzer(UniversalAIAnalyzer):
                 result['error'] = '未找到启用的AI模型提供商'
                 return result
 
-            providers = self.config.get('providers', {})
-            provider_order = [provider_name] + [
-                name for name, config in providers.items() if name != provider_name and config.get('enabled', False)
-            ]
+            provider_order, providers = provider_catalog(
+                self.config, preferred=provider_name, require_endpoint=False
+            )
             result['preferred_provider'] = provider_name
             provider_result = call_provider_chain(
                 provider_order,

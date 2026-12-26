@@ -6,7 +6,7 @@ Boundary (ADR 0030): only files the pipeline can recreate —
   when the owning run reached a terminal state (referenced images are
   skipped fail-closed);
 - leftover ``.part`` temp files of interrupted artifact downloads;
-- ``foundation.uploads.upload_temp_root()`` transient upload state whose
+- ``foundation.transfer.uploads.upload_temp_root()`` transient upload state whose
   session and nested files all stayed below the cutoff.
 
 Reports, cluster artifacts and APK upload
@@ -388,7 +388,7 @@ def run_cleanup(
     freed += amount
     removed += count
 
-    from foundation.uploads import upload_temp_root
+    from foundation.transfer.uploads import upload_temp_root
 
     amount, count = _rmtree_stale_dirs(
         Path(upload_temp_root()),

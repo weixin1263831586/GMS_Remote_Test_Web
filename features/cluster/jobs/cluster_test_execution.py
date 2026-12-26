@@ -10,14 +10,14 @@ from starlette.responses import Response
 from features.cluster import build_argv_from_spec, get_cluster_service, request_fingerprint
 from foundation.cache import TTLCache
 from foundation.error_model import ApiError
-from foundation.execution_spec import (
+from foundation.responses import error_response, success_response
+from foundation.runtime_contracts import TestStartRequest, resolve_test_task_identity
+from foundation.runtime_env import env_get
+from foundation.task_runtime.execution_spec import (
     SUITE_MODULE_EXTENSIONS,
     normalize_retry_dir,
     normalize_test_type,
 )
-from foundation.responses import error_response, success_response
-from foundation.runtime_contracts import TestStartRequest, resolve_test_task_identity
-from foundation.runtime_env import env_get
 
 
 logger = logging.getLogger(__name__)
@@ -100,7 +100,7 @@ def _resolve_test_module(tools_path: str, module: str, worker_id: str = "") -> s
     if not module:
         return ""
     if worker_id:
-        from foundation.cluster_port import get_local_worker_id
+        from foundation.ports.cluster import get_local_worker_id
 
         if str(worker_id) != get_local_worker_id():
             return ""

@@ -1,3 +1,5 @@
+from foundation.auth.constants import AGENT_ROLE, ROLE_PERMISSIONS, CurrentUser
+
 from .access import (
     IdentityContext,
     ensure_agent_device_allowed,
@@ -43,7 +45,6 @@ from .authority import (
     verify_scoped_payload,
 )
 from .browser_page import browser_actor_key, browser_session_page
-from .constants import AGENT_ROLE, ROLE_PERMISSIONS, CurrentUser
 from .request_security import (
     authentication_required,
     csrf_rejection_reason,

@@ -2,7 +2,6 @@
 设备管理 - 核心业务逻辑
 """
 import logging
-import os
 import re
 import shlex
 import subprocess
@@ -11,8 +10,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from foundation import adb_suppression
-from foundation.adb_binary import adb_binary
+from foundation.adb import suppression as adb_suppression
+from foundation.adb.binary import adb_binary
 from foundation.command_result import CommandResult, remote_work_unconfirmed
 from foundation.error_model import ApiError
 from foundation.fastboot_workflow import factory_reset_with_runner
@@ -26,6 +25,7 @@ from foundation.remote_execution import (
     public_remote_execution,
     reconcile_remote_execution,
 )
+from foundation.runtime_env import env_get
 from foundation.security import is_safe_device_id
 
 from .adb.operations import (
@@ -196,7 +196,7 @@ _blocked_adb_cache: tuple[float, bool] = (0.0, False)
 
 
 # 本机最后一次成功 ``adb devices`` 的 serial 列表。AOA 回放期间 adb daemon
-# 被压制（见 foundation.adb_suppression），此时不能也不该再跑 adb；沿用
+# 被压制（见 foundation.adb.suppression），此时不能也不该再跑 adb；沿用
 # 这份观测，让回放目标之外的设备保持原有状态。
 _LAST_LOCAL_ADB_SERIALS: list[str] = []
 _last_local_adb_lock = threading.Lock()
@@ -536,7 +536,7 @@ class DeviceManager:
         校验当前主机恰好只有 1 台 Loader 设备，避免误重启其他设备。
         """
         if is_local_host(config.get("ubuntu_host", "")):
-            configured = os.environ.get("GMS_WORKER_UPGRADE_TOOL", "").strip()
+            configured = env_get("GMS_WORKER_UPGRADE_TOOL", "").strip()
             tool = (
                 Path(configured).expanduser()
                 if configured

@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TypedDict
 
 
-CLIENTS = ("codex", "kimi", "kkagent")
+CLIENTS = ("codex", "kimi", "kkagent", "claude", "gemini", "agy")
 PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 PROFILE_ROOT = Path(

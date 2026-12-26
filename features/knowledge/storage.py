@@ -14,11 +14,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from features.retrieval import PASSAGE_SIZE, passage_match, split_document
 from foundation.config import settings
 from foundation.database import sqlite_transaction
 from foundation.files import sha256_file
 from foundation.redaction import redact_sensitive_text
+from foundation.retrieval import PASSAGE_SIZE, passage_match, split_document
 from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import register_sqlite_time_functions, utc_iso
 

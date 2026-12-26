@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from features.cluster import _port_device_action_request
 from features.devices import get_aoa_router
-from foundation import cluster_port
+from foundation.ports import cluster as cluster_port
 from tests.aoa_fixtures import verified_mapping
 
 from .api_hardening_fixture import ClusterApiHardeningFixture

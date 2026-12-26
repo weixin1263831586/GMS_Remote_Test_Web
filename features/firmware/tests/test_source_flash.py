@@ -26,7 +26,7 @@ def test_source_ssh_uses_configured_host_port_and_strict_host_keys():
     with (
         patch.object(source_flash.runtime, "config_manager", config),
         patch("paramiko.SSHClient") as factory,
-        patch("foundation.ssh_connection.configure_strict_host_keys") as strict,
+        patch("foundation.ssh_runtime.connection.configure_strict_host_keys") as strict,
     ):
         client = source_flash.open_windows_ssh("tester@source-host:2222")
     config.find_device_host_password.assert_called_once_with("tester@source-host:2222")
@@ -86,7 +86,7 @@ def _ssh_with_channel(stdout_bytes: bytes, stderr_bytes: bytes = b"",
 class WindowsExecTests(unittest.TestCase):
     def test_combines_stdout_and_stderr(self) -> None:
         ssh, stdout, _stderr = _make_ssh()
-        # 统一执行层：windows_exec 委托 foundation.ssh_executor.run，
+        # 统一执行层：windows_exec 委托 foundation.ssh_runtime.executor.run，
         # mock 伪造的是 channel 级接口（recv_ready/recv/recv_stderr_*）——
         # executor 并发 drain 这两个流，而不是顺序 file.read()。
         # ready 标志必须"一次性"：executor 在 exit 后还会继续轮询

@@ -31,7 +31,7 @@ def cluster(monkeypatch):
         ]),
     )
     service = service_double(config=SimpleNamespace(local_worker_id='local'), repository=repo, offline_seconds=45)
-    monkeypatch.setattr('foundation.cluster_port.get_cluster_service', lambda: service)
+    monkeypatch.setattr('foundation.ports.cluster.get_cluster_service', lambda: service)
     return service
 
 

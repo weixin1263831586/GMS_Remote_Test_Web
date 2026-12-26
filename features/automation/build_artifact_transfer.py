@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 from features.automation.artifacts import open_jenkins_artifact, validate_jenkins_artifact_url
 from foundation.files import EvidenceFileChangedError
 from foundation.runtime_env import env_get
-from foundation.ssh_connection import stream_sftp_range
+from foundation.ssh_runtime.connection import stream_sftp_range
 from foundation.transfer import (
     RangeCallableSource,
     publish_staged_file,

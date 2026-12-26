@@ -2,7 +2,7 @@
 
 from functools import partial
 
-from features.retrieval import embedding_configuration_issue, owner_index_job
+from foundation.retrieval import embedding_configuration_issue, owner_index_job
 
 from .personal_semantic import PersonalSemantic
 from .storage import DB_PATH, PUBLIC_KNOWLEDGE_OWNER, KnowledgeStore

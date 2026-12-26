@@ -3,7 +3,7 @@ import logging
 import re
 import socket
 
-from foundation.ssh import decode_ssh_output
+from foundation.ssh_runtime.client import decode_ssh_output
 
 
 logger = logging.getLogger(__name__)

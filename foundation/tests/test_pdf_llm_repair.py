@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from foundation.ai_runtime import build_chat_request
-from foundation.pdf_llm_repair import (
+from foundation.ai import build_chat_request
+from foundation.documents.pdf_llm_repair import (
     detect_code_block_anomalies,
     is_whitespace_only_edit,
     repair_pdf_markdown_code_blocks,
@@ -152,8 +152,10 @@ def test_graceful_degradation_when_disabled_unconfigured_or_error(monkeypatch):
     assert stats_disabled["skipped_reason"] == "disabled"
 
     # 2. Enabled, but ai_models disabled / unconfigured
+    from foundation.ai import ModelGateway
+
     monkeypatch.setenv("GMS_PDF_LLM_REPAIR", "1")
-    monkeypatch.setattr("foundation.pdf_llm_repair._provider_catalog", lambda: ([], {}))
+    monkeypatch.setattr("foundation.ai.get_model_gateway", lambda config=None: ModelGateway({}))
     out_unconf, stats_unconf = repair_pdf_markdown_code_blocks(anomalous_md)
     assert out_unconf == anomalous_md
     assert stats_unconf["skipped_reason"] == "provider_unconfigured"
@@ -168,22 +170,44 @@ def test_graceful_degradation_when_disabled_unconfigured_or_error(monkeypatch):
 
 
 def test_default_invoker_uses_zero_temperature_and_disables_thinking(monkeypatch):
+    from foundation.ai import ModelGateway
+
     captured: list[dict] = []
-
-    def _fake_catalog():
-        return ["primary"], {
-            "primary": {
-                "base_url": "https://example.invalid/v1",
-                "model": "qwen-fast",
-                "api_key": "test-key",
-                "temperature": 0.7,
-            }
+    fake_gateway = ModelGateway(
+        {
+            "enabled": True,
+            "primary_provider": "primary",
+            "providers": {
+                "primary": {
+                    "enabled": True,
+                    "base_url": "https://example.invalid/v1",
+                    "model": "qwen-fast",
+                    "api_key": "test-key",
+                    "temperature": 0.7,
+                }
+            },
         }
+    )
 
-    def _fake_invoke(provider_name, provider_cfg, *, messages, max_tokens, system_prompt, timeout, max_retries):
+    def _fake_invoke(
+        provider_name,
+        provider_cfg,
+        *,
+        messages,
+        max_tokens,
+        system_prompt="",
+        thinking_policy="default",
+        temperature=None,
+        **_extra,
+    ):
+        effective_cfg = dict(provider_cfg)
+        if temperature is not None:
+            effective_cfg["temperature"] = temperature
+        if thinking_policy == "disable":
+            effective_cfg["disable_thinking"] = True
         _, _, req_data, _ = build_chat_request(
             provider_name,
-            provider_cfg,
+            effective_cfg,
             messages=messages,
             max_tokens=max_tokens,
             system_prompt=system_prompt,
@@ -193,11 +217,15 @@ def test_default_invoker_uses_zero_temperature_and_disables_thinking(monkeypatch
             success=True,
             text='{"blocks": {"0": "报错信息: norm 8.72328, which is beyond range [8.80665, 10.8067]"}}',
             error="",
+            state="complete",
+            status_code=200,
+            truncated=False,
             stopped=False,
+            exit_confirmed=True,
         )
 
-    monkeypatch.setattr("foundation.pdf_llm_repair._provider_catalog", _fake_catalog)
-    monkeypatch.setattr("foundation.pdf_llm_repair.invoke_chat_completion", _fake_invoke)
+    monkeypatch.setattr("foundation.ai.get_model_gateway", lambda config=None: fake_gateway)
+    monkeypatch.setattr("foundation.ai.gateway.invoke_chat_completion", _fake_invoke)
 
     anomalous_md = (
         "```text\n"
@@ -264,22 +292,44 @@ def test_detects_uppercase_numeric_tails_inline_comments_and_keyval_intervals():
 
 
 def test_anthropic_provider_request_disables_thinking(monkeypatch):
+    from foundation.ai import ModelGateway
+
     captured: list[tuple[str, dict, dict]] = []
-
-    def _fake_catalog():
-        return ["oai"], {
-            "oai": {
-                "base_url": "http://172.16.14.248:3000/v1",
-                "model": "deepseek-v4.1-flash",
-                "api_format": "anthropic",
-                "api_key": "dummy-key",
-            }
+    fake_gateway = ModelGateway(
+        {
+            "enabled": True,
+            "primary_provider": "oai",
+            "providers": {
+                "oai": {
+                    "enabled": True,
+                    "base_url": "http://172.16.14.248:3000/v1",
+                    "model": "deepseek-v4.1-flash",
+                    "api_format": "anthropic",
+                    "api_key": "dummy-key",
+                }
+            },
         }
+    )
 
-    def _fake_invoke(provider_name, provider_cfg, *, messages, max_tokens, system_prompt, timeout, max_retries):
+    def _fake_invoke(
+        provider_name,
+        provider_cfg,
+        *,
+        messages,
+        max_tokens,
+        system_prompt="",
+        thinking_policy="default",
+        temperature=None,
+        **_extra,
+    ):
+        effective_cfg = dict(provider_cfg)
+        if temperature is not None:
+            effective_cfg["temperature"] = temperature
+        if thinking_policy == "disable":
+            effective_cfg["disable_thinking"] = True
         url, headers, req_data, api_format = build_chat_request(
             provider_name,
-            provider_cfg,
+            effective_cfg,
             messages=messages,
             max_tokens=max_tokens,
             system_prompt=system_prompt,
@@ -290,11 +340,15 @@ def test_anthropic_provider_request_disables_thinking(monkeypatch):
             success=True,
             text='{"blocks": {"0": "range [8.80665, 10.8067]"}}',
             error="",
+            state="complete",
+            status_code=200,
+            truncated=False,
             stopped=False,
+            exit_confirmed=True,
         )
 
-    monkeypatch.setattr("foundation.pdf_llm_repair._provider_catalog", _fake_catalog)
-    monkeypatch.setattr("foundation.pdf_llm_repair.invoke_chat_completion", _fake_invoke)
+    monkeypatch.setattr("foundation.ai.get_model_gateway", lambda config=None: fake_gateway)
+    monkeypatch.setattr("foundation.ai.gateway.invoke_chat_completion", _fake_invoke)
 
     repaired, stats = repair_pdf_markdown_code_blocks(
         "```text\nrange [8.80665,\n10.8067]\n```",
@@ -311,7 +365,7 @@ def test_anthropic_provider_request_disables_thinking(monkeypatch):
 
 
 def test_deterministic_code_wrap_repairs_all_three_classes():
-    from foundation.pdf_native_fidelity import repair_deterministic_code_text
+    from foundation.documents.pdf_native_fidelity import repair_deterministic_code_text
 
     # 1. Mid-identifier wraps on #-qualified test methods (#173, #180, #216, #249 patterns)
     ident_sample = (
@@ -359,7 +413,7 @@ def test_deterministic_code_wrap_repairs_all_three_classes():
 
 
 def test_project_whitespace_edits_recovers_minor_punctuation_and_char_drift():
-    from foundation.pdf_llm_repair import (
+    from foundation.documents.pdf_llm_repair import (
         is_whitespace_only_edit,
         project_whitespace_edits,
         repair_pdf_markdown_code_blocks,
@@ -396,7 +450,7 @@ def test_project_whitespace_edits_recovers_minor_punctuation_and_char_drift():
 
 
 def test_v25_prunes_false_positive_anomalies():
-    from foundation.pdf_llm_repair import detect_code_block_anomalies
+    from foundation.documents.pdf_llm_repair import detect_code_block_anomalies
 
     fastboot_block = (
         "adb reboot bootloader\n"
@@ -416,7 +470,7 @@ def test_v25_prunes_false_positive_anomalies():
 
 
 def test_binary_split_retry_recovers_invalid_json_payload(monkeypatch):
-    import foundation.pdf_llm_repair as mod
+    import foundation.documents.pdf_llm_repair as mod
 
     assert mod.DEFAULT_BATCH_SIZE == 3
 
@@ -425,7 +479,16 @@ def test_binary_split_retry_recovers_invalid_json_payload(monkeypatch):
     b2 = "报错信息：Event @ 3 has norm 8.74, which is beyond range [8.80665,\n10.8069]"
     md = f"```text\n{b0}\n```\n\n```text\n{b1}\n```\n\n```text\n{b2}\n```"
 
-    monkeypatch.setattr(mod, "_provider_catalog", lambda: (["oai"], {"oai": {"base_url": "http://x", "model": "m"}}))
+    from foundation.ai import ModelGateway
+
+    fake_gateway = ModelGateway(
+        {
+            "enabled": True,
+            "primary_provider": "oai",
+            "providers": {"oai": {"enabled": True, "base_url": "http://x", "model": "m"}},
+        }
+    )
+    monkeypatch.setattr("foundation.ai.get_model_gateway", lambda config=None: fake_gateway)
 
     seen_batches: list[list[str]] = []
 

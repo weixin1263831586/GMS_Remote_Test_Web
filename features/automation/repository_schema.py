@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from foundation.task_mirror import ensure_task_outbox
+from foundation.task_runtime.mirror import ensure_task_outbox
 
 
 class AutomationSchemaMixin:

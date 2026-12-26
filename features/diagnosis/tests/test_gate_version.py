@@ -1,5 +1,5 @@
-from foundation.diagnosis_gate import bind_claims, confirmed_source_errors, report_conclusion_gate
-from foundation.diagnosis_version import SourceVersionMatch, report_version_context, resolve_source_version
+from foundation.diagnosis.gate import bind_claims, confirmed_source_errors, report_conclusion_gate
+from foundation.diagnosis.version import SourceVersionMatch, report_version_context, resolve_source_version
 
 
 def test_commit_and_label_are_distinct():
@@ -187,7 +187,7 @@ def test_suite_label_does_not_override_conflicting_commit():
 
 
 def test_trusted_build_requires_manifest_artifact_and_source():
-    from foundation.diagnosis_version import resolve_trusted_build
+    from foundation.diagnosis.version import resolve_trusted_build
 
     commit = 'a' * 40
     digest = 'b' * 64
@@ -225,7 +225,7 @@ def test_trusted_build_requires_manifest_artifact_and_source():
 
 
 def test_trusted_build_rejects_conflicting_identifier_aliases():
-    from foundation.diagnosis_version import resolve_trusted_build
+    from foundation.diagnosis.version import resolve_trusted_build
 
     commit, digest = 'a' * 40, 'b' * 64
     manifest = {'source_commit': commit, 'artifact_sha256': digest, 'build_fingerprint': 'fp'}
@@ -246,7 +246,7 @@ def test_trusted_build_rejects_conflicting_identifier_aliases():
 
 
 def test_version_context_uses_only_verified_current_attempt():
-    from foundation.diagnosis_version import device_version_from_getprop
+    from foundation.diagnosis.version import device_version_from_getprop
 
     parsed = device_version_from_getprop(
         '[ro.build.fingerprint]: [fp-a]\n[ro.build.id]: [BUILD]\n[private.token]: [secret]\n[ro.build.id]: [OTHER]'

@@ -56,7 +56,7 @@ class ReportFilesApiTests(unittest.TestCase):
             fetch = AsyncMock(return_value={f"results/{folder}": archive})
             request = SimpleNamespace(state=SimpleNamespace(current_user=CURRENT_USER))
             with patch.object(files_api.test_report_db, "get_report", return_value=report), patch(
-                "foundation.cluster_port.get_cluster_service", return_value=SimpleNamespace(fetch_suite_exports=fetch),
+                "foundation.ports.cluster.get_cluster_service", return_value=SimpleNamespace(fetch_suite_exports=fetch),
             ):
                 response = asyncio.run(download_report(
                     request, report_id="r1", report_timestamp=None, download=False, file=None,
@@ -82,7 +82,7 @@ class ReportFilesApiTests(unittest.TestCase):
             fetch = AsyncMock(return_value={selected: member})
             request = SimpleNamespace(state=SimpleNamespace(current_user=CURRENT_USER))
             with patch.object(files_api.test_report_db, "get_report", return_value=report), patch(
-                "foundation.cluster_port.get_cluster_service", return_value=SimpleNamespace(fetch_suite_exports=fetch),
+                "foundation.ports.cluster.get_cluster_service", return_value=SimpleNamespace(fetch_suite_exports=fetch),
             ):
                 response = asyncio.run(download_report(
                     request, report_id="r1", report_timestamp=None, download=False,

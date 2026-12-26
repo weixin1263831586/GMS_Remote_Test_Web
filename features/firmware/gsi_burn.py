@@ -29,8 +29,8 @@ from foundation.remote_execution import (
     public_remote_execution,
 )
 from foundation.responses import error_response, success_response
-from foundation.ssh_connection import sftp_session
-from foundation.ssh_executor import ssh_executor
+from foundation.ssh_runtime.connection import sftp_session
+from foundation.ssh_runtime.executor import ssh_executor
 from foundation.task_lifecycle import TaskResourceScope
 from foundation.tasks import run_owned_task, run_owned_thread
 from foundation.websocket_registry import has_notification_target

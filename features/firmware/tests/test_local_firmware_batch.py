@@ -53,7 +53,7 @@ def test_local_batch_flashes_each_device_and_returns_per_device_results():
         "features.firmware.local_flash.wait_for_rockusb_loader_exit",
         new=AsyncMock(return_value=(True, "")),
     ), patch(
-        "foundation.ssh_executor.ssh_executor.run_stream",
+        "foundation.ssh_runtime.executor.ssh_executor.run_stream",
         new=run_stream,
     ):
         results, error = asyncio.run(firmware_api._run_local_firmware_batch(
@@ -86,7 +86,7 @@ def test_local_batch_marks_remaining_devices_skipped_after_failure():
         "features.firmware.local_flash.wait_for_rockusb_loader_exit",
         new=AsyncMock(return_value=(True, "")),
     ), patch(
-        "foundation.ssh_executor.ssh_executor.run_stream",
+        "foundation.ssh_runtime.executor.ssh_executor.run_stream",
         new=run_stream,
     ):
         results, error = asyncio.run(firmware_api._run_local_firmware_batch(
@@ -116,7 +116,7 @@ def test_local_batch_keeps_the_lock_when_remote_exit_is_unconfirmed():
         "features.firmware.local_flash.wait_for_single_rockusb_loader",
         new=AsyncMock(return_value=(True, "")),
     ), patch(
-        "foundation.ssh_executor.ssh_executor.run_stream",
+        "foundation.ssh_runtime.executor.ssh_executor.run_stream",
         new=run_stream,
     ):
         results, error = asyncio.run(firmware_api._run_local_firmware_batch(
@@ -173,7 +173,7 @@ def test_local_batch_aborts_when_loader_uniqueness_reverify_fails():
         "features.firmware.local_flash.wait_for_rockusb_loader_exit",
         new=AsyncMock(return_value=(True, "")),
     ), patch(
-        "foundation.ssh_executor.ssh_executor.run_stream",
+        "foundation.ssh_runtime.executor.ssh_executor.run_stream",
         new=run_stream,
     ):
         results, error = asyncio.run(firmware_api._run_local_firmware_batch(
@@ -203,7 +203,7 @@ def test_local_batch_rechecks_lease_after_loader_verification():
         )),
         patch("features.firmware.local_flash.wait_for_single_rockusb_loader",
               new=AsyncMock(return_value=(True, ""))),
-        patch("foundation.ssh_executor.ssh_executor.run_stream", new_callable=AsyncMock) as flash,
+        patch("foundation.ssh_runtime.executor.ssh_executor.run_stream", new_callable=AsyncMock) as flash,
     ):
         results, error = asyncio.run(firmware_api._run_local_firmware_batch(
             ssh=object(), devices=["D1", "D2"], protocols={"D1": "adb", "D2": "adb"},
@@ -256,7 +256,7 @@ def test_local_erase_flash_pins_location_and_stops_on_erase_failure(
               new=AsyncMock(return_value=(True, ""))),
         patch("features.firmware.local_flash.wait_for_rockusb_loader_exit",
               new=AsyncMock(return_value=(True, ""))),
-        patch("foundation.ssh_executor.ssh_executor.run_stream", new=stream),
+        patch("foundation.ssh_runtime.executor.ssh_executor.run_stream", new=stream),
     ):
         rows, error = asyncio.run(firmware_api._run_local_firmware_batch(
             ssh=object(), devices=["D1"], protocols={"D1": "rockusb-loader"},

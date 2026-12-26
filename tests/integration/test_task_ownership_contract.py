@@ -22,7 +22,6 @@ import features.automation.models
 import features.build.models
 import features.cluster.state_machine
 import features.devices.serial.task_contract
-import features.diagnosis.repository
 import features.firmware.task_contract
 import features.gms.radar.repository
 import features.gms.scanner
@@ -33,16 +32,17 @@ import features.redmine.evidence.store
 import features.redmine.repository.schema
 import features.reports.task_contract
 import features.test_execution.suite_tasks
+import foundation.diagnosis.repository
 from foundation.database import connect_sqlite
 from foundation.error_model import ApiError
 from foundation.task_lifecycle import TaskScope, iter_contracts
-from foundation.task_mirror import (
+from foundation.task_registry import TaskRegistry
+from foundation.task_runtime.mirror import (
     bind_task_registry,
     ensure_task_outbox,
     flush_task_outbox,
     stage_task_mirror,
 )
-from foundation.task_registry import TaskRegistry
 
 
 # Importing these modules is what registers their task contracts; the gate below
@@ -54,7 +54,7 @@ _CONTRACT_MODULES = (
     features.build.models,
     features.cluster.state_machine,
     features.devices.serial.task_contract,
-    features.diagnosis.repository,
+    foundation.diagnosis.repository,
     features.firmware.task_contract,
     features.gms.radar.repository,
     features.gms.scanner,

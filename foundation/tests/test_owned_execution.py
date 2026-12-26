@@ -6,8 +6,8 @@ from foundation import task_lifecycle
 from foundation.error_model import ApiError
 from foundation.task_execution import OwnedExecution
 from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind
-from foundation.task_mirror import bind_task_registry, bound_task_registry
 from foundation.task_registry import TaskRegistry, TaskRegistryError
+from foundation.task_runtime.mirror import bind_task_registry, bound_task_registry
 
 
 KIND = 'owned_execution_probe'

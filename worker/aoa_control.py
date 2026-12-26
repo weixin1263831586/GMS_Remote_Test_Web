@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from foundation.aoa_profile import MAX_AOA_PAUSE_SECONDS
+from foundation.aoa.profile import MAX_AOA_PAUSE_SECONDS
 
 
 # 控制条目 TTL：远超一次回放的最长预算（MAX_TOTAL_RUNTIME_MS + 暂停），

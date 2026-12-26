@@ -18,7 +18,7 @@ p{margin:6px 0}
 table{width:100%;border-collapse:collapse;white-space:nowrap}
 th,td{text-align:left;border-bottom:1px solid var(--border-color)}
 .pagination{margin-top:var(--ui-spacing-md)}
-main label{display:grid;gap:var(--ui-spacing-xs)}
+main label{display:grid;gap:var(--ui-field-help-gap)}
 main select:not(#radar-history-kind){width:100%}
 small{color:var(--text-secondary)}
 .radar-section{margin:var(--ui-spacing-sm) 0 var(--ui-spacing-md);overflow:auto;border-top:1px solid var(--border-color)}

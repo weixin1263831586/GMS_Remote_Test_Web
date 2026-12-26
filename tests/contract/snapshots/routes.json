@@ -2493,6 +2493,12 @@
     "methods": [
       "GET"
     ],
+    "path": "/api/mcp/client-config"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
     "path": "/api/notifications"
   },
   {
@@ -4005,6 +4011,78 @@
       "GET"
     ],
     "path": "/gms-update-radar/page.js"
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/mcp"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/mcp"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/mcp"
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/mcp/readonly"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/mcp/readonly"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/mcp/readonly"
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/mcp/x/{toolsets}"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/mcp/x/{toolsets}"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/mcp/x/{toolsets}"
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/mcp/x/{toolsets}/readonly"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/mcp/x/{toolsets}/readonly"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/mcp/x/{toolsets}/readonly"
   },
   {
     "methods": [

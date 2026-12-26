@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import hashlib
 
-from foundation.cluster_port import get_cluster_service as service
-from foundation.diagnosis_evidence import fault_signals
-from foundation.diagnosis_version import device_version_from_getprop
+from foundation.diagnosis.evidence import fault_signals
+from foundation.diagnosis.version import device_version_from_getprop
+from foundation.ports.cluster import get_cluster_service as service
 
 from .artifacts_api import _artifact_root
 from .jobs.api import _require_job_access

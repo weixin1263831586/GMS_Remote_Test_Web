@@ -4,7 +4,7 @@ from pathlib import Path
 
 from foundation.config import settings
 from foundation.database import open_initialized_sqlite
-from foundation.task_mirror import ensure_task_outbox, register_task_outbox_path
+from foundation.task_runtime.mirror import ensure_task_outbox, register_task_outbox_path
 
 from .mainline_records import init_db as init_mainline
 from .update_records import init_db as init_updates

@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from foundation.aoa_profile import AOA_TOUCH_CALIBRATION_VERSION
+from foundation.aoa.profile import AOA_TOUCH_CALIBRATION_VERSION
 from worker import aoa_actions
 from worker.aoa_usb import bind_usb, find_bound_device
 

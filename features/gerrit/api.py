@@ -12,7 +12,11 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, Response
 
-from features.auth import browser_session_page, require_elevated_admin
+from features.auth import (
+    browser_session_page,
+    require_elevated_admin,
+    require_human_principal_when_auth_required,
+)
 from features.gerrit.config import (
     MAX_CACHE_TTL_SECONDS,
     add_gerrit_department_profile,
@@ -198,6 +202,7 @@ async def update_gerrit_dashboard_config(request: Request):
 
 @router.post("/personal-profiles")
 async def create_gerrit_personal_profile(request: Request):
+    require_human_principal_when_auth_required(request)
     body = await request.json()
     name = str(body.get("name") or "").strip()
     owner = str(body.get("owner") or "").strip()
@@ -226,6 +231,7 @@ async def create_gerrit_personal_profile(request: Request):
 
 @router.post("/department-profiles")
 async def create_gerrit_department_profile(request: Request):
+    require_human_principal_when_auth_required(request)
     body = await request.json()
     name = str(body.get("name") or "").strip()
     profile_id = str(body.get("id") or "").strip()
@@ -250,6 +256,7 @@ async def create_gerrit_department_profile(request: Request):
 
 @router.post("/department-profiles/{profile_id}/owners")
 async def add_gerrit_department_owner(profile_id: str, request: Request):
+    require_human_principal_when_auth_required(request)
     body = await request.json()
     owner = str(body.get("owner") or "").strip()
     manager = _config_for_request(request)
@@ -266,6 +273,7 @@ async def add_gerrit_department_owner(profile_id: str, request: Request):
 
 @router.delete("/department-profiles/{profile_id}/owners")
 async def delete_gerrit_department_owner(profile_id: str, request: Request):
+    require_human_principal_when_auth_required(request)
     body = await request.json()
     owner = str(body.get("owner") or "").strip()
     manager = _config_for_request(request)
@@ -282,6 +290,7 @@ async def delete_gerrit_department_owner(profile_id: str, request: Request):
 
 @router.post("/sync-redmine-members")
 async def sync_gerrit_redmine_members(request: Request):
+    require_human_principal_when_auth_required(request)
     manager = _config_for_request(request)
     dashboard_cfg = sync_gerrit_members_from_redmine_users(
         manager.get_gerrit_dashboard_config(),

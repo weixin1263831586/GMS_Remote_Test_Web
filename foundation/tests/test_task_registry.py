@@ -20,7 +20,6 @@ from foundation.task_lifecycle import (
     task_kind,
     unregister_task_kind,
 )
-from foundation.task_mirror import bind_task_registry
 from foundation.task_registry import (
     TaskCapacityError,
     TaskRecord,
@@ -28,6 +27,7 @@ from foundation.task_registry import (
     TaskRegistryConflictError,
     TaskRegistryError,
 )
+from foundation.task_runtime.mirror import bind_task_registry
 
 
 _REGISTRY_PROBE = TaskKindContract(

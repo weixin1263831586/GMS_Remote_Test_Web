@@ -1,4 +1,4 @@
-"""Compatibility shim delegating AI HTTP transport to ``foundation.ai_runtime``.
+"""Compatibility shim delegating AI HTTP transport to ``foundation.ai``.
 
 Preserves existing ``features.kkagent.http_client`` imports and the module-level
 ``create_http_session`` hook patched by unit tests.
@@ -6,7 +6,7 @@ Preserves existing ``features.kkagent.http_client`` imports and the module-level
 
 from __future__ import annotations
 
-from foundation.ai_runtime import (
+from foundation.ai import (
     API_FORMAT_ANTHROPIC,
     API_FORMAT_OPENAI,
     CompletionResult,
@@ -20,7 +20,7 @@ from foundation.ai_runtime import (
     rejects_disabling_thinking,
     stopped_completion,
 )
-from foundation.ai_runtime import (
+from foundation.ai import (
     post_chat as _post_chat,
 )
 from foundation.outbound import create_http_session
@@ -38,7 +38,7 @@ def post_chat(
     stop=None,
     stop_poll_seconds: float = 0.2,
 ):
-    """POST one completion through ``foundation.ai_runtime.post_chat``."""
+    """POST one completion through ``foundation.ai.post_chat``."""
     return _post_chat(
         url,
         headers,

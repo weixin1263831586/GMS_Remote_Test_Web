@@ -41,9 +41,9 @@ from features.build import BuildExecutionError, BuildNotFoundError, get_build_se
 from features.cluster import get_cluster_service
 from features.gerrit import GerritSourceError
 from features.users import owner_id_from_request
-from foundation import cluster_port
 from foundation.browser_assets import business_asset_response
 from foundation.error_model import ApiError
+from foundation.ports import cluster as cluster_port
 from foundation.redaction import redact_sensitive_data
 from foundation.responses import error_response
 from foundation.runtime_env import env_get

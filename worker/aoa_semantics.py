@@ -4,10 +4,10 @@ from __future__ import annotations
 import logging
 import time
 
-from foundation.aoa_certification import matching_case
-from foundation.aoa_display import MAX_SAFE_INPUT_ERROR_PX, rect, standard_inverse, standard_point
-from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS, parse_profile_commands
-from foundation.aoa_semantics import validate_plan
+from foundation.aoa.certification import matching_case
+from foundation.aoa.display import MAX_SAFE_INPUT_ERROR_PX, rect, standard_inverse, standard_point
+from foundation.aoa.profile import MAX_AOA_OPERATION_SECONDS, parse_profile_commands
+from foundation.aoa.semantics import validate_plan
 
 from .aoa_control import register, unregister, wait_if_paused
 from .aoa_observation import ObservationUnavailableError, Observer

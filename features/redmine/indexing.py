@@ -1,7 +1,7 @@
 """Local semantic maintenance of existing, owner-scoped Redmine collections."""
 
-from features.retrieval import embedding_configuration_issue, owner_index_job
 from foundation.config_paths import sanitize_owner_id
+from foundation.retrieval import embedding_configuration_issue, owner_index_job
 
 from .cases.semantic import CaseSemantic
 from .knowledge.journal_semantic import JournalSemantic

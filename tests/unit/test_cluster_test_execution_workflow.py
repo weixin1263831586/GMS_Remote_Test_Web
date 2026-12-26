@@ -132,7 +132,7 @@ class StartClusterTestArgvUnificationTests(unittest.TestCase):
                 payload["execution_spec"]["module"], "CtsSecurityTestCases"
             )
             # argv equals what the shared builder derives from the stored spec.
-            from foundation.execution_spec import build_argv_from_spec
+            from foundation.task_runtime.execution_spec import build_argv_from_spec
 
             self.assertEqual(
                 payload["argv"], build_argv_from_spec(payload["execution_spec"])
@@ -178,7 +178,7 @@ class StartClusterTestArgvUnificationTests(unittest.TestCase):
                 get_service.return_value = service_double(
                     repository=repository
                 )
-                from foundation.cluster_port import get_local_worker_id
+                from foundation.ports.cluster import get_local_worker_id
 
                 local_id = get_local_worker_id()
                 repository.register_worker({
@@ -217,7 +217,7 @@ class StartClusterTestArgvUnificationTests(unittest.TestCase):
                 get_service.return_value = service_double(
                     repository=repository
                 )
-                from foundation.cluster_port import get_local_worker_id
+                from foundation.ports.cluster import get_local_worker_id
 
                 local_id = get_local_worker_id()
                 repository.register_worker({
@@ -252,7 +252,7 @@ class StartClusterTestArgvUnificationTests(unittest.TestCase):
                 get_service.return_value = service_double(
                     repository=repository
                 )
-                from foundation.cluster_port import get_local_worker_id
+                from foundation.ports.cluster import get_local_worker_id
 
                 local_id = get_local_worker_id()
                 repository.register_worker({

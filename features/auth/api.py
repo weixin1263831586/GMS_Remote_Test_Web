@@ -6,13 +6,14 @@ from collections.abc import Callable
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from foundation.auth.constants import ROLE_PERMISSIONS, CurrentUser
 from foundation.cache import TTLCache
 from foundation.config import config_manager
 from foundation.error_model import ApiError
 from foundation.networking import get_client_ip
 from foundation.responses import error_response, success_response
 from foundation.security import secrets_equal
-from foundation.ssh import SSHD_INSTALL_GUIDE
+from foundation.ssh_runtime.client import SSHD_INSTALL_GUIDE
 
 from .access import (
     get_authenticated_user,
@@ -21,7 +22,6 @@ from .access import (
     require_role,
 )
 from .agent_api import router as agent_api_router
-from .constants import ROLE_PERMISSIONS, CurrentUser
 from .request_security import (
     authentication_required,
     bootstrap_token_matches,

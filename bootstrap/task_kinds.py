@@ -20,7 +20,7 @@ def register_task_kinds() -> None:
         "features.build.models",
         "features.cluster.state_machine",
         "features.devices.serial.task_contract",
-        "features.diagnosis.repository",
+        "foundation.diagnosis.repository",
         "features.firmware.task_contract",
         "features.gms.radar.repository",
         "features.gms.scanner",

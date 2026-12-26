@@ -5,7 +5,7 @@ from features.knowledge import evidence_bundle, personal_semantic
 from features.knowledge.personal_semantic import _redacted_body, _revision, read_personal_reference
 from features.knowledge.storage import KnowledgeStore
 from features.knowledge.structure_index import current_structure
-from features.retrieval import document_structure
+from foundation.retrieval import document_structure
 
 
 def make_store(tmp_path, monkeypatch):
@@ -186,7 +186,7 @@ def test_headerless_shell_note_returns_exact_current_command_block(tmp_path, mon
 
 
 def test_pdf_recovered_code_comments_and_technical_values_keep_exact_index_offsets():
-    from features.retrieval import split_document
+    from foundation.retrieval import split_document
 
     fence = "\x60" * 3
     code = ("device:/ $ getprop | grep api_level\n"

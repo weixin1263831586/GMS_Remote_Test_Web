@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from features.retrieval import (
+from foundation.retrieval import (
     RankedBatch,
     VectorIndex,
     collect_ranked_sources,
@@ -59,7 +59,7 @@ def test_observations_remain_valid_json_and_preserve_status():
 
 
 def test_embedding_configuration_diagnostics(tmp_path, monkeypatch):
-    from features.retrieval import embedding_configuration_issue, semantic
+    from foundation.retrieval import embedding_configuration_issue, semantic
 
     config = {}
     monkeypatch.setattr(semantic.config_manager, "load_config", lambda: config)
@@ -137,7 +137,7 @@ def test_pending_tokens_and_coverage_resume_authorized_manifest(tmp_path):
 
 
 def test_semantic_model_configuration_requires_explicit_opt_in(monkeypatch):
-    from features.retrieval import semantic
+    from foundation.retrieval import semantic
 
     config = {"retrieval": {"enabled": "false", "enabled_sources": ["redmine_cases"],
                             "model_path": "/local/model", "model_revision": "v1",
@@ -152,7 +152,7 @@ def test_semantic_model_configuration_requires_explicit_opt_in(monkeypatch):
 
 
 def test_semantic_model_revision_must_be_nonempty_string(monkeypatch):
-    from features.retrieval import semantic
+    from foundation.retrieval import semantic
 
     config = {"retrieval": {"enabled": True, "model_path": "/local/model",
                             "model_revision": None, "reranker_path": "/local/ranker",
@@ -165,7 +165,7 @@ def test_semantic_model_revision_must_be_nonempty_string(monkeypatch):
 
 
 def test_paired_ranking_evaluation_excludes_unlabelled_cases():
-    from features.retrieval import RankingEvaluationCase, evaluate_ranking_comparison
+    from foundation.retrieval import RankingEvaluationCase, evaluate_ranking_comparison
 
     cases = [
         RankingEvaluationCase("one", ["a"], ["b", "a"], ["a", "b"]),
@@ -181,7 +181,7 @@ def test_paired_ranking_evaluation_excludes_unlabelled_cases():
 
 
 def test_paired_root_cause_review_keeps_abstentions_and_missing_reviews_visible():
-    from features.retrieval import evaluate_root_cause_comparison
+    from foundation.retrieval import evaluate_root_cause_comparison
 
     result = evaluate_root_cause_comparison([
         ("one", "incorrect", "correct"),

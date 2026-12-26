@@ -25,11 +25,11 @@ from features.devices import (
     resume_usbip_reconnect as _resume_usbip_reconnect,
 )
 from features.test_execution import get_default_suites_path
-from foundation.cluster_port import (
+from foundation.error_model import ApiError, record_internal_error
+from foundation.ports.cluster import (
     release_local_firmware_recovery,
     validate_local_firmware_recovery,
 )
-from foundation.error_model import ApiError, record_internal_error
 from foundation.responses import error_response, success_response
 from foundation.tasks import run_owned_task, run_owned_thread, start_background_task
 from foundation.transfer import get_active_transfer_store
@@ -573,7 +573,7 @@ async def _burn_firmware(
 
                 remote_digest_cache: dict[str, str] = {}
                 if aoa_recovery and aoa_recovery["snapshot"].get("firmware_compatibility"):
-                    from foundation.aoa_recovery_policy import require_firmware_digest
+                    from foundation.aoa.recovery_policy import require_firmware_digest
 
                     actual_digest = await _cached_remote_sha256(
                         ssh, remote_firmware, remote_digest_cache

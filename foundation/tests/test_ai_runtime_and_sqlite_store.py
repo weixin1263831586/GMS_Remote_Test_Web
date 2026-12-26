@@ -1,4 +1,4 @@
-"""Unit tests for foundation.ai_runtime and foundation.sqlite_store."""
+"""Unit tests for foundation.ai and foundation.sqlite_store."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import requests
 
-from foundation.ai_runtime import (
+from foundation.ai import (
     extract_json_object,
     invoke_chat_completion,
 )

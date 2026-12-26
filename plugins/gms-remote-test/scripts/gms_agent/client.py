@@ -226,9 +226,11 @@ class GmsClient:
 from .api import (  # noqa: E402
     ApkApi,
     AuthApi,
+    BuildApi,
     DevicesApi,
     FirmwareApi,
     JobsApi,
+    KnowledgeApi,
     RedmineApi,
     ReportsApi,
     SdkSourceApi,
@@ -249,6 +251,8 @@ class GmsAgentSdk:
         self.redmine = RedmineApi(self.client)
         self.sdk = SdkSourceApi(self.client)
         self.firmware = FirmwareApi(self.client)
+        self.build = BuildApi(self.client)
+        self.knowledge = KnowledgeApi(self.client)
         self.auth = AuthApi(self.client)
 
 

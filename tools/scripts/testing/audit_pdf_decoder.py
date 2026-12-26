@@ -6,8 +6,8 @@ from PIL import Image, ImageDraw, ImageFont
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from foundation.document_parser import parse_pdf
-from foundation.document_progress import document_progress
+from foundation.documents.parser import parse_pdf
+from foundation.documents.progress import document_progress
 
 
 def write_native_pdf(path):

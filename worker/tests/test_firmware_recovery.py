@@ -471,7 +471,7 @@ def test_aoa_recovery_flash_logs_suppress_completed_duplicates(tmp_path):
     import hashlib
     from unittest.mock import MagicMock
 
-    from foundation.aoa_recovery_policy import format_aoa_recovery_log_line
+    from foundation.aoa.recovery_policy import format_aoa_recovery_log_line
     from worker.app import WorkerAgent
     from worker.config import WorkerConfig
 

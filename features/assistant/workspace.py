@@ -18,7 +18,7 @@ _AGENT_WORKSPACE_FIELDS = {
 
 
 def _local_worker_id() -> str:
-    from foundation.cluster_port import get_local_worker_id
+    from foundation.ports.cluster import get_local_worker_id
 
     return get_local_worker_id()
 

@@ -22,7 +22,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from foundation import aoa_profile
+from foundation.aoa import profile as aoa_profile
 from foundation.error_model import ApiError
 from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import utc_iso
@@ -96,7 +96,7 @@ class AoaProfileStore(SqliteStore):
     def _metadata_json(metadata: dict, commands=None) -> str:
         if not isinstance(metadata, dict):
             raise ApiError.invalid_semantics("AOA metadata must be an object")
-        from foundation.aoa_recovery_policy import recovery_scene
+        from foundation.aoa.recovery_policy import recovery_scene
 
         try:
             recovery_scene(metadata)
@@ -104,21 +104,21 @@ class AoaProfileStore(SqliteStore):
             raise ApiError.invalid_semantics(str(exc)) from exc
         encoded = json.dumps(metadata, ensure_ascii=False, separators=(",", ":"))
         if "command_comments" in metadata:
-            from foundation.aoa_profile import validate_command_comments
+            from foundation.aoa.profile import validate_command_comments
 
             try:
                 validate_command_comments(metadata["command_comments"], len(commands or []))
             except ValueError as exc:
                 raise ApiError.invalid_semantics(str(exc)) from exc
         if "firmware_compatibility" in metadata:
-            from foundation.aoa_recovery_policy import firmware_compatibility
+            from foundation.aoa.recovery_policy import firmware_compatibility
 
             try:
                 firmware_compatibility(metadata, commands)
             except (ValueError, TypeError) as exc:
                 raise ApiError.invalid_semantics(str(exc)) from exc
         if "gsi_compatibility" in metadata:
-            from foundation.aoa_recovery_policy import partition_recovery_compatibility
+            from foundation.aoa.recovery_policy import partition_recovery_compatibility
 
             try:
                 partition_recovery_compatibility(metadata, commands or [])
@@ -126,7 +126,7 @@ class AoaProfileStore(SqliteStore):
                 raise ApiError.invalid_semantics(str(exc)) from exc
         ordinary = {key: value for key, value in metadata.items() if key != "command_comments"}
         if "semantic_template" in metadata:
-            from foundation.aoa_semantics import validate_template
+            from foundation.aoa.semantics import validate_template
 
             try:
                 validate_template(metadata["semantic_template"], commands)

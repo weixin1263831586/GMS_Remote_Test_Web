@@ -18,8 +18,8 @@ import sqlite3
 from typing import Any
 
 from foundation.task_lifecycle import idempotency_key
-from foundation.task_mirror import bound_task_registry
 from foundation.task_registry import TaskExecution, TaskRegistryError
+from foundation.task_runtime.mirror import bound_task_registry
 from foundation.timestamps import utc_now
 
 from .models import AUTOMATION_RUN

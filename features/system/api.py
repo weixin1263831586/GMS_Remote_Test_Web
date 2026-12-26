@@ -34,12 +34,12 @@ from features.system.websocket_security import (
 )
 from features.users import load_workspace_context, owner_id_from_request
 from features.users import runtime as users_runtime
-from foundation.cluster_port import get_local_worker_id as _get_local_worker_id
 from foundation.config import PROJECT_ROOT, config_manager
 from foundation.device_locks import device_lock_manager
 from foundation.error_model import ApiError, record_internal_error
+from foundation.ports.cluster import get_local_worker_id as _get_local_worker_id
 from foundation.responses import error_response, success_response
-from foundation.ssh_connection import acquire_ssh_async
+from foundation.ssh_runtime.connection import acquire_ssh_async
 from foundation.timestamps import utc_iso
 from foundation.websocket_registry import WebSocketLimitExceededError
 

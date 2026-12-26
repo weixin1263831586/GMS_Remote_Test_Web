@@ -16,12 +16,12 @@ from features.redmine.evidence.store import EvidenceStore
 from features.redmine.repository import RedmineAgentDB
 from foundation.database import connect_sqlite
 from foundation.task_lifecycle import idempotency_key
-from foundation.task_mirror import (
+from foundation.task_registry import TaskRegistry
+from foundation.task_runtime.mirror import (
     bind_task_registry,
     flush_task_outbox,
     stage_task_mirror,
 )
-from foundation.task_registry import TaskRegistry
 
 
 def _quarantined_head(db_path: Path) -> tuple[int, str]:

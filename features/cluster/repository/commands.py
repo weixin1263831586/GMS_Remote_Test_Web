@@ -9,12 +9,12 @@ import uuid
 from datetime import timedelta
 from typing import Any, TypedDict
 
-from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS
+from foundation.aoa.profile import MAX_AOA_OPERATION_SECONDS
 from foundation.error_model import ApiError
 from foundation.log_setup import request_correlation
 from foundation.remote_execution import device_result_unconfirmed
 from foundation.system_event_port import record_run_system_event
-from foundation.task_mirror import stage_task_mirror
+from foundation.task_runtime.mirror import stage_task_mirror
 from foundation.timestamps import utc_iso, utc_now
 
 from ..operation_guards import release_current_operation_claim, require_same_request

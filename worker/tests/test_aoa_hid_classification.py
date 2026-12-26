@@ -1,7 +1,7 @@
 """Validate touchscreen descriptor semantics and stable, minimal HID registration."""
 import pytest
 
-from foundation import aoa_profile
+from foundation.aoa import profile as aoa_profile
 from worker import aoa_actions
 from worker.tests.test_aoa_actions import _stall_usb
 

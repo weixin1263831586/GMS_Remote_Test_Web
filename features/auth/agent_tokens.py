@@ -11,15 +11,9 @@ import secrets
 from datetime import timedelta
 from typing import Any
 
+from foundation.auth.constants import AGENT_ROLE, AGENT_SCOPES, DEFAULT_AGENT_TOKEN_DAYS, CurrentUser
+from foundation.auth.timestamps import seen_recently
 from foundation.timestamps import parse_utc, utc_iso_stored, utc_now
-
-from .constants import (
-    AGENT_ROLE,
-    AGENT_SCOPES,
-    DEFAULT_AGENT_TOKEN_DAYS,
-    CurrentUser,
-)
-from .timestamps import seen_recently
 
 
 MAX_AGENT_TOKEN_DAYS = 3650

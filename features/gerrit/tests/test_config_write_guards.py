@@ -25,6 +25,9 @@ def _request(body: dict | None = None):
     request = SimpleNamespace(
         json=AsyncMock(return_value=dict(body or {})),
         state=SimpleNamespace(),
+        headers={},
+        cookies={},
+        client=None,
     )
     request.scope = scope
     return request

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from foundation import cluster_port
-from foundation.cluster_port import worker_devices, worker_record
 from foundation.networking import is_local_host
+from foundation.ports import cluster as cluster_port
+from foundation.ports.cluster import worker_devices, worker_record
 from foundation.timestamps import elapsed_seconds
 
 from .. import runtime

@@ -531,7 +531,7 @@ body.modal-open {
     border-radius: 4px;
     color: var(--warning-color);
 
-    margin-top: 10px;
+    margin-top: var(--ui-form-note-gap);
     overflow-wrap: anywhere;
 }
 
@@ -543,7 +543,7 @@ body.modal-open {
     border-radius: 4px;
     color: var(--text-secondary);
 
-    margin-top: 10px;
+    margin-top: var(--ui-form-note-gap);
     overflow-wrap: anywhere;
 }
 

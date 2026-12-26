@@ -76,7 +76,7 @@ async def _scan_connected_inventory(force_refresh: bool, cached_inventory: list[
     )
     if adb_devices:
         try:
-            from worker.adb_proxy import imported_device_for_serial
+            from foundation.adb.proxy import imported_device_for_serial
         except ImportError:
             imported_device_for_serial = None
         inventory = []
@@ -329,7 +329,7 @@ async def auto_group_devices(request: Request, req: dict = Body(default={})):
     # worker 维度：用集群设备池确定每台设备归属的主机，不需要 SSH 读属性
     if dim == "worker":
         value_to_devices: dict[str, list[str]] = {}
-        from foundation.cluster_port import get_local_worker_id
+        from foundation.ports.cluster import get_local_worker_id
 
         local_worker_id = get_local_worker_id()
         # 本地设备：用裸 serial（与 /api/devices/management 返回的 device_id 一致）
@@ -342,7 +342,7 @@ async def auto_group_devices(request: Request, req: dict = Body(default={})):
             value_to_devices.setdefault(source_host, []).append(device_id)
         worker_names: dict[str, str] = {}
         # Worker 友好名称来自集群服务，不可用时退回 worker ID。
-        from foundation.cluster_port import get_cluster_service
+        from foundation.ports.cluster import get_cluster_service
 
         try:
             for worker in get_cluster_service().list_workers():

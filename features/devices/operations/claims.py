@@ -11,9 +11,9 @@ from features.auth import (
     ensure_agent_worker_allowed,
     require_authenticated_user,
 )
-from foundation import cluster_port
-from foundation.cluster_port import get_cluster_service, get_local_worker_id
 from foundation.error_model import ApiError
+from foundation.ports import cluster as cluster_port
+from foundation.ports.cluster import get_cluster_service, get_local_worker_id
 from foundation.responses import error_response
 from foundation.security import sanitize_device_ids
 

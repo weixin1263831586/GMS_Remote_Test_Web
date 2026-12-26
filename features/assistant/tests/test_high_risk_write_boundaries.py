@@ -83,7 +83,7 @@ def _agent(app):
 
 @pytest.mark.asyncio
 async def test_vpn_connect_via_agent_token_is_refused_by_the_real_human_only_guard(isolated_app):
-    from features.auth.constants import AGENT_ROLE
+    from foundation.auth.constants import AGENT_ROLE
 
     executor = ActionExecutor()
     request = _request(

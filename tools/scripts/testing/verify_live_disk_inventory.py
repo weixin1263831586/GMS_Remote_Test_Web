@@ -31,14 +31,14 @@ def _load_scanner(checkout: Path, host_root: Path, data_root: Path, upload_base:
     config = types.ModuleType("foundation.config")
     config.PROJECT_ROOT = str(host_root)
     config.settings = SimpleNamespace(data_root=data_root)
-    uploads = types.ModuleType("foundation.uploads")
+    uploads = types.ModuleType("foundation.transfer.uploads")
     uploads.upload_temp_root = lambda namespace="gms_uploads": str(
         upload_base / namespace
     )
     sys.modules.update({
         "foundation": foundation,
         "foundation.config": config,
-        "foundation.uploads": uploads,
+        "foundation.transfer.uploads": uploads,
     })
     entry = checkout / "features" / "system" / "disk_artifacts.py"
     spec = importlib.util.spec_from_file_location("_disk_inventory_live_probe", entry)

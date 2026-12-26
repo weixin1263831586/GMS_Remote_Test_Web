@@ -45,13 +45,13 @@ from features.assistant.workflow_execution import (
 )
 from features.assistant.workspace import _apply_workspace_tool_params, _missing_required_params
 from features.gms import is_partner_policy_question, policy_android_versions, policy_topic_target
-from features.retrieval import (
+from foundation.redaction import redact_sensitive_data
+from foundation.retrieval import (
     compact_observation,
     evidence_followup_required,
     evidence_plan_context,
     summarize_evidence,
 )
-from foundation.redaction import redact_sensitive_data
 from foundation.runtime_env import env_get
 from foundation.tasks import cancel_keyed_task, finish_keyed_task, start_keyed_task
 

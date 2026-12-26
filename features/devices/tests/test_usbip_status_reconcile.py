@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import foundation.cluster_port as cluster_port
+import foundation.ports.cluster as cluster_port
 from features.devices.usbip import status_reconcile as usbip_status_reconcile
 from tests.support.cluster_doubles import service_double
 

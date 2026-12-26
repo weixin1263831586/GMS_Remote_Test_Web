@@ -5,8 +5,8 @@ import json
 from features.apk.service import APK_ANALYSIS
 from features.apk.store import ApkTaskStore
 from foundation.database import connect_sqlite, open_write_sqlite
-from foundation.task_mirror import bind_task_registry, flush_task_outbox, stage_task_mirror
 from foundation.task_registry import TaskRegistry
+from foundation.task_runtime.mirror import bind_task_registry, flush_task_outbox, stage_task_mirror
 
 
 def test_committed_apk_analysis_is_projected_and_a_rollback_is_not(tmp_path):

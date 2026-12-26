@@ -11,8 +11,8 @@ from features.devices.serial.service import SerialConsoleService
 from features.devices.serial.task_contract import begin_device_log, capture_execution_current, finish_device_log
 from foundation.database import connect_sqlite
 from foundation.error_model import ApiError
-from foundation.task_mirror import bind_task_registry
 from foundation.task_registry import TaskRegistry
+from foundation.task_runtime.mirror import bind_task_registry
 
 
 class DeviceLogTaskTests(unittest.TestCase):
@@ -37,7 +37,7 @@ class DeviceLogTaskTests(unittest.TestCase):
         )
 
     def tearDown(self):
-        from features.diagnosis import bind_diagnosis_repository
+        from foundation.diagnosis import bind_diagnosis_repository
 
         bind_diagnosis_repository(None)
         finish_device_log('ttyUSB0', worker_stopped=True)
@@ -140,7 +140,7 @@ class DeviceLogTaskTests(unittest.TestCase):
         self.assertEqual(self.registry.get(task_id, owner_id='owner-a').status, 'stopping')
 
     def test_confirmed_stop_stores_a_diagnosis_receipt(self):
-        from features.diagnosis import DiagnosisRepository, bind_diagnosis_repository
+        from foundation.diagnosis import DiagnosisRepository, bind_diagnosis_repository
 
         repository = DiagnosisRepository(Path(self.temp.name) / 'diagnosis.sqlite3')
         bind_diagnosis_repository(repository)

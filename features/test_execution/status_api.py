@@ -89,7 +89,7 @@ async def stream_test_logs(request: Request):
             if stream_job is None:
                 yield "=== Test complete ===\n"
                 return
-            from foundation.cluster_port import get_cluster_service, job_events, job_record
+            from foundation.ports.cluster import get_cluster_service, job_events, job_record
 
             cluster = get_cluster_service()
             job_id = str(stream_job["id"])

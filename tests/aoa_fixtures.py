@@ -1,7 +1,7 @@
 """Synthetic independent calibration measurements; never touches a device."""
 import copy
 
-from foundation.aoa_calibration import five_point_calibration_points, mapping_from_samples
+from foundation.aoa.calibration import five_point_calibration_points, mapping_from_samples
 
 
 def verified_mapping(width=800, height=1280, *, mode="direct", offset_y=0):

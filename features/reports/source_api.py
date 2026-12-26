@@ -30,7 +30,7 @@ from foundation.outbound import (
 from foundation.outbound_aiohttp import pinned_http_session
 from foundation.redaction import redact_sensitive_text
 from foundation.responses import error_response, success_response
-from foundation.uploads import safe_upload_target_path
+from foundation.transfer.uploads import safe_upload_target_path
 
 from .analysis_agent import ReportScanIncompleteError
 from .api_helpers import (

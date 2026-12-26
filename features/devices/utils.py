@@ -144,7 +144,7 @@ class DeviceUtils:
         """终止匹配 process_pattern 的远程进程。"""
         try:
             # 统一执行层：结果不需要，但 drain 由 SSHExecutor 兜底。
-            from foundation.ssh_executor import ssh_executor
+            from foundation.ssh_runtime.executor import ssh_executor
 
             ssh_executor.run(
                 ssh, f"pkill -f -- {shlex.quote(process_pattern)}", timeout=10,
@@ -314,7 +314,7 @@ class DeviceUtils:
                 "printf '%s\\n' '-- scrcpy log --'; "
                 f"tail -c 65536 {shlex.quote(log_path)} 2>/dev/null || :"
             )
-            from foundation.ssh_executor import ssh_executor
+            from foundation.ssh_runtime.executor import ssh_executor
 
             result = ssh_executor.run(ssh, cmd, timeout=15)
             if not result.ok:

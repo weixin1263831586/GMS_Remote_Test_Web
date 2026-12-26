@@ -555,7 +555,7 @@ def _local_execute(command_type: str, payload: dict) -> dict:
         return _update_local_worker_config(payload)
     if command_type == "adb_proxy":
         from features.devices import pair_code_for_worker
-        from worker.adb_proxy import execute_adb_proxy_action
+        from foundation.adb.proxy import execute_adb_proxy_action
 
         action = str(payload.get("action") or "")
         pair_code = ""

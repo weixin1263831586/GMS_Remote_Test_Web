@@ -69,8 +69,8 @@ class ApkImportApiTests(unittest.TestCase):
 
         # 构造一个 ready 的 APK artifact。
         from features.redmine.evidence.store import owner_evidence_store
-        from foundation import task_mirror
         from foundation.task_registry import TaskRegistry
+        from foundation.task_runtime import mirror as task_mirror
 
         self._previous_registry = task_mirror._registry
         task_mirror._registry = TaskRegistry(self.root / "task-registry.sqlite3")
@@ -134,7 +134,7 @@ class ApkImportApiTests(unittest.TestCase):
         self.client = TestClient(app)
 
     def tearDown(self):
-        from foundation import task_mirror
+        from foundation.task_runtime import mirror as task_mirror
 
         task_mirror._registry = self._previous_registry
         self.client.close()

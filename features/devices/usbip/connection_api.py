@@ -12,16 +12,16 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from features.auth import require_elevated_admin
-from foundation import cluster_port
-from foundation.cluster_port import (
+from foundation.error_model import ApiError, record_internal_error
+from foundation.ports import cluster as cluster_port
+from foundation.ports.cluster import (
     acquire_operation_claim,
     claim_fencing_tokens,
     device_claims,
     worker_record,
 )
-from foundation.error_model import ApiError, record_internal_error
 from foundation.responses import error_response, success_response
-from foundation.ssh import find_device_host_password
+from foundation.ssh_runtime.client import find_device_host_password
 
 from .. import runtime
 from ..adb.api import (
@@ -292,8 +292,8 @@ async def start_usbip(
         source_devices: dict[str, str] = {}
         unknown_busids: list[str] = []
         if worker_id:
-            from foundation.cluster_port import require_cluster_enabled as _require_cluster_enabled
-            from foundation.cluster_port import run_worker_command as _run_worker_command
+            from foundation.ports.cluster import require_cluster_enabled as _require_cluster_enabled
+            from foundation.ports.cluster import run_worker_command as _run_worker_command
 
             cluster = cluster_port.get_cluster_service()
             adb_proxy_routes = _adb_proxy_target_assignments(worker_id)
@@ -1075,7 +1075,7 @@ async def stop_usbip(
     tailscale_mode = False
 
     if req and req.worker_id:
-        from foundation.cluster_port import run_worker_command as _run_worker_command
+        from foundation.ports.cluster import run_worker_command as _run_worker_command
 
         try:
             cluster = cluster_port.get_cluster_service()

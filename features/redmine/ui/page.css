@@ -193,7 +193,7 @@
 
     /* ---- Knowledge base: case cards + actions ---- */
     .knowledge-actions { display:flex; flex-wrap:wrap; gap: var(--ui-button-group-gap); margin-top:8px; padding-top:8px; border-top:1px solid var(--border); }
-    .setting-help { margin-top:3px; color:var(--muted);  line-height:1.5; }
+    .setting-help { margin-top:var(--ui-field-help-gap); color:var(--muted);  line-height:1.5; }
     .setting-checkbox-row,
     #redmine-system-settings .setting-checkbox-row { display:flex; align-items:center; gap:var(--ui-spacing-sm); color:var(--text); }
 
@@ -451,7 +451,7 @@
 .redmine-settings-fields .settings-action-row > select { width: auto; min-width: 0; }
 .redmine-settings-mail-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--ui-spacing-xs) var(--ui-spacing-sm); }
 .redmine-daily-brief-loading { padding: 16px; }
-.redmine-field-hint { margin-top: 2px; }
+.redmine-field-hint { margin-top: var(--ui-field-help-gap); }
 .redmine-modal-note { margin-bottom: 8px; }
 #batchImportIds { width: 100%; }
 .redmine-batch-import-options { display: flex; gap: var(--ui-spacing-lg); margin-top: 8px; }

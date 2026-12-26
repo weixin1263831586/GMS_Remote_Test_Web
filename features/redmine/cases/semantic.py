@@ -6,9 +6,9 @@ import hashlib
 import json
 from contextlib import closing
 
-from features.retrieval import VectorIndex, local_embedding, local_reranker
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
 from foundation.redaction import redact_sensitive_text
+from foundation.retrieval import VectorIndex, local_embedding, local_reranker
 
 
 FIELDS = ("subject", "problem_summary", "error_signature", "root_cause", "solution",

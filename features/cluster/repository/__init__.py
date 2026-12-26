@@ -10,13 +10,13 @@ from typing import Any, TypedDict
 
 from typing_extensions import Unpack
 
-from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.database import sqlite_transaction
 from foundation.device_claims import DeviceClaimRegistry
+from foundation.ports.cluster import ACTIVE_JOB_STATUSES
 from foundation.runtime_contracts import resolve_test_task_identity
 from foundation.sqlite_store import SqliteStore
 from foundation.task_lifecycle import idempotency_key, validate_transition
-from foundation.task_mirror import (
+from foundation.task_runtime.mirror import (
     bound_task_registry,
     ensure_task_outbox,
     flush_task_outbox,

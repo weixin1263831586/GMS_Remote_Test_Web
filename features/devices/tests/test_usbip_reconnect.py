@@ -16,7 +16,7 @@ from features.devices.usbip.manager import USBIPManager, parse_usbipd_android_bu
 from foundation.command_result import CommandResult
 from foundation.device_claims import DeviceClaimRegistry
 from foundation.error_model import ApiError
-from foundation.ssh import find_device_host_password
+from foundation.ssh_runtime.client import find_device_host_password
 from tests.support.cluster_doubles import service_double
 
 

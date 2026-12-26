@@ -18,7 +18,7 @@ from unittest import mock
 from starlette.requests import ClientDisconnect
 
 from features.test_execution import suites_api
-from foundation.ssh_executor import SSHExecutor
+from foundation.ssh_runtime.executor import SSHExecutor
 
 
 class RemoteConfigManager:

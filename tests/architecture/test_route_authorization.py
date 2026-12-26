@@ -681,6 +681,7 @@ class OwnerIdentityTaintCheckTests(unittest.TestCase):
 
     _PRINCIPAL_ID_PIPELINES = (
         "features/auth/",
+        "foundation/auth/",
         "features/users/clients.py",
     )
 

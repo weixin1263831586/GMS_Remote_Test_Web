@@ -38,17 +38,17 @@ from features.automation.executor_contract import (
 from features.automation.jenkins_client import JenkinsClient
 from features.automation.plan_models import partition_expected_hashes, validate_staged_flash_plan
 from features.automation.recovery_executor import RecoveryExecutorMixin
-
-# 活跃态清单唯一事实源（与 cluster state_machine 同源设计）；内联副本已收口。
-from foundation import cluster_port
-from foundation.aoa_recovery_policy import (
+from foundation.aoa.recovery_policy import (
     POST_MUTATION_RECOVERY_STAGES,
     confirmed_bootloader_application,
     recovery_correlation,
 )
-from foundation.cluster_port import ACTIVE_JOB_STATUSES, worker_devices, worker_suites
-from foundation.diagnosis_version import device_version_from_properties
+from foundation.diagnosis.version import device_version_from_properties
 from foundation.outbound import create_http_session
+
+# 活跃态清单唯一事实源（与 cluster state_machine 同源设计）；内联副本已收口。
+from foundation.ports import cluster as cluster_port
+from foundation.ports.cluster import ACTIVE_JOB_STATUSES, worker_devices, worker_suites
 from foundation.remote_execution import device_result_unconfirmed
 from foundation.runtime_env import env_get
 from foundation.test_execution_options import matches_device_selector, validate_execution_options
@@ -1008,7 +1008,7 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                         "error": "Controller artifact SHA256 conflicts with the approved build/share receipt",
                     }
                 expected_sha256 = controller_sha256
-                from foundation.aoa_recovery_policy import firmware_compatibility
+                from foundation.aoa.recovery_policy import firmware_compatibility
 
                 declaration = (firmware_compatibility((plan.get("aoa") or {}).get("metadata") or {},
                     plan["aoa"]["commands"]) if self.aoa_enabled(run) else None)

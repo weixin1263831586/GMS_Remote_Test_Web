@@ -75,7 +75,7 @@ def create_device_export(
     device_id: str = Query(...),
     path: str = Query(...),
 ):
-    from worker.android_inspection import validate_export_path
+    from foundation.adb.inspection import validate_export_path
 
     require_export_read(request, worker_id, device_id=device_id)
     require_agent_scope("devices.read")(request)

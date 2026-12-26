@@ -10,8 +10,7 @@ from zipfile import BadZipFile, ZipFile
 
 from lxml import etree, html
 
-from features.retrieval import STRUCTURE_LAYOUT, document_structure
-from foundation.document_parser import (
+from foundation.documents.parser import (
     CorruptDocumentError,
     DocumentParseError,
     DocumentStorageError,
@@ -20,7 +19,8 @@ from foundation.document_parser import (
     UnsupportedDocumentError,
     parse_pdf,
 )
-from foundation.document_progress import DocumentDecodeCancelledError, check_document_cancelled, emit_document_progress
+from foundation.documents.progress import DocumentDecodeCancelledError, check_document_cancelled, emit_document_progress
+from foundation.retrieval import STRUCTURE_LAYOUT, document_structure
 
 from .markdown_bundle import read_bundle_document
 from .structure_index import MAX_STRUCTURE_CHARS

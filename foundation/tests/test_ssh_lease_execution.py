@@ -8,7 +8,7 @@ import pytest
 from paramiko import Channel, SFTPClient, Transport
 from paramiko.channel import ChannelFile
 
-from foundation.ssh_pool import SSHConnectionPool, SSHLeaseExpiredError, close_ssh
+from foundation.ssh_runtime.pool import SSHConnectionPool, SSHLeaseExpiredError, close_ssh
 
 
 def _checkout(pool):

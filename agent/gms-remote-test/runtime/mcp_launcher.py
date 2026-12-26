@@ -126,16 +126,26 @@ def _client_from_profile(profile: str) -> str:
     if not profile_store.validate_profile_name(profile):
         return ""
     try:
-        declared = profile_store.load_profile(profile).get("client", "")
+        declared = profile_store.load_profile(profile).get("client", "").strip()
     except OSError:
         return ""
-    return declared if declared in CLIENTS else ""
+    # Support both built-in installer clients and valid custom agent slugs
+    # (e.g. claude, gemini, agy, grok, deepseek) declared inside a named profile.
+    if declared in CLIENTS:
+        return declared
+    if declared and all(ch.isalnum() or ch in "-_" for ch in declared):
+        return declared
+    return ""
 
 
 def main() -> int:
-    client = os.environ.get("GMS_AGENT_CLIENT", "")
+    client = os.environ.get("GMS_AGENT_CLIENT", "").strip()
     profile = os.environ.get("GMS_RT_PROFILE", "") or os.environ.get(
         "GMS_AGENT_PROFILE", ""
+    )
+    has_explicit_env = bool(
+        os.environ.get("GMS_REMOTE_TEST_SERVER")
+        and os.environ.get("GMS_AUTH_TOKEN_FILE")
     )
     # A named profile is authoritative. Previously an explicit profile was
     # ignored whenever GMS_AGENT_CLIENT was also present (the normal
@@ -148,22 +158,26 @@ def main() -> int:
         if not client or not load_named_profile(profile, client):
             return 2
     if not client:
-        print(
-            "mcp_launcher: no agent client/profile declared. Set "
-            "GMS_AGENT_CLIENT (kimi/codex/kkagent) or GMS_RT_PROFILE / "
-            "GMS_AGENT_PROFILE in the MCP registration env block; the "
-            "first-match filesystem probe was removed.",
-            file=sys.stderr,
-        )
-        return 2
+        if has_explicit_env:
+            # Explicit server + token file without a profile allows generic
+            # MCP clients (Claude Code, Gemini CLI, AGY, Grok, DeepSeek) to
+            # launch stdio mode directly while still forcing service-token mode.
+            client = "generic"
+            os.environ["GMS_AGENT_CLIENT"] = client
+        else:
+            print(
+                "mcp_launcher: no agent client/profile declared. Set "
+                "GMS_AGENT_CLIENT (e.g. kimi/codex/kkagent/claude/gemini/agy) or "
+                "GMS_RT_PROFILE / GMS_AGENT_PROFILE, or provide both "
+                "GMS_REMOTE_TEST_SERVER and GMS_AUTH_TOKEN_FILE.",
+                file=sys.stderr,
+            )
+            return 2
     elif not profile and not load_profile(client):
         # Explicit environment-only registrations remain supported. Without
         # both values, starting an unconfigured MCP server only defers the
         # same failure to every tool call and obscures the actual fix.
-        if not (
-            os.environ.get("GMS_REMOTE_TEST_SERVER")
-            and os.environ.get("GMS_AUTH_TOKEN_FILE")
-        ):
+        if not has_explicit_env:
             return 2
 
     # FORCE service-token: setdefault() let an ambient

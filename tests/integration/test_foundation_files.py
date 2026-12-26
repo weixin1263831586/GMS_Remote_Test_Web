@@ -8,7 +8,7 @@ from foundation.archives import safe_extract_member_path
 from foundation.database import connect_sqlite
 from foundation.files import create_zip_from_directory
 from foundation.networking import parse_host_address
-from foundation.uploads import (
+from foundation.transfer.uploads import (
     copy_fileobj_to_path,
     merge_files_to_path,
     remote_home_file_path,

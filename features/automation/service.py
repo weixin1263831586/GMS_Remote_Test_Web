@@ -68,7 +68,7 @@ from features.automation.profiles import (
     upsert_profile,
 )
 from features.automation.repository import AutomationStore
-from foundation.cluster_port import worker_devices, worker_suites
+from foundation.ports.cluster import worker_devices, worker_suites
 from foundation.runtime_env import env_get
 from foundation.secrets import decrypt_secret, encrypt_secret
 from foundation.test_execution_options import matches_device_selector

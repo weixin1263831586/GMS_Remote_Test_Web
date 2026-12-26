@@ -6,8 +6,8 @@ import posixpath
 import re
 from typing import Any
 
-from foundation.diagnosis_version import DEVICE_VERSION_KEYS as BUILD_PROP_VERSION_KEYS
-from foundation.diagnosis_version import (
+from foundation.diagnosis.version import DEVICE_VERSION_KEYS as BUILD_PROP_VERSION_KEYS
+from foundation.diagnosis.version import (
     DEVICE_VERSION_VALUE_MAX_LENGTH,
     device_version_from_getprop,
     device_version_from_properties,

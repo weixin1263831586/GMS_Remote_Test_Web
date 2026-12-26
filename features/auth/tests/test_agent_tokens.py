@@ -12,11 +12,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from features.auth.constants import (
+from features.auth.service import AuthService
+from foundation.auth.constants import (
     AGENT_ROLE,
     APPROVAL_TOKEN_TTL_SECONDS,
 )
-from features.auth.service import AuthService
 
 
 class AgentTokenServiceTests(unittest.TestCase):

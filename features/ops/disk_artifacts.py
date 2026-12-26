@@ -23,7 +23,7 @@ from foundation.config_paths import runtime_tmp_root
 from foundation.ops_port import ArtifactBreakdown, ArtifactCounters, ArtifactItem, DiskInventoryResult, FilesystemUsage
 from foundation.runtime_env import env_get
 from foundation.timestamps import utc_iso
-from foundation.uploads import upload_temp_root
+from foundation.transfer.uploads import upload_temp_root
 
 
 MAX_VISITED_ENTRIES = 1_200_000

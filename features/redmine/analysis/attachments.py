@@ -307,7 +307,7 @@ class AttachmentAnalysis:
     @staticmethod
     def _extract_pdf_text(path: str) -> str:
         """Use the same PDF parser and quality gate as Knowledge Space."""
-        from foundation.document_parser import PdfParseError, parse_pdf_markdown
+        from foundation.documents.parser import PdfParseError, parse_pdf_markdown
 
         try:
             return parse_pdf_markdown(path)

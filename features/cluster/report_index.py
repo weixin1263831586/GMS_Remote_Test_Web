@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from foundation.cluster_port import get_cluster_service as service
+from foundation.ports.cluster import get_cluster_service as service
 from foundation.tradefed_report_type import (
     canonical_report_test_type,
     merge_report_test_type,

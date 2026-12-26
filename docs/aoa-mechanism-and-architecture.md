@@ -41,7 +41,7 @@ Worker 作为 USB Host，Android 作为 USB Device。AOAv2 增加 HID 输入能�
 [AOAv2 HID](https://source.android.com/docs/core/interaction/accessories/aoa2)。
 
 平台的 HID 描述符、报文和命令解析由
-[`foundation/aoa_profile.py`](../foundation/aoa_profile.py) 统一定义。
+[`foundation/aoa/profile.py`](../foundation/aoa/profile.py) 统一定义。
 以下数值是当前实现使用的协议常量和设备描述方式：
 
 | 控制请求 | 编号 | 在平台中的用途 |
@@ -553,7 +553,7 @@ flowchart LR
 | 浏览器视频解码与截图回退 | [aoa-live-screen.js](../web/static/js/shell/aoa-live-screen.js) |
 | AOA API、Profile 存储 | [aoa_api.py](../features/devices/aoa/api.py)、[aoa_service.py](../features/devices/aoa/service.py) |
 | 纯显示 scrcpy 会话 | [scrcpy_stream.py](../features/devices/scrcpy_stream.py) |
-| 命令语法、预算和 HID 报文 | [aoa_profile.py](../foundation/aoa_profile.py) |
+| 命令语法、预算和 HID 报文 | [profile.py](../foundation/aoa/profile.py) |
 | 设备动作、持久回执和控制 | [api.py](../features/cluster/device_operations/api.py)、[execution.py](../features/cluster/device_operations/execution.py)、[aoa_playback.py](../features/cluster/device_operations/aoa_playback.py) |
 | Worker 设备动作入口 | [device_actions.py](../worker/device_actions.py)、[app.py](../worker/app.py) |
 | USB 执行、录制输入和恢复 | [aoa_actions.py](../worker/aoa_actions.py) |

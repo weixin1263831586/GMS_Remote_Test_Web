@@ -15,6 +15,41 @@
 
 from __future__ import annotations
 
+from foundation.agent_runtime.errors import (
+    classify_failure,
+    context_length_limit,
+    interrupted_exit,
+    llm_stream_timeout,
+    provider_overloaded,
+    signal_label,
+    strip_ansi,
+    summarize_stderr,
+    turn_limit_reached,
+)
+
+# ---- kkagent headless 引擎（process / sandbox / config / trace / session）----
+from foundation.agent_runtime.process import (
+    CAPTURE_HEAD_BYTES,
+    CAPTURE_TAIL_BYTES,
+    MCP_IDENTITY_ENV_KEYS,
+    STREAM_LINE_LIMIT_BYTES,
+    CappedCapture,
+    child_env,
+    read_bounded,
+    read_stream_capped,
+    settle_reader_future,
+    terminate_process_tree,
+)
+from foundation.agent_runtime.trace import (
+    TOOL_INPUT_JSON_CHARS,
+    TOOL_OUTPUT_PREVIEW_CHARS,
+    KkAgentStreamTrace,
+    ToolTrace,
+    consume_event,
+    consume_line,
+)
+from foundation.ai import auth_headers, is_local_provider, probe_provider, provider_statuses
+
 from . import config_api
 from .analyzer import (
     UniversalAIAnalyzer,
@@ -35,23 +70,6 @@ from .config import (
     normalize_agent_profile_name,
     resolve_model_spec,
 )
-from .errors import (
-    classify_failure,
-    context_length_limit,
-    interrupted_exit,
-    llm_stream_timeout,
-    provider_overloaded,
-    signal_label,
-    strip_ansi,
-    summarize_stderr,
-    turn_limit_reached,
-)
-from .health import (
-    auth_headers,
-    is_local_provider,
-    probe_provider,
-    provider_statuses,
-)
 from .http_client import (
     API_FORMAT_ANTHROPIC,
     API_FORMAT_OPENAI,
@@ -67,20 +85,6 @@ from .http_client import (
     rejects_disabling_thinking,
     stopped_completion,
 )
-
-# ---- kkagent headless 引擎（process / sandbox / config / trace / session）----
-from .process import (
-    CAPTURE_HEAD_BYTES,
-    CAPTURE_TAIL_BYTES,
-    MCP_IDENTITY_ENV_KEYS,
-    STREAM_LINE_LIMIT_BYTES,
-    CappedCapture,
-    child_env,
-    read_bounded,
-    read_stream_capped,
-    settle_reader_future,
-    terminate_process_tree,
-)
 from .sandbox import restricted_runtime
 from .session import (
     KKAGENT_BINARY,
@@ -88,14 +92,6 @@ from .session import (
     HeadlessTurnResult,
     extract_turn_events,
     run_headless_turn,
-)
-from .trace import (
-    TOOL_INPUT_JSON_CHARS,
-    TOOL_OUTPUT_PREVIEW_CHARS,
-    KkAgentStreamTrace,
-    ToolTrace,
-    consume_event,
-    consume_line,
 )
 
 

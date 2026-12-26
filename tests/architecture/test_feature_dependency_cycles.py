@@ -6,7 +6,7 @@ from tests.architecture.test_dependency_rules import ROOT, imports
 # Strongly connected feature groups that are temporarily accepted.  The list
 # is empty: cross-feature dependencies may form a DAG, but must not form a
 # cycle.  Shared capabilities flow through foundation-level seams (e.g.
-# foundation.cluster_port) wired by the owning feature or composition root.
+# foundation.ports.cluster) wired by the owning feature or composition root.
 FROZEN_CYCLIC_COMPONENTS: set[tuple[str, ...]] = set()
 
 
@@ -115,8 +115,10 @@ class FeatureDependencyCycleTests(unittest.TestCase):
         """Foundational features keep zero outgoing feature coupling; orchestrators never become hubs."""
         metrics = feature_coupling_metrics()
         self.assertTrue(metrics)
-        for sink in ("auth", "diagnosis", "kkagent", "retrieval"):
+        for sink in ("auth", "kkagent"):
             self.assertEqual(metrics[sink]["ce"], 0, (sink, metrics[sink]))
+        for retired in ("diagnosis", "retrieval"):
+            self.assertNotIn(retired, metrics, f"Retired hollow feature {retired!r} reappeared")
         self.assertEqual(metrics["assistant"]["ca"], 0, metrics["assistant"])
 
     def test_frozen_cycles_are_still_present(self):

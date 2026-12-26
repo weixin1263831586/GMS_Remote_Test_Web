@@ -14,8 +14,8 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 
-from features.auth.constants import CurrentUser
 from features.users.clients import owner_id_from_request
+from foundation.auth.constants import CurrentUser
 
 
 def _agent_request(owner_user_id: str | None, *, with_record: bool = True):

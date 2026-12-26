@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient
 from features.auth import CurrentUser
 from features.firmware import api, runtime, task_contract
 from foundation.command_result import CommandResult
-from foundation.task_mirror import bound_task_registry
+from foundation.task_runtime.mirror import bound_task_registry
 
 
 class _FakeConfigManager:

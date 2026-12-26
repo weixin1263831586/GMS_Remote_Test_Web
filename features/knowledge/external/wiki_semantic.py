@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from features.retrieval import VectorIndex, local_embedding
+from foundation.retrieval import VectorIndex, local_embedding
 
 from .base import KnowledgeHit
 from .frontmatter import _scalarize

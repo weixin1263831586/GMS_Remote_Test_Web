@@ -8,8 +8,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from foundation import cluster_port
-from foundation.cluster_port import worker_record
+from foundation.ports import cluster as cluster_port
+from foundation.ports.cluster import worker_record
 
 
 logger = logging.getLogger(__name__)
@@ -83,7 +83,7 @@ def report_client_display_id(
     """Prefer the test execution host, then resolve the report owner."""
     worker_id = str(report.get("worker_id") or "").strip()
     if worker_id:
-        from foundation.cluster_port import get_local_worker_id
+        from foundation.ports.cluster import get_local_worker_id
 
         try:
             worker = worker_record(cluster_port.get_cluster_service(), worker_id) or {}

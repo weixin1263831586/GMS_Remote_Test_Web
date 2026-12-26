@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from features.automation.artifacts import artifact_download_progress, flash_staging_progress
 from features.automation.models import TERMINAL_STATUSES
-from foundation import cluster_port
+from foundation.ports import cluster as cluster_port
 from foundation.timestamps import parse_utc, utc_now
 
 

@@ -316,7 +316,7 @@ class DesktopVncRouteTests(unittest.TestCase):
         from unittest.mock import patch
 
         cluster = SimpleNamespace(config=SimpleNamespace(local_worker_id="local"))
-        with patch("foundation.cluster_port.get_cluster_service", return_value=cluster), \
+        with patch("foundation.ports.cluster.get_cluster_service", return_value=cluster), \
                 patch.object(self.desktop, "_authorized_vnc_target", return_value=("host", "", "")), \
                 patch.object(
                     self.desktop.vnc_manager, "start_vnc",
@@ -329,7 +329,7 @@ class DesktopVncRouteTests(unittest.TestCase):
         self.assertEqual(body["error"], "SSH连接失败")
         self.assertEqual(body["details"]["service"], "ssh")
 
-        with patch("foundation.cluster_port.get_cluster_service", return_value=cluster), \
+        with patch("foundation.ports.cluster.get_cluster_service", return_value=cluster), \
                 patch.object(self.desktop, "_authorized_vnc_target", return_value=("host", "", "")), \
                 patch.object(
                     self.desktop.vnc_manager, "start_vnc",

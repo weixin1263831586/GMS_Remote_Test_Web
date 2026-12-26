@@ -265,7 +265,7 @@ async def test_failed_or_foreign_review_never_publishes_a_report(monkeypatch):
 
 
 def test_moving_revision_labels_never_confirm_source_version():
-    from foundation.diagnosis_version import SourceVersionMatch, resolve_source_version
+    from foundation.diagnosis.version import SourceVersionMatch, resolve_source_version
 
     commit = "a" * 40
     entry = {"source_revision": "HEAD"}

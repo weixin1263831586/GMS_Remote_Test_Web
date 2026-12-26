@@ -386,7 +386,7 @@ class TraceUsageExtractionTests(unittest.TestCase):
 
 
 def test_completed_daily_brief_issue_records_unified_diagnosis_receipt(tmp_path):
-    from features.diagnosis import DiagnosisRepository, bind_diagnosis_repository
+    from foundation.diagnosis import DiagnosisRepository, bind_diagnosis_repository
 
     diag_repo = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
     bind_diagnosis_repository(diag_repo)

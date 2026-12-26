@@ -85,26 +85,74 @@ def _launcher_from_toml_block(text: str, marker: str) -> str:
     return _launcher_from_args(items)
 
 
+def _is_http_mcp_url(value: object) -> bool:
+    text = str(value or "").strip()
+    if not text:
+        return False
+    parsed = urllib.parse.urlsplit(text)
+    return parsed.scheme in {"http", "https"} and (
+        parsed.path == "/mcp" or parsed.path.startswith("/mcp/")
+    )
+
+
+def _toml_block_has_http_mcp(text: str, marker: str) -> bool:
+    block = re.search(
+        r"(?ms)^" + re.escape(marker) + r"\]\s*(?P<body>.*?)(?=^\[|\Z)", text
+    )
+    if block is None:
+        return False
+    url_match = re.search(r'(?m)^url\s*=\s*["\']([^"\']+)["\']', block.group("body"))
+    return bool(url_match and _is_http_mcp_url(url_match.group(1)))
+
+
 def mcp_registration_status(client: str, client_skill_root: Callable[[str], Path]) -> dict[str, object]:
     """Inspect the client's GMS MCP registration marker and launchability.
 
+    Supports both legacy stdio registration (``mcp_launcher.py``) and
+    Controller-native Streamable HTTP registration (``/mcp`` URL).
     ``registered`` only says a registration block exists; ``launchable``
-    says the referenced mcp_launcher.py payload is really on disk (#654649
-    nightly 复盘：config.toml 注册块残留而 ~/.kkagent/plugins/local/
-    gms-remote-test payload 被清空，kkagent 每个会话都起不来 gms MCP
-    server，四条晨报分析全部 evidence_gate_failed）。doctor 必须两者都查，
-    否则文本残留会误报 healthy。
+    says the referenced mcp_launcher.py payload is really on disk (or
+    always True for remote HTTP endpoints).
     """
 
     launcher = ""
-    if client == "kimi":
-        path = client_skill_root(client).parent / "mcp.json"
+    transport = ""
+    json_clients = {
+        "kimi": (client_skill_root(client).parent / "mcp.json", ("gms", "gms-remote-test")),
+        "claude": (
+            Path(os.environ.get("CLAUDE_CONFIG_PATH", Path.home() / ".claude.json")),
+            ("gms-remote-test", "gms"),
+        ),
+        "gemini": (
+            client_skill_root(client).parent / "settings.json",
+            ("gms-remote-test", "gms"),
+        ),
+        "agy": (
+            client_skill_root(client).parent / "mcp_config.json",
+            ("gms-remote-test", "gms"),
+        ),
+    }
+    if client in json_clients:
+        path, server_keys = json_clients[client]
+        registered = False
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-            block = (payload.get("mcpServers") or {}).get("gms") or {}
+            servers = payload.get("mcpServers") or {}
+            block = next(
+                (servers[key] for key in server_keys if isinstance(servers.get(key), dict)),
+                {},
+            )
             args = block.get("args") or []
-            registered = any(_LAUNCHER_MARKER in str(item) for item in args)
-            launcher = _launcher_from_args(args)
+            if any(_LAUNCHER_MARKER in str(item) for item in args):
+                registered = True
+                launcher = _launcher_from_args(args)
+                transport = "stdio"
+            elif any(
+                _is_http_mcp_url(block.get(field))
+                for field in ("url", "httpUrl", "serverUrl")
+            ):
+                registered = True
+                transport = "streamable-http"
         except (OSError, ValueError, AttributeError):
             registered = False
     else:
@@ -119,6 +167,11 @@ def mcp_registration_status(client: str, client_skill_root: Callable[[str], Path
         )
         registered = marker in text and _LAUNCHER_MARKER in text
         launcher = _launcher_from_toml_block(text, marker.rstrip("]"))
+        if registered:
+            transport = "stdio"
+        elif _toml_block_has_http_mcp(text, marker.rstrip("]")):
+            registered = True
+            transport = "streamable-http"
         if client == "codex" and not registered:
             # Codex native plugins own their MCP registration through the
             # plugin manifest, so no standalone [mcp_servers.*] block is
@@ -134,6 +187,8 @@ def mcp_registration_status(client: str, client_skill_root: Callable[[str], Path
                     r"(?m)^enabled\s*=\s*true\s*$", plugin_block.group("body")
                 )
             )
+            if registered:
+                transport = "stdio"
             # The launcher lives inside the plugin payload managed by the
             # host client; doctor cannot verify it from here.
             launcher = ""
@@ -142,6 +197,7 @@ def mcp_registration_status(client: str, client_skill_root: Callable[[str], Path
         launchable = Path(launcher).expanduser().is_file()
     return {
         "registered": registered,
+        "transport": transport,
         "config_path": str(path),
         "launchable": launchable,
         "launcher_path": launcher,

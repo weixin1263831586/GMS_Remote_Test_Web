@@ -6,10 +6,10 @@ from pathlib import Path
 from fastapi import Request
 from fastapi.responses import HTMLResponse
 
+from foundation.auth.constants import CurrentUser
 from foundation.browser_assets import version_browser_assets
 
 from .access import get_authenticated_user
-from .constants import CurrentUser
 
 
 _MODAL_COMPONENTS_DIR = (

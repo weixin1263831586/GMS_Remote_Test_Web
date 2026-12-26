@@ -55,7 +55,7 @@ def execute_request(request: dict[str, Any]) -> dict[str, Any]:
             "payload must be a JSON object",
         )
     if transport == "adb_proxy":
-        from .adb_proxy import _execute_adb_proxy_builtin
+        from foundation.adb.proxy import _execute_adb_proxy_builtin
 
         result = _execute_adb_proxy_builtin(
             action,

@@ -57,7 +57,7 @@ def list_daily_brief_model_options(
     模型目录唯一来源是 ``ai_models``（features.kkagent.config，ADR 0034）；
     返回形状与历史一致：``{"models": [...], "default_model": str}``。
     """
-    from features.kkagent import list_model_options
+    from foundation.ai import list_model_options
 
     return list_model_options(
         ai_config if ai_config is not None else config_manager.get_ai_config()

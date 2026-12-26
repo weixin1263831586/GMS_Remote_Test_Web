@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from features.auth.constants import AGENT_ROLE, AGENT_SCOPES, CurrentUser
 from features.automation.convergence import (
     SESSION_STATUS_AWAITING_APPROVAL,
     SESSION_STATUS_AWAITING_TRIAGE,
@@ -33,6 +32,7 @@ from features.automation.plan_store import insert_prepared_run
 from features.automation.repository import AutomationStore
 from features.automation.service import AutomationService
 from features.automation.tests.run_seed import seed_run
+from foundation.auth.constants import AGENT_ROLE, AGENT_SCOPES, CurrentUser
 
 
 VALID_FRAMEWORK_DIFF = """--- a/frameworks/base/services/core/java/com/android/server/wm/DisplayPolicy.java
@@ -542,7 +542,7 @@ def test_apply_incremental_build_strategy_rewrites_make_and_exports_env():
 
 
 def test_multi_case_and_multi_module_include_filters_end_to_end():
-    from foundation.execution_spec import ExecutionSpecError, build_argv_from_spec
+    from foundation.task_runtime.execution_spec import ExecutionSpecError, build_argv_from_spec
 
     argv = build_argv_from_spec({
         "test_type": "cts",
@@ -905,7 +905,7 @@ def test_remote_sdk_source_read_via_build_facade_and_ssh_pool(monkeypatch, tmp_p
     from features.automation.convergence_evidence import read_sdk_source_file
     from features.build import executor as build_exec
     from features.build.executor import SshTmuxBuildBackend
-    from foundation.ssh_executor import CommandResult, ssh_executor
+    from foundation.ssh_runtime.executor import CommandResult, ssh_executor
 
     backend = SshTmuxBuildBackend()
     open_calls = []

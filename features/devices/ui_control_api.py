@@ -27,7 +27,7 @@ from foundation.command_result import CommandResult
 from foundation.error_model import ApiError, record_internal_error
 from foundation.networking import is_local_host
 from foundation.responses import error_response, success_response
-from foundation.ssh_connection import open_sftp_channel
+from foundation.ssh_runtime.connection import open_sftp_channel
 
 from . import runtime
 from .support import (

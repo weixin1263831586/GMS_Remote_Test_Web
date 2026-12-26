@@ -4,7 +4,7 @@ import json
 from features.knowledge import intelligent
 from features.knowledge.external import web_sources
 from features.knowledge.storage import KnowledgeStore
-from features.retrieval import PassageInsightIndex, RetrievalHit, passage_token
+from foundation.retrieval import PassageInsightIndex, RetrievalHit, passage_token
 
 
 def test_personal_document_understanding_is_owner_revision_and_model_bound(tmp_path, monkeypatch):

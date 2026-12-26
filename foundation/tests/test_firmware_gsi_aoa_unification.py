@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from foundation.aoa_recovery_policy import (
+from foundation.aoa.recovery_policy import (
     AOA_CORE_WORKER_CAPABILITIES,
     check_worker_aoa_base_capabilities,
     check_worker_aoa_profile_capabilities,

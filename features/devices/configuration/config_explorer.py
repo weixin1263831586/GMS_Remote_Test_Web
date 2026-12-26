@@ -73,7 +73,7 @@ def _find_binary(name: str) -> str | None:
 
 def _adb_path() -> str:
     # Host-wide resolver: mixed adb client versions kill each other's server.
-    from foundation.adb_binary import adb_binary
+    from foundation.adb.binary import adb_binary
 
     return adb_binary()
 

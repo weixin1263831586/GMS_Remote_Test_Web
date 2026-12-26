@@ -58,7 +58,7 @@ def environment(tmp_path, monkeypatch):
         claims=repository.claims,
     )
     # One seam: the cluster port is what every consumer resolves through.
-    monkeypatch.setattr("foundation.cluster_port.get_cluster_service", lambda: cluster)
+    monkeypatch.setattr("foundation.ports.cluster.get_cluster_service", lambda: cluster)
     auth = AuthService(tmp_path / "auth.sqlite3")
     auth.initialize()
     # The approval store enforces the actual platform-user foreign key.

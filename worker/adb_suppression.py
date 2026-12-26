@@ -26,7 +26,7 @@ communication for unrelated running jobs.
 
 The state is shared with every other local process through one flag file per
 suppressing process (``...-<uid>-<pid>.flag``, see
-``foundation.adb_suppression``) that also names the serial under replay, with a
+``foundation.adb.suppression``) that also names the serial under replay, with a
 TTL that outlives the longest permitted AOA operation, covering a Worker
 process that dies before its cleanup runs. Per-process flags keep concurrent
 suppressors independent: a process that finishes its own sessions unlinks only
@@ -41,8 +41,8 @@ import subprocess
 import threading
 from pathlib import Path
 
-from foundation import adb_suppression as _shared_state
-from foundation.adb_suppression import FLAG_TTL_SECONDS  # noqa: F401  (re-export)
+from foundation.adb import suppression as _shared_state
+from foundation.adb.suppression import FLAG_TTL_SECONDS  # noqa: F401  (re-export)
 from foundation.processes import run_checked_command
 
 

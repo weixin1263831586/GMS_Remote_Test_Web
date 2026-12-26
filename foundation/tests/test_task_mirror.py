@@ -19,14 +19,14 @@ from foundation.task_lifecycle import (
     register_task_kind,
     unregister_task_kind,
 )
-from foundation.task_mirror import (
+from foundation.task_registry import TaskCapacityError, TaskRegistry, TaskRegistryError
+from foundation.task_runtime.mirror import (
     bind_task_registry,
     ensure_task_outbox,
     flush_task_outbox,
     reconcile_task_outbox_conflict,
     stage_task_mirror,
 )
-from foundation.task_registry import TaskCapacityError, TaskRegistry, TaskRegistryError
 
 
 def _register_probe_contracts() -> None:
@@ -364,7 +364,7 @@ class TaskMirrorTests(unittest.TestCase):
         with connect_sqlite(path) as conn:
             row = conn.execute('SELECT seq,conflict_reason FROM task_status_outbox').fetchone()
         seq, reason = tuple(row)
-        with patch('foundation.task_mirror.try_acquire_sync_lock', side_effect=OSError('lock unavailable')):
+        with patch('foundation.task_runtime.mirror.try_acquire_sync_lock', side_effect=OSError('lock unavailable')):
             self.assertFalse(reconcile_task_outbox_conflict(path, seq=seq, expected_reason=reason))
         with connect_sqlite(path) as conn:
             retained = conn.execute('SELECT seq,conflict_reason FROM task_status_outbox').fetchone()
@@ -530,12 +530,12 @@ class TaskMirrorTests(unittest.TestCase):
         self.assertEqual(updated_reason, 'terminal status conflict')
 
     def test_summarize_task_outbox_reports_pending_and_conflicted_counts(self):
-        from foundation.task_mirror import summarize_task_outbox
+        from foundation.task_runtime.mirror import summarize_task_outbox
 
         bind_task_registry(self.registry)
         path = self.journal('summary.db')
         self.assertTrue(self.project(path, 'job-ok', 'queued', actor_id='actor-a'))
-        with patch('foundation.task_mirror._registry', None):
+        with patch('foundation.task_runtime.mirror._registry', None):
             self.stage(path, 'job-pending', 'queued', actor_id='actor-a')
         self.stage(path, 'job-ok', 'running', actor_id='actor-other')
         self.assertEqual(flush_task_outbox(path), 1)
@@ -545,7 +545,7 @@ class TaskMirrorTests(unittest.TestCase):
         self.assertEqual(summary['conflicts'][0]['conflict_reason'], 'actor conflict')
 
     def test_registered_outbox_discovery_and_flush(self):
-        from foundation import task_mirror
+        from foundation.task_runtime import mirror as task_mirror
 
         bind_task_registry(self.registry)
         with (
@@ -556,7 +556,7 @@ class TaskMirrorTests(unittest.TestCase):
             task_mirror.register_task_outbox_glob('by_user/*/b.sqlite3')
             db_a = self.journal('domain/a.sqlite3')
             db_b = self.journal('by_user/alice/b.sqlite3')
-            with patch('foundation.task_mirror._registry', None):
+            with patch('foundation.task_runtime.mirror._registry', None):
                 self.assertFalse(self.project(db_a, 'job-a', 'queued', actor_id='actor-a'))
                 self.assertFalse(self.project(db_b, 'job-b', 'queued', actor_id='actor-a'))
             discovered = task_mirror.registered_task_outbox_paths(self.root)

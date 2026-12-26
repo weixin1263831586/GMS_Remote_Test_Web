@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from threading import Event, Lock
 
 from foundation.database import connect_readonly, connect_sqlite
-from foundation.document_progress import DocumentDecodeCancelledError, document_cancellation
+from foundation.documents.progress import DocumentDecodeCancelledError, document_cancellation
 from foundation.error_model import ApiError
 from foundation.task_execution import OwnedExecution
 from foundation.task_lifecycle import (
@@ -31,8 +31,8 @@ from foundation.task_lifecycle import (
     idempotency_key,
     register_task_kind,
 )
-from foundation.task_mirror import bound_task_registry
 from foundation.task_registry import LEASE_TTL, TaskRegistryError
+from foundation.task_runtime.mirror import bound_task_registry
 from foundation.tasks import renew_lease_until_lost, run_owned_thread
 
 from .storage import ImportReceiptRecorder

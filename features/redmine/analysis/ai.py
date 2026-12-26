@@ -8,23 +8,26 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from features.kkagent import (
-    output_budget,
-    post_chat,
-)
 from features.redmine.analysis import AI_MODEL_MAX_TOKENS, AI_MODEL_TIMEOUT, _truncate
 from features.redmine.config import config_manager
 from foundation import runtime_env
-from foundation.ai_runtime import extract_json_object, invoke_chat_completion
+from foundation.ai import (
+    CompletionRequest,
+    ModelGateway,
+    extract_json_object,
+    invoke_chat_completion,
+    output_budget,
+    post_chat,
+    resolve_direct_mode,
+)
 
 
 logger = logging.getLogger(__name__)
 
 
 class IssueModelAnalysis:
-    def __init__(self, ai_analyzer_factory: Callable[..., Any] | None):
+    def __init__(self, ai_analyzer_factory: Callable[..., Any] | None = None):
         self.ai_analyzer_factory = ai_analyzer_factory
-        self._ai_config_cache: dict[str, Any] | None = None
         self.last_stop_confirmed: bool | None = None
         self.last_call_status: str = ''
         self.unconfirmed_stops: int = 0
@@ -38,20 +41,14 @@ class IssueModelAnalysis:
         stop: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         config = self.load_config()
-        if self.ai_analyzer_factory is None:
+        gateway = ModelGateway(config)
+        if not gateway.primary_provider():
             return {'success': False, 'error': 'AI model not configured'}
-        analyzer = self.ai_analyzer_factory(config)
-        provider_name = analyzer.get_primary_provider()
-        if not provider_name:
-            return {'success': False, 'error': 'AI model not configured'}
-        provider = config.get('providers', {}).get(provider_name, {})
         prompt = self._build_ai_prompt(issue_payload, failures, references)
         try:
             return await asyncio.to_thread(
-                self._call_model,
-                analyzer,
-                provider_name,
-                provider,
+                self._summarize_via_gateway,
+                gateway,
                 prompt,
                 stop=stop,
             )
@@ -59,21 +56,18 @@ class IssueModelAnalysis:
             return {'success': False, 'error': str(exc)}
 
     def load_config(self) -> dict[str, Any]:
-        if self._ai_config_cache is not None:
-            return self._ai_config_cache
-
-        config = config_manager.load_config().get('ai_models', {}) or {}
+        config = config_manager.get_ai_config() or {}
         env_base_url = runtime_env.env_text('ANTHROPIC_BASE_URL')
         env_model = runtime_env.env_text('ANTHROPIC_MODEL')
         env_token = runtime_env.anthropic_auth_token()
         if not (env_base_url or env_model or env_token):
-            self._ai_config_cache = config
             return config
 
-        provider = dict((config.get('providers') or {}).get(config.get('primary_provider') or '', {}))
+        existing_providers = dict(config.get('providers') or {})
+        provider = dict(existing_providers.get(config.get('primary_provider') or '', {}))
         provider.update(
             {
-                'name': 'GLM-5.1 Local',
+                'name': 'Env Anthropic',
                 'enabled': True,
                 'api_format': 'anthropic',
             }
@@ -85,14 +79,69 @@ class IssueModelAnalysis:
         if env_token:
             provider['api_key'] = env_token
 
-        result = {
+        return {
             **config,
             'enabled': True,
             'primary_provider': 'env_anthropic',
-            'providers': {'env_anthropic': provider},
+            'providers': {'env_anthropic': provider, **existing_providers},
         }
-        self._ai_config_cache = result
-        return result
+
+    def _summarize_via_gateway(
+        self,
+        gateway: ModelGateway,
+        prompt: str,
+        *,
+        stop: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
+        """Call the unified ModelGateway with automatic failover and parse structured JSON."""
+        self.last_stop_confirmed = None
+        self.last_call_status = ''
+        response = gateway.complete_json(
+            CompletionRequest(
+                user_prompt=prompt,
+                profile='structured_json',
+                max_tokens=AI_MODEL_MAX_TOKENS,
+                timeout=AI_MODEL_TIMEOUT,
+                max_retries=1,
+                stop=stop,
+            )
+        )
+        if response.stopped:
+            self.last_stop_confirmed = bool(response.exit_confirmed)
+            self.last_call_status = response.status
+            if not response.exit_confirmed:
+                self.unconfirmed_stops += 1
+            return {
+                'success': False,
+                'stopped': True,
+                'exit_confirmed': bool(response.exit_confirmed),
+                'status': response.status,
+                'provider': response.provider,
+                'summary': '',
+                'reply_draft': '',
+                **({'unconfirmed_exit': True} if not response.exit_confirmed else {}),
+            }
+        if response.success and isinstance(response.data, dict):
+            result = dict(response.data)
+            if isinstance(result.get('summary'), str) and result['summary'].lstrip().startswith('{'):
+                try:
+                    nested = json.loads(result['summary'])
+                    if isinstance(nested, dict):
+                        nested['success'] = True
+                        nested['provider'] = response.provider
+                        return nested
+                except Exception:
+                    pass
+            result['success'] = True
+            result['provider'] = response.provider
+            return result
+        return {
+            'success': False,
+            'provider': response.provider,
+            'summary': (response.text or '')[:1200],
+            'reply_draft': '',
+            **({'error': response.error} if response.error else {}),
+        }
 
     def _call_model(
         self,
@@ -136,6 +185,7 @@ class IssueModelAnalysis:
         """Return one prompt's raw model text through the shared AI runtime kernel."""
         self.last_stop_confirmed = None
         self.last_call_status = ''
+        direct = resolve_direct_mode(provider)
         completion = invoke_chat_completion(
             provider_name,
             provider,
@@ -143,9 +193,18 @@ class IssueModelAnalysis:
             max_tokens=output_budget(provider, AI_MODEL_MAX_TOKENS),
             timeout=AI_MODEL_TIMEOUT,
             max_retries=1,
+            direct=direct,
+            allow_redirects=not direct,
             stop=stop,
             post_fn=lambda url, headers, data, fmt, **kw: post_chat(
-                url, headers, data, fmt, timeout=AI_MODEL_TIMEOUT, stop=kw.get('stop')
+                url,
+                headers,
+                data,
+                fmt,
+                timeout=AI_MODEL_TIMEOUT,
+                allow_redirects=kw.get('allow_redirects', not direct),
+                direct=kw.get('direct', direct),
+                stop=kw.get('stop'),
             ),
         )
         if completion.stopped:

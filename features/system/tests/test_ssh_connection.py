@@ -2,13 +2,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from foundation.ssh_connection import open_ssh_connection, open_ssh_terminal
+from foundation.ssh_runtime.connection import open_ssh_connection, open_ssh_terminal
 
 
 def test_password_connection_does_not_fall_back_to_controller_keys():
     client = MagicMock()
-    with patch("foundation.ssh_connection.paramiko.SSHClient", return_value=client), patch(
-        "foundation.ssh_connection.configure_strict_host_keys"
+    with patch("foundation.ssh_runtime.connection.paramiko.SSHClient", return_value=client), patch(
+        "foundation.ssh_runtime.connection.configure_strict_host_keys"
     ) as verify:
         assert open_ssh_connection("host", username="user", password="secret") is client
     verify.assert_called_once_with(client)
@@ -19,8 +19,8 @@ def test_password_connection_does_not_fall_back_to_controller_keys():
 def test_failed_handshake_closes_client():
     client = MagicMock()
     client.connect.side_effect = OSError("offline")
-    with patch("foundation.ssh_connection.paramiko.SSHClient", return_value=client), patch(
-        "foundation.ssh_connection.configure_strict_host_keys"
+    with patch("foundation.ssh_runtime.connection.paramiko.SSHClient", return_value=client), patch(
+        "foundation.ssh_runtime.connection.configure_strict_host_keys"
     ), pytest.raises(OSError):
         open_ssh_connection("host")
     client.close.assert_called_once()
@@ -37,7 +37,7 @@ def test_failed_pty_initialization_closes_channel_and_connection():
 
 
 def test_sftp_initialization_failure_closes_channel():
-    from foundation.ssh_connection import open_sftp_channel
+    from foundation.ssh_runtime.connection import open_sftp_channel
     ssh = MagicMock()
     sftp = ssh.open_sftp.return_value
     sftp.get_channel.return_value.settimeout.side_effect = OSError("broken")
@@ -50,7 +50,7 @@ def test_terminal_acquisition_cancel_closes_late_resources():
     import asyncio
     import threading
 
-    from foundation.ssh_connection import acquire_ssh_terminal_async
+    from foundation.ssh_runtime.connection import acquire_ssh_terminal_async
 
     client, channel = MagicMock(), MagicMock()
     entered, proceed, disposed = threading.Event(), threading.Event(), threading.Event()
@@ -76,7 +76,7 @@ def test_terminal_acquisition_cancel_closes_late_resources():
 
 
 def test_closing_the_transport_closes_a_derived_sftp_channel():
-    from foundation.ssh_pool import close_ssh, remember_derived_channel
+    from foundation.ssh_runtime.pool import close_ssh, remember_derived_channel
 
     class Transport:
         def __init__(self):

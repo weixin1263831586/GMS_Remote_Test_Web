@@ -205,8 +205,8 @@ class NoVNCAccessBoundaryTests(unittest.TestCase):
             }),
         )
         with (
-            patch("foundation.cluster_port.get_cluster_service", return_value=cluster),
-            patch("foundation.cluster_port.worker_tokens", return_value={"vpn-worker": "fixture-token"}),
+            patch("foundation.ports.cluster.get_cluster_service", return_value=cluster),
+            patch("foundation.ports.cluster.worker_tokens", return_value={"vpn-worker": "fixture-token"}),
         ):
             issued = self.client.post(
                 "/api/desktop/novnc/access",

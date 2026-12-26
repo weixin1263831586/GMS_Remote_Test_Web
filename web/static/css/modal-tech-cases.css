@@ -8,7 +8,7 @@
 .tech-dialog--device-aoa select.ui-control { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 /* Account choices first; keep help below as a quiet two-line note, not warning cards. */
 .tech-dialog--client-account-switch .client-account-switch-help {
-  display: grid; gap: var(--ui-spacing-xs); margin-top: 12px; padding-top: 10px;
+  display: grid; gap: var(--ui-spacing-xs); margin-top: var(--ui-form-note-gap); padding-top: 10px;
   border-top: 1px solid var(--tech-edge-soft);
 }
 .tech-dialog--client-account-switch .client-account-switch-help p {
@@ -39,7 +39,7 @@
 .tech-dialog--firmware .firmware-aoa-options .tech-field-glyph { display: none; }
 .tech-dialog--firmware .firmware-aoa-options select { width: auto; flex: 1 1 0; min-width: 0; }
 .tech-dialog--firmware .firmware-aoa-options input[type="number"] { width: var(--ui-action-width-plain); min-width: var(--ui-action-width-plain); flex: 0 0 var(--ui-action-width-plain); }
-.tech-dialog--firmware .firmware-aoa-hint { border-left: 3px solid var(--primary-color); background: var(--ui-nav-selected-bg); padding: var(--ui-spacing-sm); margin: var(--ui-spacing-sm) 0; }
+.tech-dialog--firmware .firmware-aoa-hint { border-left: 3px solid var(--primary-color); background: var(--ui-nav-selected-bg); padding: var(--ui-spacing-sm); margin: var(--ui-form-note-gap) 0; }
 @media (max-width: 570px) {
   .tech-dialog--firmware .firmware-artifact-fields { grid-template-columns: minmax(0,1fr); }
   .tech-dialog--firmware .firmware-artifact-row > label { white-space: normal; }
@@ -100,9 +100,9 @@
   border: 1px solid var(--tech-edge-soft); background: var(--tech-input); border-radius: 8px;
 }
 .device-routing-modal-content.tech-dialog .modal-info-text {
-  margin-top: 8px; padding: 6px 8px;  line-height: 1.5;
+  padding: 6px 8px;  line-height: 1.5;
 }
-.device-routing-notes { margin-top: 6px; color: var(--text-secondary);  }
+.device-routing-notes { margin-top: var(--ui-form-note-gap); color: var(--text-secondary);  }
 .device-routing-notes p { margin: 6px 0 0; }
 /* Diagnosis: summary sidebar and independently scrolling evidence pane. */
 .tech-dialog--report-diagnosis .report-diagnosis-body { display: grid; grid-template-columns: minmax(240px,300px) minmax(0,1fr); gap: var(--ui-spacing-md); overflow: hidden; padding: 20px; }
@@ -333,7 +333,7 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 
 /* Reference composition refinements — preserve real controls and API behaviors. */
 .tech-dialog--username-detect .modal-ssh-info {
-  padding: 12px 13px; margin-top: 12px;
+  padding: 12px 13px;
   border: 1px solid var(--ui-modal-border); border-left: 3px solid var(--primary-color);
   border-radius: 7px; background: var(--ui-filter-selected-bg); color: var(--text-primary);
 }
@@ -353,7 +353,7 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 #tailscale-info-modal .tech-tailscale-row > input { width: 100%; min-width: 0; }
 #tailscale-info-modal .tech-row-action { justify-self: end; gap: var(--ui-control-icon-gap); }
 #tailscale-info-modal .tech-row-action .ui-icon { width: var(--ui-control-icon-size); height: var(--ui-control-icon-size); }
-#tailscale-info-modal .tech-tailscale-help { display: flex; align-items: flex-start; min-height: 0; gap: var(--ui-spacing-sm); margin: 5px 0 0; padding: 3px 2px; line-height: 1.35; background: transparent; border: 0; color: var(--text-secondary); }
+#tailscale-info-modal .tech-tailscale-help { display: flex; align-items: flex-start; min-height: 0; gap: var(--ui-spacing-sm); margin: var(--ui-form-note-gap) 0 0; padding: 3px 2px; line-height: 1.35; background: transparent; border: 0; color: var(--text-secondary); }
 #tailscale-info-modal .tech-hint-icon { color: var(--tech-bright); flex: none; }
 #tailscale-info-modal .tech-hint-icon .ui-icon { width: 16px; height: 16px; }
 #tailscale-info-modal :is(.tech-footer-ticks,.tech-footer-trace) { display: none; }

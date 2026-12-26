@@ -48,7 +48,7 @@ from foundation.command_result import CommandResult
 
 # 与执行器共用同一截断标记（单一来源）；ssh_git 输出内出现该标记意味着
 # 远端输出超过执行器捕获上限，搜索结果必须如实上报 limited=True。
-from foundation.ssh_executor import _TRUNCATION_MARKER, ssh_executor
+from foundation.ssh_runtime.executor import _TRUNCATION_MARKER, ssh_executor
 
 from .source_local_git import LocalGitProvider
 from .source_provider_contract import (

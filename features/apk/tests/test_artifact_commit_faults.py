@@ -20,13 +20,13 @@ from features.apk import runtime
 from features.apk import service as apk
 from features.apk.store import ApkTaskStore
 from features.auth import CurrentUser
-from foundation.artifact_commit import (
+from foundation.transfer import TransferStore
+from foundation.transfer.artifact_commit import (
     backup_path,
     pending_path,
     publish_directory,
     reconcile_published_directory,
 )
-from foundation.transfer import TransferStore
 
 
 class _FakeJadxProcess:
@@ -58,8 +58,8 @@ def _setup_runtime(tmp_path, monkeypatch, *, max_tasks: int = 20):
     monkeypatch.setattr(runtime, 'jadx_timeout', 10)
     monkeypatch.setattr(runtime, 'config_manager', None)
     monkeypatch.setattr(runtime, 'jadx_path', 'jadx')
-    from foundation import task_mirror
     from foundation.task_registry import TaskRegistry
+    from foundation.task_runtime import mirror as task_mirror
 
     monkeypatch.setattr(task_mirror, '_registry', TaskRegistry(tmp_path / 'task-registry.sqlite3'))
     transfer_store = TransferStore(tmp_path / 'transfers')
@@ -304,7 +304,7 @@ def test_enospc_on_rename_restores_previous_tree_without_losing_data(tmp_path, m
     async def exercise():
         with (
             patch('asyncio.create_subprocess_exec', new=fake_exec),
-            patch('foundation.artifact_commit.os.rename', side_effect=enospc_on_staged_swap),
+            patch('foundation.transfer.artifact_commit.os.rename', side_effect=enospc_on_staged_swap),
         ):
             await apk.run_jadx_analysis(task_id, str(apk_path), str(output_dir), execution=gen1)
 
@@ -378,7 +378,7 @@ def test_rollback_failure_preserves_backup_and_reconciles_on_recovery(tmp_path, 
     async def exercise():
         with (
             patch('asyncio.create_subprocess_exec', new=fake_exec),
-            patch('foundation.artifact_commit.os.rename', side_effect=fail_restore),
+            patch('foundation.transfer.artifact_commit.os.rename', side_effect=fail_restore),
         ):
             await apk.run_jadx_analysis(task_id, str(apk_path), str(output_dir), execution=gen1)
 
@@ -564,7 +564,7 @@ def test_publication_sync_failure_preserves_previous_tree(tmp_path, monkeypatch)
 
 def test_apk_registry_takeover_blocks_old_domain_write_before_domain_catches_up(tmp_path, monkeypatch):
     from foundation.task_lifecycle import idempotency_key
-    from foundation.task_mirror import bound_task_registry
+    from foundation.task_runtime.mirror import bound_task_registry
 
     uploads, store, state = _setup_runtime(tmp_path, monkeypatch)
     task_id = str(uuid.uuid4())

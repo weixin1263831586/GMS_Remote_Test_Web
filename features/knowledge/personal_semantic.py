@@ -6,7 +6,9 @@ import hashlib
 import json
 from collections import Counter
 
-from features.retrieval import (
+from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
+from foundation.redaction import redact_sensitive_text
+from foundation.retrieval import (
     PASSAGE_LAYOUT,
     VectorIndex,
     fuse_rankings,
@@ -15,8 +17,6 @@ from features.retrieval import (
     passage_match,
     split_document,
 )
-from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
-from foundation.redaction import redact_sensitive_text
 
 from .pdf_evidence import load_pdf_evidence, pdf_locations
 from .policy_imports import policy_import_filter

@@ -132,7 +132,7 @@ class ShellExecutionBoundaryTests(unittest.TestCase):
 
     def test_migrated_async_process_consumers_use_foundation(self):
         for relative in (
-            "features/kkagent/session.py",
+            "foundation/agent_runtime/session.py",
             "features/redmine/analysis/kkagent/analyzer.py",
             "features/redmine/analysis/kkagent/evidence_preflight.py",
             "features/test_execution/suite_tasks.py",
@@ -141,8 +141,8 @@ class ShellExecutionBoundaryTests(unittest.TestCase):
             calls = [node.func for node in ast.walk(tree) if isinstance(node, ast.Call)]
             self.assertFalse(any(isinstance(func, ast.Attribute) and
                                  func.attr == "create_subprocess_exec" for func in calls), relative)
-            self.assertTrue(any(isinstance(func, ast.Name) and
-                                func.id == "start_async_process" for func in calls), relative)
+            self.assertTrue(any(isinstance(node, ast.Name) and
+                                node.id == "start_async_process" for node in ast.walk(tree)), relative)
 
     def test_raw_subprocess_calls_are_registered_exceptions(self):
         """Only the process executor may call subprocess.

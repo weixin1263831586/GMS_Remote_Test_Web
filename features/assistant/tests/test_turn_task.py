@@ -12,8 +12,8 @@ from features.assistant.turn_task import (
     request_stop_assistant_turn,
     start_assistant_turn,
 )
-from foundation.task_mirror import bind_task_registry
 from foundation.task_registry import TaskRegistry
+from foundation.task_runtime.mirror import bind_task_registry
 
 
 class AssistantTurnTaskTests(unittest.TestCase):

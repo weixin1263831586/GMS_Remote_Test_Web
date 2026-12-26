@@ -351,7 +351,7 @@ def test_assistant_convergence_inbox_records_lists_and_acknowledges(tmp_path: Pa
 @pytest.mark.asyncio
 async def test_native_runtime_fallback_opt_in_and_turn_execution(monkeypatch):
     from features.assistant import native_runtime
-    from foundation.ai_runtime import CompletionResult
+    from foundation.ai import CompletionResult
 
     fake_cfg = {
         "ai_models": {

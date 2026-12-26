@@ -3,7 +3,7 @@
 Other features never hold the cluster repository, so a test that stubs the
 cluster service must provide the purpose-scoped capabilities as well as the
 repository they read. ``service_double`` builds exactly that: a stand-in for
-``foundation.cluster_port.ClusterServiceContract`` backed by a fake repository,
+``foundation.ports.cluster.ClusterServiceContract`` backed by a fake repository,
 without a production compatibility path.
 """
 

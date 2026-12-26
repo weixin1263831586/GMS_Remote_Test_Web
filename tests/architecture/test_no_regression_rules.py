@@ -3,7 +3,7 @@
 Static checks enforce architecture constraints at the source line:
 
 1. ``ssh.exec_command(`` — business modules must execute SSH commands via
-   ``foundation.ssh_executor``.  Direct calls reintroduce the
+   ``foundation.ssh_runtime.executor``.  Direct calls reintroduce the
    stdout/stderr channel-window deadlock the executor was written to fix.
 2. Personal-environment hardcodes — ``C:\\Users\\<name>`` fallbacks and
    ``172.16.*`` internal addresses must never return (fail closed instead).
@@ -27,7 +27,7 @@ SCAN_DIRS = ("features", "foundation", "worker", "bootstrap")
 # Business modules may never call exec_command directly.
 EXEC_COMMAND_ALLOWED_FILES = {
     # The canonical implementation itself.
-    "foundation/ssh_executor.py",
+    "foundation/ssh_runtime/executor.py",
     # Registered connection-health primitive: needs raw channel timeout
     # semantics (recv_exit_status has no timeout) — see module docstring.
     "features/system/host/ssh.py",
@@ -82,7 +82,7 @@ class SshExecutionBoundaryTests(unittest.TestCase):
             [],
             "direct ssh.exec_command() outside the unified executor:\n"
             + "\n".join(violations)
-            + "\n\nUse foundation.ssh_executor (SSHExecutor / "
+            + "\n\nUse foundation.ssh_runtime.executor (SSHExecutor / "
             "SSHManager.execute_command); add to EXEC_COMMAND_ALLOWED_FILES "
             "only for audited channel-level primitives.",
         )
@@ -120,6 +120,11 @@ class PersonalEnvironmentHardcodeTests(unittest.TestCase):
                                 }
                                 and pattern == r"172\.16\.\d+\.\d+"):
                             # RFC 1918 address ranges, not host addresses.
+                            continue
+                        if (relative == "foundation/ai/schema.py"
+                                and line.strip().replace("'", '"') == 'ipaddress.ip_network("172.16.0.0/12"),'
+                                and pattern == r"172\.16\.\d+\.\d+"):
+                            # Standard RFC 1918 network, not a deployment address.
                             continue
                         if re.search(pattern, line):
                             violations.append(

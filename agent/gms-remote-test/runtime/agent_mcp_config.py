@@ -33,6 +33,18 @@ DESIRED_ENV_KEYS = (
     "GMS_CURL_CA_CERT",
 )
 
+SUPPORTED_CLIENTS: tuple[str, ...] = (
+    "codex",
+    "kimi",
+    "kkagent",
+    "claude",
+    "gemini",
+    "agy",
+    "grok",
+    "deepseek",
+    "generic",
+)
+
 
 class ReconcileError(RuntimeError):
     """The client config exists but cannot be parsed — never overwrite it."""
@@ -68,16 +80,18 @@ def _desired_block(mcp_server_path: str, env: dict[str, str]) -> dict[str, Any]:
     return {"command": "python3", "args": [mcp_server_path], "env": env}
 
 
-def reconcile_kimi(
+def reconcile_json_mcp_servers(
     config_path: str | Path,
     mcp_server_path: str,
     server_url: str,
     profile: str,
     token_file: str,
     ca_cert: str = "",
+    *,
     client: str = "kimi",
+    server_key: str = "gms",
 ) -> str:
-    """Reconcile ~/.kimi-code/mcp.json. Returns a human-readable action."""
+    """Reconcile a JSON ``mcpServers.<server_key>`` block (Kimi/Claude/Gemini/AGY)."""
     path = Path(config_path).expanduser()
     env = _desired_env(server_url, profile, token_file, ca_cert, client)
     desired = _desired_block(mcp_server_path, env)
@@ -104,17 +118,105 @@ def reconcile_kimi(
         raise ReconcileError(f"{path} 的 mcpServers 不是对象；拒绝修改。")
 
     action = "registered"
-    if "gms" in servers:
-        if servers["gms"] == desired:
+    if server_key in servers:
+        if servers[server_key] == desired:
             return f"unchanged: {path}"
         action = "updated"
-    servers["gms"] = desired
+    servers[server_key] = desired
 
     path.parent.mkdir(parents=True, exist_ok=True)
     if existed:
         _backup(path)
     path.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return f"{action}: {path}"
+
+
+def reconcile_kimi(
+    config_path: str | Path,
+    mcp_server_path: str,
+    server_url: str,
+    profile: str,
+    token_file: str,
+    ca_cert: str = "",
+    client: str = "kimi",
+) -> str:
+    """Reconcile ~/.kimi-code/mcp.json. Returns a human-readable action."""
+    return reconcile_json_mcp_servers(
+        config_path,
+        mcp_server_path,
+        server_url,
+        profile,
+        token_file,
+        ca_cert,
+        client=client,
+        server_key="gms",
+    )
+
+
+def reconcile_claude(
+    config_path: str | Path,
+    mcp_server_path: str,
+    server_url: str,
+    profile: str,
+    token_file: str,
+    ca_cert: str = "",
+    client: str = "claude",
+) -> str:
+    """Reconcile Claude Code's ``mcpServers.gms-remote-test`` JSON block."""
+    return reconcile_json_mcp_servers(
+        config_path,
+        mcp_server_path,
+        server_url,
+        profile,
+        token_file,
+        ca_cert,
+        client=client,
+        server_key="gms-remote-test",
+    )
+
+
+def reconcile_gemini(
+    config_path: str | Path,
+    mcp_server_path: str,
+    server_url: str,
+    profile: str,
+    token_file: str,
+    ca_cert: str = "",
+    client: str = "gemini",
+) -> str:
+    """Reconcile Gemini CLI's ``~/.gemini/settings.json`` ``mcpServers`` block."""
+    return reconcile_json_mcp_servers(
+        config_path,
+        mcp_server_path,
+        server_url,
+        profile,
+        token_file,
+        ca_cert,
+        client=client,
+        server_key="gms-remote-test",
+    )
+
+
+def reconcile_agy(
+    config_path: str | Path,
+    mcp_server_path: str,
+    server_url: str,
+    profile: str,
+    token_file: str,
+    ca_cert: str = "",
+    client: str = "agy",
+) -> str:
+    """Reconcile AGY/Antigravity's ``mcpServers.gms-remote-test`` JSON block."""
+    return reconcile_json_mcp_servers(
+        config_path,
+        mcp_server_path,
+        server_url,
+        profile,
+        token_file,
+        ca_cert,
+        client=client,
+        server_key="gms-remote-test",
+    )
 
 
 def _reconcile_toml(
@@ -237,28 +339,232 @@ def reconcile_kkagent(
     )
 
 
+VALID_TOOLSETS: frozenset[str] = frozenset(
+    {"core", "build", "debug", "gms", "redmine", "internals", "ops", "all"}
+)
+
+
+def _mcp_http_url(server_url: str, toolsets: str = "core", readonly: bool = False) -> str:
+    origin = server_url.rstrip("/")
+    parts = [part.strip().lower() for part in (toolsets or "core").split(",") if part.strip()]
+    if not parts:
+        parts = ["core"]
+    deduped: list[str] = []
+    for part in parts:
+        if part not in VALID_TOOLSETS:
+            raise ValueError(
+                f"Unknown toolset {part!r}. Valid toolsets: {', '.join(sorted(VALID_TOOLSETS))}"
+            )
+        if part not in deduped:
+            deduped.append(part)
+    if deduped == ["core"]:
+        path = "/mcp/readonly" if readonly else "/mcp"
+    else:
+        slug = ",".join(deduped)
+        path = f"/mcp/x/{slug}/readonly" if readonly else f"/mcp/x/{slug}"
+    return f"{origin}{path}"
+
+
+def render_client_config(
+    client: str,
+    server_url: str,
+    *,
+    transport: str = "http",
+    toolsets: str = "core",
+    readonly: bool = False,
+    token_env: str = "GMS_AGENT_TOKEN",
+    mcp_server_path: str = "",
+    profile: str = "",
+    token_file: str = "",
+    ca_cert: str = "",
+) -> dict[str, Any]:
+    """Render ready-to-paste MCP config for any of the 8 supported Agents + generic."""
+    normalized = (client or "").strip().lower()
+    if normalized not in SUPPORTED_CLIENTS:
+        raise ValueError(
+            f"Unsupported client {client!r}. Supported: {', '.join(SUPPORTED_CLIENTS)}"
+        )
+    mode = (transport or "http").strip().lower()
+    if mode not in {"http", "stdio"}:
+        raise ValueError(f"Unsupported transport {transport!r}. Expected 'http' or 'stdio'.")
+
+    if mode == "stdio":
+        env = _desired_env(server_url, profile, token_file, ca_cert, normalized)
+        block = _desired_block(mcp_server_path or "mcp_launcher.py", env)
+        if normalized in {"codex", "kkagent"}:
+            table = "gms_remote_test" if normalized == "codex" else "gms"
+            env_lines = "\n".join(f'{k} = "{v}"' for k, v in env.items())
+            return {
+                "client": normalized,
+                "transport": "stdio",
+                "config_file": "~/.codex/config.toml" if normalized == "codex" else "~/.kkagent/config.toml",
+                "snippet_toml": (
+                    f"[mcp_servers.{table}]\n"
+                    f'command = "python3"\n'
+                    f'args = ["{block["args"][0]}"]\n\n'
+                    f"[mcp_servers.{table}.env]\n"
+                    f"{env_lines}\n"
+                ),
+            }
+        server_key = "gms" if normalized == "kimi" else "gms-remote-test"
+        return {
+            "client": normalized,
+            "transport": "stdio",
+            "snippet": {"mcpServers": {server_key: block}},
+        }
+
+    endpoint = _mcp_http_url(server_url, toolsets=toolsets, readonly=readonly)
+    if normalized == "claude":
+        return {
+            "client": "claude",
+            "transport": "streamable-http",
+            "endpoint": endpoint,
+            "cli_command": (
+                f'claude mcp add --transport http gms-remote-test "{endpoint}" '
+                f'--header "Authorization: Bearer ${{{token_env}}}"'
+            ),
+            "config_file": "~/.claude.json",
+            "snippet": {
+                "mcpServers": {
+                    "gms-remote-test": {
+                        "type": "http",
+                        "url": endpoint,
+                        "headers": {"Authorization": f"Bearer ${{{token_env}}}"},
+                    }
+                }
+            },
+        }
+    if normalized in {"codex", "kkagent"}:
+        table = "gms_remote_test" if normalized == "codex" else "gms"
+        cfg_file = "~/.codex/config.toml" if normalized == "codex" else "~/.kkagent/config.toml"
+        return {
+            "client": normalized,
+            "transport": "streamable-http",
+            "endpoint": endpoint,
+            "config_file": cfg_file,
+            "snippet_toml": (
+                f"[mcp_servers.{table}]\n"
+                f'url = "{endpoint}"\n'
+                f'bearer_token_env_var = "{token_env}"\n'
+            ),
+        }
+    if normalized == "gemini":
+        return {
+            "client": "gemini",
+            "transport": "streamable-http",
+            "endpoint": endpoint,
+            "config_file": "~/.gemini/settings.json",
+            "snippet": {
+                "mcpServers": {
+                    "gms-remote-test": {
+                        "httpUrl": endpoint,
+                        "headers": {"Authorization": f"Bearer ${{{token_env}}}"},
+                    }
+                }
+            },
+        }
+    if normalized == "agy":
+        return {
+            "client": "agy",
+            "transport": "streamable-http",
+            "endpoint": endpoint,
+            "config_file": "~/.gemini/antigravity/mcp_config.json",
+            "snippet": {
+                "mcpServers": {
+                    "gms-remote-test": {
+                        "serverUrl": endpoint,
+                        "headers": {"Authorization": f"Bearer ${{{token_env}}}"},
+                    }
+                }
+            },
+        }
+    if normalized == "kimi":
+        return {
+            "client": "kimi",
+            "transport": "streamable-http",
+            "endpoint": endpoint,
+            "config_file": "~/.kimi-code/mcp.json",
+            "snippet": {
+                "mcpServers": {
+                    "gms": {
+                        "type": "http",
+                        "url": endpoint,
+                        "headers": {"Authorization": f"Bearer ${{{token_env}}}"},
+                    }
+                }
+            },
+        }
+    if normalized == "grok":
+        return {
+            "client": "grok",
+            "transport": "streamable-http",
+            "endpoint": endpoint,
+            "config_file": "xAI Responses API tools[]",
+            "snippet": {
+                "type": "mcp",
+                "server_label": "gms_remote_test",
+                "server_url": endpoint,
+                "authorization": f"Bearer ${{{token_env}}}",
+            },
+        }
+    if normalized == "deepseek":
+        return {
+            "client": "deepseek",
+            "transport": "streamable-http",
+            "endpoint": endpoint,
+            "config_file": "OpenAI-compatible MCP client (Cline / Roo / Cherry Studio / OpenWebUI)",
+            "snippet": {
+                "mcpServers": {
+                    "gms-remote-test": {
+                        "type": "streamableHttp",
+                        "url": endpoint,
+                        "headers": {"Authorization": f"Bearer ${{{token_env}}}"},
+                    }
+                }
+            },
+        }
+    return {
+        "client": "generic",
+        "transport": "streamable-http",
+        "endpoint": endpoint,
+        "snippet": {
+            "url": endpoint,
+            "method": "POST",
+            "headers": {
+                "Authorization": f"Bearer ${{{token_env}}}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+        },
+    }
+
+
 def main() -> int:
-    # Thin CLI wrapper: agent_mcp_config.py codex|kimi|kkagent <config> <mcp_server>
+    # Thin CLI wrapper: agent_mcp_config.py <client> <config> <mcp_server>
     #                    <server_url> <profile> <token_file> [ca_cert]
     if len(sys.argv) < 7:
         print(
-            "usage: agent_mcp_config.py codex|kimi|kkagent CONFIG MCP_SERVER SERVER_URL "
+            "usage: agent_mcp_config.py codex|kimi|kkagent|claude|gemini|agy CONFIG MCP_SERVER SERVER_URL "
             "PROFILE TOKEN_FILE [CA_CERT]",
             file=sys.stderr,
         )
         return 2
     client, config, mcp_server, server_url, profile, token_file = sys.argv[1:7]
     ca_cert = sys.argv[7] if len(sys.argv) > 7 else ""
+    reconcilers = {
+        "kimi": reconcile_kimi,
+        "codex": reconcile_codex,
+        "kkagent": reconcile_kkagent,
+        "claude": reconcile_claude,
+        "gemini": reconcile_gemini,
+        "agy": reconcile_agy,
+    }
+    fn = reconcilers.get(client)
+    if fn is None:
+        print(f"unknown client: {client}", file=sys.stderr)
+        return 2
     try:
-        if client == "kimi":
-            print(reconcile_kimi(config, mcp_server, server_url, profile, token_file, ca_cert, client))
-        elif client == "codex":
-            print(reconcile_codex(config, mcp_server, server_url, profile, token_file, ca_cert, client))
-        elif client == "kkagent":
-            print(reconcile_kkagent(config, mcp_server, server_url, profile, token_file, ca_cert, client))
-        else:
-            print(f"unknown client: {client}", file=sys.stderr)
-            return 2
+        print(fn(config, mcp_server, server_url, profile, token_file, ca_cert, client))
     except ReconcileError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

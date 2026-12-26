@@ -632,6 +632,7 @@ async def list_stat_users(request: Request):
 
 @router.post("/dashboard/profiles")
 async def create_dashboard_profile(request: Request):
+    require_human_principal_when_auth_required(request)
     body = await request.json()
     name = str(body.get("name") or "").strip()
     profile_id = str(body.get("id") or "").strip()
@@ -651,6 +652,7 @@ async def create_dashboard_profile(request: Request):
 
 @router.post("/dashboard/projects")
 async def create_project_profile(request: Request):
+    require_human_principal_when_auth_required(request)
     body = await request.json()
     name = str(body.get("name") or "").strip()
     project_id = str(body.get("project_id") or "").strip()
@@ -790,6 +792,7 @@ async def get_stats_config(request: Request):
 @router.post("/config/stats")
 async def update_stats_config(request: Request):
     """Update redmine_stats config from the settings UI."""
+    require_human_principal_when_auth_required(request)
     body = await request.json()
     manager = get_redmine_config_for_request(request)
     config = manager.load_config()
@@ -846,6 +849,7 @@ async def update_stats_config(request: Request):
 @router.post("/config/email")
 async def update_email_config(request: Request):
     """Update SMTP email config from the settings UI."""
+    require_human_principal_when_auth_required(request)
     body = await request.json()
     manager = get_redmine_config_for_request(request)
     config = manager.load_config()

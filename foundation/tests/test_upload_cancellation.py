@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 from fastapi import UploadFile
 
-from foundation.uploads import save_upload_to_path
+from foundation.transfer.uploads import save_upload_to_path
 
 
 def test_cancelled_upload_waits_for_copy_exit():
@@ -27,7 +27,7 @@ def test_cancelled_upload_waits_for_copy_exit():
             finally:
                 exited.set()
 
-        with patch("foundation.uploads.copy_fileobj_to_path", side_effect=blocking_copy):
+        with patch("foundation.transfer.uploads.copy_fileobj_to_path", side_effect=blocking_copy):
             task = asyncio.create_task(save_upload_to_path(upload, "unused"))
             try:
                 assert await asyncio.to_thread(started.wait, 5)

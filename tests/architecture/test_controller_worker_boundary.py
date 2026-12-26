@@ -31,44 +31,22 @@ ROOT = Path(__file__).resolve().parents[2]
 ALLOWED_FEATURE_WORKER_IMPORTS: dict[str, set[str]] = {
     # Same-host bridge: the documented exception in AGENTS.md.
     "features/cluster/local_bridge.py": {
-        "worker.adb_proxy",
         "worker.device_actions",
         "worker.suite_actions",
     },
     # Cluster suite transfer/execution surfaces (worker-role execution).
     "features/cluster/api.py": {
-        "worker.adb_proxy",
         "worker.config",
         "worker.device_actions",
         "worker.suite_actions",
     },
     "features/cluster/device_operations/api.py": {
         # Local AOA execution and ADB suppression safety checks.
-        "worker.adb_proxy",
         "worker.device_actions",
-    },
-    "features/cluster/transfers/ingest.py": {
-        "worker.android_inspection",
     },
     "features/cluster/transfers/api.py": {
         "worker.config",
         "worker.suite_actions",
-    },
-    # ADB proxy execution surfaces.
-    "features/devices/adb/proxy_security.py": {
-        "worker.adb_proxy",
-    },
-    "features/devices/adb/proxy_service.py": {
-        "worker.adb_proxy",
-    },
-    "features/devices/api.py": {
-        "worker.adb_proxy",
-    },
-    "features/devices/bootloader_api.py": {
-        "worker.adb_proxy",
-    },
-    "features/firmware/api_helpers.py": {
-        "worker.adb_proxy",
     },
 }
 

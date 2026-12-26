@@ -47,7 +47,7 @@ class ClusterJobLifecycleTests(unittest.TestCase):
             "agent_version": "1", "running_jobs": [], "suites": [],
             "devices": [{"serial": "ABC", "state": "available"}],
         })
-        with patch("foundation.task_mirror._registry", registry):
+        with patch("foundation.task_runtime.mirror._registry", registry):
             job = self.repo.create_job_with_leases({
                 "worker_id": "worker-246", "owner_id": "tester", "actor_id": "agent:creator",
                 "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1",
@@ -71,7 +71,7 @@ class ClusterJobLifecycleTests(unittest.TestCase):
                              ["assigned", "dispatching", "running", "completed"])
 
     def test_completed_cluster_job_records_a_diagnosis_receipt(self):
-        from features.diagnosis import DiagnosisRepository, bind_diagnosis_repository
+        from foundation.diagnosis import DiagnosisRepository, bind_diagnosis_repository
 
         repository = DiagnosisRepository(Path(self.temp.name) / "diagnosis.sqlite3")
         bind_diagnosis_repository(repository)
@@ -109,7 +109,7 @@ class ClusterJobLifecycleTests(unittest.TestCase):
 
         registry = TaskRegistry(Path(self.temp.name) / "tasks.db")
         self.register()
-        with patch("foundation.task_mirror._registry", registry):
+        with patch("foundation.task_runtime.mirror._registry", registry):
             command = self.repo.create_command({
                 "worker_id": "worker-246", "command_type": "refresh_suites", "payload": {},
             })

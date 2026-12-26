@@ -425,7 +425,7 @@ def probe_devices(
     proxy_imports = {}
     if not adb_server_socket:
         try:
-            from .adb_proxy import imported_devices, sync_source_policy
+            from foundation.adb.proxy import imported_devices, sync_source_policy
 
             sync_source_policy()
             proxy_imports = imported_devices()

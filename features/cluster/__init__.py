@@ -6,8 +6,8 @@ from typing import Any
 from pydantic import ValidationError
 from starlette.requests import Request
 
-from foundation import cluster_port
 from foundation.error_model import ApiError, format_validation_errors
+from foundation.ports import cluster as cluster_port
 
 from .admission import worker_admission_state
 from .api import configure_cluster, device_action, page_router, router
@@ -119,7 +119,7 @@ def _port_release_local_firmware_recovery(prepared: cluster_port.PreparedFirmwar
 # users) share one seam. The wrappers resolve names per call, honoring test
 # patches and service reconfiguration.
 def register_cluster_port() -> None:
-    """Wire this feature's capabilities into ``foundation.cluster_port``.
+    """Wire this feature's capabilities into ``foundation.ports.cluster``.
 
     Called by the composition root (``bootstrap.dependencies``) at startup;
     importing this package alone does not wire the port, so single-module

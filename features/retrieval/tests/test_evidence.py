@@ -1,5 +1,5 @@
-from features.retrieval import evidence_plan_context, summarize_evidence
-from features.retrieval.evidence import evidence_followup_required
+from foundation.retrieval import evidence_plan_context, summarize_evidence
+from foundation.retrieval.evidence import evidence_followup_required
 
 
 def test_evidence_plan_distinguishes_missing_and_partial_sources():

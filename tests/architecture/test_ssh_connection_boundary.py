@@ -10,7 +10,7 @@ def test_single_paramiko_connection_factory():
         for path in (root / directory).rglob("*.py"):
             if "tests" in path.parts or path.name.startswith("test_"):
                 continue
-            if path == root / "foundation/ssh_connection.py":
+            if path == root / "foundation/ssh_runtime/connection.py":
                 continue
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):

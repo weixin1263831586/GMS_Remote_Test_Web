@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from foundation.aoa_profile import parse_profile_commands
+from foundation.aoa.profile import parse_profile_commands
 from worker import aoa_actions, aoa_control
 from worker.aoa_session import run_step_sessions
 

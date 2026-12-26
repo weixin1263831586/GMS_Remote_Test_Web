@@ -26,6 +26,8 @@
 | 弹框操作区最小高度 | `--ui-modal-actions-min-height` | 36px（复用工作区标题栏高度，内容不足时可增长） |
 | 弹框标题区 | `--ui-modal-header-height` | 50px |
 | 弹框关闭图标 | `--ui-modal-close-size` | 30px |
+| 单字段输入框与下方注释间距 | `--ui-field-help-gap`（引用 `--ui-spacing-xs`） | 4px |
+| 整组表单/输入框组下方独立说明块间距 | `--ui-form-note-gap`（引用 `--ui-spacing-sm`） | 8px |
 | 移动端触控目标（普通/危险） | `--ui-touch-target-height` / `--ui-touch-target-danger-height` | 40 / 44px |
 | AOA 命令行按钮/编辑框（720p 特例） | `--ui-aoa-command-button-height` / `--ui-aoa-command-editor-height` | 20 / 22px |
 | AOA 普通配置及操作控件 | `--ui-control-height-dense`（引用 `--ui-compact-heading-height`） | 24px |
@@ -44,6 +46,13 @@
 ## 按钮组外部间距
 
 按钮组外部间距由 `ui-sizing.css` 中的 `--ui-button-group-gap: var(--ui-spacing-xs);`（4px）统一管理。公共 `.ui-action-group`（普通动作组）、`.ui-table-actions`（表格行内操作组，固定 `justify-content: flex-start` 左对齐）、`.ui-toolbar-actions`、`.ui-pagination` 及各工作区/弹框按钮组均复用 `var(--ui-button-group-gap)`；`.ui-segmented` 与连续 Tab 组内部保持 0px；筛选栏与区块间布局留白仍使用 `--ui-spacing-sm`（8px）。按钮边框盒之间的实际距离应与角色一致，不再通过子按钮 margin、业务专用 5/6/10px gap 或分辨率覆盖补偿，并由 `tests/test_ui_sizing_contract.py::test_public_action_group_spacing_has_distinct_roles` 回归守卫。保留 12px、16px 布局 Token、控件内部图文间距、分区留白以及为响应式布局所需的 auto margin。测试控制台的 ADB/VNC 行以公共间距计算按钮列宽，空间不足时沿用横向滚动，不缩小按钮间距。
+
+## 表单注释与独立说明块间距
+
+表单说明按层级分为两档，统一在 `ui-sizing.css` 中定义并由 `tests/test_ui_sizing_contract.py::test_field_help_spacing_uses_shared_token` 回归守卫：
+
+- **A 类（单字段输入框正下方注释）**：统一使用 `--ui-field-help-gap: var(--ui-spacing-xs);`（4px），涵盖 `.tech-aligned-fields > .tech-field-card`（含登录弹框 `.tech-form-help`）、`.settings-field-row` 折行/单列、`.agent-access-field`、`#radar-settings-form label`、`.agent-question-field`、自动工坊 `label` 与 `.compact-stack > .field-status`、雷达 `main label` 及 Redmine `.setting-help` / `.redmine-field-hint`。
+- **B 类（表单/输入框组下方独立说明块）**：统一使用 `--ui-form-note-gap: var(--ui-spacing-sm);`（8px），涵盖 `.modal-info-text`、`.modal-hint-text`、`.modal-ssh-info`、`.tech-notice`、`.config-section > small`、`.vpn-proxy-panel-section > .vpn-proxy-hint`、`.client-account-switch-help`、`.firmware-aoa-hint`、`.device-routing-notes`、`#tailscale-info-modal .tech-tailscale-help`、`#agent-sdk-edit-modal .sdk-edit-hint` 及集群 `.hint`。禁止在业务弹框或页面中再写局部 `2/3/5/6/10/12px` 覆写。
 
 ## 控件内部边距与对齐
 
@@ -265,3 +274,10 @@ Checkbox / Radio 的可视标记统一为 `--ui-choice-size`（16px）；标签�
 ### 按钮间距实测证据
 
 现有 Shell 页面、独立工作区及弹框矩阵统一复用 `BUTTON_GAP_INVENTORY`。每个状态记录 `buttonGapInventory`：父容器定位、角色、computed gap、相邻按钮 DOMRect、外边距、实际距离、分布式对齐、隐藏控件数以及距离分布。实际距离与角色要求分别记录，允许 0.5px 亚像素误差；换行、非角色组及分布对齐单独记录，不视为通过。静态 Shell 激活没有加载的 iframe、未打开的动态弹框或未填充的列表不能算作实测覆盖。沿用现有 JSON 和弹框矩阵产物，不新增 UI Token 或生产组件。
+
+### 专项工作区布局与视口验收
+
+- Agent 工作区使用会话、对话和执行步骤三栏布局，由 `web/static/css/workspace-panels.css` 管理。
+- 设备管理使用统计卡、筛选和紧凑列表，由 `web/static/css/device-inventory.css` 管理。
+- 其他工作区使用 `web/static/css/other-workspaces.css` 的 `.page-ui-rework` 规则，不覆盖 Agent、设备管理及 AOA 内部布局。
+- 主题使用 `web/static/css/theme.css`；字体和尺寸遵循全局规范。验收覆盖 390×844、1440×960、1920×1080 视口，并运行 `tests/runtime_ui/test_ui_foundations.py` 验证事件绑定、导航、权限与控件可达性。

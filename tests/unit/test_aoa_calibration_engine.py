@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from foundation.aoa_calibration import (
+from foundation.aoa.calibration import (
     MAPPING_POLICY_DIRECT_CALIBRATED,
     MAPPING_POLICY_DIRECT_UNVERIFIED,
     MAPPING_POLICY_POINTER_CALIBRATED,
@@ -33,7 +33,7 @@ def test_aosp_per_axis_formula_uses_max_minus_min_plus_one():
 
 
 def test_real_to_aoa_point_matches_aosp_inverse():
-    from foundation.aoa_profile import AOA_TOUCH_MAX_X, AOA_TOUCH_MAX_Y, real_to_aoa_point
+    from foundation.aoa.profile import AOA_TOUCH_MAX_X, AOA_TOUCH_MAX_Y, real_to_aoa_point
 
     x, y = real_to_aoa_point(400, 640, 800, 1280)
     assert x == round(400 * (AOA_TOUCH_MAX_X + 1) / 800)
@@ -123,7 +123,7 @@ def test_policy_helpers():
 
 
 def test_unsupported_policy_blocks_auto_touch():
-    from foundation.aoa_calibration import auto_touch_allowed
+    from foundation.aoa.calibration import auto_touch_allowed
 
     assert auto_touch_allowed("unsupported") is False
     assert auto_touch_allowed("direct_standard") is True
@@ -196,7 +196,7 @@ def test_convert_commands_reprojects_touch_coordinates():
     assert converted[1].startswith("swipe ")
     assert converted[2:] == ["wake", "key TAB", "sleep 100", "write abc"]
     # 转换结果仍须通过官方语法边界。
-    from foundation.aoa_profile import parse_profile_commands
+    from foundation.aoa.profile import parse_profile_commands
 
     parse_profile_commands(converted)
 

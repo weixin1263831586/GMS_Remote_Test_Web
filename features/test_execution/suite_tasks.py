@@ -18,14 +18,6 @@ from foundation.archives import (
     is_complete_archive_file,
     sanitize_suite_dir_name,
 )
-from foundation.artifact_commit import (
-    backup_path,
-    pending_path,
-    publish_directory,
-    publish_file,
-    reconcile_published_directory,
-    reconcile_published_file,
-)
 from foundation.database import sqlite_transaction
 from foundation.processes import (
     process_identity_matches,
@@ -45,7 +37,8 @@ from foundation.task_lifecycle import (
     task_identity,
     validate_transition,
 )
-from foundation.task_mirror import (
+from foundation.task_registry import TaskRegistryError
+from foundation.task_runtime.mirror import (
     bound_task_registry,
     ensure_task_outbox,
     flush_task_outbox,
@@ -55,8 +48,15 @@ from foundation.task_mirror import (
     stage_task_mirror,
     summarize_task_outbox,
 )
-from foundation.task_registry import TaskRegistryError
 from foundation.tasks import run_owned_task, start_background_task
+from foundation.transfer.artifact_commit import (
+    backup_path,
+    pending_path,
+    publish_directory,
+    publish_file,
+    reconcile_published_directory,
+    reconcile_published_file,
+)
 
 from . import runtime
 from .suite_archives import extract_archive_local_with_progress
@@ -435,7 +435,7 @@ class SuiteTaskStore(SqliteStore):
 
     @staticmethod
     def _record_terminal_receipt(task: dict[str, Any]) -> None:
-        from features.diagnosis import record_diagnosis_observation
+        from foundation.diagnosis import record_diagnosis_observation
 
         task_id = str(task.get("task_id") or "").strip()
         record_diagnosis_observation(

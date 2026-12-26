@@ -1,0 +1,91 @@
+"""Unified agent subprocess runtime primitives: errors, process, sandbox, session, trace."""
+from __future__ import annotations
+
+from . import errors, process, sandbox, session, trace
+from .errors import (
+    ANSI_ESCAPE_RE,
+    classify_failure,
+    context_length_limit,
+    interrupted_exit,
+    llm_stream_timeout,
+    normalize_log_timestamps,
+    provider_overloaded,
+    signal_label,
+    strip_ansi,
+    summarize_stderr,
+    turn_limit_reached,
+    turn_was_interrupted,
+)
+from .process import (
+    CAPTURE_HEAD_BYTES,
+    CAPTURE_TAIL_BYTES,
+    MCP_IDENTITY_ENV_KEYS,
+    PROCESS_STOP_GRACE_SECONDS,
+    STREAM_LINE_LIMIT_BYTES,
+    CappedCapture,
+    child_env,
+    read_bounded,
+    read_stream_capped,
+    settle_reader_future,
+    terminate_process_tree,
+)
+from .sandbox import restricted_runtime_with_config
+from .session import (
+    KKAGENT_BINARY,
+    TURN_TIMEOUT_SECONDS,
+    HeadlessTurnResult,
+    extract_turn_events,
+    run_headless_turn_with_runtime,
+)
+from .trace import (
+    TOOL_INPUT_JSON_CHARS,
+    TOOL_OUTPUT_PREVIEW_CHARS,
+    KkAgentStreamTrace,
+    ToolTrace,
+    consume_event,
+    consume_line,
+)
+
+
+__all__ = [
+    "ANSI_ESCAPE_RE",
+    "CAPTURE_HEAD_BYTES",
+    "CAPTURE_TAIL_BYTES",
+    "KKAGENT_BINARY",
+    "MCP_IDENTITY_ENV_KEYS",
+    "PROCESS_STOP_GRACE_SECONDS",
+    "STREAM_LINE_LIMIT_BYTES",
+    "TOOL_INPUT_JSON_CHARS",
+    "TOOL_OUTPUT_PREVIEW_CHARS",
+    "TURN_TIMEOUT_SECONDS",
+    "CappedCapture",
+    "HeadlessTurnResult",
+    "KkAgentStreamTrace",
+    "ToolTrace",
+    "child_env",
+    "classify_failure",
+    "consume_event",
+    "consume_line",
+    "context_length_limit",
+    "errors",
+    "extract_turn_events",
+    "interrupted_exit",
+    "llm_stream_timeout",
+    "normalize_log_timestamps",
+    "process",
+    "provider_overloaded",
+    "read_bounded",
+    "read_stream_capped",
+    "restricted_runtime_with_config",
+    "run_headless_turn_with_runtime",
+    "sandbox",
+    "session",
+    "settle_reader_future",
+    "signal_label",
+    "strip_ansi",
+    "summarize_stderr",
+    "terminate_process_tree",
+    "trace",
+    "turn_limit_reached",
+    "turn_was_interrupted",
+]

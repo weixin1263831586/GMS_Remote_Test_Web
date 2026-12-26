@@ -70,6 +70,8 @@
     --ui-spacing-md: 12px;
     --ui-spacing-lg: 16px;
     --ui-button-group-gap: var(--ui-spacing-xs);
+    --ui-field-help-gap: var(--ui-spacing-xs);
+    --ui-form-note-gap: var(--ui-spacing-sm);
     --ui-radius-xs: 4px;
     --ui-radius-control: 6px;
     --ui-radius-card: var(--ui-radius-control);

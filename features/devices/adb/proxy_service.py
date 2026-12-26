@@ -9,11 +9,11 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from foundation import cluster_port
-from foundation.cluster_port import worker_devices, worker_record
+from foundation.adb.proxy import ADB_PROXY_VERSION
 from foundation.config import ConfigManager
 from foundation.error_model import ApiError
-from worker.adb_proxy import ADB_PROXY_VERSION
+from foundation.ports import cluster as cluster_port
+from foundation.ports.cluster import worker_devices, worker_record
 
 from .proxy_security import create_pair_grant
 
@@ -114,7 +114,7 @@ class ADBProxyService:
             proxy_installed = bool(capabilities.get("adb_proxy"))
             proxy_version = str(capabilities.get("adb_proxy_version") or "")
             if worker.get("id") == cluster.config.local_worker_id:
-                from worker.adb_proxy import capability_status
+                from foundation.adb.proxy import capability_status
 
                 local_capability = capability_status()
                 proxy_installed = bool(local_capability.get("installed"))
@@ -268,7 +268,7 @@ class ADBProxyService:
 
     async def logs(self, worker_id: str) -> dict[str, Any]:
         """Fetch bounded, sanitized executor logs from one Worker on demand."""
-        from foundation.cluster_port import run_worker_command as _run_worker_command
+        from foundation.ports.cluster import run_worker_command as _run_worker_command
 
         worker = self._online_proxy_worker(worker_id)
         capabilities = worker.get("capabilities") or {}
@@ -323,8 +323,8 @@ class ADBProxyService:
         target_worker_id: str,
         devices: list[str],
     ) -> dict[str, Any]:
-        from foundation.cluster_port import require_cluster_enabled as _require_cluster_enabled
-        from foundation.cluster_port import run_worker_command as _run_worker_command
+        from foundation.ports.cluster import require_cluster_enabled as _require_cluster_enabled
+        from foundation.ports.cluster import run_worker_command as _run_worker_command
 
         cluster = cluster_port.get_cluster_service()
         local_worker_id = cluster.config.local_worker_id
@@ -640,7 +640,7 @@ class ADBProxyService:
         source_worker_id: str,
         target_worker_id: str,
     ) -> dict[str, Any]:
-        from foundation.cluster_port import run_worker_command as _run_worker_command
+        from foundation.ports.cluster import run_worker_command as _run_worker_command
 
         key = self._assignment_key(source_worker_id, target_worker_id)
         assignment = self.assignments().get(key)
@@ -760,7 +760,7 @@ class ADBProxyService:
         installed = bool(capabilities.get("adb_proxy"))
         version = str(capabilities.get("adb_proxy_version") or "")
         if worker_id == cluster.config.local_worker_id:
-            from worker.adb_proxy import capability_status
+            from foundation.adb.proxy import capability_status
 
             local_capability = capability_status()
             installed = bool(local_capability.get("installed"))

@@ -7,9 +7,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from foundation import aoa_profile
-from foundation.aoa_hid_mode import hid_registrations
-from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS
+from foundation.aoa import profile as aoa_profile
+from foundation.aoa.hid_mode import hid_registrations
+from foundation.aoa.profile import MAX_AOA_OPERATION_SECONDS
 
 from .aoa_control import register, unregister, wait_if_paused
 from .aoa_diagnostics import record_failure
@@ -60,8 +60,21 @@ def usb_generation(device) -> tuple[int, ...] | None:
     return values if all(isinstance(value, int) for value in values) else None
 
 
+_PREFLIGHT_DISCONNECT_BACKEND_CODES = frozenset({-1, -4, -9})  # LIBUSB_ERROR_{IO,NO_DEVICE,PIPE}
+_PREFLIGHT_DISCONNECT_ERRNOS = frozenset({5, 19, 32, 71, 108})  # EIO, ENODEV, EPIPE, EPROTO, ESHUTDOWN
+
+
 def device_gone(error: Exception) -> bool:
     return getattr(error, 'backend_error_code', None) == -4 or getattr(error, 'errno', None) == 19
+
+
+def _preflight_disconnected(error: Exception) -> bool:
+    """Return True for transient USB teardown errors on read-only preflight."""
+    return (
+        device_gone(error)
+        or getattr(error, 'backend_error_code', None) in _PREFLIGHT_DISCONNECT_BACKEND_CODES
+        or getattr(error, 'errno', None) in _PREFLIGHT_DISCONNECT_ERRNOS
+    )
 
 
 @dataclass
@@ -95,19 +108,40 @@ class AoaSession:
                 return None
             raise
 
-    def _alive(self) -> bool:
+    def _alive(self, device: Any = None) -> bool:
+        target = self.device if device is None else device
         validate_binding()
         try:
             # Standard, read-only GET_DESCRIPTOR(Device). It detects an invalid
             # old handle even when Linux has reused the same USB address.
-            descriptor = self.device.ctrl_transfer(0x80, 6, 0x0100, 0, 18, timeout=1000)
+            descriptor = target.ctrl_transfer(0x80, 6, 0x0100, 0, 18, timeout=1000)
         except Exception as exc:
-            if device_gone(exc):
+            if _preflight_disconnected(exc):
                 return False
             raise self.error_type(f'USB preflight read failed before input: {exc}') from exc
         if len(descriptor) != 18:
             raise self.error_type('USB preflight returned an incomplete device descriptor')
         return True
+
+    def _dispose_best_effort(self, handle: Any, context: str) -> None:
+        if handle is None:
+            return
+        try:
+            self.dispose(handle)
+        except Exception as exc:
+            # Best-effort: a failed stale-handle dispose must not abort the
+            # rebuild — the action layer keeps ``last_device`` (the old
+            # handle) for its USB-level cleanup steps.
+            logger.warning('AOA handle dispose failed during %s: %s', context, exc)
+
+    def _candidate_ready(self, candidate: Any, original: tuple[int, ...]) -> bool:
+        if candidate is None:
+            return False
+        if usb_generation(candidate) != original:
+            return True
+        if candidate is self.device:
+            return False
+        return self._alive(candidate)
 
     def prepare(self, deadline: float, on_reconnecting: Callable) -> bool:
         original = usb_generation(self.device)
@@ -125,7 +159,9 @@ class AoaSession:
         timeout = min(deadline, self.clock() + 20.0)
         logger.warning('AOA connection changed before input: port=%s old=%s new=%s',
                        bound_port(), original, usb_generation(current))
-        while current is None:
+        while not self._candidate_ready(current, original):
+            if current is not None and current is not self.device:
+                self._dispose_best_effort(current, 'reconnect poll')
             validate_binding()
             if self.clock() >= timeout:
                 raise self.error_type('USB reconnect timed out before input; reconcile required')
@@ -138,13 +174,7 @@ class AoaSession:
         old = self.device
         self.device = None
         self.registered = set()
-        try:
-            self.dispose(old)
-        except Exception as exc:
-            # Best-effort: a failed stale-handle dispose must not abort the
-            # rebuild — the action layer keeps ``last_device`` (the old
-            # handle) for its USB-level cleanup steps.
-            logger.warning('AOA old-handle dispose failed during rebuild: %s', exc)
+        self._dispose_best_effort(old, 'rebuild')
         self.device = self.configure(timeout_seconds=max(1, int(timeout - self.clock())))
         self.last_device = self.device
         validate_binding()

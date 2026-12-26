@@ -551,10 +551,6 @@ button.ui-compact-list-copy {
     text-align: right;
     font-variant-numeric: tabular-nums;
 }
-:is(th, td).ui-col-actions {
-    width: 1%;
-    white-space: nowrap;
-}
 /* Shared fixed-header data-table role. A table stays semantic; only tbody owns
    vertical scrolling, so its scrollbar begins below the 36px heading.
    Column templates are provided by the business table, never duplicated for

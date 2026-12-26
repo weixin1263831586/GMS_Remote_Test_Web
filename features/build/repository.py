@@ -11,7 +11,7 @@ from features.build.models import JOB_COMPLETED, JOB_RUNNING, BuildServerConfig,
 from foundation.database import open_write_sqlite, sqlite_transaction
 from foundation.system_event_port import record_run_system_event
 from foundation.task_lifecycle import idempotency_key, validate_transition
-from foundation.task_mirror import (
+from foundation.task_runtime.mirror import (
     bound_task_registry,
     ensure_task_outbox,
     flush_task_outbox,

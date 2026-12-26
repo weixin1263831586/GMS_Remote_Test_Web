@@ -383,7 +383,7 @@ def test_select_devices_skips_a_claimed_device_when_picking_automatically(monkey
         lambda self, _lister, worker_id, devices, _run: devices,
     )
     monkeypatch.setattr(
-        "foundation.cluster_port.reserve_devices",
+        "foundation.ports.cluster.reserve_devices",
         lambda *_args, **_kwargs: {"id": "r1", "worker_id": "w", "devices": [{"id": "w:DEF"}]},
     )
     result = HttpAutomationExecutor().select_devices(run)
@@ -426,7 +426,7 @@ def test_partition_verification_waits_for_its_own_recovery_receipt(tmp_path, sta
 
 
 def test_bootloader_applied_pending_boot_requires_confirmed_exit():
-    from foundation.aoa_recovery_policy import confirmed_bootloader_application
+    from foundation.aoa.recovery_policy import confirmed_bootloader_application
 
     receipt = {"status": "failed", "result": {"remote_confirmation": "failed", "results": [
         {"device": "ABC", "success": False, "applied_pending_boot": True}]}}
@@ -462,7 +462,7 @@ def test_bootloader_only_report_cannot_bypass_preparation_proof():
 
 
 def test_partition_recovery_declared_identity_cannot_reuse_base_only():
-    from foundation.aoa_recovery_policy import partition_recovery_compatibility, require_partition_recovery_identity
+    from foundation.aoa.recovery_policy import partition_recovery_compatibility, require_partition_recovery_identity
 
     assert partition_recovery_compatibility({}, ["home"]) is None
     declaration = {"version": 1, "base_sha256": "a" * 64, "sha256": {"vendor": "b" * 64},
@@ -535,7 +535,7 @@ def test_flash_partitions_rejects_mismatched_run_id_or_usb_port(monkeypatch):
             },
         },
     ))
-    monkeypatch.setattr("foundation.cluster_port.get_cluster_service", lambda: cluster)
+    monkeypatch.setattr("foundation.ports.cluster.get_cluster_service", lambda: cluster)
     run = {
         "id": "run-1",
         "worker_id": "w",
@@ -558,7 +558,7 @@ def test_prepare_bootloader_rejects_mismatched_run_port_or_claim(monkeypatch):
             renew_reservation=lambda _res: True,
             find_correlated_command=lambda *args, p=bad_payload: {"id": "cmd-bl-1", "status": "running", "payload": p},
         ))
-        monkeypatch.setattr("foundation.cluster_port.get_cluster_service", lambda c=cluster: c)
+        monkeypatch.setattr("foundation.ports.cluster.get_cluster_service", lambda c=cluster: c)
         run = {
             "id": "run-1",
             "worker_id": "w",
@@ -649,7 +649,7 @@ def test_flash_partitions_rejects_each_sealed_identity_mismatch(monkeypatch, mis
             "id": "cmd-gsi-1", "status": "running", "payload": payload,
         },
     ))
-    monkeypatch.setattr("foundation.cluster_port.get_cluster_service", lambda: cluster)
+    monkeypatch.setattr("foundation.ports.cluster.get_cluster_service", lambda: cluster)
     run = {
         "id": "run-1",
         "worker_id": "w",
@@ -684,7 +684,7 @@ def test_prepare_bootloader_rejects_each_identity_mismatch(monkeypatch, mismatch
             "id": "cmd-bl-1", "status": "running", "payload": payload,
         },
     ))
-    monkeypatch.setattr("foundation.cluster_port.get_cluster_service", lambda: cluster)
+    monkeypatch.setattr("foundation.ports.cluster.get_cluster_service", lambda: cluster)
     run = {
         "id": "run-1",
         "worker_id": "w",

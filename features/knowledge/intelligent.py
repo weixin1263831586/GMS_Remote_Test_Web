@@ -6,8 +6,16 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from features.kkagent import model_catalog_fingerprint
-from features.retrieval import (
+from foundation.ai import (
+    CompletionRequest,
+    ModelGateway,
+    model_catalog_fingerprint,
+    resolve_task_route,
+)
+from foundation.config import config_manager
+from foundation.policy_evidence import PolicyEvidence
+from foundation.redaction import redact_sensitive_text
+from foundation.retrieval import (
     IntelligentRAG,
     IntelligentSource,
     PassageInsightIndex,
@@ -17,9 +25,6 @@ from features.retrieval import (
     passage_token,
     split_document,
 )
-from foundation.config import config_manager
-from foundation.policy_evidence import PolicyEvidence
-from foundation.redaction import redact_sensitive_text
 
 from .external.web_sources import WebKnowledgeProvider
 from .personal_semantic import _redacted_body, _revision, retrieve_personal_contexts
@@ -432,6 +437,14 @@ def wiki_insight_index():
 
 
 
+def _select_rag_route(analyzer, retrieval_config):
+    if isinstance(analyzer, ModelGateway):
+        cfg = analyzer._config()
+        _, order, _ = resolve_task_route(cfg, "local_rag", retrieval_config=retrieval_config)
+        return (order[0] if order else None), cfg
+    return analyzer.configured_rag_provider(retrieval_config), analyzer.config
+
+
 def local_document_model(analyzer_factory, *, catalog_hash="", stop=None):
     """Select the local route once and reject mid-run catalog changes.
 
@@ -441,8 +454,8 @@ def local_document_model(analyzer_factory, *, catalog_hash="", stop=None):
     try:
         config = (config_manager.load_config() or {}).get("retrieval", {})
         analyzer = analyzer_factory()
-        name = analyzer.configured_rag_provider(config)
-        fingerprint = model_catalog_fingerprint(analyzer.config)
+        name, ai_cfg = _select_rag_route(analyzer, config)
+        fingerprint = model_catalog_fingerprint(ai_cfg)
     except Exception:
         analyzer, name, fingerprint = None, None, ""
     if catalog_hash and fingerprint != catalog_hash:
@@ -455,9 +468,23 @@ def local_document_model(analyzer_factory, *, catalog_hash="", stop=None):
             kwargs.setdefault("stop", stop)
         fresh = analyzer_factory()
         current_config = (config_manager.load_config() or {}).get("retrieval", {})
-        if (model_catalog_fingerprint(fresh.config) != fingerprint
-                or fresh.configured_rag_provider(current_config) != name):
+        fresh_name, fresh_cfg = _select_rag_route(fresh, current_config)
+        if model_catalog_fingerprint(fresh_cfg) != fingerprint or fresh_name != name:
             raise PermissionError("Model route changed")
+        if isinstance(fresh, ModelGateway):
+            resp = fresh.complete(
+                CompletionRequest(
+                    user_prompt=prompt,
+                    system_prompt=str(kwargs.get("system_prompt") or ""),
+                    profile="local_rag",
+                    preferred_provider=name,
+                    local_only=True,
+                    allow_failover=False,
+                    max_tokens=kwargs.get("max_tokens"),
+                    stop=kwargs.get("stop"),
+                )
+            )
+            return resp.to_legacy_dict()
         return fresh.generate_local_rag(prompt, provider_name=name, **kwargs)
 
     return invoke, name, fingerprint

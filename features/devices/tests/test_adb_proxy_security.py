@@ -8,7 +8,7 @@ from features.devices.adb.proxy_security import (
     pair_code_for_worker,
     validate_pair_grant,
 )
-from worker.adb_proxy import pair_code_from_grant
+from foundation.adb.proxy import pair_code_from_grant
 
 
 def _write_secret(tmp_path, content: bytes):

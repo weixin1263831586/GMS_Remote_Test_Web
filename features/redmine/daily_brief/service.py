@@ -16,7 +16,7 @@ import logging
 import time
 from typing import Any
 
-from features.diagnosis import EvidenceBatch, bound_diagnosis_repository, run_diagnosis
+from foundation.diagnosis import EvidenceBatch, bound_diagnosis_repository, run_diagnosis
 from foundation.tasks import start_background_task
 from foundation.timestamps import parse_utc, utc_iso, utc_now
 
@@ -1257,7 +1257,7 @@ class DailyBriefService:
                     generation=1,
                 )
             else:
-                from features.diagnosis import record_diagnosis_observation
+                from foundation.diagnosis import record_diagnosis_observation
 
                 record_diagnosis_observation(
                     self.owner_id,

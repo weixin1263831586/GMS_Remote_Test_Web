@@ -33,8 +33,8 @@ from features.assistant.session_registry import (
     save_session_anchor as _save_session_anchor,
 )
 from features.assistant.workspace import _is_local_worker_id
-from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.error_model import record_internal_error
+from foundation.ports.cluster import ACTIVE_JOB_STATUSES
 from foundation.tasks import finish_keyed_task, run_owned_thread
 
 
@@ -68,7 +68,7 @@ async def _monitor_agent_run(
             active_run = session.get("active_run") or {}
             cluster_job_id = active_run.get("cluster_job_id") or ""
             if cluster_job_id:
-                from foundation import cluster_port
+                from foundation.ports import cluster as cluster_port
 
                 cluster = cluster_port.get_cluster_service()
                 job = await run_owned_thread(cluster_port.job_record, cluster, cluster_job_id)

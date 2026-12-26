@@ -183,7 +183,7 @@ fi
     elif service_case == "incorrect_interpreter":
         service_python = Path("/usr/bin/true")
     elif service_case in ("pdf_runtime_missing", "pdf_runtime_ready"):
-        # Exit 3 mirrors the Python < 3.11 gate in foundation.document_parser.py.
+        # Exit 3 mirrors the Python < 3.11 gate in foundation.documents.parser.py.
         service_python = project / "service environment" / "bin" / "python3"
         service_python.parent.mkdir(parents=True)
         service_python.write_text(

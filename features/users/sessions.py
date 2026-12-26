@@ -12,7 +12,7 @@ import paramiko
 from foundation.common_utils import CommonUtils
 from foundation.error_model import record_internal_error
 from foundation.secrets import decrypt_secret
-from foundation.ssh_connection import open_ssh_connection
+from foundation.ssh_runtime.connection import open_ssh_connection
 
 
 logger = logging.getLogger(__name__)
@@ -53,7 +53,7 @@ class ClientManager:
         try:
             # 统一执行层：whoami 探测走 SSHExecutor，禁止裸 exec_command
             # （stdout/stderr 双流 drain 由执行器保证，无窗口互锁风险）。
-            from foundation.ssh_executor import ssh_executor
+            from foundation.ssh_runtime.executor import ssh_executor
 
             raw = ssh_executor.run(ssh, "whoami", timeout=10).stdout
             return raw.strip().split("\\")[-1]

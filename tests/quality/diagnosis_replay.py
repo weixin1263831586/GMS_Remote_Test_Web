@@ -4,7 +4,7 @@ from typing import Any
 
 from features.redmine.diagnosis_read_model import read_model_from_issue_result
 from features.reports.diagnosis_read_model import read_model_from_report_diagnosis
-from foundation.diagnosis_read_model import validate_diagnosis_read_model
+from foundation.diagnosis.read_model import validate_diagnosis_read_model
 
 
 def replay_fixture(fixture: dict[str, Any]) -> dict[str, Any]:

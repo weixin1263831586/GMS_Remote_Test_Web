@@ -3,9 +3,8 @@ from __future__ import annotations
 from contextlib import closing
 from pathlib import Path
 
+from foundation.auth.rate_limit import initialize_auth_attempt_schema
 from foundation.database import open_write_sqlite
-
-from .rate_limit import initialize_auth_attempt_schema
 
 
 def initialize_auth_schema(db_path: Path) -> None:

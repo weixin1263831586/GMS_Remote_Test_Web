@@ -11,13 +11,6 @@ import time
 import uuid
 from typing import Any
 
-from foundation.artifact_commit import (
-    backup_path,
-    pending_path,
-    publication_sidecar_suffixes,
-    publish_directory,
-    reconcile_published_directory,
-)
 from foundation.errors import TaskCapacityError
 from foundation.processes import start_async_process
 from foundation.responses import ApiResponse
@@ -31,10 +24,17 @@ from foundation.task_lifecycle import (
     task_identity,
     validate_transition,
 )
-from foundation.task_mirror import bound_task_registry
 from foundation.task_registry import TaskExecution, TaskRegistryError
+from foundation.task_runtime.mirror import bound_task_registry
 from foundation.tasks import start_background_task
-from foundation.uploads import safe_upload_target_path
+from foundation.transfer.artifact_commit import (
+    backup_path,
+    pending_path,
+    publication_sidecar_suffixes,
+    publish_directory,
+    reconcile_published_directory,
+)
+from foundation.transfer.uploads import safe_upload_target_path
 
 from . import runtime
 from .jadx_runtime import JadxInstallError, ensure_jadx_installed
@@ -584,7 +584,7 @@ def _record_apk_receipt(
     output_dir: str,
 ) -> None:
     """Best-effort diagnosis receipt after the swapped sources are readable."""
-    from features.diagnosis import record_diagnosis_observation
+    from foundation.diagnosis import record_diagnosis_observation
 
     record_diagnosis_observation(
         owner_id,

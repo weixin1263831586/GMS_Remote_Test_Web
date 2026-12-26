@@ -5,8 +5,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from foundation.aoa_profile import MAX_PROFILE_COMMANDS
-from foundation.aoa_recovery_policy import PostMutationRecoveryStage
+from foundation.aoa.profile import MAX_PROFILE_COMMANDS
+from foundation.aoa.recovery_policy import PostMutationRecoveryStage
 from foundation.device_action_spec import DeviceAction
 
 from .config import ClusterConfig
@@ -172,7 +172,7 @@ class ClusterDeviceAction(BaseModel):
     entries: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
     # aoa_sequence：内联 AOA 命令序列（官方 AoaTargetPreparer action 语法）
     # 与执行后等待 ADB 恢复的秒数；aoa_probe 忽略两者。上限与 profile
-    # 存储层（foundation.aoa_profile.MAX_PROFILE_COMMANDS）保持一致，
+    # 存储层（foundation.aoa.profile.MAX_PROFILE_COMMANDS）保持一致，
     # 避免 recover 在 Controller 侧被 pydantic 拦成 500。
     aoa_commands: list[str] = Field(
         default_factory=list, max_length=MAX_PROFILE_COMMANDS)
@@ -206,8 +206,8 @@ class ClusterDeviceAction(BaseModel):
 
     @model_validator(mode="after")
     def validate_aoa_mapping(self):
-        from foundation.aoa_calibration import TouchMapping, convert_commands, mapping_options
-        from foundation.aoa_profile import parse_record_input_action
+        from foundation.aoa.calibration import TouchMapping, convert_commands, mapping_options
+        from foundation.aoa.profile import parse_record_input_action
 
         if self.action == "aoa_record_input" and self.aoa_record.get("action") in {"verify_direct", "observe_frame"}:
             self.aoa_record = parse_record_input_action(self.aoa_record)

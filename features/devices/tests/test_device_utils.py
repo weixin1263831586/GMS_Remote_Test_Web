@@ -42,9 +42,9 @@ class DeviceUtilsTests(unittest.TestCase):
 
         self.assertTrue(DeviceUtils.kill_process(ssh, "scrcpy.*-s ABC-123"))
 
-        # 统一执行层：走 foundation.ssh_executor（并发 drain），命令本身
+        # 统一执行层：走 foundation.ssh_runtime.executor（并发 drain），命令本身
         # 仍是 pkill -f -- + shlex.quote 的安全模式。
-        from foundation.ssh_executor import ssh_executor
+        from foundation.ssh_runtime.executor import ssh_executor
 
         with unittest.mock.patch.object(ssh_executor, "run") as run_mock:
             self.assertTrue(DeviceUtils.kill_process(ssh, "scrcpy.*-s ABC-123"))
@@ -54,7 +54,7 @@ class DeviceUtilsTests(unittest.TestCase):
 
     def test_check_scrcpy_healthy_uses_quoted_pattern_and_log_path(self):
         from foundation.command_result import CommandResult
-        from foundation.ssh_executor import ssh_executor
+        from foundation.ssh_runtime.executor import ssh_executor
 
         ssh = Mock()
         command_used = {}
@@ -123,7 +123,7 @@ class DeviceUtilsTests(unittest.TestCase):
 
     def test_scrcpy_video_probe_requires_the_matching_visible_window(self):
         from foundation.command_result import CommandResult
-        from foundation.ssh_executor import ssh_executor
+        from foundation.ssh_runtime.executor import ssh_executor
 
         simulate = (
             "import ctypes, time; "

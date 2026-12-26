@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from foundation.ai import normalize_provider_error
 from foundation.redaction import redact_sensitive_text
 
 
@@ -12,27 +13,11 @@ _ROOT_PREFIX_RE = re.compile(
     r"^(?:(?:🎯|根本原因[:：]?|Root cause[:：]?|待验证假设[:：]?|待验证[:：]?|初步判断[:：]?)\s*)+",
     re.IGNORECASE,
 )
-_RESET_TIME_RE = re.compile(r"限额将在\s*([0-9-]+\s+[0-9:]+)\s*重置")
 
 
 def public_provider_error(raw_error: Any) -> str:
-    """Return a concise operator-facing error without LiteLLM internals."""
-    raw = redact_sensitive_text(raw_error or "模型调用失败").strip()
-    provider_match = re.match(r"^([A-Za-z0-9_-]*(?:local|glm|zhipu|openai)[A-Za-z0-9_-]*)\b", raw, re.IGNORECASE)
-    provider = raw.split(":", 1)[0].strip() if ":" in raw else (provider_match.group(1) if provider_match else "AI")
-    is_local = "local" in provider.lower() or "本地" in raw
-    reset_match = _RESET_TIME_RE.search(raw)
-    if "使用上限" in raw or "RateLimitError" in raw or "quota exceeded" in raw.lower():
-        subject = "本地模型" if is_local else "模型"
-        reset = f"，预计 {reset_match.group(1)} 恢复" if reset_match else ""
-        return f"{provider}：{subject}额度已用尽{reset}。"
-    if "authentication" in raw.lower() or "unauthorized" in raw.lower():
-        return f"{provider}：鉴权失败，请检查 API key 配置。"
-    if "timeout" in raw.lower() or "timed out" in raw.lower() or "请求超时" in raw:
-        return f"{provider}：模型请求超时。"
-    public = re.split(r"No fallback model group|Fallbacks=|LiteLLM Retried", raw, maxsplit=1)[0]
-    public = re.sub(r"\*+\.", "", public).strip(" ;")
-    return public[:240] or f"{provider}：模型调用失败。"
+    """Return a concise operator-facing error via ``foundation.ai.normalize_provider_error``."""
+    return normalize_provider_error(raw_error)
 
 
 def _observed_failure(error_message: str, stack_trace: str) -> str:

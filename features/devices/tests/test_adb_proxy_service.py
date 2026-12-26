@@ -619,7 +619,7 @@ async def test_source_only_host_can_connect_to_local_target_without_cluster_mode
         "features.devices.adb.proxy_service.create_pair_grant",
         return_value="short-lived-grant",
     ), patch(
-        "worker.adb_proxy.capability_status",
+        "foundation.adb.proxy.capability_status",
         return_value={"installed": True, "version": "adb-proxy 0.4.5"},
     ):
         status = service.status()
@@ -857,7 +857,7 @@ def test_guards_block_operation_claimed_devices_with_available_state():
     cluster = service_double(repository=repository)
     worker = {"worker_id": "worker-target", "status": "online", "running_jobs": 0}
 
-    with patch("foundation.cluster_port.get_cluster_service", return_value=cluster):
+    with patch("foundation.ports.cluster.get_cluster_service", return_value=cluster):
         with pytest.raises(ApiError, match="占用中的设备"):
             ADBProxyService._require_idle_target("worker-target", worker)
 

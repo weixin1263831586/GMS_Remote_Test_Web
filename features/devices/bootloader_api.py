@@ -29,7 +29,7 @@ from foundation.remote_execution import (
 )
 from foundation.responses import error_response, success_response
 from foundation.security import sanitize_device_ids
-from foundation.ssh_connection import open_sftp_channel
+from foundation.ssh_runtime.connection import open_sftp_channel
 from foundation.tasks import run_in_bulkhead, run_owned_thread
 
 from . import runtime
@@ -84,7 +84,7 @@ def _help_or_continue(help_requested: bool, method: str, path: str):
 
 def _adb_proxy_devices(devices: list[str]) -> list[str]:
     try:
-        from worker.adb_proxy import imported_device_for_serial
+        from foundation.adb.proxy import imported_device_for_serial
 
         return [
             device_id

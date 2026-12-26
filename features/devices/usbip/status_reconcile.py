@@ -25,8 +25,8 @@ import time
 import uuid
 from typing import Any
 
-from foundation import cluster_port
-from foundation.cluster_port import worker_record
+from foundation.ports import cluster as cluster_port
+from foundation.ports.cluster import worker_record
 
 from .support import _normalize_host as _normalize_host
 
@@ -80,7 +80,7 @@ async def verify_remote_usbip_assignments(
     assignments: list[dict],
 ) -> None:
     """Re-verify remote ``unknown`` assignments through idempotent attach."""
-    from foundation.cluster_port import run_worker_command
+    from foundation.ports.cluster import run_worker_command
 
     from .assignments import (
         load_usbip_assignments as _usbip_assignments,

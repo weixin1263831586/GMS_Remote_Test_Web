@@ -8,7 +8,6 @@ timeouts, streaming-friendly APIs, and existing error handling.
 from __future__ import annotations
 
 import asyncio
-import copy
 import hashlib
 import json
 import logging

@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from foundation.processes import run_checked_command
-from foundation.ssh import find_device_host_password
+from foundation.ssh_runtime.client import find_device_host_password
 from foundation.tasks import start_daemon_thread
 
 from . import runtime

@@ -1,9 +1,9 @@
 """Synthetic class/semantic evidence; these fixtures are never hardware certificates."""
 import copy
 
-from foundation.aoa_calibration import five_point_calibration_points
-from foundation.aoa_certification import build_certificate, descriptor_sha256
-from foundation.aoa_display import standard_point
+from foundation.aoa.calibration import five_point_calibration_points
+from foundation.aoa.certification import build_certificate, descriptor_sha256
+from foundation.aoa.display import standard_point
 from tests.aoa_fixtures import verified_mapping
 
 

@@ -17,8 +17,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from foundation.adb.inspection import EXPORT_PREFIXES, validate_export_path
 from foundation.processes import run_checked_command, run_output_file
 from foundation.runtime_env import env_get
+
+
+_EXPORT_PREFIXES = EXPORT_PREFIXES
 
 
 _PACKAGE_RE = re.compile(r"^[A-Za-z0-9_.]+$")
@@ -33,10 +37,6 @@ _RESOURCE_TYPES = {
     "bool", "integer", "string", "dimen", "fraction",
     "integer-array", "string-array", "array",
 }
-_EXPORT_PREFIXES = (
-    "/system/", "/system_ext/", "/product/", "/vendor/", "/odm/",
-    "/data/app/", "/apex/",
-)
 _OVERLAY_DIR = "/product/overlay/GmsConfigOverride"
 _OVERLAY_APK = "GmsConfigOverride.apk"
 
@@ -394,27 +394,6 @@ def execute_inspection_action(action: str, serial: str, options: dict[str, Any])
     if action.startswith("override_"):
         return execute_override_action(action, serial, options)
     raise ValueError(f"unsupported inspection action: {action}")
-
-
-_SAFE_EXPORT_PATH_RE = re.compile(r"\A[A-Za-z0-9._/+-]+\Z")
-
-
-def validate_export_path(path: str) -> str:
-    value = str(path or "").strip()
-    pure = PurePosixPath(value)
-    if (
-        not value.startswith(_EXPORT_PREFIXES)
-        or pure.suffix.lower() not in {".apk", ".jar"}
-        or ".." in pure.parts
-        or len(value) > 1024
-        # `adb exec-out cat <path>` joins its argv into one line that the
-        # device shell re-parses, so shell metacharacters (`;`, `|`, `$()`,
-        # backticks, spaces, globs) must be rejected outright — the explicit
-        # control-character check below is subsumed by this allow-list.
-        or _SAFE_EXPORT_PATH_RE.match(value) is None
-    ):
-        raise ValueError("device export path is not an allow-listed APK/JAR path")
-    return value
 
 
 def prepare_device_export(payload: dict[str, Any]) -> Path:

@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from features.devices.aoa import service as aoa_service
 from features.devices.aoa.api import router as aoa_router
 from features.devices.deployment import service as deployment_service
-from foundation.aoa_profile import commands_digest
+from foundation.aoa.profile import commands_digest
 from foundation.error_model import register_api_error_handler
 
 
@@ -271,7 +271,7 @@ def test_profile_revision_and_calibration_metadata_are_persisted(tmp_path):
 def test_playback_control_port_uses_authenticated_owner(environment, monkeypatch):
     from unittest.mock import AsyncMock
 
-    from foundation import cluster_port
+    from foundation.ports import cluster as cluster_port
 
     monkeypatch.setattr("features.devices.aoa.api.require_human_principal", lambda _: None)
     monkeypatch.setattr("features.devices.aoa.api.principal_owner_id", lambda _: "owner-1")
@@ -291,7 +291,7 @@ def test_command_digest_preserves_frozen_utf8_wire_format():
 
 
 def test_recovery_scene_candidates_preserve_legacy_and_isolate_gsi(tmp_path):
-    from foundation.aoa_recovery_policy import recovery_stages, require_recovery_scene
+    from foundation.aoa.recovery_policy import recovery_stages, require_recovery_scene
 
     assert recovery_stages({}, ["home"]) == ["firmware_wizard"]
     assert recovery_stages({"recovery_scene": "firmware_wizard"}, ["home"]) == ["firmware_wizard"]

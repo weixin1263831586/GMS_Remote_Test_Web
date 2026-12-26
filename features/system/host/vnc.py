@@ -24,7 +24,7 @@ from foundation.networking import is_local_host
 from foundation.novnc import NOVNC_WEB_PORT, novnc_http_ready, novnc_url
 from foundation.processes import command_reports_running, run_checked_command, start_detached_process
 from foundation.runtime_env import env_get
-from foundation.ssh_connection import sftp_session
+from foundation.ssh_runtime.connection import sftp_session
 
 from .ssh import ssh_manager
 

@@ -8,8 +8,8 @@ fence from, which is the behavior these tests rely on being real.
 
 import pytest
 
-from foundation.task_mirror import bind_task_registry
 from foundation.task_registry import task_registry
+from foundation.task_runtime.mirror import bind_task_registry
 
 
 @pytest.fixture(autouse=True)

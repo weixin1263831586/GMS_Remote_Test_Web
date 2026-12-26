@@ -67,7 +67,7 @@ def test_recover_explains_unverified_mapping_without_dispatch(environment, monke
 
 def test_recover_forwards_embedded_mapping_and_source_context(environment, monkeypatch):
     from features.devices.aoa import api as aoa_api
-    from foundation.aoa_calibration import five_point_calibration_points, mapping_from_samples
+    from foundation.aoa.calibration import five_point_calibration_points, mapping_from_samples
 
     monkeypatch.setattr(aoa_api, "require_human_principal", lambda request: None)
     monkeypatch.setattr(aoa_api, "principal_owner_id", lambda request: "owner-1")

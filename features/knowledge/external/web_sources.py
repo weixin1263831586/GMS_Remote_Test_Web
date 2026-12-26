@@ -10,12 +10,12 @@ from datetime import timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from features.kkagent import model_catalog_fingerprint
-from features.retrieval import fuse_rankings
+from foundation.ai import model_catalog_fingerprint
 from foundation.cache import TTLCache
 from foundation.config import config_manager, settings
 from foundation.database import connect_readonly
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
+from foundation.retrieval import fuse_rankings
 from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import as_utc, parse_utc, utc_iso, utc_now
 
@@ -409,7 +409,7 @@ class WebKnowledgeProvider:
 
     def sync_due_semantic(self, *, now=None, max_sources=1, batch_size=128, additional_jobs=None):
         """Resume authorized local indexes in bounded batches on controller ticks."""
-        from features.retrieval import embedding_configuration_issue, run_scheduled_index_batches
+        from foundation.retrieval import embedding_configuration_issue, run_scheduled_index_batches
 
         config = (config_manager.load_config() or {}).get("retrieval")
         if not isinstance(config, dict) or max_sources < 1:

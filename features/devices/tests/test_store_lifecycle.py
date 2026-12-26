@@ -18,7 +18,7 @@ def test_polling_reuses_initialized_stores(tmp_path, monkeypatch):
         repository=SimpleNamespace(db_path=tmp_path / 'cluster.sqlite3'),
         data_root=tmp_path,
     )
-    monkeypatch.setattr('foundation.cluster_port.get_cluster_service', lambda: cluster)
+    monkeypatch.setattr('foundation.ports.cluster.get_cluster_service', lambda: cluster)
     deployments = deployment_service.store()
     debug = debug_service.store()
     # Reads and factory lookups must proceed while another process owns a write lock.
@@ -39,7 +39,7 @@ def test_cached_stores_reinitialize_rebuilt_databases(tmp_path, monkeypatch, ser
         repository=SimpleNamespace(db_path=tmp_path / 'cluster.sqlite3'),
         data_root=tmp_path,
     )
-    monkeypatch.setattr('foundation.cluster_port.get_cluster_service', lambda: cluster)
+    monkeypatch.setattr('foundation.ports.cluster.get_cluster_service', lambda: cluster)
     cached = service.store()
     if rebuild == 'replace':
         replacement = tmp_path / 'replacement.db'

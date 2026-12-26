@@ -23,8 +23,9 @@ from features.auth import (
     ensure_agent_worker_allowed,
     get_authenticated_user,
 )
-from foundation import cluster_port
-from foundation.cluster_port import (
+from foundation.error_model import ApiError, record_internal_error
+from foundation.ports import cluster as cluster_port
+from foundation.ports.cluster import (
     acquire_operation_claim,
     claim_fencing_tokens,
     cluster_data_root,
@@ -32,7 +33,6 @@ from foundation.cluster_port import (
     worker_devices,
     worker_record,
 )
-from foundation.error_model import ApiError, record_internal_error
 from foundation.security import is_safe_device_id
 from foundation.tasks import start_daemon_thread
 

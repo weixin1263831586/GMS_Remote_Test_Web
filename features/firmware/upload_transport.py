@@ -12,7 +12,7 @@ import time
 
 from foundation.error_model import ApiError
 from foundation.log_setup import call_in_context
-from foundation.ssh_connection import open_bulk_sftp_channel, stream_sftp_range
+from foundation.ssh_runtime.connection import open_bulk_sftp_channel, stream_sftp_range
 from foundation.tasks import start_daemon_thread
 from foundation.transfer import upload_via_ssh
 

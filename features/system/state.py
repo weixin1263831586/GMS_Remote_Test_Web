@@ -23,7 +23,7 @@ from foundation.config import (
     USER_STATE_STALE_RUNNING_HOURS,
 )
 from foundation.networking import split_host_port
-from foundation.ssh_pool import close_ssh
+from foundation.ssh_runtime.pool import close_ssh
 from foundation.timestamps import parse_utc, utc_now
 from foundation.websocket_registry import WebSocketRegistry, websocket_registry
 

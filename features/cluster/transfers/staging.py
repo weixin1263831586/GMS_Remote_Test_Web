@@ -34,7 +34,7 @@ from features.auth import (
     require_elevated_admin_when_auth_required,
     require_human_principal,
 )
-from foundation.aoa_recovery_policy import require_firmware_digest
+from foundation.aoa.recovery_policy import require_firmware_digest
 from foundation.error_model import ApiError
 from foundation.files import controller_artifact_roots, sha256_file
 from foundation.firmware_flash_policy import validate_staged_firmware_options

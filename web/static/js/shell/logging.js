@@ -40,8 +40,10 @@ function _persistLogsNow(src) {
     const list = _persistedLogs[src];
     if (!key || !list) return;
     if (_logPersistTimers[src] !== null) {
-        clearTimeout(_logPersistTimers[src]);
+        const release = _logPersistTimers[src];
         _logPersistTimers[src] = null;
+        if (typeof release === 'function') release();
+        else clearTimeout(release);
     }
     _trimPersistedLogs(src);
     if (!list.length) {
@@ -623,7 +625,7 @@ let fileProgressStartedAt = null;
 let fileProgressTaskKey = '';
 let fileProgressLastLabel = '';
 let fileProgressLastTone = 'active';
-let fileProgressTimerId = null;
+let releaseFileProgressTimer = null;
 
 function _formatFileProgressElapsed(elapsedMs) {
     const totalSeconds = Math.max(0, Math.floor((Number(elapsedMs) || 0) / 1000));
@@ -645,15 +647,17 @@ function _formatFileProgressLabel(baseLabel, tone, elapsedMs) {
 }
 
 function _stopFileProgressTimer() {
-    if (fileProgressTimerId !== null) {
-        clearInterval(fileProgressTimerId);
-        fileProgressTimerId = null;
+    if (typeof releaseFileProgressTimer === 'function') {
+        const release = releaseFileProgressTimer;
+        releaseFileProgressTimer = null;
+        release();
     }
 }
 
 function _startFileProgressTimer() {
-    if (fileProgressTimerId !== null) return;
-    fileProgressTimerId = setInterval(() => {
+    if (releaseFileProgressTimer !== null) return;
+    if (typeof window.GmsResources?.interval !== 'function') return;
+    releaseFileProgressTimer = window.GmsResources.interval(() => {
         if (fileProgressStartedAt === null || fileProgressLastTone !== 'active' || !fileProgressLastLabel) {
             _stopFileProgressTimer();
             return;

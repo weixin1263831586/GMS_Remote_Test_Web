@@ -11,8 +11,8 @@ import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from foundation.aoa_display import input_displays, rect
-from foundation.aoa_semantics import IDENTIFIER, validate_condition
+from foundation.aoa.display import input_displays, rect
+from foundation.aoa.semantics import IDENTIFIER, validate_condition
 from foundation.processes import run_local_command
 from foundation.runtime_env import env_get
 

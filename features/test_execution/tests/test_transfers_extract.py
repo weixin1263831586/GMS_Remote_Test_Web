@@ -304,7 +304,7 @@ class LocalSuiteExtractTests(unittest.IsolatedAsyncioTestCase):
 
         from features.test_execution.suite_tasks import SuiteTaskStore
         from features.test_execution.transfers_api import recover_suite_tasks
-        from foundation import artifact_commit
+        from foundation.transfer import artifact_commit
 
         class ControllerDied(BaseException):
             pass
@@ -1094,7 +1094,7 @@ class SuiteTransferAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         """投递失败 → 503 → 投递恢复/重启后没有解压、没有远端动作。"""
         from unittest.mock import patch
 
-        from foundation import task_mirror
+        from foundation.task_runtime import mirror as task_mirror
 
         with TemporaryDirectory() as tmp:
             root = Path(tmp) / "suites"
@@ -1111,7 +1111,7 @@ class SuiteTransferAcceptanceTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(transfers_api, "get_default_suites_path", return_value=str(root)),
                 patch.object(transfers_api, "_extract_archive_local_with_progress", side_effect=explode),
                 patch.object(transfers_api, "_schedule_suite_task") as schedule,
-                patch("foundation.task_mirror._deliver_task", return_value=(False, "")),
+                patch("foundation.task_runtime.mirror._deliver_task", return_value=(False, "")),
             ):
                 response = await extract_test_suite_archive(_dev_request(), SuiteExtractRequest(
                     archive_path=str(archive),
@@ -1188,7 +1188,7 @@ class SuiteTransferAcceptanceTests(unittest.IsolatedAsyncioTestCase):
                 current.config_manager, current.ssh_manager = old
 
             self.addCleanup(restore)
-            with patch("foundation.task_mirror._deliver_task", return_value=(False, "")):
+            with patch("foundation.task_runtime.mirror._deliver_task", return_value=(False, "")):
                 response = await download_test_suite_from_url(
                     SimpleNamespace(headers={}, cookies={}, state=SimpleNamespace()),
                     SuiteDownloadRequest(url="https://example.com/suite.zip"),

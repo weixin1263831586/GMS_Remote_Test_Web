@@ -7,7 +7,7 @@ import pytest
 
 from features.automation.telemetry import run_progress
 from foundation.command_result import CommandResult
-from foundation.execution_spec import ExecutionSpecError, build_argv_from_spec
+from foundation.task_runtime.execution_spec import ExecutionSpecError, build_argv_from_spec
 from foundation.test_execution_options import matches_device_selector, validate_execution_options
 from foundation.tradefed_progress import parse_progress_line
 from worker.runtime import prepare_test_devices

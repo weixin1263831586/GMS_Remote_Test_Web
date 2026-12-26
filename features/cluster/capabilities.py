@@ -1,7 +1,7 @@
 """Purpose-scoped capabilities the cluster publishes to other features.
 
 Other features never see the cluster repository; they reach the cluster
-through ``foundation.cluster_port`` capability functions, which delegate to
+through ``foundation.ports.cluster`` capability functions, which delegate to
 the three components below. Each component groups the operations one business
 purpose needs (Worker inventory, durable job progress, device resources) and
 owns the invariants that go with it — session/generation fencing, exact device

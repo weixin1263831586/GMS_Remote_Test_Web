@@ -4,11 +4,11 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from foundation import aoa_profile, cluster_port
-from foundation.aoa_calibration import mapping_options
-from foundation.aoa_hid_mode import profile_hid_options
-from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS, commands_digest
-from foundation.aoa_recovery_policy import (
+from foundation.aoa import profile as aoa_profile
+from foundation.aoa.calibration import mapping_options
+from foundation.aoa.hid_mode import profile_hid_options
+from foundation.aoa.profile import MAX_AOA_OPERATION_SECONDS, commands_digest
+from foundation.aoa.recovery_policy import (
     check_worker_aoa_base_capabilities,
     check_worker_aoa_profile_capabilities,
     extract_device_aoa_context,
@@ -21,8 +21,9 @@ from foundation.aoa_recovery_policy import (
     require_verified_recovery,
     target_firmware_context,
 )
-from foundation.cluster_port import worker_record
 from foundation.error_model import ApiError
+from foundation.ports import cluster as cluster_port
+from foundation.ports.cluster import worker_record
 from foundation.remote_execution import device_result_unconfirmed
 from foundation.timestamps import parse_utc, utc_now
 
@@ -210,7 +211,7 @@ class RecoveryExecutorMixin:
 
             for mapping in mappings:
                 validate_owned_semantic(mapping, str(run.get("created_by") or run.get("owner") or ""))
-            from foundation.aoa_semantics import require_capture_capability
+            from foundation.aoa.semantics import require_capture_capability
 
             for mapping, identity in pairs:
                 if mapping.get("aoa_semantic_plan"):
@@ -318,7 +319,7 @@ class RecoveryExecutorMixin:
         if not commands:
             return {"success": False, "error": "AOA recovery has no commands configured"}
         try:
-            from foundation import aoa_profile
+            from foundation.aoa import profile as aoa_profile
 
             aoa_profile.parse_profile_commands(commands)
             mappings = self.recovery_mapping_options(recovery, identity, prefix=prefix)

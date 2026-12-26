@@ -19,8 +19,8 @@ from features.automation.models import AutomationRunCreateRequest
 from features.automation.orchestrator import AutomationOrchestrator
 from features.automation.repository import AutomationStore
 from features.automation.tests.run_seed import seed_run
-from foundation.task_mirror import bind_task_registry, bound_task_registry
 from foundation.task_registry import task_registry
+from foundation.task_runtime.mirror import bind_task_registry, bound_task_registry
 
 
 def _store(tmp_path, run_id="run_1"):

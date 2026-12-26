@@ -16,8 +16,8 @@ from features.reports.task_contract import (
 )
 from foundation.database import connect_sqlite
 from foundation.error_model import ApiError
-from foundation.task_mirror import bind_task_registry
 from foundation.task_registry import TaskRegistry, TaskRegistryError
+from foundation.task_runtime.mirror import bind_task_registry
 
 
 _XML = """<?xml version="1.0" encoding="UTF-8"?>

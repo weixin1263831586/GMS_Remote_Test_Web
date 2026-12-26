@@ -874,8 +874,8 @@ def test_build_execution_fence_rejects_stale_generation_updates(tmp_path):
 
 
 def test_unfenced_status_write_cannot_complete_a_claimed_build_or_project_it(tmp_path):
-    from foundation import task_mirror
     from foundation.task_registry import TaskRegistry
+    from foundation.task_runtime import mirror as task_mirror
 
     store = BuildStore(tmp_path / "build.sqlite3")
     make_job(store, {

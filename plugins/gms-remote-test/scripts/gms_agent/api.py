@@ -185,6 +185,110 @@ class SdkSourceApi:
         return self._client.request("GET", "/sdk/read", params=params)["data"]
 
 
+class BuildApi:
+    """Remote Android firmware build servers, templates, discovery, and jobs."""
+
+    def __init__(self, client: GmsClient):
+        self._client = client
+
+    def servers(self) -> Any:
+        return self._client.request("GET", "/build/servers")["data"]
+
+    def templates(self, enabled_only: bool = False) -> Any:
+        params = {"enabled_only": "true"} if enabled_only else None
+        return self._client.request("GET", "/build/templates", params=params)["data"]
+
+    def discover_workspaces(self, server_id: str, *, base_dir: str = "") -> Any:
+        body: dict[str, Any] = {"server_id": server_id}
+        if base_dir:
+            body["base_dir"] = base_dir
+        return self._client.request("POST", "/build/discover/workspaces", body)["data"]
+
+    def discover_lunch_options(
+        self,
+        server_id: str,
+        workspace: str,
+        *,
+        force_refresh: bool = False,
+    ) -> Any:
+        body: dict[str, Any] = {
+            "server_id": server_id,
+            "workspace": workspace,
+            "force_refresh": force_refresh,
+        }
+        return self._client.request("POST", "/build/discover/lunch-options", body)["data"]
+
+    def jobs(self, *, status: str = "", limit: int = 50) -> Any:
+        if not 1 <= limit <= 500:
+            raise ValueError("limit must be 1-500")
+        params: dict[str, Any] = {"limit": limit}
+        if status:
+            params["status"] = status
+        return self._client.request("GET", "/build/jobs", params=params)["data"]
+
+    def job(self, job_id: str) -> Any:
+        return self._client.request("GET", f"/build/jobs/{_path_segment(job_id)}")["data"]
+
+    def create_job(self, payload: dict[str, Any], *, start: bool = True) -> Any:
+        params = {"start": "true" if start else "false"}
+        return self._client.request("POST", "/build/jobs", payload, params=params)["data"]
+
+    def poll_job(self, job_id: str) -> Any:
+        return self._client.request("POST", f"/build/jobs/{_path_segment(job_id)}/poll")["data"]
+
+    def log(self, job_id: str, *, lines: int = 200) -> Any:
+        if not 1 <= lines <= 5000:
+            raise ValueError("lines must be 1-5000")
+        return self._client.request(
+            "GET", f"/build/jobs/{_path_segment(job_id)}/log", params={"lines": lines}
+        )["data"]
+
+    def cancel_job(self, job_id: str) -> Any:
+        return self._client.request("POST", f"/build/jobs/{_path_segment(job_id)}/cancel")["data"]
+
+
+class KnowledgeApi:
+    """Knowledge space search/QA and external Android internals/CDD search."""
+
+    def __init__(self, client: GmsClient):
+        self._client = client
+
+    def search(self, query: str, *, space_id: str = "", limit: int = 10) -> Any:
+        params: dict[str, Any] = {"q": query, "limit": limit}
+        if space_id:
+            params["space_id"] = space_id
+        return self._client.request("GET", "/knowledge/search", params=params)["data"]
+
+    def ask(self, question: str, *, space_id: str = "", include_external: bool = False) -> Any:
+        body: dict[str, Any] = {
+            "question": question,
+            "include_external": include_external,
+        }
+        if space_id:
+            body["space_id"] = space_id
+        return self._client.request("POST", "/knowledge/ask", body)["data"]
+
+    def android_internals_search(
+        self,
+        query: str,
+        *,
+        sources: list[str] | None = None,
+        limit: int = 5,
+        android_api_level: int | None = None,
+        cdd_only: bool = False,
+    ) -> Any:
+        body: dict[str, Any] = {
+            "query": query,
+            "limit": limit,
+            "cdd_only": cdd_only,
+        }
+        if sources:
+            body["sources"] = sources
+        if android_api_level is not None:
+            body["android_api_level"] = android_api_level
+        return self._client.request("POST", "/knowledge/external/search", body)["data"]
+
+
 class AuthApi:
     def __init__(self, client: GmsClient):
         self._client = client

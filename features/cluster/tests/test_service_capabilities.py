@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from features.cluster.capabilities import DeviceResources, DurableJobs, WorkerInventory
 from features.cluster.repository import ClusterRepository
 from features.cluster.service import ClusterService
-from foundation import cluster_port
+from foundation.ports import cluster as cluster_port
 
 
 def _signature(function):

@@ -29,8 +29,8 @@ from features.firmware import api, gsi_burn, runtime, task_contract
 from foundation.command_result import CommandResult
 from foundation.database import connect_readonly
 from foundation.error_model import ApiError
-from foundation.task_mirror import bind_task_registry
 from foundation.task_registry import TaskRegistry
+from foundation.task_runtime.mirror import bind_task_registry
 
 
 class FakeConfigManager:

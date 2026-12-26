@@ -307,9 +307,9 @@ def test_probe_reports_adb_proxy_import_with_source_metadata():
             "",
         ],
     ), patch(
-        "worker.adb_proxy.sync_source_policy"
+        "foundation.adb.proxy.sync_source_policy"
     ), patch(
-        "worker.adb_proxy.imported_devices",
+        "foundation.adb.proxy.imported_devices",
         return_value={
             "RK3576GMS1": {
                 "source_worker_id": "ats-worker-controller",

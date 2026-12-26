@@ -7,9 +7,9 @@ import re
 import sqlite3
 from pathlib import Path
 
-from features.retrieval import IntelligentSource, RetrievalHit, RetrievalResult
 from foundation.database import connect_readonly
 from foundation.redaction import redact_sensitive_text
+from foundation.retrieval import IntelligentSource, RetrievalHit, RetrievalResult
 
 from ..users import owner_redmine_root
 

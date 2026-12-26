@@ -8,10 +8,10 @@ from dataclasses import dataclass
 from fastapi import HTTPException, Request
 from starlette.requests import HTTPConnection
 
+from foundation.auth.constants import AGENT_ROLE, CurrentUser
 from foundation.security import bearer_token
 
 from .authority import is_machine_principal
-from .constants import AGENT_ROLE, CurrentUser
 from .request_security import authentication_required
 from .service import AUTH_COOKIE_NAME, auth_service
 

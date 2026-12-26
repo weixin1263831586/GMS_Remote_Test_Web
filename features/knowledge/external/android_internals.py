@@ -40,10 +40,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from features.retrieval import fuse_rankings
 from foundation.config import settings
 from foundation.database import connect_readonly
 from foundation.processes import run_local_command
+from foundation.retrieval import fuse_rankings
 from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import utc_iso
 

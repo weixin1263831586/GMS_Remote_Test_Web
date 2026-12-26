@@ -17,8 +17,8 @@ from features.auth import (
     require_elevated_admin_when_auth_required,
     require_human_principal,
 )
-from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS, MAX_AOA_PAUSE_SECONDS
-from foundation.aoa_recovery_policy import (
+from foundation.aoa.profile import MAX_AOA_OPERATION_SECONDS, MAX_AOA_PAUSE_SECONDS
+from foundation.aoa.recovery_policy import (
     confirmed_bootloader_application,
     confirmed_firmware_replay,
     recovery_correlation,
@@ -77,8 +77,8 @@ def _local_aoa_adb_suppression_allowed() -> bool:
     daemon 共存的现状。
     """
     try:
+        from foundation.adb.proxy import imported_devices
         from foundation.process_inventory import discover_tradefed_processes
-        from worker.adb_proxy import imported_devices
 
         return (not discover_tradefed_processes()
                 and not imported_devices())

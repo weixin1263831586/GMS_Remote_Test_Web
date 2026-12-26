@@ -261,7 +261,7 @@ _TOOL_PAGES = {
     "gms": "gms-update-center",
 }
 
-_UNSUPPORTED_DIRECT_TOOLS = {
+UNSUPPORTED_DIRECT_TOOLS = {
     "apk_upload",
     "terminal_push",
     "test_logs_stream",
@@ -269,6 +269,7 @@ _UNSUPPORTED_DIRECT_TOOLS = {
     "burn_firmware",
     "burn_gsi",
 }
+_UNSUPPORTED_DIRECT_TOOLS = UNSUPPORTED_DIRECT_TOOLS
 
 
 async def _run_route_dependencies(route: Any, request: Any) -> None:
@@ -504,5 +505,10 @@ async def guarded_tool_call(
 
 
 __all__ = [
+    "UNSUPPORTED_DIRECT_TOOLS",
     "build_call_kwargs",
-    "cached_signature","call_router_function", "enforce_route_dependencies", "guarded_tool_call"]
+    "cached_signature",
+    "call_router_function",
+    "enforce_route_dependencies",
+    "guarded_tool_call",
+]

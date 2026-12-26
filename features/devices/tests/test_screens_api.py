@@ -279,7 +279,7 @@ class DeviceScreensApiTests(unittest.IsolatedAsyncioTestCase):
 
     def test_scrcpy_crash_after_disconnect_line_reports_crash(self):
         """视频流建立时崩溃也带 Device disconnected，须报崩溃而不是"确认设备在线"。"""
-        from foundation.ssh_executor import ssh_executor
+        from foundation.ssh_runtime.executor import ssh_executor
 
         crash_log = (
             "[server] INFO: Device: [unknown] Android GSI on ARM64 (Android 17)\n"
@@ -299,7 +299,7 @@ class DeviceScreensApiTests(unittest.IsolatedAsyncioTestCase):
 
     def test_scrcpy_server_incompatibility_is_reported_as_version_mismatch(self):
         """Android 移除了 SurfaceControl.createDisplay：要指出版本不兼容而不是"编码器崩溃"。"""
-        from foundation.ssh_executor import ssh_executor
+        from foundation.ssh_runtime.executor import ssh_executor
 
         incompatible_log = (
             "[server] ERROR: Exception on thread Thread[main,5,main]\n"
@@ -319,7 +319,7 @@ class DeviceScreensApiTests(unittest.IsolatedAsyncioTestCase):
 
     def test_scrcpy_encoder_crash_keeps_the_device_crash_log_command(self):
         """设备端编码器崩溃要给出可直接复制的 logcat 证据命令。"""
-        from foundation.ssh_executor import ssh_executor
+        from foundation.ssh_runtime.executor import ssh_executor
 
         crash_log = (
             "[server] INFO: Device: [unknown] Android GSI on ARM64 (Android 17)\n"

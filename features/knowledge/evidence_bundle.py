@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
-from features.retrieval import (
+from foundation.retrieval import (
     StructuralSpan,
     is_sts_command_lookup,
     labelled_command_spans,

@@ -1,9 +1,9 @@
 import pytest
 
-from features.diagnosis import DiagnosisRepository
 from foundation.database import connect_sqlite
-from foundation.task_mirror import bind_task_registry, flush_task_outbox, stage_task_mirror
+from foundation.diagnosis import DiagnosisRepository
 from foundation.task_registry import TaskRegistry
+from foundation.task_runtime.mirror import bind_task_registry, flush_task_outbox, stage_task_mirror
 
 
 def test_write_methods_reject_a_missing_generation(tmp_path):
@@ -140,8 +140,8 @@ def test_run_without_checkpoints_is_closed_as_failed(tmp_path):
 
 
 def test_missing_lease_is_recovered_and_live_receipts_are_preserved(tmp_path, monkeypatch):
-    from foundation import task_mirror
     from foundation.task_registry import TaskRegistry
+    from foundation.task_runtime import mirror as task_mirror
 
     registry = TaskRegistry(tmp_path / "tasks.db")
     monkeypatch.setattr(task_mirror, "_registry", registry)
@@ -161,8 +161,8 @@ def test_missing_lease_is_recovered_and_live_receipts_are_preserved(tmp_path, mo
 
 @pytest.mark.parametrize("startup", [True, False])
 def test_recovery_mirrors_original_owner_and_actor(tmp_path, monkeypatch, startup):
-    from foundation import task_mirror
     from foundation.task_registry import TaskRegistry
+    from foundation.task_runtime import mirror as task_mirror
 
     registry = TaskRegistry(tmp_path / "tasks.db")
     monkeypatch.setattr(task_mirror, "_registry", registry)
@@ -219,8 +219,8 @@ def test_receipts_remain_actor_scoped_even_for_same_owner(tmp_path):
 
 
 def test_committed_diagnosis_events_replay_after_registry_outage(tmp_path, monkeypatch):
-    from foundation import task_mirror
     from foundation.task_registry import TaskRegistry
+    from foundation.task_runtime import mirror as task_mirror
 
     monkeypatch.setattr(task_mirror, '_registry', None)
     path = tmp_path / 'diagnosis' / 'runs.sqlite3'
@@ -249,8 +249,8 @@ def test_committed_diagnosis_events_replay_after_registry_outage(tmp_path, monke
 
 
 def test_diagnosis_terminal_and_event_roll_back_together(tmp_path, monkeypatch):
-    from features.diagnosis import repository as module
-    from foundation import task_mirror
+    from foundation.diagnosis import repository as module
+    from foundation.task_runtime import mirror as task_mirror
 
     monkeypatch.setattr(task_mirror, '_registry', None)
     path = tmp_path / 'diagnosis' / 'runs.sqlite3'

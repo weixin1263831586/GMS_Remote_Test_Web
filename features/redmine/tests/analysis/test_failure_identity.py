@@ -5,7 +5,7 @@ import unittest
 
 from features.redmine.cases.case_extractor import RedmineCaseExtractor
 from features.redmine.daily_brief.case_fact import build_issue_failure_identity
-from foundation.diagnosis_read_model import build_failure_cluster_stub
+from foundation.diagnosis.read_model import build_failure_cluster_stub
 from foundation.failure_identity import (
     VALID_RELATIONS,
     assertion_class,

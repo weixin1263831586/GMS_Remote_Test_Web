@@ -13,7 +13,7 @@ from features.auth import CurrentUser, require_authenticated_user_when_auth_requ
 from foundation.command_result import CommandResult
 from foundation.error_model import ApiError, record_internal_error
 from foundation.networking import is_local_host
-from foundation.ssh_connection import acquire_ssh_async
+from foundation.ssh_runtime.connection import acquire_ssh_async
 
 from . import runtime
 from .inventory.host import run_on_test_host_command as _run_on_test_host
@@ -211,7 +211,7 @@ def _merge_device_protocols(
 
 def _local_adb_proxy_sources(device_ids: list[str]) -> dict[str, dict[str, str]]:
     """Resolve connected Controller imports from persisted ADB Proxy routes."""
-    from foundation.cluster_port import get_local_worker_id
+    from foundation.ports.cluster import get_local_worker_id
 
     local_worker_id = get_local_worker_id()
     try:
@@ -359,7 +359,7 @@ def _build_devices_management_payload(
 
 
 def _cached_management_payload(client_id: str) -> dict[str, Any] | None:
-    from foundation.cluster_port import get_local_worker_id
+    from foundation.ports.cluster import get_local_worker_id
 
     from .reconnect import filter_suppressed_usbip_devices
 

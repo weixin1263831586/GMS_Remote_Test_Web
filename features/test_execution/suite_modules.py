@@ -6,7 +6,7 @@ import re
 import shlex
 from typing import Any
 
-from foundation.execution_spec import SUITE_MODULE_EXTENSIONS as MODULE_EXTENSIONS
+from foundation.task_runtime.execution_spec import SUITE_MODULE_EXTENSIONS as MODULE_EXTENSIONS
 
 from . import runtime
 from .suite_helpers import get_available_test_suites

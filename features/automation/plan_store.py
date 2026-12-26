@@ -6,7 +6,7 @@ import json
 import sqlite3
 from typing import Any
 
-from foundation.task_mirror import flush_task_outbox
+from foundation.task_runtime.mirror import flush_task_outbox
 
 from .models import TERMINAL_STATUSES, utc_now_iso, validate_run_transition
 

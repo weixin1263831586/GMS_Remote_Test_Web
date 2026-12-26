@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from features.retrieval import collect_answer_evidence, parse_grounded_answer
+from foundation.retrieval import collect_answer_evidence, parse_grounded_answer
 
 
 def test_answer_rejects_fabricated_reference_and_command():

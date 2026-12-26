@@ -1,7 +1,7 @@
 """Owner-bound controls and durable debug input for persisted AOA playback."""
 from __future__ import annotations
 
-from foundation.aoa_profile import parse_profile_commands, required_hid_channels
+from foundation.aoa.profile import parse_profile_commands, required_hid_channels
 from foundation.error_model import ApiError
 from foundation.remote_execution import request_remote_stop_by_id
 

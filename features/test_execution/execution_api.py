@@ -13,7 +13,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, Query, Request
 
-from foundation.cluster_port import resolve_worker_device, worker_devices, worker_record
+from foundation.ports.cluster import resolve_worker_device, worker_devices, worker_record
 from foundation.responses import error_response
 from foundation.runtime_contracts import TestStartRequest
 
@@ -62,7 +62,7 @@ async def start_test(
 
     owner_id = identity.owner_id
     try:
-        from foundation.cluster_port import get_cluster_service
+        from foundation.ports.cluster import get_cluster_service
 
         cluster = get_cluster_service()
     except (AttributeError, RuntimeError):
@@ -188,10 +188,10 @@ async def stop_test(
 
     owner_id = identity.owner_id
     try:
-        from foundation.cluster_port import (
+        from foundation.ports.cluster import (
             active_jobs as active_jobs_for,
         )
-        from foundation.cluster_port import (
+        from foundation.ports.cluster import (
             cancel_durable_job,
             get_cluster_service,
         )

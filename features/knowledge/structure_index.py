@@ -5,7 +5,7 @@ import json
 from contextlib import closing
 from dataclasses import asdict
 
-from features.retrieval import PASSAGE_LAYOUT, STRUCTURE_LAYOUT, StructuralSpan, document_structure, split_document
+from foundation.retrieval import PASSAGE_LAYOUT, STRUCTURE_LAYOUT, StructuralSpan, document_structure, split_document
 
 
 MAX_STRUCTURE_CHARS = 240000

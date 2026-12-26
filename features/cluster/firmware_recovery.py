@@ -11,9 +11,9 @@ from starlette.requests import Request
 
 from features.auth import principal_actor_id, principal_owner_id, require_human_principal
 from features.devices import profile_store, usbip_source_host_for_device
-from foundation.aoa_hid_mode import profile_hid_options
-from foundation.aoa_profile import commands_digest, parse_profile_commands
-from foundation.aoa_recovery_policy import (
+from foundation.aoa.hid_mode import profile_hid_options
+from foundation.aoa.profile import commands_digest, parse_profile_commands
+from foundation.aoa.recovery_policy import (
     check_worker_aoa_base_capabilities,
     check_worker_aoa_profile_capabilities,
     extract_device_aoa_context,
@@ -22,14 +22,14 @@ from foundation.aoa_recovery_policy import (
     require_verified_recovery,
     target_firmware_context,
 )
-from foundation.cluster_port import (
+from foundation.error_model import ApiError
+from foundation.ports.cluster import (
     ClusterServiceContract,
     FirmwareRecoveryResult,
     FrozenFirmwareRecovery,
     PreparedFirmwareRecovery,
     worker_record,
 )
-from foundation.error_model import ApiError
 
 
 if TYPE_CHECKING:  # the repository contract stays cluster-internal
@@ -132,7 +132,7 @@ def freeze_firmware_recovery(
     if mapping_cap_error:
         raise ApiError.conflict(mapping_cap_error)
     if mappings.get("aoa_semantic_plan"):
-        from foundation.aoa_semantics import require_capture_capability
+        from foundation.aoa.semantics import require_capture_capability
 
         try:
             require_capture_capability(mappings, caps, device["serial"], port)
@@ -216,7 +216,7 @@ def prepare_local_firmware_recovery(
 ) -> PreparedFirmwareRecovery | None:
     if not profile_id:
         return None
-    from foundation.cluster_port import get_cluster_service as service
+    from foundation.ports.cluster import get_cluster_service as service
 
     cluster = service()
     repository, worker_id = cluster.repository, cluster.config.local_worker_id
@@ -255,7 +255,7 @@ def release_local_firmware_recovery(prepared: PreparedFirmwareRecovery | None) -
     """
     if not prepared:
         return
-    from foundation.cluster_port import get_cluster_service as service
+    from foundation.ports.cluster import get_cluster_service as service
 
     from .device_operations.execution import release_current_operation_claim
 
@@ -275,7 +275,7 @@ def release_local_firmware_recovery(prepared: PreparedFirmwareRecovery | None) -
 
 def validate_local_firmware_recovery(prepared: PreparedFirmwareRecovery | None) -> None:
     if prepared:
-        from foundation.cluster_port import get_cluster_service as service
+        from foundation.ports.cluster import get_cluster_service as service
 
         from .device_operations.api import validate_local_firmware_identity
         from .device_operations.execution import fenced_local_payload
@@ -309,7 +309,7 @@ async def run_local_firmware_recovery(
     prepared: PreparedFirmwareRecovery, on_event: Callable[[dict[str, Any]], None] | None = None,
 ) -> FirmwareRecoveryResult:
     """Continue the frozen burn claim, with a durable receipt before HID input."""
-    from foundation.cluster_port import get_cluster_service as service
+    from foundation.ports.cluster import get_cluster_service as service
 
     from .device_operations.api import execute_local_firmware_aoa
     from .device_operations.execution import execute_local_operation, fenced_local_payload, request_digest
@@ -325,7 +325,7 @@ async def run_local_firmware_recovery(
                "claim_source_id": prepared["claim_source_id"]}
     # 冻结在快照里的标定记录（可能为 None）：Worker 端 None → 按 unverified
     # 估算执行并在结果里如实标记；记录存在 → 坐标经映射动态转换。
-    from foundation.aoa_calibration import mapping_options
+    from foundation.aoa.calibration import mapping_options
 
     payload.update(mapping_options({**payload, **(snapshot.get("mapping_options") or {})}))
     from features.devices import validate_owned_semantic
@@ -370,7 +370,7 @@ async def run_local_firmware_recovery(
     result = current.get("result") or {}
     success = (current.get("status") == "completed" and result.get("success") is True
                and result.get("adb_recovered") is True)
-    from foundation.aoa_recovery_policy import recovery_failure_reason
+    from foundation.aoa.recovery_policy import recovery_failure_reason
     from foundation.remote_execution import device_result_unconfirmed
 
     await asyncio.to_thread(
@@ -393,7 +393,7 @@ def freeze_manual_gsi_recovery(request, repository, worker_id, device_id, profil
     snapshot = freeze_firmware_recovery(
         request, repository, worker_id, [device_id], profile_id, boot_wait_seconds, stage="gsi_launcher",
     )
-    from foundation.aoa_recovery_policy import partition_recovery_compatibility
+    from foundation.aoa.recovery_policy import partition_recovery_compatibility
 
     declaration = partition_recovery_compatibility(snapshot["metadata"], snapshot["commands"])
     if not declaration:

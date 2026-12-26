@@ -1,6 +1,6 @@
 """ExecutionSpec → argv builder for structured Cluster Job test dispatch.
 
-The validation/argv logic lives in ``foundation.execution_spec`` so the
+The validation/argv logic lives in ``foundation.task_runtime.execution_spec`` so the
 Worker Agent can rebuild argv from the spec without trusting the payload's
 argv.  This module adapts ``ExecutionSpecError`` to ``ApiError``
 and keeps the Controller-only default-argv helper.
@@ -11,17 +11,17 @@ from __future__ import annotations
 from pathlib import Path
 
 from foundation.error_model import ApiError
-from foundation.execution_spec import (
+from foundation.task_runtime.execution_spec import (
     ExecutionSpecError,
     find_tradefed_binary_in_dir,
     normalize_retry_dir,
     parse_gms_auto_argv,
     resolve_gms_auto_script_path,
 )
-from foundation.execution_spec import (
+from foundation.task_runtime.execution_spec import (
     build_argv_from_spec as _build_argv_from_spec,
 )
-from foundation.execution_spec import (
+from foundation.task_runtime.execution_spec import (
     canonicalize_execution_spec as _canonicalize_execution_spec,
 )
 

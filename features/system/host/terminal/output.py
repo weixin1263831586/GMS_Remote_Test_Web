@@ -20,7 +20,7 @@ from typing import Any
 from starlette.websockets import WebSocketDisconnect
 
 from features.system.host.ssh import ssh_manager
-from foundation.ssh_pool import close_ssh
+from foundation.ssh_runtime.pool import close_ssh
 from foundation.tasks import start_daemon_thread
 
 from ...state import global_state

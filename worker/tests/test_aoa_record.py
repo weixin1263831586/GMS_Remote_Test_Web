@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from foundation.aoa_profile import (
+from foundation.aoa.profile import (
     AOA_TOUCH_CALIBRATION_VERSION,
     PRESET_JOURNEYS,
     parse_profile_commands,

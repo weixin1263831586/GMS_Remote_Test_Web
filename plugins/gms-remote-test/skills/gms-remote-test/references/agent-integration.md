@@ -5,7 +5,21 @@ other agents that can execute local processes. Agent-specific prompt systems
 may load `SKILL.md`, but automation must rely on the CLI contract instead of
 prompt text.
 
-## Typed MCP plugin (Codex, Kimi, and kkagent)
+## Controller-native Streamable HTTP MCP (all 8 Agents, zero local install)
+
+The Controller exposes a stateless Streamable HTTP MCP gateway (`POST /mcp`,
+`/mcp/readonly`, `/mcp/x/{toolsets}`, `/mcp/x/{toolsets}/readonly`) with
+default `core` toolset slicing (<= 12 tools, < 4K tokens), dynamic discovery
+(`mcp_search_tools`), async `tasks/*`, and URL elicitation. Fetch ready-to-paste
+configurations for `claude`, `codex`, `gemini`, `agy`, `kimi`, `kkagent`,
+`grok`, `deepseek`, or `generic` via `GET /api/mcp/client-config` or locally via
+`gms-agent mcp-config --client <name> --server https://CONTROLLER:5001`.
+
+The Python SDK (`gms_agent.GmsAgentSdk`) also exposes `sdk.build` (`BuildApi`)
+and `sdk.knowledge` (`KnowledgeApi`) alongside `devices`, `jobs`, `tests`,
+`reports`, `apk`, `redmine`, `firmware`, and `sdk_source`.
+
+## Typed stdio MCP plugin (local CLI runtime)
 
 The repository ships a self-contained plugin in `plugins/gms-remote-test`
 that wraps this CLI as typed MCP tools. It injects `--json

@@ -1,7 +1,7 @@
 """Android InputReader and DisplayManager expose different viewport formats."""
 import pytest
 
-from foundation.aoa_display import input_displays
+from foundation.aoa.display import input_displays
 
 
 PRIMARY = {"display_id": 0, "display_route": "local:0", "rotation": 0, "display": [1200, 1920]}

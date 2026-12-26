@@ -2,8 +2,8 @@
 
 import pytest
 
-from foundation.task_mirror import bind_task_registry
 from foundation.task_registry import TaskRegistry
+from foundation.task_runtime.mirror import bind_task_registry
 
 
 @pytest.fixture(autouse=True)

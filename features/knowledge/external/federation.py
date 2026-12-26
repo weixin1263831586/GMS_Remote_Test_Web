@@ -12,7 +12,7 @@ import threading
 from dataclasses import replace
 from typing import Any
 
-from features.retrieval import RankedBatch, collect_ranked_sources
+from foundation.retrieval import RankedBatch, collect_ranked_sources
 
 from .base import (
     KNOWN_SOURCES,

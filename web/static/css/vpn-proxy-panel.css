@@ -85,7 +85,7 @@
    color: var(--text-secondary); line-height: 1.5; margin: 0;
 }
 .tech-dialog--vpn-proxy .vpn-proxy-panel-section > .vpn-proxy-hint {
-  margin-top: var(--ui-spacing-xs);
+  margin-top: var(--ui-form-note-gap);
 }
 .tech-dialog--vpn-proxy #vpn-proxy-error:empty { display: none; }
 .tech-dialog--vpn-proxy #vpn-proxy-error:not(:empty) {

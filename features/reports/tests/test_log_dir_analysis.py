@@ -168,8 +168,8 @@ class AnalyzeLogDirEndpointTests(unittest.TestCase):
         self.assertEqual(body["data"]["report_name"], "2026.06.25_10.57.05")
 
     def test_suite_log_analysis_registers_account_owned_task(self):
-        from foundation.task_mirror import bind_task_registry, bound_task_registry
         from foundation.task_registry import TaskRegistry
+        from foundation.task_runtime.mirror import bind_task_registry, bound_task_registry
 
         registry = TaskRegistry(Path(self.tmp.name) / "report-tasks.sqlite3")
         previous = bound_task_registry()

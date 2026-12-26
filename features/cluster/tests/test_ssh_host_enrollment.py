@@ -10,7 +10,7 @@ from unittest.mock import patch
 import paramiko
 
 from foundation.command_result import CommandResult
-from foundation.ssh_security import (
+from foundation.ssh_runtime.security import (
     scan_ssh_host_keys,
     trust_scanned_ssh_host_keys,
 )
@@ -26,7 +26,7 @@ class SshHostEnrollmentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(
             os.environ,
             {"GMS_SSH_KNOWN_HOSTS": str(Path(tmp) / "known_hosts")},
-        ), patch("foundation.ssh_security.run_checked_command", return_value=completed):
+        ), patch("foundation.ssh_runtime.security.run_checked_command", return_value=completed):
             scanned = scan_ssh_host_keys("host.example", 2222)
             trusted = trust_scanned_ssh_host_keys(
                 "host.example", 2222, scanned
@@ -47,7 +47,7 @@ class SshHostEnrollmentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(
             os.environ,
             {"GMS_SSH_KNOWN_HOSTS": str(Path(tmp) / "known_hosts")},
-        ), patch("foundation.ssh_security.run_checked_command", return_value=completed), self.assertRaises(ValueError):
+        ), patch("foundation.ssh_runtime.security.run_checked_command", return_value=completed), self.assertRaises(ValueError):
             trust_scanned_ssh_host_keys(
                 "host.example",
                 22,
@@ -68,7 +68,7 @@ class SshHostEnrollmentTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp, patch.dict(
             os.environ, {"GMS_SSH_KNOWN_HOSTS": str(Path(tmp) / "known_hosts")},
-        ), patch("foundation.ssh_security.run_checked_command", return_value=completed):
+        ), patch("foundation.ssh_runtime.security.run_checked_command", return_value=completed):
             path = Path(tmp) / "known_hosts"
             path.write_text(f"host.example,alias.example {old_key.get_name()} {old_key.get_base64()}\n")
             scanned = scan_ssh_host_keys("host.example")
@@ -78,7 +78,7 @@ class SshHostEnrollmentTests(unittest.TestCase):
             self.assertEqual(keys.lookup("alias.example")["ssh-rsa"], old_key)
 
     def test_scan_rejects_option_like_hostname_before_spawn(self):
-        with patch("foundation.ssh_security.run_checked_command") as run:
+        with patch("foundation.ssh_runtime.security.run_checked_command") as run:
             with self.assertRaises(ValueError):
                 scan_ssh_host_keys("-host")
             run.assert_not_called()

@@ -8,8 +8,8 @@ import time
 from typing import Any
 
 from foundation.networking import parse_host_address, split_host_port
-from foundation.ssh_connection import open_ssh_connection
-from foundation.ssh_pool import SSHConnectionPool, SSHLease, close_ssh, connection_pool_key
+from foundation.ssh_runtime.connection import open_ssh_connection
+from foundation.ssh_runtime.pool import SSHConnectionPool, SSHLease, close_ssh, connection_pool_key
 
 from ..physical_identity import resolve_physical_device_identity
 from ..usb import (

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from features.auth import require_permission_when_auth_required
-from foundation.adb_binary import adb_binary
+from foundation.adb.binary import adb_binary
 from foundation.error_model import ApiError, record_internal_error
 from foundation.novnc import novnc_url
 from foundation.responses import success_response
@@ -220,7 +220,7 @@ def _scrcpy_log_tail(ssh, device_id: str, *, timed_out: bool = False) -> str:
     """Summarize the latest scrcpy diagnostics for a failed startup."""
     fallback = "等待投屏窗口就绪超时" if timed_out else "scrcpy 在投屏就绪前退出"
     try:
-        from foundation.ssh_executor import ssh_executor
+        from foundation.ssh_runtime.executor import ssh_executor
 
         result = ssh_executor.run(
             ssh,

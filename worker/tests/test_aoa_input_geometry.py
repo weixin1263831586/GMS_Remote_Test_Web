@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from foundation.aoa_profile import parse_record_input_action
+from foundation.aoa.profile import parse_record_input_action
 from worker import aoa_actions
 
 

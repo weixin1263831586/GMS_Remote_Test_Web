@@ -33,8 +33,8 @@ from features.auth import (
     validate_websocket_request,
 )
 from foundation.browser_assets import business_asset_response
-from foundation.cluster_port import get_local_worker_id, run_worker_command
 from foundation.error_model import ApiError
+from foundation.ports.cluster import get_local_worker_id, run_worker_command
 from foundation.responses import success_response
 from foundation.runtime_env import env_get
 from foundation.websocket_registry import WebSocketLimitExceededError, websocket_registry

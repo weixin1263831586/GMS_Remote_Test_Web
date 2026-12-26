@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from foundation.cluster_port import get_local_worker_id
+from foundation.ports.cluster import get_local_worker_id
 from foundation.private_config import write_atomic_text
 from foundation.timestamps import utc_iso as utc_now
 

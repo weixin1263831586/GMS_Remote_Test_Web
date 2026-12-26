@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCAN_DIRS = ("features", "foundation", "worker", "bootstrap")
 # The periodic helpers themselves own the loop that callers delegate to.
-SKIP_FILES = {"foundation/tasks.py"}
+SKIP_FILES = {"foundation/task_runtime/tasks.py"}
 
 CONDITION = "condition"
 PUMP = "pump"
@@ -43,13 +43,13 @@ KINDS = {
 
 # (file, function) -> (kind, why it is not a periodic scheduler, regression test)
 ALLOWED_LOOPS: dict[tuple[str, str], tuple[str, str, str]] = {
-    ("foundation/document_parser.py", "_parse_isolated"): (
+    ("foundation/documents/parser.py", "_parse_isolated"): (
         OPERATION_POLL, "forwards decoder progress while one isolated PDF parse is in flight", "features/knowledge/tests",
     ),
     ("foundation/fastboot_workflow.py", "_wait_for_mode"): (CONDITION, "polls adb/fastboot until the device reaches a mode", "features/firmware/tests"),
     ("foundation/loop_watchdog.py", "_watch"): (WATCHDOG, "measures event-loop lag around its own sleep", "tests/unit/test_loop_watchdog.py"),
-    ("foundation/ssh_executor.py", "run"): (PUMP, "drains a Paramiko channel until exit and deadline", "features/system/tests/test_ssh_executor.py"),
-    ("foundation/ssh_executor.py", "run_stream"): (PUMP, "streaming drain of a Paramiko channel", "features/system/tests/test_ssh_executor.py"),
+    ("foundation/ssh_runtime/executor.py", "run"): (PUMP, "drains a Paramiko channel until exit and deadline", "features/system/tests/test_ssh_executor.py"),
+    ("foundation/ssh_runtime/executor.py", "run_stream"): (PUMP, "streaming drain of a Paramiko channel", "features/system/tests/test_ssh_executor.py"),
     ("features/assistant/test_runs.py", "_monitor_agent_run"): (OPERATION_POLL, "watches one assistant test run until a terminal state; ends with the run", "features/assistant/tests"),
     ("features/assistant/workflow_execution.py", "monitor_workflow_run"): (HEARTBEAT, "watches one workflow run and ends with it", "features/assistant/tests"),
     ("features/auth/websocket_lifecycle.py", "__call__"): (PUMP, "receives frames of one WebSocket until it closes", "features/auth/tests"),
@@ -61,8 +61,8 @@ ALLOWED_LOOPS: dict[tuple[str, str], tuple[str, str, str]] = {
     ("features/firmware/usbip_transport.py", "wait_for_single_rockusb_loader"): (CONDITION, "waits for exactly one rockusb loader", "features/firmware/tests"),
     ("features/firmware/usbip_transport.py", "wait_for_rockusb_loader_exit"): (CONDITION, "waits for the loader device to leave", "features/firmware/tests"),
     ("features/firmware/usbip_transport.py", "wait_for_adb_devices"): (CONDITION, "waits for adb devices to reappear", "features/firmware/tests"),
-    ("foundation/ai_runtime.py", "post_chat"): (OPERATION_POLL, "watches one provider POST in flight so a stop can close the session early", "features/kkagent/tests"),
-    ("features/kkagent/session.py", "_poll_stop"): (HEARTBEAT, "watches one headless invocation for its stop signal", "features/kkagent/tests"),
+    ("foundation/ai/transport.py", "post_chat"): (OPERATION_POLL, "watches one provider POST in flight so a stop can close the session early", "features/kkagent/tests"),
+    ("foundation/agent_runtime/session.py", "_poll_stop"): (HEARTBEAT, "watches one headless invocation for its stop signal", "features/kkagent/tests"),
     ("features/redmine/analysis/kkagent/analyzer.py", "_run_configured_stream"): (PUMP, "reads stdout/stderr of one analyzer process until EOF or deadline", "features/redmine/tests"),
     ("features/redmine/analysis/kkagent/evidence_preflight.py", "_wait_cancel_flag"): (HEARTBEAT, "watches one preflight process for cancellation", "features/redmine/tests"),
     ("features/redmine/daily_brief/cancellation.py", "analyze_with_persisted_cancel"): (HEARTBEAT, "watches one analysis for a persisted cancel flag", "features/redmine/tests"),
@@ -74,12 +74,13 @@ ALLOWED_LOOPS: dict[tuple[str, str], tuple[str, str, str]] = {
     ("features/system/host/terminal/output.py", "_terminate_child"): (CONDITION, "waits for a terminal child to exit after SIGTERM", "features/system/tests"),
     ("features/system/host/terminal/output.py", "run"): (PUMP, "terminal output pump of one session", "features/system/tests"),
     ("features/test_execution/status_api.py", "log_stream"): (PUMP, "streams one owner-bound durable job event cursor until terminal", "features/test_execution/tests"),
-    ("worker/adb_proxy.py", "_wait_for_devices_gone"): (CONDITION, "waits for proxied devices to disappear", "worker/tests"),
+    ("foundation/adb/proxy.py", "_wait_for_devices_gone"): (CONDITION, "waits for proxied devices to disappear", "worker/tests"),
     ("worker/device_actions.py", "_wait_until_single_loader"): (CONDITION, "waits for exactly one rockusb loader after reboot loader", "worker/tests"),
     ("worker/aoa_actions.py", "_wait_adb_state"): (CONDITION, "waits for one adb state", "worker/tests"),
     ("worker/aoa_semantics.py", "run_semantic_sequence"): (CONDITION, "runs one semantic step until its condition holds", "worker/tests"),
     ("worker/aoa_semantics.py", "wait_condition"): (CONDITION, "waits for one semantic condition", "worker/tests"),
     ("worker/aoa_session.py", "debug_steps"): (HEARTBEAT, "executes the steps of one AOA debug session", "worker/tests"),
+    ("worker/aoa_session.py", "prepare"): (CONDITION, "polls USB re-enumeration until a replacement AOA handle is ready or deadline expires", "worker/tests"),
     ("worker/app.py", "run"): (PROCESS_MAIN, "Worker process main loop: register, heartbeat, poll and ack commands", "worker/tests"),
     ("worker/command_events.py", "_run"): (PUMP, "ordered batch uploader of the command event queue", "worker/tests"),
     ("worker/device_actions.py", "flash_firmware"): (OPERATION_POLL, "reports progress while one burn is in flight", "worker/tests"),

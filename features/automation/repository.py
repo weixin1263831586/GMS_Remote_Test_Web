@@ -26,7 +26,7 @@ from features.automation.run_history import (
 from foundation.database import sqlite_transaction
 from foundation.sqlite_store import SqliteStore
 from foundation.task_lifecycle import idempotency_key, validate_transition
-from foundation.task_mirror import (
+from foundation.task_runtime.mirror import (
     bound_task_registry,
     flush_task_outbox,
     reconcile_task_outbox_conflict,
@@ -494,7 +494,7 @@ class AutomationStore(AutomationSchemaMixin, AutomationEventStoreMixin, SqliteSt
     @staticmethod
     def _record_terminal_receipt(run: dict[str, Any]) -> None:
         """Best-effort diagnosis receipt. The run row is already committed."""
-        from features.diagnosis import record_diagnosis_observation
+        from foundation.diagnosis import record_diagnosis_observation
 
         run_id = str(run.get("id") or "").strip()
         record_diagnosis_observation(

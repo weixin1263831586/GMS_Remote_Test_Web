@@ -165,7 +165,7 @@
   }
 }
 .tech-dialog .modal-info-text { padding: 8px 10px; border-radius: 7px;  line-height: 1.7; }
-.tech-dialog .tech-notice { display: flex; align-items: center; gap: var(--ui-spacing-md); margin-top: 10px; padding: 8px 10px; background: var(--card-bg); border-left: 3px solid var(--warning-color); border-radius: 7px; color: var(--warning-color);  }
+.tech-dialog .tech-notice { display: flex; align-items: center; gap: var(--ui-spacing-md); margin-top: var(--ui-form-note-gap); padding: 8px 10px; background: var(--card-bg); border-left: 3px solid var(--warning-color); border-radius: 7px; color: var(--warning-color);  }
 .tech-dialog .tech-notice .ui-icon { flex: none; width: 20px; height: 20px; color: var(--tech-bright); }
 @media(max-width: 800px) {
   .tech-dialog .tech-form-grid { grid-template-columns: 1fr; }
@@ -280,6 +280,7 @@
     grid-template-columns: subgrid;
     align-items: center;
     column-gap: var(--ui-spacing-sm);
+    row-gap: var(--ui-field-help-gap);
   }
   .tech-dialog .tech-aligned-fields > .tech-field-card > .tech-form-help { grid-column: 3; }
   .tech-dialog .tech-aligned-fields > .tech-field-card > label:not(:has(input)) {
@@ -299,6 +300,8 @@
     display: grid;
     grid-template-columns: var(--tech-field-glyph-size) minmax(0,1fr);
     align-items: center;
+    column-gap: var(--ui-spacing-sm);
+    row-gap: var(--ui-field-help-gap);
   }
   .tech-dialog .tech-aligned-fields > .tech-field-card.tech-structured-row > :is(input:not([type=hidden]),select,textarea,.password-input-wrap,.input-with-btn,.tech-form-help) {
     grid-column: 1 / -1;

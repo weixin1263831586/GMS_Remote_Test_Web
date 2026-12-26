@@ -7,7 +7,7 @@ import zlib
 from pathlib import PurePosixPath
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
-from foundation.document_parser import CorruptDocumentError, DocumentTooLargeError
+from foundation.documents.parser import CorruptDocumentError, DocumentTooLargeError
 
 
 MAX_MEMBERS = 512

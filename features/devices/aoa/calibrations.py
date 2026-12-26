@@ -22,7 +22,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from foundation.aoa_calibration import TouchMapping, context_matches
+from foundation.aoa.calibration import TouchMapping, context_matches
 from foundation.error_model import ApiError
 from foundation.sqlite_store import SqliteStore
 from foundation.timestamps import utc_iso
@@ -83,7 +83,7 @@ class AoaCalibrationStore(SqliteStore):
             raise ApiError.invalid_semantics("AOA calibration requires an owner")
         try:
             mapping = TouchMapping.from_dict(mapping.to_dict())
-            from foundation.aoa_calibration import complete_context
+            from foundation.aoa.calibration import complete_context
 
             context = mapping.context
             if (not context.get("model") or not context.get("release")

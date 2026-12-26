@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from foundation.aoa_semantics import compile_plan
+from foundation.aoa.semantics import compile_plan
 from tests.aoa_semantic_fixtures import certificate, reference, semantic_template
 from worker import aoa_actions, aoa_control
 from worker.aoa_observation import ObservationUnavailableError, Observer, capture_binding, capture_fingerprint

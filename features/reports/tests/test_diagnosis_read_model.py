@@ -13,7 +13,7 @@ import unittest.mock
 from features.reports.diagnosis_read_model import (
     read_model_from_report_diagnosis,
 )
-from foundation.diagnosis_read_model import validate_diagnosis_read_model
+from foundation.diagnosis.read_model import validate_diagnosis_read_model
 
 
 def _diagnosis() -> dict:

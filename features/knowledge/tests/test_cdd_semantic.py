@@ -44,7 +44,7 @@ def test_unconfigured_embedding_keeps_lexical_behavior(tmp_path, monkeypatch):
 def test_public_scheduler_resumes_batches_and_rotates_after_failure(tmp_path, monkeypatch):
     from datetime import datetime, timedelta, timezone
 
-    import features.retrieval as retrieval
+    import foundation.retrieval as retrieval
     from features.knowledge.external import web_sources
 
     config = {"retrieval": {"auto_index_public_cdd": True}}
@@ -152,7 +152,7 @@ def test_wiki_scheduler_shares_budget_and_requires_current_approval(tmp_path, mo
     from types import SimpleNamespace
     from unittest.mock import Mock
 
-    import features.retrieval as retrieval
+    import foundation.retrieval as retrieval
     from features.knowledge.external import federation, web_sources
 
     provider = WebKnowledgeProvider(tmp_path / "web.sqlite3")

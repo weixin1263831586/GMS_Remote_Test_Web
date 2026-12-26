@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import re
 
-from foundation import cluster_port
 from foundation.error_model import ApiError
+from foundation.ports import cluster as cluster_port
 from foundation.task_lifecycle import is_terminal
 
 

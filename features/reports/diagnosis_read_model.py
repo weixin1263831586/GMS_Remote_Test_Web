@@ -3,7 +3,7 @@
 ``diagnose_report_failure`` 的编排结果是 reports 域原生的平铺 dict
 （ai_result / source_search_results / knowledge_base_results /
 system_background_results / suite_target / mainline_exemptions ...）。
-本适配器在 serve 时刻把它投影成 ``foundation.diagnosis_read_model``
+本适配器在 serve 时刻把它投影成 ``foundation.diagnosis.read_model``
 的 canonical 形状：CLI / MCP / Assistant 消费 ``read_model`` 章节，
 Web 仍直接渲染原生字段，两套形状不再各自演化。
 
@@ -17,8 +17,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from foundation.diagnosis_gate import report_conclusion_gate
-from foundation.diagnosis_read_model import (
+from foundation.diagnosis.gate import report_conclusion_gate
+from foundation.diagnosis.read_model import (
     build_conclusion,
     build_diagnosis_read_model,
     build_failure_cluster_stub,

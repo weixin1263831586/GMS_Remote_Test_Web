@@ -452,7 +452,7 @@ class AuthApiTests(AuthApiMixin, unittest.TestCase):
         )
         self.client.post("/api/auth/logout")
 
-        with patch("features.auth.rate_limit.AUTH_MAX_ACCOUNT_IP_FAILURES", 2):
+        with patch("foundation.auth.rate_limit.AUTH_MAX_ACCOUNT_IP_FAILURES", 2):
             first = self.client.post(
                 "/api/auth/login",
                 json={"username": "admin", "password": "wrong-password"},

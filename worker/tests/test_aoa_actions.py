@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from foundation import aoa_profile
-from foundation.aoa_profile import (
+from foundation.aoa import profile as aoa_profile
+from foundation.aoa.profile import (
     AOA_TOUCH_MAX_X,
     AOA_TOUCH_MAX_Y,
     key_report,
@@ -103,7 +103,7 @@ def test_key_repeat_count_is_bounded():
 def test_key_repeat_counts_toward_runtime_budget():
     # 每键 2 个 HID 事件 ×~120ms 计入 300s 预算；步骤上限 64 先触顶时
     # 同样拒绝。单条命令按 32 键 ×~120ms + 间隔计费（~4.8s）。
-    from foundation.aoa_profile import _estimate_runtime_ms
+    from foundation.aoa.profile import _estimate_runtime_ms
 
     parsed = parse_profile_commands(["key 32*ENTER"])
     assert _estimate_runtime_ms(parsed[0]) >= 32 * 120
@@ -266,7 +266,7 @@ def test_record_uses_measured_calibration(monkeypatch):
     monkeypatch.setattr(aoa_actions, "_display_size", lambda _serial: (800, 1280))
     monkeypatch.setattr(aoa_actions, "_adb_run",
                         lambda _serial, *args: FakeCompleted())
-    from foundation.aoa_calibration import five_point_calibration_points, mapping_from_samples
+    from foundation.aoa.calibration import five_point_calibration_points, mapping_from_samples
 
     measured = mapping_from_samples("pointer",
         [((x, y), (x * 2.2, y * 2.2)) for x, y in five_point_calibration_points(360, 640)],
@@ -295,7 +295,7 @@ def test_record_uses_measured_calibration(monkeypatch):
 
 def test_record_uses_affine_mapping_for_profile_commands(monkeypatch):
     """Profile recording must use the five-point affine mapping, not only scales."""
-    from foundation.aoa_calibration import five_point_calibration_points, mapping_from_samples
+    from foundation.aoa.calibration import five_point_calibration_points, mapping_from_samples
 
     class FakeCompleted:
         returncode = 0
@@ -664,7 +664,7 @@ def test_adb_state_accepts_usb_port_with_and_without_prefix(monkeypatch):
 
 
 def test_long_click_runtime_includes_hold_and_pacing():
-    from foundation.aoa_profile import _estimate_runtime_ms
+    from foundation.aoa.profile import _estimate_runtime_ms
 
     assert _estimate_runtime_ms(parse_profile_commands(["longClick 1 1"])[0]) >= 2000
     with pytest.raises(ValueError):

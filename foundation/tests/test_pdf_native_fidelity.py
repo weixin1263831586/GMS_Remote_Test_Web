@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from foundation import pdf_native_fidelity as fidelity
+from foundation.documents import pdf_native_fidelity as fidelity
 
 
 def _box_model(bounds):
@@ -96,7 +96,7 @@ def test_boxed_code_kind_supports_single_line_and_promptless_commands():
 
 
 def test_postprocess_pdf_markdown_trims_overexpanded_links_and_cjk_spaces():
-    from foundation.document_parser import _postprocess_pdf_markdown
+    from foundation.documents.parser import _postprocess_pdf_markdown
 
     raw = (
         '本文档不对信息 和内容的准确性提供保 证。\n\n'
@@ -166,7 +166,7 @@ def test_reconcile_page_headings_aligns_bookmarks_and_demotes_body_sized_false_h
 
 
 def test_inference_threads_scales_with_cpu_and_respects_env(monkeypatch):
-    from foundation import document_parser
+    from foundation.documents import parser as document_parser
 
     monkeypatch.delenv('GMS_PDF_NUM_THREADS', raising=False)
     monkeypatch.setattr(document_parser.os, 'cpu_count', lambda: 16)
@@ -182,7 +182,7 @@ def test_inference_threads_scales_with_cpu_and_respects_env(monkeypatch):
 def test_is_clean_digital_pdf_gates_images_broken_text_and_force_env(tmp_path, monkeypatch):
     import sys
 
-    from foundation import document_parser
+    from foundation.documents import parser as document_parser
 
     pdf_file = tmp_path / 'sample.pdf'
     pdf_file.write_bytes(b'%PDF-1.4\n')
@@ -244,7 +244,7 @@ def test_is_clean_digital_pdf_gates_images_broken_text_and_force_env(tmp_path, m
 
 
 def test_parse_local_disables_ocr_and_pictures_for_clean_digital_pdf(tmp_path, monkeypatch):
-    from foundation import document_parser
+    from foundation.documents import parser as document_parser
 
     pdf_file = tmp_path / 'digital.pdf'
     pdf_file.write_bytes(b'%PDF-1.4\n')
@@ -320,7 +320,7 @@ def test_reconcile_page_headings_uses_doc_body_height_and_demotes_colon_leadins(
 
 
 def test_postprocess_pdf_markdown_shifts_headings_and_trims_wrapped_urls():
-    from foundation.document_parser import _postprocess_pdf_markdown
+    from foundation.documents.parser import _postprocess_pdf_markdown
 
     raw = (
         '## 认证概览\n\n'
@@ -750,7 +750,7 @@ def test_merge_split_paragraphs_repairs_intra_sentence_and_intra_identifier_spli
 
 
 def test_postprocess_pdf_markdown_repairs_split_links_table_urls_underscores_entities_and_noise():
-    from foundation.document_parser import _postprocess_pdf_markdown
+    from foundation.documents.parser import _postprocess_pdf_markdown
 
     raw = (
         'https://[support.google.com/androidpartners_gms/answer/9027630?hl=en](https://support.google.com/androidpartners_gms/answer/9027630?hl=en)\n\n'
@@ -931,7 +931,7 @@ def test_repair_interleaved_path_split_untangles_p13_list_interleave():
 
 
 def test_merge_split_fragments_handles_torn_underscore_and_path_and_wildcard_escaping():
-    from foundation.document_parser import _postprocess_pdf_markdown
+    from foundation.documents.parser import _postprocess_pdf_markdown
 
     assert fidelity._should_merge_split_fragments(
         '（7）Enabled 和 vts_virtual_ab_test 报错：需要启用虚拟 A/B 和压缩虚拟 A/B，保证属性 ro.virtual_',
@@ -1064,7 +1064,7 @@ def test_boxed_code_kind_recognizes_english_error_messages_and_symbol_checklists
 
 
 def test_stitch_cross_page_code_fences_merges_only_proven_continuations():
-    from foundation.document_parser import _stitch_cross_page_code_fences
+    from foundation.documents.parser import _stitch_cross_page_code_fences
 
     split_brace = (
         '## PDF 第 62 页\n\n'
@@ -1348,7 +1348,7 @@ def test_restore_boxed_lines_recovers_indentation_from_inter_glyph_gap_and_wrapp
 
 
 def test_stitch_cross_page_fences_joins_test_module_and_qualified_case():
-    from foundation.document_parser import _stitch_cross_page_code_fences
+    from foundation.documents.parser import _stitch_cross_page_code_fences
 
     split_tests = (
         '## PDF 第 65 页\n\n'
@@ -1366,7 +1366,7 @@ def test_stitch_cross_page_fences_joins_test_module_and_qualified_case():
 
 
 def test_clean_prose_escapes_nested_brackets_inside_markdown_link():
-    from foundation.document_parser import _clean_prose_line
+    from foundation.documents.parser import _clean_prose_line
 
     raw = '[GMS 认证要求 SN 码匹配正则表达式 ^[A-Za-z0-9]+$ ，不能包含符号：](https://source.android.com/docs/cdd)'
     cleaned = _clean_prose_line(raw)

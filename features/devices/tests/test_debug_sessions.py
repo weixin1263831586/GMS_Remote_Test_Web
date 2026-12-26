@@ -46,7 +46,7 @@ def environment(tmp_path, monkeypatch):
         data_root=repository.db_path.parent,
         claims=repository.claims,
     )
-    monkeypatch.setattr("foundation.cluster_port.get_cluster_service", lambda: cluster)
+    monkeypatch.setattr("foundation.ports.cluster.get_cluster_service", lambda: cluster)
     auth = AuthService(tmp_path / "auth.sqlite3")
     auth.initialize()
     owner = auth.create_user("debugger", "test-fixture-password", role="admin")

@@ -18,7 +18,7 @@ from foundation.task_lifecycle import (
     register_task_kind,
     validate_transition,
 )
-from foundation.task_mirror import (
+from foundation.task_runtime.mirror import (
     bound_task_registry,
     flush_task_outbox,
     quarantined_outbox_head,

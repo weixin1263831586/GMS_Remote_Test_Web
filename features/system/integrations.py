@@ -42,7 +42,7 @@ from foundation.error_model import ApiError, record_internal_error
 from foundation.errors import handle_api_errors
 from foundation.processes import run_checked_command
 from foundation.responses import error_response, success_response
-from foundation.ssh_connection import acquire_ssh_async
+from foundation.ssh_runtime.connection import acquire_ssh_async
 
 
 logger = logging.getLogger(__name__)
@@ -312,7 +312,7 @@ async def ping_route_test(request: Request):
                 async with ssh_manager.async_optional_connection(config) as ssh:
                     if ssh:
                         # 从测试主机ping客户端IP（统一 SSHExecutor 执行层）
-                        from foundation.ssh_executor import ssh_executor
+                        from foundation.ssh_runtime.executor import ssh_executor
 
                         ping_result = await ssh_executor.run_async(
                             ssh, f"ping -c 3 -W 2 {client_ip}", timeout=10,

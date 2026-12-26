@@ -493,12 +493,16 @@ def _render_docs_envelope(text: str) -> str:
 def _load_catalog(force: bool = False) -> dict[str, Any] | None:
     """Load and cache the CLI command/safety catalog (name -> descriptor).
 
-    A failed refresh invalidates the previous dispatch metadata.
+    Reads ``cli/command-registry.json`` directly in-process when present to
+    avoid spawning Bash + Python + jq on cold start, falling back to
+    ``gms-rt-system-commands`` only when the static registry file is absent
+    (for example in stubbed test harnesses).
     """
     cache = _CATALOG_CACHE
     now = time.monotonic()
+    registry_path = cli_script().with_name("cli").joinpath("command-registry.json")
     try:
-        stat = cli_script().with_name("cli").joinpath("command-registry.json").stat()
+        stat = registry_path.stat()
         stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
     except OSError:
         stamp = None
@@ -509,6 +513,27 @@ def _load_catalog(force: bool = False) -> dict[str, Any] | None:
         and now - cache["loaded_at"] < SAFETY_CACHE_TTL_SECONDS
     ):
         return cache["commands"]
+
+    if stamp is not None and registry_path.is_file():
+        try:
+            commands = json.loads(registry_path.read_text(encoding="utf-8"))
+            if not isinstance(commands, list) or not commands:
+                raise ValueError("command-registry.json must be a non-empty list")
+            catalog = {
+                item["name"]: item
+                for item in commands
+                if isinstance(item, dict) and item.get("name")
+            }
+            if not catalog or len(catalog) != len(commands):
+                raise ValueError("invalid command catalog")
+            cache["commands"] = catalog
+            cache["loaded_at"] = now
+            cache["registry_stamp"] = stamp
+            return catalog
+        except (OSError, ValueError, KeyError, TypeError):
+            cache["commands"] = None
+            return None
+
     text, is_error = run_cli("gms-rt-system-commands")
     try:
         payload = json.loads(text)

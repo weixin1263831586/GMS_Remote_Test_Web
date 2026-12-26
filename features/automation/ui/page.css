@@ -231,7 +231,7 @@ html[data-automation-initial-pane="ops"] #workflow-pane-ops { display: block !im
     overflow: auto;
 }
 .stack { display: grid; gap: var(--ui-spacing-md); }
-label { display: grid; gap: var(--ui-spacing-xs); color: var(--muted); }
+label { display: grid; gap: var(--ui-field-help-gap); color: var(--muted); }
 input, select, textarea { width: 100%; }
 input:disabled, select:disabled, button:disabled {
     cursor: not-allowed;
@@ -242,6 +242,9 @@ input:disabled, select:disabled, button:disabled {
     color: var(--subtle);
 
     line-height: 1.35;
+}
+.compact-stack > .field-status:not(:first-child) {
+    margin-top: calc(var(--ui-field-help-gap) - var(--ui-spacing-sm));
 }
 .field-status.loading { color: var(--primary-hover); }
 .field-status.ready { color: var(--ok); }
@@ -1107,7 +1110,6 @@ body.overlay-open { overflow: hidden; }
 .history-pager > span { color: var(--muted); }
 .history-pager label { display: flex; align-items: center; gap: var(--ui-spacing-xs); margin-right: auto; }
 .history-pager select { width: auto; }
-.history-help { color: var(--muted);  margin: 8px 0 12px; }
 .test-outcome { display: inline-flex; align-items: center; border: 1px solid currentColor; border-radius: 12px; padding: 3px 8px;  }
 .test-outcome.passed { color: var(--success-color); }
 .test-outcome.failed { color: var(--danger-color); }

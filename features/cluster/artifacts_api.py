@@ -23,7 +23,7 @@ from foundation.files import (
     open_regular_file,
 )
 from foundation.private_config import atomic_binary_output
-from foundation.uploads import stream_merge_chunks
+from foundation.transfer.uploads import stream_merge_chunks
 
 from .api import _authenticate, service
 from .config import configured_max_bytes

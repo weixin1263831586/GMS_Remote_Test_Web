@@ -111,7 +111,6 @@ html[data-ui-type-root="automation"] textarea { font-family: var(--ui-type-font-
 html[data-ui-type-root="automation"] .create-run-button { font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="automation"] .stage-nav-label { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="automation"] .empty-state { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="automation"] .section-label { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="automation"] .log-search { font-family: var(--ui-type-font-mono); }
 html[data-ui-type-root="automation"] .log-view { font-family: var(--ui-type-font-mono); font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="automation"] .build-job-source { font-size: var(--ui-type-size-small); }

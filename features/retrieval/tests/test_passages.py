@@ -1,4 +1,4 @@
-from features.retrieval import passage_match, split_document
+from foundation.retrieval import passage_match, split_document
 
 
 def test_heading_paths_and_offsets_ignore_fenced_headings():

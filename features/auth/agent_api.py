@@ -11,6 +11,7 @@ import json
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from foundation.auth.constants import AGENT_SCOPES, CurrentUser
 from foundation.error_model import ApiError
 from foundation.responses import error_response
 
@@ -21,7 +22,6 @@ from .access import (
     require_elevated_admin,
     require_role,
 )
-from .constants import AGENT_SCOPES, CurrentUser
 from .service import auth_service
 
 

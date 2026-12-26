@@ -30,11 +30,12 @@ from features.auth import (
     require_human_principal,
     validate_websocket_request,
 )
-from foundation import aoa_profile, cluster_port
-from foundation.aoa_calibration import TouchMapping
-from foundation.aoa_hid_mode import profile_hid_options
-from foundation.cluster_port import device_claims, get_local_worker_id
+from foundation.aoa import profile as aoa_profile
+from foundation.aoa.calibration import TouchMapping
+from foundation.aoa.hid_mode import profile_hid_options
 from foundation.error_model import ApiError
+from foundation.ports import cluster as cluster_port
+from foundation.ports.cluster import device_claims, get_local_worker_id
 from foundation.private_config import atomic_write_json
 
 from .. import scrcpy_stream
@@ -200,7 +201,7 @@ def create_profile(request: Request, body: dict[str, Any]):
 def list_profiles(request: Request):
     user, store = _store_for(request)
     include_all = user.role == "admin" and request.query_params.get("all") == "1"
-    from foundation.aoa_recovery_policy import RECOVERY_SCENES, recovery_scene, recovery_stages
+    from foundation.aoa.recovery_policy import RECOVERY_SCENES, recovery_scene, recovery_stages
 
     profiles = store.list_profiles(principal_owner_id(request), include_all)
     stage = request.query_params.get("stage")

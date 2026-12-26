@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from foundation.aoa_calibration import TouchMapping
+from foundation.aoa.calibration import TouchMapping
 from worker import aoa_actions
 from worker.tests.test_aoa_actions import _stall_device_factory, _stall_usb
 

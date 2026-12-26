@@ -22,9 +22,8 @@ from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, Response
 
 from features.auth import require_elevated_admin, require_human_principal, require_human_principal_when_auth_required
-from features.kkagent import model_catalog_fingerprint
-from features.retrieval import embedding_configuration_issue
-from foundation.document_parser import DocumentParseError, document_api_error
+from foundation.ai import model_catalog_fingerprint
+from foundation.documents import DocumentParseError, document_api_error
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
 from foundation.evidence_delivery import (
@@ -42,8 +41,9 @@ from foundation.files import (
 from foundation.redaction import redact_sensitive_data
 from foundation.request_cancel import request_cancellation
 from foundation.responses import error_response, success_response
+from foundation.retrieval import embedding_configuration_issue
 from foundation.tasks import run_owned_thread
-from foundation.uploads import save_upload_to_path
+from foundation.transfer.uploads import save_upload_to_path
 
 from .evidence_bundle import retrieve_personal_bundle
 from .markdown_bundle import bundle_assets, read_bundle_asset

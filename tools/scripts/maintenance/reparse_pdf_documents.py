@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from features.knowledge.parsers import parse_file
 from features.knowledge.storage import POLICY_IMPORT_SOURCE, POLICY_IMPORT_TAG, file_sha256
 from foundation.database import connect_readonly
-from foundation.document_parser import MAX_PDF_BYTES, PDF_PARSER_REVISION, has_broken_text
+from foundation.documents.parser import MAX_PDF_BYTES, PDF_PARSER_REVISION, has_broken_text
 
 
 def candidates(db, owner, space):

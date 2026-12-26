@@ -78,8 +78,8 @@ class LocalWorkerBridge:
         return self.config.local_worker_id
 
     def _registration(self) -> dict[str, Any]:
+        from foundation.adb.proxy import capability_status
         from foundation.config import config_manager
-        from worker.adb_proxy import capability_status
 
         config = config_manager.load_config()
         ubuntu_user = config_manager.get_ubuntu_user(config)
@@ -136,7 +136,7 @@ class LocalWorkerBridge:
         if self._real_agent_active():
             return
         from features.devices import local_proxy_secret
-        from worker.adb_proxy import execute_adb_proxy_action, recover_managed_state
+        from foundation.adb.proxy import execute_adb_proxy_action, recover_managed_state
 
         try:
             recovery = recover_managed_state(secret=local_proxy_secret())

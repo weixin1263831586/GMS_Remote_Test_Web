@@ -29,8 +29,8 @@ from typing import Any
 from foundation.error_model import ApiError
 from foundation.task_execution import OwnedExecution
 from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, idempotency_key, register_task_kind
-from foundation.task_mirror import bound_task_registry
 from foundation.task_registry import TaskRegistryError
+from foundation.task_runtime.mirror import bound_task_registry
 from foundation.timestamps import try_parse_utc, utc_now
 
 

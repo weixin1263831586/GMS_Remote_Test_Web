@@ -11,7 +11,7 @@ from features.cluster.jobs.execution_spec import (
     resolve_gms_auto_script_path,
 )
 from foundation.error_model import ApiError
-from foundation.execution_spec import (
+from foundation.task_runtime.execution_spec import (
     ExecutionSpecError,
     build_device_args,
     build_preview_argv,

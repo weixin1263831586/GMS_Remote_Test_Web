@@ -3,7 +3,6 @@ from __future__ import annotations
 from fastapi import FastAPI
 
 from bootstrap.dependencies import _report_failure_analyzer_factory
-from bootstrap.dependencies import _universal_analyzer_factory as get_universal_analyzer
 from features import knowledge
 from features.apk import api as apk
 from features.apk.runtime import configure_runtime as configure_apk_runtime
@@ -48,7 +47,7 @@ from features.gerrit.service import query_gerrit_dual_mode
 from features.gms import api as gms_update_center
 from features.gms.radar import router as gms_update_radar_router
 from features.kkagent import config_api as model_config_api
-from features.knowledge.service import set_ask_analyzer_factory
+from features.mcp import api as mcp_gateway
 from features.ops import api as ops
 from features.redmine import api as redmine
 from features.redmine import apk_import_api as redmine_apk_import
@@ -119,11 +118,6 @@ from foundation.transfer import (
 )
 
 
-# 解耦 seam（test_feature_dependency_cycles）：knowledge.ask() 需要 assistant
-# 的 AI 分析器，但 knowledge 不得静态 import features.assistant。组合根
-# （本模块）注入工厂；接线前 ask() 自动走检索降级路径。
-set_ask_analyzer_factory(get_universal_analyzer)
-
 ALL_ROUTERS = [
     assistant.router,
     model_config_api.router,
@@ -155,6 +149,7 @@ ALL_ROUTERS = [
     ops.router,
     knowledge.router,
     knowledge.page_router,
+    mcp_gateway.router,
     redmine.router,
     redmine_statistics.router,
     redmine_knowledge.router,
@@ -351,6 +346,16 @@ def include_routes(app: FastAPI, templates, services=None) -> None:
                 config_path=build_config_path,
             )
         )
+    from features.assistant.executor import ActionExecutor
+    from features.assistant.route_invocation import UNSUPPORTED_DIRECT_TOOLS
+    from features.assistant.tools import registry as assistant_tool_registry
+
+    mcp_gateway.configure_mcp_gateway(
+        tool_registry=assistant_tool_registry,
+        executor_factory=ActionExecutor,
+        handler_names=ActionExecutor()._handlers.keys(),
+        unsupported_tools=UNSUPPORTED_DIRECT_TOOLS,
+    )
     init_templates(templates)
     app.state.shell_templates = templates
     for router in ALL_ROUTERS:

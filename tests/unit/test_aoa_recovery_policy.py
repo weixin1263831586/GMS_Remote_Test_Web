@@ -4,8 +4,8 @@ import copy
 import pytest
 
 from features.devices.aoa.calibrations import AoaCalibrationStore
-from foundation.aoa_calibration import context_matches, convert_commands, mapping_options
-from foundation.aoa_recovery_policy import (
+from foundation.aoa.calibration import context_matches, convert_commands, mapping_options
+from foundation.aoa.recovery_policy import (
     confirmed_firmware_replay,
     firmware_compatibility,
     require_firmware_digest,

@@ -21,7 +21,7 @@ async def test_permission_denial_precedes_evidence_collection(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_source_collection_precedes_model_and_is_not_version_proof(monkeypatch, tmp_path):
-    from features.diagnosis import DiagnosisRepository
+    from foundation.diagnosis import DiagnosisRepository
 
     repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
     monkeypatch.setattr(diagnosis_service, '_diagnosis_repository', lambda: repository)
@@ -125,7 +125,7 @@ async def test_cancel_during_receipt_creation_finalizes_committed_run(monkeypatc
     import asyncio
     import threading
 
-    from features.diagnosis import DiagnosisRepository
+    from foundation.diagnosis import DiagnosisRepository
 
     repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
     entered, proceed = threading.Event(), threading.Event()
@@ -172,8 +172,8 @@ async def test_cancel_request_stays_running_until_stop_is_confirmed(monkeypatch,
     import asyncio
     import threading
 
-    from features.diagnosis import DiagnosisRepository
     from foundation.database import connect_sqlite
+    from foundation.diagnosis import DiagnosisRepository
 
     repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
     started = asyncio.Event()
@@ -228,8 +228,8 @@ async def test_cancel_request_stays_running_until_stop_is_confirmed(monkeypatch,
 
 @pytest.mark.asyncio
 async def test_reclaimed_checkpoint_recollects_evidence_without_current_verifier(monkeypatch, tmp_path):
-    from features.diagnosis import DiagnosisRepository
     from foundation.database import connect_sqlite
+    from foundation.diagnosis import DiagnosisRepository
 
     repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
     report = {'id': 'rep-1', 'updated_at': '2026-12-10T00:00:00Z'}
@@ -354,7 +354,7 @@ def _wire_diagnosis_service(
 @pytest.mark.asyncio
 @pytest.mark.parametrize('source_changed', [False, True])
 async def test_interrupted_synthesis_is_reused_only_after_reproving_inputs(monkeypatch, tmp_path, source_changed):
-    from features.diagnosis import DiagnosisRepository
+    from foundation.diagnosis import DiagnosisRepository
 
     repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
     source_hit = {'project': 'android', 'path': 'Before.java', 'line': 10}
@@ -398,7 +398,7 @@ async def test_lost_lease_reaches_the_active_model_stop_predicate(monkeypatch, t
     import threading
     import time
 
-    from features.diagnosis import DiagnosisRepository
+    from foundation.diagnosis import DiagnosisRepository
     from foundation.tasks import LeaseLostError, TaskLeaseScope
 
     repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
@@ -428,7 +428,7 @@ async def test_unverifiable_provenance_records_do_not_authorize_reuse(monkeypatc
     """Neither an unverifiable marker nor a degraded read may vouch a receipt."""
     import uuid
 
-    from features.diagnosis import DiagnosisRepository
+    from foundation.diagnosis import DiagnosisRepository
 
     request = ReportDiagnosisRequest(test_name='Class#test', class_names=['Class'])
     monkeypatch.setattr(diagnosis_service.config_manager, 'load_config', lambda: {})
@@ -471,7 +471,7 @@ async def test_unverifiable_provenance_records_do_not_authorize_reuse(monkeypatc
 
 def test_unpinnable_batch_has_no_provenance_record():
     """A batch whose bytes cannot be pinned yields no record at all."""
-    from features.diagnosis import EvidenceBatch
+    from foundation.diagnosis import EvidenceBatch
 
     assert diagnosis_service._batch_provenance_record(
         'source', EvidenceBatch([{'path': 'Test.java', 'when': {1, 2}}], 'available'), owner_id='owner'
@@ -490,7 +490,7 @@ def test_unpinnable_batch_has_no_provenance_record():
 @pytest.mark.asyncio
 async def test_unserializable_batches_on_both_sides_do_not_authorize_reuse(monkeypatch, tmp_path):
     """Two runs whose batch values cannot be pinned are never the same evidence."""
-    from features.diagnosis import DiagnosisRepository
+    from foundation.diagnosis import DiagnosisRepository
 
     repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
     request = ReportDiagnosisRequest(test_name='Class#test', class_names=['Class'])
@@ -514,7 +514,7 @@ async def test_unserializable_batches_on_both_sides_do_not_authorize_reuse(monke
 @pytest.mark.asyncio
 async def test_both_runs_failed_do_not_authorize_reuse(monkeypatch, tmp_path):
     """A repeated dependency failure is not a re-proved observation."""
-    from features.diagnosis import DiagnosisRepository
+    from foundation.diagnosis import DiagnosisRepository
 
     repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
     request = ReportDiagnosisRequest(test_name='Class#test', class_names=['Class'])
@@ -537,7 +537,7 @@ async def test_both_runs_failed_do_not_authorize_reuse(monkeypatch, tmp_path):
 @pytest.mark.asyncio
 async def test_degraded_suite_target_does_not_authorize_reuse(monkeypatch, tmp_path):
     """A resolver fallback is a degraded collection, not re-provable evidence."""
-    from features.diagnosis import DiagnosisRepository
+    from foundation.diagnosis import DiagnosisRepository
 
     repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
     request = ReportDiagnosisRequest(test_name='Class#test', class_names=['Class'])
@@ -569,7 +569,7 @@ async def test_degraded_suite_target_does_not_authorize_reuse(monkeypatch, tmp_p
 @pytest.mark.asyncio
 async def test_revoked_source_after_receipt_does_not_reuse_or_leak(monkeypatch, tmp_path):
     """Revoked source access forces recollection and never leaks stored evidence."""
-    from features.diagnosis import DiagnosisRepository
+    from foundation.diagnosis import DiagnosisRepository
 
     repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
     request = ReportDiagnosisRequest(test_name='Class#test', class_names=['Class'])
@@ -603,7 +603,7 @@ async def test_legacy_receipt_observation_hides_stored_evidence_and_stages(monke
     """A pre-provenance receipt still returns status, never its stored bodies."""
     import uuid
 
-    from features.diagnosis import DiagnosisRepository
+    from foundation.diagnosis import DiagnosisRepository
 
     repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
     key = repository.begin(
@@ -653,7 +653,7 @@ async def test_receipt_without_collection_provenance_is_never_reused(monkeypatch
     """An older receipt predating collection-side provenance must recollect."""
     import uuid
 
-    from features.diagnosis import DiagnosisRepository
+    from foundation.diagnosis import DiagnosisRepository
 
     repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
     request = ReportDiagnosisRequest(test_name='Class#test', class_names=['Class'])
@@ -715,7 +715,7 @@ async def test_receipt_without_collection_provenance_is_never_reused(monkeypatch
 @pytest.mark.asyncio
 async def test_reuse_reread_failure_recollects_instead_of_serving(monkeypatch, tmp_path):
     """A live source that fails during the reuse re-read cannot vouch the receipt."""
-    from features.diagnosis import DiagnosisRepository
+    from foundation.diagnosis import DiagnosisRepository
 
     repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
     monkeypatch.setattr(diagnosis_service, '_diagnosis_repository', lambda: repository)
@@ -781,8 +781,8 @@ async def test_diagnosis_route_rejects_missing_reports_scope_before_service(monk
 async def test_diagnosis_route_reports_missing_required_evidence_as_unavailable(monkeypatch, tmp_path):
     import json
 
-    from features.diagnosis import DiagnosisRepository, EvidenceBatch
     from features.reports import analysis_api
+    from foundation.diagnosis import DiagnosisRepository, EvidenceBatch
 
     repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
     _wire_diagnosis_service(
@@ -806,7 +806,7 @@ async def test_diagnosis_route_reports_missing_required_evidence_as_unavailable(
 
 @pytest.mark.asyncio
 async def test_trusted_build_and_verified_claims_produce_confirmed_read_model(monkeypatch, tmp_path):
-    from features.diagnosis import DiagnosisRepository
+    from foundation.diagnosis import DiagnosisRepository
 
     repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
     monkeypatch.setattr(diagnosis_service, '_diagnosis_repository', lambda: repository)

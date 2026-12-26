@@ -26,7 +26,7 @@ from foundation.private_config import config_file_stamp, write_private_json
 from foundation.runtime_config_store import RuntimeConfigStore
 from foundation.runtime_env import env_get
 from foundation.runtime_settings import RuntimeSettings
-from foundation.ssh import find_device_host_password
+from foundation.ssh_runtime.client import find_device_host_password
 from foundation.timestamps import utc_iso
 
 

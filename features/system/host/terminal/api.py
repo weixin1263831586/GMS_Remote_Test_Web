@@ -13,9 +13,9 @@ from features.system.host.ssh import ssh_manager
 from foundation.config import config_manager
 from foundation.error_model import ApiError, record_internal_error
 from foundation.responses import error_response, success_response
-from foundation.ssh_connection import open_bulk_sftp_channel
+from foundation.ssh_runtime.connection import open_bulk_sftp_channel
 from foundation.transfer import get_active_transfer_store, upload_via_ssh
-from foundation.uploads import (
+from foundation.transfer.uploads import (
     TERMINAL_UPLOAD_SUBDIR,
     safe_upload_target_path,
     save_upload_to_path,

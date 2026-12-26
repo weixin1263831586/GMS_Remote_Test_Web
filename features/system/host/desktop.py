@@ -24,12 +24,12 @@ from features.auth import (
 from features.system.host.novnc_access import novnc_access_service
 from features.system.host.vnc import NOVNC_WEB_PORT, VNC_PORT, vnc_manager
 from features.system.models import VNCStartRequest
-from foundation import cluster_port
 from foundation.cache import TTLCache
-from foundation.cluster_port import worker_record
 from foundation.config import config_manager
 from foundation.error_model import ApiError, record_internal_error
 from foundation.outbound_aiohttp import create_async_http_session
+from foundation.ports import cluster as cluster_port
+from foundation.ports.cluster import worker_record
 from foundation.responses import error_response, success_response
 from foundation.runtime_env import env_get
 from foundation.tasks import run_in_bulkhead
@@ -823,7 +823,7 @@ async def cluster_novnc_websockify_proxy(websocket: WebSocket, worker_id: str):
     try:
         with websocket_registry.acquire_route_slot("novnc", limit=VNC_MAX_CONNECTIONS):
             await websocket.accept(subprotocol=subprotocol)
-            from foundation.cluster_port import worker_tokens
+            from foundation.ports.cluster import worker_tokens
 
             worker_token = worker_tokens().get(worker_id, "")
             if not worker_token:

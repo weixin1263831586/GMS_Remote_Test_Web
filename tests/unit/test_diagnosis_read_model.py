@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import unittest
 
-from foundation.diagnosis_read_model import (
+from foundation.diagnosis.read_model import (
     CONCLUSION_STATUSES,
     DIAGNOSIS_READ_MODEL_SCHEMA_VERSION,
     build_conclusion,

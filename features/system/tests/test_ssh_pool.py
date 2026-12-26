@@ -2,7 +2,7 @@ import asyncio
 from unittest.mock import MagicMock, patch
 
 from features.system.host.ssh import SSHAsyncManager, SSHManager
-from foundation.ssh_pool import connection_pool_key, ssh_transport
+from foundation.ssh_runtime.pool import connection_pool_key, ssh_transport
 
 
 def _park(manager, client, config):
@@ -114,7 +114,7 @@ def test_key_auth_falls_back_to_agent_and_default_keys_when_configured_key_is_mi
 
     with (
         patch('features.system.host.ssh.paramiko.SSHClient', return_value=client),
-        patch('foundation.ssh_connection.configure_strict_host_keys'),
+        patch('foundation.ssh_runtime.connection.configure_strict_host_keys'),
         patch.object(manager, '_load_ssh_key', return_value=None),
     ):
         result = manager.create_connection({
@@ -174,7 +174,7 @@ def test_stream_reading_uses_stderr_api_for_stderr():
     """
     import paramiko
 
-    from foundation.ssh_executor import ssh_executor
+    from foundation.ssh_runtime.executor import ssh_executor
 
     channel = MagicMock(spec=paramiko.Channel)
     # ready 直到数据被消费；进程已退出（exit ready 恒真）。
@@ -218,7 +218,7 @@ def test_stream_reading_uses_stderr_api_for_stderr():
 def test_stream_reading_uses_stdout_api_for_stdout():
     import paramiko
 
-    from foundation.ssh_executor import ssh_executor
+    from foundation.ssh_runtime.executor import ssh_executor
 
     channel = MagicMock(spec=paramiko.Channel)
     channel.exit_status_ready.return_value = True
@@ -354,7 +354,7 @@ def test_pool_explicit_port_matches_connection_creation_and_isolates_targets():
     config = {'host': 'host-a:22', 'port': 2222, 'username': 'tester', 'password': 'secret'}
     with (
         patch('features.system.host.ssh.paramiko.SSHClient', return_value=client),
-        patch('foundation.ssh_connection.configure_strict_host_keys'),
+        patch('foundation.ssh_runtime.connection.configure_strict_host_keys'),
     ):
         assert manager.create_connection(config) is client
     assert client._gms_pool_key == connection_pool_key('host-a', 2222, 'tester', config)
@@ -390,7 +390,7 @@ def test_ssh_failed_connection_closes_client():
     client.connect.side_effect = OSError('offline')
     with (
         patch('features.system.host.ssh.paramiko.SSHClient', return_value=client),
-        patch('foundation.ssh_connection.configure_strict_host_keys'),
+        patch('foundation.ssh_runtime.connection.configure_strict_host_keys'),
     ):
         assert manager.create_connection({'host': 'host-a', 'username': 'tester', 'password': 'pw'}) is None
     client.close.assert_called_once_with()
@@ -416,7 +416,7 @@ def test_async_ssh_failed_connection_closes_client():
     client.connect.side_effect = OSError("offline")
     with (
         patch('features.system.host.ssh.paramiko.SSHClient', return_value=client),
-        patch('foundation.ssh_connection.configure_strict_host_keys'),
+        patch('foundation.ssh_runtime.connection.configure_strict_host_keys'),
     ):
         result = asyncio.run(SSHAsyncManager(manager).execute_command_simple(
             "host-a", "tester", "pw", "whoami"
@@ -447,18 +447,18 @@ def test_changed_password_cannot_reuse_existing_authenticated_client():
 
 
 def test_pool_capacity_and_idle_expiry():
-    from foundation.ssh_pool import SSHConnectionPool
+    from foundation.ssh_runtime.pool import SSHConnectionPool
     pool = SSHConnectionPool(capacity=1, per_target=1, idle_seconds=10)
     first, second = MagicMock(), MagicMock()
     first._gms_pool_key = ("host-a", 22, "user", "old")
     second._gms_pool_key = ("host-b", 22, "user", "new")
-    with patch("foundation.ssh_pool.time.monotonic", return_value=0):
+    with patch("foundation.ssh_runtime.pool.time.monotonic", return_value=0):
         first_lease = pool.checkout(first._gms_pool_key, lambda: first, lambda _: True)
         pool.release(first_lease)
         second_lease = pool.checkout(second._gms_pool_key, lambda: second, lambda _: True)
         pool.release(second_lease)
     first.close.assert_called_once()
-    with patch("foundation.ssh_pool.time.monotonic", return_value=11):
+    with patch("foundation.ssh_runtime.pool.time.monotonic", return_value=11):
         pool.prune()
     second.close.assert_called_once()
     assert pool.idle_count == 0
@@ -480,7 +480,7 @@ def test_pool_counts_connecting_leases_and_closes_late_results_after_shutdown():
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
-    from foundation.ssh_pool import SSHConnectionPool
+    from foundation.ssh_runtime.pool import SSHConnectionPool
 
     pool = SSHConnectionPool(capacity=1, per_target=1)
     ready, proceed = Event(), Event()
@@ -505,7 +505,7 @@ def test_pool_counts_connecting_leases_and_closes_late_results_after_shutdown():
 
 
 def test_pool_capacity_includes_idle_connections_and_evicts_before_open():
-    from foundation.ssh_pool import SSHConnectionPool
+    from foundation.ssh_runtime.pool import SSHConnectionPool
 
     pool = SSHConnectionPool(capacity=1, per_target=1)
     first, second = MagicMock(), MagicMock()
@@ -528,7 +528,7 @@ def test_pool_capacity_includes_idle_connections_and_evicts_before_open():
 
 
 def test_pool_target_budget_includes_all_credential_versions():
-    from foundation.ssh_pool import SSHConnectionPool
+    from foundation.ssh_runtime.pool import SSHConnectionPool
 
     pool = SSHConnectionPool(capacity=4, per_target=1)
     old, new = MagicMock(), MagicMock()
@@ -555,7 +555,7 @@ def test_pool_does_not_open_during_retired_transport_close():
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
-    from foundation.ssh_pool import SSHConnectionPool
+    from foundation.ssh_runtime.pool import SSHConnectionPool
 
     pool = SSHConnectionPool(capacity=1, per_target=1, idle_seconds=1)
     client = MagicMock()
@@ -567,12 +567,12 @@ def test_pool_does_not_open_during_retired_transport_close():
         assert proceed.wait(3)
 
     client.close.side_effect = close
-    with patch("foundation.ssh_pool.time.monotonic", return_value=0):
+    with patch("foundation.ssh_runtime.pool.time.monotonic", return_value=0):
         leased = pool.checkout(client._gms_pool_key, lambda: client, lambda _: True)
         pool.release(leased)
     try:
         with ThreadPoolExecutor(max_workers=1) as executor, patch(
-            "foundation.ssh_pool.time.monotonic", return_value=2,
+            "foundation.ssh_runtime.pool.time.monotonic", return_value=2,
         ):
             future = executor.submit(pool.prune)
             try:
@@ -589,7 +589,7 @@ def test_pool_does_not_open_during_retired_transport_close():
 
 
 def test_stale_ssh_lease_cannot_release_the_current_borrower():
-    from foundation.ssh_pool import SSHConnectionPool
+    from foundation.ssh_runtime.pool import SSHConnectionPool
 
     pool = SSHConnectionPool(capacity=2, per_target=2)
     client = MagicMock()
@@ -608,7 +608,7 @@ def test_stale_ssh_lease_cannot_release_the_current_borrower():
 
 
 def test_stale_ssh_lease_cannot_close_current_or_idle_transport():
-    from foundation.ssh_pool import SSHConnectionPool, close_ssh
+    from foundation.ssh_runtime.pool import SSHConnectionPool, close_ssh
 
     pool = SSHConnectionPool(capacity=1, per_target=1)
     client = MagicMock()
@@ -634,7 +634,7 @@ def test_stale_ssh_lease_cannot_close_current_or_idle_transport():
 
 
 def test_raw_close_cannot_drop_idle_or_current_transport():
-    from foundation.ssh_pool import SSHConnectionPool, close_ssh, ssh_transport
+    from foundation.ssh_runtime.pool import SSHConnectionPool, close_ssh, ssh_transport
 
     pool = SSHConnectionPool(capacity=1, per_target=1)
     client = MagicMock()

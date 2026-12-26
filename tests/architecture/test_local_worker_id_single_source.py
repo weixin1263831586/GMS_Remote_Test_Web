@@ -1,14 +1,14 @@
 """Guard: the default Controller Worker ID must stay out of business logic.
 
 ``ats-worker-controller`` is only the *default* value of
-``foundation.cluster_port.DEFAULT_LOCAL_WORKER_ID``. Deployments may configure
+``foundation.ports.cluster.DEFAULT_LOCAL_WORKER_ID``. Deployments may configure
 a different ``local_worker_id`` in the cluster config, so any business code
 that compares a worker ID against the literal silently breaks ownership,
 report-host fallbacks and shell targeting for those deployments.
 
 Allowed locations are exactly: the constant definition itself (foundation),
 config/example fixtures, scripts, tooling, and tests. Python business modules
-must use ``foundation.cluster_port.get_local_worker_id()`` instead; client
+must use ``foundation.ports.cluster.get_local_worker_id()`` instead; client
 scripts keep the literal only as a bootstrap-missing last resort.
 """
 
@@ -21,9 +21,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HARDCODED_WORKER_ID = "ats-worker-controller"
 
-# Business code must route through foundation.cluster_port.get_local_worker_id().
+# Business code must route through foundation.ports.cluster.get_local_worker_id().
 _PYTHON_ALLOWED = {
-    "foundation/cluster_port.py",  # the single source of truth
+    "foundation/ports/cluster.py",  # the single source of truth
 }
 
 # Client scripts keep the literal as a bootstrap-missing fallback only; they
@@ -76,7 +76,7 @@ class LocalWorkerIdHardcodeTests(unittest.TestCase):
             offenders,
             [],
             "hardcoded Controller worker ID found outside the allowlist; "
-            "use foundation.cluster_port.get_local_worker_id() instead. "
+            "use foundation.ports.cluster.get_local_worker_id() instead. "
             f"Offenders: {offenders}",
         )
 
@@ -98,7 +98,7 @@ class LocalWorkerIdHardcodeTests(unittest.TestCase):
         )
 
     def test_get_local_worker_id_falls_back_to_default(self):
-        from foundation.cluster_port import (
+        from foundation.ports.cluster import (
             DEFAULT_LOCAL_WORKER_ID,
             get_local_worker_id,
         )
@@ -115,7 +115,7 @@ class LocalWorkerIdHardcodeTests(unittest.TestCase):
 
     def test_config_default_derives_from_foundation_constant(self):
         from features.cluster.config import ClusterConfig
-        from foundation.cluster_port import DEFAULT_LOCAL_WORKER_ID
+        from foundation.ports.cluster import DEFAULT_LOCAL_WORKER_ID
 
         self.assertEqual(
             ClusterConfig().local_worker_id, DEFAULT_LOCAL_WORKER_ID

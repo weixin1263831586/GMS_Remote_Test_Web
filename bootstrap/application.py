@@ -398,6 +398,7 @@ def create_app(services: AppServices | None = None) -> FastAPI:
             request.headers.get('user-agent', ''),
             path,
         )
+        is_mcp_path = path == '/mcp' or path.startswith('/mcp/')
         # 服务认证流量与内部自动化高频只读轮询仅在失败时写入安全审计，避免撑大日志。
         is_service_path = _is_service_authenticated_path(path, request.method)
         should_audit = (
@@ -481,13 +482,16 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                         'Authentication required', status_code=401, detail='Authentication required'
                     )
             else:
-                csrf_error = csrf_rejection_reason(request)
+                is_bearer_mcp = is_mcp_path and str(
+                    request.headers.get('Authorization') or ''
+                ).strip().lower().startswith('bearer ')
+                csrf_error = '' if is_bearer_mcp else csrf_rejection_reason(request)
                 if csrf_error:
                     response = error_response(csrf_error, status_code=403, detail=csrf_error)
                 else:
                     retry_after = 0
                     if (
-                        path.startswith('/api/')
+                        (path.startswith('/api/') or is_mcp_path)
                         and not is_service_path
                         and not path.startswith('/api/system/health/')
                         and not path.startswith('/api/auth/')
@@ -529,7 +533,9 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                         {
                             **audit_request_identity(request),
                             'action_type': (
-                                'api' if path.startswith('/api/') else 'page_visit'
+                                'mcp'
+                                if is_mcp_path
+                                else ('api' if path.startswith('/api/') else 'page_visit')
                             ),
                             'source': source,
                             'operation': get_audit_operation(
@@ -607,7 +613,7 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                 'public, max-age=300, must-revalidate' if request.query_params.get('v')
                 else 'public, no-cache'
             )
-        elif path.startswith('/api/'):
+        elif path.startswith('/api/') or is_mcp_path:
             response.headers['Cache-Control'] = (
                 'no-cache, no-store, must-revalidate'
             )
@@ -663,6 +669,12 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                     operation['security'] = []
                 elif _is_service_authenticated_path(route_path, method.upper()):
                     operation['security'] = [{'ServiceBearer': []}]
+                elif (
+                    route_path == '/mcp'
+                    or route_path.startswith('/mcp/')
+                    or route_path == '/api/mcp/client-config'
+                ):
+                    operation['security'] = [{'SessionCookie': []}, {'ServiceBearer': []}]
         app.openapi_schema = schema
         return schema
 

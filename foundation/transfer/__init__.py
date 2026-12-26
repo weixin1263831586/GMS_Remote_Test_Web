@@ -1,5 +1,6 @@
-"""Unified bottom-layer file transfer kernel (Store + HTTP Protocol + Native SSH Stream)."""
+"""Unified bottom-layer file transfer kernel (Store + HTTP Protocol + Native SSH Stream + Uploads)."""
 
+from foundation.transfer import artifact_commit, uploads
 from foundation.transfer.http_protocol import (
     configure_transfer_protocol,
     get_active_transfer_store,
@@ -43,6 +44,7 @@ __all__ = [
     "StagedBinaryResult",
     "TransferSession",
     "TransferStore",
+    "artifact_commit",
     "configure_transfer_protocol",
     "get_active_transfer_store",
     "get_transfer_store",
@@ -55,4 +57,5 @@ __all__ = [
     "transfer_router",
     "upload_via_sftp_pipelined",
     "upload_via_ssh",
+    "uploads",
 ]

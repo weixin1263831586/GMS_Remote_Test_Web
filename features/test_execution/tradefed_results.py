@@ -11,7 +11,7 @@ import shlex
 from typing import Any
 
 from foundation.cache import TTLCache
-from foundation.ssh_connection import acquire_ssh_async
+from foundation.ssh_runtime.connection import acquire_ssh_async
 
 from . import runtime
 from .suites import get_default_suites_path, is_config_host_local

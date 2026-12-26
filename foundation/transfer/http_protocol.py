@@ -29,7 +29,7 @@ from foundation.transfer.store import (
     TransferStore,
     get_transfer_store,
 )
-from foundation.uploads import DEFAULT_FIRMWARE_CHUNK_BYTES
+from foundation.transfer.uploads import DEFAULT_FIRMWARE_CHUNK_BYTES
 
 
 router = APIRouter(prefix="/api/transfers", tags=["transfers"])

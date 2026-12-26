@@ -4,8 +4,8 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from foundation.cluster_port import DEFAULT_LOCAL_WORKER_ID
 from foundation.config_paths import cluster_config_path, example_config_path
+from foundation.ports.cluster import DEFAULT_LOCAL_WORKER_ID
 from foundation.runtime_env import env_get
 
 

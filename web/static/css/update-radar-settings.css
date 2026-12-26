@@ -1,7 +1,7 @@
 /* The task grid and scheduling fields scroll inside the shared modal body. */
 #radar-settings-modal .radar-hint{color:var(--text-secondary);line-height:1.5;margin:0 0 8px}
 #radar-settings-form,#radar-settings-fields{display:grid;gap:var(--ui-spacing-md);margin:0;border:0;padding:0;min-width:0}
-#radar-settings-form label{display:grid;gap:var(--ui-spacing-xs);color:var(--text-primary);min-width:0}
+#radar-settings-form label{display:grid;gap:var(--ui-field-help-gap);color:var(--text-primary);min-width:0}
 #radar-settings-modal .radar-check{display:flex;align-items:center;gap:var(--ui-spacing-sm);cursor:pointer}
 #radar-settings-form input:not([type=checkbox]),#radar-settings-form select,#radar-settings-form textarea{width:100%;box-sizing:border-box;background:var(--lighter-bg);color:var(--text-primary);}
 #radar-settings-form textarea{min-height:72px;resize:vertical}

@@ -15,12 +15,12 @@ from typing import Any
 from features.build.models import build_environment_policy, default_build_environment_schema
 from foundation.processes import run_local_shell_command
 from foundation.runtime_env import env_get
-from foundation.ssh_connection import (
+from foundation.ssh_runtime.connection import (
     open_bulk_sftp_channel,
     open_sftp_channel,
     open_ssh_connection,
 )
-from foundation.ssh_pool import SSHConnectionPool, connection_pool_key
+from foundation.ssh_runtime.pool import SSHConnectionPool, connection_pool_key
 
 
 _PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -424,7 +424,7 @@ class SshTmuxBuildBackend:
     def _run(self, server: dict[str, Any], command: str, timeout: int = 30) -> tuple[int, str, str]:
         import paramiko
 
-        from foundation.ssh_executor import ssh_executor
+        from foundation.ssh_runtime.executor import ssh_executor
 
         ssh = None
         try:
@@ -932,7 +932,7 @@ class SshTmuxBuildBackend:
         timeout: int = 20,
     ) -> tuple[int, str, str]:
         """Run a short read-only command via the bounded SSH connection pool."""
-        from foundation.ssh_executor import ssh_executor
+        from foundation.ssh_runtime.executor import ssh_executor
 
         kwargs = self._connect_kwargs(server)
         hostname = str(kwargs.get("hostname") or "")

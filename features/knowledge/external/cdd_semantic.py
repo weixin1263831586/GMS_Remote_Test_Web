@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from collections import Counter
 
-from features.retrieval import (
+from foundation.retrieval import (
     PASSAGE_LAYOUT,
     PASSAGE_SIZE,
     VectorIndex,

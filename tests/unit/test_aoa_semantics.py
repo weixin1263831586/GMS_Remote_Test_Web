@@ -3,15 +3,15 @@ import copy
 
 import pytest
 
-from foundation.aoa_calibration import mapping_options
-from foundation.aoa_certification import (
+from foundation.aoa.calibration import mapping_options
+from foundation.aoa.certification import (
     build_certificate,
     matching_case,
     validate_certificate,
     validate_reference_evidence,
 )
-from foundation.aoa_display import input_displays, standard_inverse, standard_point, target_point
-from foundation.aoa_semantics import compile_plan, validate_plan
+from foundation.aoa.display import input_displays, standard_inverse, standard_point, target_point
+from foundation.aoa.semantics import compile_plan, validate_plan
 from tests.aoa_semantic_fixtures import certificate, reference, semantic_template
 
 
@@ -111,7 +111,7 @@ def test_certified_external_display_requires_its_explicit_layout():
 
 
 def test_unattended_semantics_is_bound_to_target_firmware_declaration():
-    from foundation.aoa_recovery_policy import require_verified_recovery
+    from foundation.aoa.recovery_policy import require_verified_recovery
     from tests.aoa_fixtures import firmware_declaration
 
     context, proof = reference()["context"], certificate()
@@ -137,8 +137,8 @@ def test_invalid_target_types_raise_validation_error(target):
 
 
 def test_semantic_firmware_requires_visual_precondition_and_matching_capture_binding():
-    from foundation.aoa_recovery_policy import require_verified_recovery
-    from foundation.aoa_semantics import require_capture_capability
+    from foundation.aoa.recovery_policy import require_verified_recovery
+    from foundation.aoa.semantics import require_capture_capability
     from tests.aoa_fixtures import firmware_declaration
 
     context, proof = reference()["context"], certificate()
@@ -164,7 +164,7 @@ def test_blank_source_lines_do_not_shift_or_drop_semantic_actions():
 
 
 def test_undeclared_firmware_recovery_still_binds_plan_to_source_commands():
-    from foundation.aoa_recovery_policy import require_verified_recovery
+    from foundation.aoa.recovery_policy import require_verified_recovery
 
     template = semantic_template()
     template["steps"][0]["before"] = {
@@ -181,7 +181,7 @@ def test_undeclared_firmware_recovery_still_binds_plan_to_source_commands():
 
 @pytest.mark.parametrize('kind', [[], {}, True, None])
 def test_semantic_condition_rejects_non_string_kind(kind):
-    from foundation.aoa_semantics import validate_condition
+    from foundation.aoa.semantics import validate_condition
 
     with pytest.raises(ValueError):
         validate_condition({'type': kind})

@@ -410,8 +410,8 @@ def test_notification_policies_include_scan_errors(store, notify, summary, expec
 
 @pytest.mark.parametrize('recover', [False, True])
 def test_radar_task_registry_retains_owner_on_finish_and_recovery(store, tmp_path, recover, monkeypatch):
-    from foundation import task_mirror
     from foundation.task_registry import TaskRegistry
+    from foundation.task_runtime import mirror as task_mirror
 
     registry = TaskRegistry(tmp_path / 'tasks.sqlite3')
     monkeypatch.setattr(task_mirror, '_registry', registry)
@@ -431,8 +431,8 @@ def test_radar_task_registry_retains_owner_on_finish_and_recovery(store, tmp_pat
 
 @pytest.mark.parametrize('recover', [False, True])
 def test_radar_outbox_replays_committed_states_after_registry_unavailable(store, tmp_path, recover, monkeypatch):
-    from foundation import task_mirror
     from foundation.task_registry import TaskRegistry
+    from foundation.task_runtime import mirror as task_mirror
 
     monkeypatch.setattr(task_mirror, '_registry', None)
     run_id = store.claim('manual', owner_id='owner-a', actor_id='actor-a', scope=ACCOUNT_SCOPE)
@@ -775,8 +775,8 @@ def test_admin_configuration_roundtrip_and_private_recipient_masking(client, sto
 
 def test_api_declares_account_scope_for_admin_and_system_scope_for_dev_mode(client, store, monkeypatch, tmp_path):
     from features.auth import access
-    from foundation import task_mirror
     from foundation.task_registry import TaskRegistry
+    from foundation.task_runtime import mirror as task_mirror
 
     registry = TaskRegistry(tmp_path / 'tasks.sqlite3')
     monkeypatch.setattr(task_mirror, '_registry', registry)

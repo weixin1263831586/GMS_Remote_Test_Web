@@ -39,7 +39,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from foundation.aoa_profile import AOA_TOUCH_MAX_X, AOA_TOUCH_MAX_Y, real_to_aoa_point
+from foundation.aoa.profile import AOA_TOUCH_MAX_X, AOA_TOUCH_MAX_Y, real_to_aoa_point
 from foundation.processes import run_checked_command
 from worker.aoa_actions import (
     AoaError,

@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from features.auth import require_authenticated_user
-from foundation.execution_spec import suite_type_for_test
+from foundation.task_runtime.execution_spec import suite_type_for_test
 from foundation.timestamps import parse_utc
 
 from .response import ToolResult

@@ -1,24 +1,10 @@
-"""通用 AI 模型网关：provider 选择、文本生成、failover 与健康探针。"""
+"""Compatibility wrapper over ``foundation.ai`` for UniversalAIAnalyzer callers."""
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import logging
-from collections.abc import Callable
-from typing import Any
-from urllib.parse import urlsplit
 
-from features.kkagent.health import (
-    is_local_provider as _is_local_provider,
-)
-from features.kkagent.health import (
-    probe_provider as probe_provider_health,
-)
-from features.kkagent.health import (
-    provider_api_key,
-    provider_statuses,
-)
 from features.kkagent.http_client import (
     API_FORMAT_ANTHROPIC,
     API_FORMAT_OPENAI,
@@ -29,7 +15,22 @@ from features.kkagent.http_client import (
     output_budget,
     post_chat,
 )
-from foundation.ai_runtime import call_provider_chain, stopped_gateway_result
+from foundation.ai import (
+    build_vision_messages,
+    call_provider_chain,
+    first_local_provider,
+    provider_catalog,
+    provider_statuses,
+    resolve_direct_mode,
+    select_strict_local_provider,
+    stopped_gateway_result,
+)
+from foundation.ai import (
+    is_local_provider as _is_local_provider,
+)
+from foundation.ai import (
+    probe_provider as probe_provider_health,
+)
 from foundation.redaction import redact_sensitive_text
 
 
@@ -52,30 +53,9 @@ class UniversalAIAnalyzer:
         return api_format_for(provider_name, config)
 
     def get_primary_provider(self, preferred: str | None = None) -> str | None:
-        """获取主要提供商。
-
-        Args:
-            preferred: 若指定且该 provider 已启用，则优先返回它；否则按原逻辑选择。
-        """
-        if not self.config.get('enabled', False):
-            return None
-
-        providers = self.config.get('providers', {})
-
-        if preferred:
-            if providers.get(preferred, {}).get('enabled', False):
-                return preferred
-
-        primary = self.config.get('primary_provider')
-
-        if primary and providers.get(primary, {}).get('enabled', False):
-            return primary
-
-        for provider_name, provider_config in providers.items():
-            if provider_config.get('enabled', False):
-                return provider_name
-
-        return None
+        """获取主要提供商（按 preferred → primary → fallback → 其余 enabled 排序）。"""
+        order, _ = provider_catalog(self.config, preferred=preferred, require_endpoint=False)
+        return order[0] if order else None
 
     def get_local_provider(self) -> str | None:
         return first_local_provider(self.config, _is_local_provider)
@@ -124,10 +104,9 @@ class UniversalAIAnalyzer:
             provider_name = self.get_primary_provider(preferred=preferred_provider)
             if not provider_name:
                 return {'success': False, 'error': '未配置可用的 AI 提供商'}
-            providers = self.config.get('providers', {})
-            provider_order = [provider_name] + [
-                name for name, config in providers.items() if name != provider_name and config.get('enabled', False)
-            ]
+            provider_order, providers = provider_catalog(
+                self.config, preferred=provider_name, require_endpoint=False
+            )
             result = call_provider_chain(
                 provider_order,
                 providers,
@@ -156,43 +135,8 @@ class UniversalAIAnalyzer:
         return self.rag_local_provider(preferred)
 
     def rag_local_provider(self, preferred: str | None = None) -> str | None:
-        """Select a pinned local text route, never a name-based remote fallback."""
-        if self.config.get('enabled') is not True:
-            return None
-        providers = self.config.get('providers') or {}
-        if not isinstance(providers, dict):
-            return None
-        primary = self.config.get('primary_provider')
-        if not isinstance(primary, str):
-            primary = None
-        names = [preferred] if preferred else ([primary] if primary in providers else [])
-        if not preferred:
-            names.extend(name for name in providers if name != primary)
-        for name in names:
-            provider = providers.get(name)
-            if not isinstance(provider, dict) or provider.get('enabled') is not True:
-                continue
-            if not provider.get('model') or (
-                provider.get('auth_required') is not False and not provider_api_key(name, provider)
-            ):
-                continue
-            try:
-                url = urlsplit(provider.get('base_url') or '')
-                if url.scheme not in {'http', 'https'} or url.username or url.password or url.query or url.fragment:
-                    continue
-                host = url.hostname or ''
-                address = ipaddress.ip_address(host) if host != 'localhost' else ipaddress.ip_address('127.0.0.1')
-                if (
-                    address.is_loopback
-                    or address in ipaddress.ip_network('10.0.0.0/8')
-                    or address in ipaddress.ip_network('172.16.0.0/12')
-                    or address in ipaddress.ip_network('192.168.0.0/16')
-                    or address in ipaddress.ip_network('fc00::/7')
-                ):
-                    return name
-            except (ValueError, TypeError):
-                continue
-        return None
+        """Select a pinned strict-local text route via ``foundation.ai``."""
+        return select_strict_local_provider(self.config, preferred=preferred)
 
     def generate_local_rag(
         self, user_prompt: str, *, system_prompt: str, max_tokens: int = 1600, provider_name: str, stop=None
@@ -230,27 +174,8 @@ class UniversalAIAnalyzer:
             return {'success': False, 'error': '本地 RAG 模型调用失败'}
 
     def image_provider(self) -> str | None:
-        """Select an explicitly vision-enabled local provider, without remote fallback."""
-        if not self.config.get('enabled', False):
-            return None
-        providers = self.config.get('providers') or {}
-        if not isinstance(providers, dict):
-            return None
-        primary = self.config.get('primary_provider')
-        names = [primary] if isinstance(primary, str) and primary in providers else []
-        names.extend(name for name in providers if name != primary)
-        for name in names:
-            provider = providers[name]
-            if not isinstance(provider, dict) or not provider.get('enabled'):
-                continue
-            capabilities = provider.get('capabilities')
-            if not isinstance(capabilities, list):
-                continue
-            # The model catalog uses image_in; vision is also an explicit image capability.
-            accepts_images = bool({'image_in', 'vision'} & {str(value).strip().lower() for value in capabilities})
-            if accepts_images and self.rag_local_provider(name) == name:
-                return name
-        return None
+        """Select an explicitly vision-enabled strict-local provider via ``foundation.ai``."""
+        return select_strict_local_provider(self.config, required_capability='image_in')
 
     def generate_image_analysis(
         self, user_prompt: str, images: list[str], *, retrieval_context=None, stop=None
@@ -273,30 +198,25 @@ class UniversalAIAnalyzer:
             )
         try:
             fmt = api_format_for(name, provider)
-            content = [{'type': 'text', 'text': user_prompt}]
-            if retrieval_context:
-                content.append(
-                    {
-                        'type': 'text',
-                        'text': '公开 CDD 检索候选（背景证据）：\n'
-                        + json.dumps(retrieval_context[:4], ensure_ascii=False),
-                    }
-                )
-            for image in images:
-                if fmt == API_FORMAT_ANTHROPIC:
-                    meta, data = image.split(',', 1)
-                    content.append(
-                        {
-                            'type': 'image',
-                            'source': {'type': 'base64', 'media_type': meta[5:].split(';', 1)[0], 'data': data},
-                        }
-                    )
-                else:
-                    content.append({'type': 'image_url', 'image_url': {'url': image}})
+            extra_blocks = (
+                [
+                    '公开 CDD 检索候选（背景证据）：\n'
+                    + json.dumps(retrieval_context[:4], ensure_ascii=False)
+                ]
+                if retrieval_context
+                else None
+            )
+            messages = build_vision_messages(
+                user_prompt,
+                images,
+                api_format=fmt,
+                system_prompt=system,
+                extra_text_blocks=extra_blocks,
+            )
             url, headers, body, fmt = build_chat_request(
                 name,
                 provider,
-                messages=[{'role': 'system', 'content': system}, {'role': 'user', 'content': content}],
+                messages=messages,
                 max_tokens=output_budget(provider, ceiling=4096),
                 system_prompt=system,
             )
@@ -353,7 +273,16 @@ class UniversalAIAnalyzer:
                 system_prompt=system_prompt,
             )
 
-            response = self._post_chat(url, headers, data, api_format, stop=stop)
+            direct = resolve_direct_mode(provider_config)
+            response = self._post_chat(
+                url,
+                headers,
+                data,
+                api_format,
+                allow_redirects=not direct,
+                direct=direct,
+                stop=stop,
+            )
             if stop is not None and stop():
                 return stopped_gateway_result()
             completion = interpret_chat_response(response, api_format)
@@ -380,22 +309,6 @@ class UniversalAIAnalyzer:
             return stopped_gateway_result(exited=exc.exited)
         except Exception as e:
             return {'success': False, 'error': f'{provider_name}调用失败: {redact_sensitive_text(e)}'}
-
-
-def first_local_provider(
-    config: dict[str, Any],
-    is_local: Callable[[str, dict[str, Any]], bool],
-) -> str | None:
-    if not config.get('enabled', False):
-        return None
-    return next(
-        (
-            name
-            for name, provider in config.get('providers', {}).items()
-            if provider.get('enabled', False) and is_local(name, provider)
-        ),
-        None,
-    )
 
 
 __all__ = [

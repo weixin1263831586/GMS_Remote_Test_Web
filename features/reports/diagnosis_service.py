@@ -10,12 +10,12 @@ import uuid
 from fastapi import Request
 
 from features.auth import require_authenticated_user
-from features.diagnosis import DiagnosisRepository, EvidenceBatch, RequiredEvidenceUnavailableError, run_diagnosis
 from features.sdk import search_indexed_source
 from foundation.config import settings
-from foundation.diagnosis_evidence import build_evidence_reference, validate_evidence_reference
-from foundation.diagnosis_gate import bind_claims, causal_links_from_claims
-from foundation.diagnosis_version import report_version_context
+from foundation.diagnosis import DiagnosisRepository, EvidenceBatch, RequiredEvidenceUnavailableError, run_diagnosis
+from foundation.diagnosis.evidence import build_evidence_reference, validate_evidence_reference
+from foundation.diagnosis.gate import bind_claims, causal_links_from_claims
+from foundation.diagnosis.version import report_version_context
 from foundation.error_model import ApiError
 from foundation.redaction import redact_sensitive_text
 from foundation.request_cancel import request_cancellation
@@ -60,7 +60,7 @@ def _stable_hash(payload: dict) -> str:
 def _model_identity() -> dict:
     """Identify configured model routing and generation settings without API credentials."""
     try:
-        ai = config_manager.load_config().get('ai_models') or {}
+        ai = config_manager.get_ai_config() or {}
     except Exception:
         return {'unavailable': True}
     if not isinstance(ai, dict):

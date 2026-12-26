@@ -108,7 +108,7 @@ class LocalBridgeTests(unittest.TestCase):
         bridge._register()
         gib = 1024 ** 3
         with patch(
-            "worker.adb_proxy.recover_managed_state",
+            "foundation.adb.proxy.recover_managed_state",
             return_value={"recovered": ["target"], "errors": []},
         ) as recover, patch(
             "features.devices.local_proxy_secret",
@@ -148,7 +148,7 @@ class LocalBridgeTests(unittest.TestCase):
         self.assertEqual(worker["connection_generation"], 2)
         self.assertEqual(bridge.connection_generation, 2)
         with patch.object(bridge, "_real_agent_active", return_value=False), patch(
-            "worker.adb_proxy.recover_managed_state",
+            "foundation.adb.proxy.recover_managed_state",
             return_value={"recovered": [], "errors": []},
         ), patch(
             "features.devices.local_proxy_secret",

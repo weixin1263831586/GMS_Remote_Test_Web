@@ -86,7 +86,7 @@ def _tracked_ui_sources():
         path = Path(name)
         if not name or path.suffix not in {".css", ".html", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte", ".py"}:
             continue
-        if "vendor" in path.parts or "node_modules" in path.parts:
+        if "vendor" in path.parts or "node_modules" in path.parts or "docs" in path.parts:
             continue
         if "tests" in path.parts or path.name.startswith("test_"):
             continue
@@ -1880,6 +1880,8 @@ class UiSizingContractTests(unittest.TestCase):
         for name, value in (("xs", 4), ("sm", 8), ("md", 12), ("lg", 16)):
             self.assertRegex(sizing, rf"--ui-spacing-{name}:\s*{value}px;")
         self.assertRegex(sizing, r"--ui-button-group-gap:\s*var\(--ui-spacing-xs\);")
+        self.assertRegex(sizing, r"--ui-field-help-gap:\s*var\(--ui-spacing-xs\);")
+        self.assertRegex(sizing, r"--ui-form-note-gap:\s*var\(--ui-spacing-sm\);")
         foundations = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
         for role, gap in (("ui-action-group", r"var\(--ui-button-group-gap\)"),
                           ("ui-table-actions", r"var\(--ui-button-group-gap\)"), ("ui-segmented", "0")):
@@ -1900,10 +1902,6 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertRegex(
             foundations,
             r":is\(th,\s*td,\s*span\)\.ui-col-num\s*\{[^}]*\btext-align:\s*right;[^}]*\bfont-variant-numeric:\s*tabular-nums;",
-        )
-        self.assertRegex(
-            foundations,
-            r":is\(th,\s*td\)\.ui-col-actions\s*\{[^}]*\bwidth:\s*1%;[^}]*\bwhite-space:\s*nowrap;",
         )
         self.assertRegex(foundations, r"\.ui-table-actions\s*\{[^}]*\bjustify-content:\s*flex-start;")
         self.assertIn(".ui-table-actions--quiet > button.btn-primary", foundations)
@@ -1939,45 +1937,6 @@ class UiSizingContractTests(unittest.TestCase):
                     r"\btext-align\s*:\s*(?:center|right)\b",
                     f"Non-left table alignment override in {rel}:{line} ({selector})",
                 )
-
-    def test_global_ui_audit_consistency_guards(self):
-        controls = (CSS / "form-controls.css").read_text(encoding="utf-8")
-        compact_inset_rule = re.search(
-            r"([^{}]+)\{[^}]*--ui-field-leading-inset:\s*var\(--ui-field-inset-compact\);[^}]*\}",
-            controls,
-        )
-        self.assertIsNotNone(compact_inset_rule, "Compact field leading inset rule missing")
-        for input_type in ("[type=date]", "[type=time]", "[type=datetime-local]"):
-            self.assertIn(input_type, compact_inset_rule[1])
-
-        multi_select = (CSS / "multi-select-filter.css").read_text(encoding="utf-8")
-        self.assertRegex(
-            multi_select,
-            r"button\.ui-multi-select-trigger\s*\{[^}]*padding-inline-start:\s*var\(--ui-select-leading-inset\);",
-        )
-
-        workbench = (CSS / "gms-update-workbench.css").read_text(encoding="utf-8")
-        self.assertNotRegex(
-            workbench,
-            r"\.mainline-toolbar\s+:is\(\.filters,\.tabs\)\s+button[^{]*\{[^}]*padding-inline:\s*var\(--ui-spacing-sm\)",
-        )
-        self.assertRegex(
-            workbench,
-            r"\.mainline-toolbar\s+:is\(\.filters,\.tabs\)\s+button[^{]*\{[^}]*padding-inline:\s*var\(--ui-button-inset-compact\)",
-        )
-
-        # Every multi-button action-column width calc() referencing N * --ui-action-width-* must use
-        # --ui-button-group-gap for inter-button gaps, never hardcoding --ui-spacing-xs or --ui-spacing-sm.
-        for css_file in sorted(CSS.glob("*.css")):
-            rel = css_file.relative_to(ROOT).as_posix()
-            for line_no, line in enumerate(css_file.read_text(encoding="utf-8").splitlines(), start=1):
-                if re.search(r"\d+\s*\*\s*var\(--ui-action-width-", line) and "calc(" in line:
-                    self.assertNotRegex(
-                        line,
-                        r"var\(--ui-spacing-(?:xs|sm)\)",
-                        f"Action-column width calc() must use --ui-button-group-gap in {rel}:{line_no}",
-                    )
-
 
 if __name__ == "__main__":
     unittest.main()

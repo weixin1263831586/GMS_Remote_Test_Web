@@ -1,83 +1,34 @@
-"""Per-call kkagent policy: model reasoning only, project tools run in Controller.
-
-引擎侧沙箱（ADR 0034）：受限运行时（空临时工作区 + 私有 config.toml 副本 +
-deny-all 工具策略）。assistant 桥接与 redmine 分析复用同一实现，
-不再各自维护。"""
-
+"""Feature adapter binding ``features.kkagent.config.model_config`` to ``foundation.agent_runtime.sandbox``."""
 from __future__ import annotations
 
-import asyncio
-import os
-import tempfile
 from contextlib import asynccontextmanager
 
 from features.kkagent.config import model_config
+from foundation.agent_runtime.sandbox import (
+    _HOME_ENV_KEYS,
+    _empty_workspace,
+    _private_home,
+    _temp_root,
+    restricted_runtime_with_config,
+)
 from foundation.processes import run_local_command
-
-
-_workspace: tempfile.TemporaryDirectory | None = None
-# kkagent loads plugins, skills and permission overrides from HOME/XDG dirs.
-# Inheriting the service account's home would advertise unrelated native
-# tools to a turn that must only emit one JSON decision.
-_HOME_ENV_KEYS = ("HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")
-_sandbox_home: tempfile.TemporaryDirectory | None = None
-
-
-def _temp_root() -> str:
-    """scratch parent inside the runtime data tree, not the system temp dir."""
-    from foundation.config_paths import runtime_tmp_root
-
-    root = str(runtime_tmp_root())
-    os.makedirs(root, exist_ok=True)
-    return root
-
-
-def _empty_workspace() -> str:
-    # Keep the workspace stable across --resume calls. No user files, credentials
-    # or project configuration are placed here; session IDs remain owner-bound
-    # in the Controller session registry.
-    global _workspace
-    if _workspace is None:
-        _workspace = tempfile.TemporaryDirectory(prefix="gms-agent-workspace-", dir=_temp_root())
-    return _workspace.name
-
-
-def _private_home() -> str:
-    # Stable for the same reason as the workspace: ``--resume`` resolves the
-    # session from this home's store, so a per-call directory would lose it.
-    global _sandbox_home
-    if _sandbox_home is None:
-        _sandbox_home = tempfile.TemporaryDirectory(prefix="gms-agent-home-", dir=_temp_root())
-    return _sandbox_home.name
 
 
 @asynccontextmanager
 async def restricted_runtime(binary: str, env: dict[str, str]):
-    with model_config("", env) as (config, config_env):
-        env.update(config_env)
-        home = _private_home()
-        previous = {key: env.get(key) for key in _HOME_ENV_KEYS}
-        env.update({key: home for key in _HOME_ENV_KEYS})
-        try:
-            directory = str(config.parent)
-            # Use the installed CLI's own schema writer; never modify host config.
-            settings = {
-                "default_permission_mode": '"manual"',
-                "permission.rules": '[{decision="deny", pattern="*", scope="user"}]',
-                "mcp_servers": "{}", "hooks": "[]",
-            }
-            for key, value in settings.items():
-                result = await asyncio.to_thread(
-                    run_local_command,
-                    [binary, "--config", str(config), "config", "set", key, value],
-                    timeout=10, env=env, cwd=directory,
-                )
-                if not result.ok:
-                    raise RuntimeError("kkagent 无法应用隔离工具策略，已停止模型调用")
-            yield config, _empty_workspace()
-        finally:
-            for key, value in previous.items():
-                if value is None:
-                    env.pop(key, None)
-                else:
-                    env[key] = value
+    async with restricted_runtime_with_config(
+        binary,
+        env,
+        config_provider=model_config,
+        command_runner=run_local_command,
+    ) as ctx:
+        yield ctx
+
+
+__all__ = [
+    "_HOME_ENV_KEYS",
+    "_empty_workspace",
+    "_private_home",
+    "_temp_root",
+    "restricted_runtime",
+]

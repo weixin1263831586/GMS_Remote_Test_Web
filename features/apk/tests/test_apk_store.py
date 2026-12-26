@@ -21,8 +21,8 @@ from foundation.task_registry import TaskExecution
 
 
 def _bind_registry(tmp_path, monkeypatch):
-    from foundation import task_mirror
     from foundation.task_registry import TaskRegistry
+    from foundation.task_runtime import mirror as task_mirror
 
     registry = TaskRegistry(tmp_path / "task-registry.sqlite3")
     monkeypatch.setattr(task_mirror, "_registry", registry)
@@ -60,8 +60,8 @@ def test_apk_task_metadata_survives_store_restart(tmp_path):
 
 
 def test_apk_outbox_replays_after_registry_unavailable(tmp_path, monkeypatch):
-    from foundation import task_mirror
     from foundation.task_registry import TaskRegistry
+    from foundation.task_runtime import mirror as task_mirror
 
     monkeypatch.setattr(task_mirror, "_registry", None)
     store = ApkTaskStore(tmp_path / "tasks.sqlite3")
@@ -510,7 +510,7 @@ def test_jadx_success_without_readable_sources_stays_incomplete(tmp_path, monkey
 
 def test_apk_receipt_is_stored_for_the_same_actor(tmp_path):
     from features.apk.service import _record_apk_receipt
-    from features.diagnosis import DiagnosisRepository, bind_diagnosis_repository
+    from foundation.diagnosis import DiagnosisRepository, bind_diagnosis_repository
 
     repository = DiagnosisRepository(tmp_path / "diagnosis.sqlite3")
     bind_diagnosis_repository(repository)
@@ -569,7 +569,7 @@ def test_stop_jadx_kills_a_process_that_ignores_terminate():
 
 
 def test_claim_does_not_mint_a_fence_without_the_registry(tmp_path, monkeypatch):
-    from foundation import task_mirror
+    from foundation.task_runtime import mirror as task_mirror
 
     task_id = str(uuid.uuid4())
     task = _task(tmp_path, task_id)

@@ -17,7 +17,7 @@ def pair_code_for_worker(
     local_worker_id: str,
     grant: str,
 ) -> str:
-    from worker.adb_proxy import pair_code_from_grant
+    from foundation.adb.proxy import pair_code_from_grant
 
     secret = _source_secret(source_worker_id, local_worker_id)
     return pair_code_from_grant(secret, grant)
@@ -75,7 +75,7 @@ def validate_pair_grant(
 
 
 def _source_secret(source_worker_id: str, local_worker_id: str) -> bytes:
-    from foundation.cluster_port import worker_tokens
+    from foundation.ports.cluster import worker_tokens
 
     token = worker_tokens().get(source_worker_id)
     if token:

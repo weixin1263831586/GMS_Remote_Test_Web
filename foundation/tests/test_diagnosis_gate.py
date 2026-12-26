@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from foundation.diagnosis_gate import causal_links_from_claims, report_conclusion_gate
+from foundation.diagnosis.gate import causal_links_from_claims, report_conclusion_gate
 
 
 def _verified_diagnosis() -> dict:

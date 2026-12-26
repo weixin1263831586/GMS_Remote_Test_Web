@@ -14,8 +14,7 @@ from features.auth import (
     require_human_principal_when_auth_required,
     require_permission_when_auth_required,
 )
-from foundation import automation_port, cluster_port
-from foundation.cluster_port import get_cluster_service
+from foundation import automation_port
 from foundation.command_result import CommandResult, remote_work_unconfirmed
 from foundation.device_action_spec import (
     WAKE_SCREEN_SHELL_COMMAND,
@@ -31,6 +30,8 @@ from foundation.device_claim_policy import (
 )
 from foundation.error_model import ApiError, record_internal_error
 from foundation.errors import handle_api_errors
+from foundation.ports import cluster as cluster_port
+from foundation.ports.cluster import get_cluster_service
 from foundation.remote_execution import (
     begin_remote_execution,
     observe_remote_execution,

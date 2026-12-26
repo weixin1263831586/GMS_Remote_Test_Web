@@ -13,7 +13,8 @@ from typing import Any
 from foundation.database import sqlite_transaction
 from foundation.sqlite_store import SqliteStore
 from foundation.task_lifecycle import idempotency_key, validate_transition
-from foundation.task_mirror import (
+from foundation.task_registry import TaskExecution
+from foundation.task_runtime.mirror import (
     bound_task_registry,
     ensure_task_outbox,
     flush_task_outbox,
@@ -22,7 +23,6 @@ from foundation.task_mirror import (
     stage_task_mirror,
     summarize_task_outbox,
 )
-from foundation.task_registry import TaskExecution
 
 from .service import APK_ANALYSIS, apk_execution, apk_fence_current
 

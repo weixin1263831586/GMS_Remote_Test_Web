@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from foundation import aoa_profile
+from foundation.aoa import profile as aoa_profile
 from worker import aoa_actions
 from worker.aoa_usb import bind_usb
 
@@ -13,6 +13,13 @@ class UsbGoneError(OSError):
 
     def __init__(self):
         super().__init__(19, 'No such device')
+
+
+class UsbIoError(OSError):
+    backend_error_code = -1
+
+    def __init__(self):
+        super().__init__(5, 'Input/Output Error')
 
 
 class UsbFixture:
@@ -318,3 +325,90 @@ def test_reset_usb_missing_device_reraises_original_error(monkeypatch):
     with bind_usb('1-6', None, serial='SERIAL'), pytest.raises(OSError, match='Entity not found'):
         aoa_actions._reset_usb(stale)
     assert stale.resets == 1
+
+
+def test_preflight_eio_waits_for_dying_handle_reenumeration_and_completes_swipe(monkeypatch):
+    """Wizard-to-launcher transition can raise EIO (Errno 5) before ENODEV; prepare() must wait and rebuild."""
+    usb = UsbFixture(monkeypatch, transition=None)
+    original_event = usb.event
+    original_sleep = usb.sleep
+    dying = False
+    dying_polls = 0
+
+    def failing_ctrl(kind, request, value, index, data, timeout):
+        raise UsbIoError()
+
+    def event(value):
+        nonlocal dying
+        original_event(value)
+        if value['phase'] == 'completed' and value['index'] == 18:
+            dying = True
+            # Keep the old dying device visible at the same bus/address first,
+            # matching Linux xHCI reporting EIO before ENODEV during teardown.
+            usb.original.ctrl_transfer = failing_ctrl
+
+    def sleep(seconds):
+        nonlocal dying, dying_polls
+        original_sleep(seconds)
+        if dying and usb.current is usb.original:
+            dying_polls += 1
+            if dying_polls == 2:
+                # Kernel drops the dying handle and re-enumerates native mode on a new address.
+                usb.original.alive = False
+                usb.current = usb.make_device(6, accessory=False)
+                dying = False
+
+    usb.event = event
+    usb.sleep = sleep
+    monkeypatch.setattr(aoa_actions.time, 'sleep', sleep)
+
+    result = usb.run()
+    assert result['success'] is True and result['commands_executed'] == 19
+    assert result['usb_reconnections'] == 1
+    assert dying_polls == 2
+    assert usb.original in usb.disposed and usb.original.resets == 0
+    assert len(usb.original.touch_reports) == 18
+    active = next(device for device in usb.devices[1:] if device.registered)
+    expected = [aoa_profile.touch_report(down, x, y)
+                for down, x, y in aoa_profile.swipe_points(180, 480, 180, 100, 500)]
+    assert active.touch_reports[:len(expected)] == expected
+    assert any(e['phase'] == 'reconnecting' and e['index'] == 19 for e in usb.events)
+
+
+def test_preflight_eio_times_out_if_dying_handle_never_reenumerates(monkeypatch):
+    """A stuck EIO handle on the same generation must time out instead of handing a dying device to register_hids."""
+    usb = UsbFixture(monkeypatch, transition=None)
+    original_event = usb.event
+
+    def event(value):
+        original_event(value)
+        if value['phase'] == 'completed' and value['index'] == 18:
+            def raise_eio(*_args, **_kwargs):
+                raise UsbIoError()
+
+            usb.original.ctrl_transfer = raise_eio
+
+    usb.event = event
+    with pytest.raises(aoa_actions.AoaError, match='reconnect timed out'):
+        usb.run()
+    assert len(usb.original.touch_reports) == 18
+    assert not any(device.touch_reports for device in usb.devices[1:])
+
+
+def test_preflight_non_disconnect_error_still_fails_immediately(monkeypatch):
+    """Non-disconnect preflight errors (e.g. EACCES) must fail immediately rather than triggering reconnect."""
+    usb = UsbFixture(monkeypatch, transition=None)
+    original_event = usb.event
+
+    def event(value):
+        original_event(value)
+        if value['phase'] == 'completed' and value['index'] == 18:
+            def raise_perm(*_args, **_kwargs):
+                raise PermissionError(13, 'Access denied')
+
+            usb.original.ctrl_transfer = raise_perm
+
+    usb.event = event
+    with pytest.raises(aoa_actions.AoaError, match='USB preflight read failed before input'):
+        usb.run()
+    assert not any(e['phase'] == 'reconnecting' for e in usb.events)

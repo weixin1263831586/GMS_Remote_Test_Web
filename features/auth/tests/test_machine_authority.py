@@ -22,7 +22,7 @@ from features.auth.authority import (
     mint_capability_token,
     verify_capability_token,
 )
-from features.auth.constants import AGENT_ROLE, CurrentUser
+from foundation.auth.constants import AGENT_ROLE, CurrentUser
 
 
 def human_principal(

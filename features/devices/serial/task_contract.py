@@ -13,8 +13,8 @@ import threading
 from foundation.error_model import ApiError
 from foundation.task_execution import OwnedExecution
 from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind
-from foundation.task_mirror import bound_task_registry
 from foundation.task_registry import TaskRegistryError
+from foundation.task_runtime.mirror import bound_task_registry
 
 
 logger = logging.getLogger(__name__)
@@ -121,7 +121,7 @@ def finish_device_log(port_key: str, *, worker_stopped: bool) -> bool:
 
 def _record_capture_receipt(handle: OwnedExecution) -> None:
     """Best-effort diagnosis receipt. A missing store does not undo the stop."""
-    from features.diagnosis import record_diagnosis_observation
+    from foundation.diagnosis import record_diagnosis_observation
 
     if handle.execution is None:
         return

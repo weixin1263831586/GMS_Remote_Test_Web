@@ -7,9 +7,9 @@ import pytest
 
 from foundation.common_utils import CommonUtils
 from foundation.database import connect_sqlite
-from foundation.job_env import filter_job_env
 from foundation.security import is_safe_device_id, sanitize_device_ids
-from foundation.ssh import decode_ssh_output
+from foundation.ssh_runtime.client import decode_ssh_output
+from foundation.task_runtime.job_env import filter_job_env
 
 
 @pytest.mark.parametrize('suffix', ['\n', '\r', '\r\n', '\x00', '\t', ' '])

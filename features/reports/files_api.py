@@ -21,7 +21,6 @@ from features.auth import (
     require_authenticated_user,
 )
 from features.users import get_client_display_id_from_request
-from foundation.cluster_port import get_local_worker_id
 from foundation.config_paths import make_runtime_scratch_dir
 from foundation.error_model import ApiError
 from foundation.evidence_delivery import (
@@ -34,6 +33,7 @@ from foundation.files import (
     open_regular_file,
     verified_evidence_file_page,
 )
+from foundation.ports.cluster import get_local_worker_id
 from foundation.redaction import redact_sensitive_text
 from foundation.responses import error_response, success_response
 

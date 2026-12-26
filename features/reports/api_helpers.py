@@ -22,7 +22,7 @@ from features.redmine import config_manager as redmine_config_manager
 from features.reports.archive import ReportAnalyzer
 from foundation.archives import UPLOAD_ARCHIVE_EXTENSIONS
 from foundation.config import ConfigManager
-from foundation.uploads import safe_upload_target_path
+from foundation.transfer.uploads import safe_upload_target_path
 
 from .ai_diagnosis import analyze_failure_with_ai
 from .dependencies import dependencies

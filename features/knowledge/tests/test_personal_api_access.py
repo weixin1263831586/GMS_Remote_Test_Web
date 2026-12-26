@@ -559,7 +559,7 @@ def test_pdf_picture_resources_follow_exact_version_and_owner(personal_client, m
     import hashlib
 
     from features.knowledge import parsers
-    from foundation.document_parser import ParsedPdf
+    from foundation.documents.parser import ParsedPdf
 
     client, store, _ = personal_client
     monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
@@ -660,7 +660,7 @@ def test_upload_progress_is_actor_scoped_and_request_bound(personal_client):
 def test_upload_progress_reaches_parser_thread_and_is_removed_on_failure(personal_client, monkeypatch):
     from features.knowledge import service
     from features.knowledge.upload_progress import upload_status
-    from foundation.document_parser import CorruptDocumentError
+    from foundation.documents.parser import CorruptDocumentError
 
     client, store, _ = personal_client
     monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
@@ -727,7 +727,7 @@ def test_public_library_clear_requires_admin_and_keeps_fixed_entry(personal_clie
 def test_parser_page_progress_is_scoped_to_upload_actor_and_cleared(personal_client, monkeypatch):
     from features.knowledge import service
     from features.knowledge.upload_progress import upload_status
-    from foundation.document_progress import emit_document_progress
+    from foundation.documents.progress import emit_document_progress
 
     client, store, _ = personal_client
     monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)

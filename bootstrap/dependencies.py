@@ -10,7 +10,6 @@ from features.email import (
     configure_attachment_resolver,
     configure_manager_provider,
 )
-from features.kkagent import UniversalAIAnalyzer
 from features.redmine import (
     configure_agent_factories,
     get_redmine_config_for_request,
@@ -20,17 +19,13 @@ from features.redmine.repository import RedmineAgentDB
 from features.redmine.service import RedmineService
 from features.reports import ReportAnalyzer, ReportFailureAnalyzer
 from features.sdk import search_indexed_source
+from foundation.ai import ModelGateway, get_model_gateway
 from foundation.config import ConfigManager, RuntimeSettings, settings
 
 
-def _universal_analyzer_factory(config: dict[str, Any] | None = None) -> UniversalAIAnalyzer:
-    """Shared text-generation and provider gateway factory."""
-    if config is None:
-        from foundation.config import config_manager
-
-        config = config_manager.get_ai_config()
-
-    return UniversalAIAnalyzer(config)
+def _universal_analyzer_factory(config: dict[str, Any] | None = None) -> ModelGateway:
+    """Shared unified model gateway factory."""
+    return get_model_gateway(config)
 
 
 def _report_failure_analyzer_factory(config: dict[str, Any] | None = None) -> ReportFailureAnalyzer:

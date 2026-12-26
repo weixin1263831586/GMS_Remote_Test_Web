@@ -201,7 +201,7 @@ def validate_test_execution_spec(plan: dict, *, require_suite_path: bool = False
     suite_path = str(plan.get("test_suite") or "").strip()
     if not any((test_type, retry_dir, module, test_case, local_server)) and not require_suite_path:
         return
-    from foundation.execution_spec import ExecutionSpecError, build_argv_from_spec
+    from foundation.task_runtime.execution_spec import ExecutionSpecError, build_argv_from_spec
 
     spec = {
         "test_type": test_type or "cts",

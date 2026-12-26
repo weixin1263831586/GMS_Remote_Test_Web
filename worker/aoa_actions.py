@@ -25,8 +25,8 @@ from collections.abc import Callable
 from functools import partial
 from typing import Any
 
-from foundation import aoa_profile
-from foundation.aoa_calibration import TouchMapping
+from foundation.aoa import profile as aoa_profile
+from foundation.aoa.calibration import TouchMapping
 from foundation.processes import run_checked_command
 from foundation.runtime_env import env_get
 
@@ -80,7 +80,7 @@ def _usb():
 
 def auto_touch_allowed_by_policy(policy: str) -> bool:
     """该 mapping_policy 是否允许自动触摸（Worker 侧判定，失败关闭）。"""
-    from foundation.aoa_calibration import auto_touch_allowed
+    from foundation.aoa.calibration import auto_touch_allowed
 
     try:
         return auto_touch_allowed(policy)
@@ -493,7 +493,7 @@ def _visible_texts_summary(nodes: list[dict], limit: int = 12) -> list[str]:
 
 def _register_all_hid(device, touch_mode: str = "pointer") -> None:
     """注册全部 AOA HID 通道（标定与回放共用的注册序列）。"""
-    from foundation.aoa_hid_mode import hid_registrations
+    from foundation.aoa.hid_mode import hid_registrations
 
     for hid_id, descriptor in hid_registrations(touch_mode):
         result = _transfer(
@@ -644,7 +644,7 @@ CALIBRATION_PROBE_COUNT = 5
 
 def calibration_probe_points() -> list[tuple[int, int]]:
     """五点 HID 探针布局：四角 25%/75% 内缩 + 中心（aoa_calibration 单一真值）。"""
-    from foundation.aoa_calibration import five_point_calibration_points
+    from foundation.aoa.calibration import five_point_calibration_points
 
     return five_point_calibration_points(
         aoa_profile.AOA_TOUCH_MAX_X, aoa_profile.AOA_TOUCH_MAX_Y)
@@ -676,7 +676,7 @@ def _calibrate_touch_affine(
     「AOA 标定失败」兜底文案（实机 66df75a34ebde4a4 回归）。界面被
     遮挡/失焦等运行态失败仍返回 None，由调用方退回按轴/估算映射。
     """
-    from foundation.aoa_calibration import mapping_from_samples
+    from foundation.aoa.calibration import mapping_from_samples
 
     from .aoa_calibration import (
         CalibrationSurfaceUnavailableError,
@@ -690,7 +690,7 @@ def _calibrate_touch_affine(
     device = None
     probe_down_sent = False
     try:
-        from foundation.aoa_calibration import complete_context
+        from foundation.aoa.calibration import complete_context
 
         if not complete_context(context):
             raise ValueError("AOA calibration requires complete device environment evidence")
@@ -989,7 +989,7 @@ def record_aoa_profile(
             serial, display_w, display_h, sleep, touch_mode,
             context=calibration_context)
         if post_mapping is not None:
-            from foundation.aoa_calibration import convert_commands
+            from foundation.aoa.calibration import convert_commands
 
             commands = convert_commands(
                 commands,
@@ -1062,7 +1062,7 @@ def record_aoa_input(serial: str, raw_action: dict) -> dict[str, Any]:
         from .aoa_calibration import display_context
 
         context = display_context(serial, display_w, display_h, _adb_run, touch_mode)
-        from foundation.aoa_calibration import context_matches
+        from foundation.aoa.calibration import context_matches
 
         if action.get("calibration_context") and not context_matches(action["calibration_context"], context):
             raise ValueError("display configuration changed; recalibrate before recording input")
@@ -1070,7 +1070,7 @@ def record_aoa_input(serial: str, raw_action: dict) -> dict[str, Any]:
     if action["action"] == "calibrate":
         # ADR 0027: only independent verification can publish a measured map.
         # Estimates are returned as unsuccessful, unmeasured diagnostics.
-        from foundation import aoa_calibration
+        from foundation.aoa import calibration as aoa_calibration
 
         try:
             mapping = _calibrate_touch_affine(
@@ -1230,8 +1230,8 @@ def run_aoa_sequence(
     异常按“不抑制”处理（fail-open：误杀代价高于放弃抑制）。
     """
     commands = [str(item).strip() for item in commands if str(item).strip()]
-    from foundation import aoa_calibration
-    from foundation.aoa_hid_mode import profile_hid_options
+    from foundation.aoa import calibration as aoa_calibration
+    from foundation.aoa.hid_mode import profile_hid_options
 
     profile_hid_options({"hid_touch_mode": touch_mode, "hid_settle_seconds": hid_settle_seconds,
                          "hid_session_mode": session_mode})

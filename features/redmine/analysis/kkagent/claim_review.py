@@ -12,7 +12,7 @@ import json
 import re
 from typing import Any
 
-from foundation.diagnosis_version import SourceVersionMatch, resolve_source_version
+from foundation.diagnosis.version import SourceVersionMatch, resolve_source_version
 
 from .trace import expected_module, module_matches
 

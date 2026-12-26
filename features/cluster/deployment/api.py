@@ -33,9 +33,9 @@ from foundation.native_tools import compiled_worker_members
 from foundation.networking import split_host_port
 from foundation.processes import run_checked_command, run_local_command
 from foundation.runtime_env import env_get
-from foundation.ssh_connection import open_bulk_sftp_channel
-from foundation.ssh_pool import close_ssh
-from foundation.ssh_security import (
+from foundation.ssh_runtime.connection import open_bulk_sftp_channel
+from foundation.ssh_runtime.pool import close_ssh
+from foundation.ssh_runtime.security import (
     scan_ssh_host_keys,
     trust_scanned_ssh_host_keys,
 )
@@ -543,7 +543,7 @@ async def deploy_adb_proxy_source(
             try:
                 # 统一执行层：sudo -S 密码经 input_text 写入 stdin，
                 # stdout/stderr 并发 drain 由 SSHExecutor 保证。
-                from foundation.ssh_executor import ssh_executor
+                from foundation.ssh_runtime.executor import ssh_executor
 
                 result = ssh_executor.run(
                     ssh, install, timeout=900, get_pty=True,
@@ -708,7 +708,7 @@ async def deploy_worker(
             try:
                 # 统一执行层：sudo -S 密码经 input_text 写入 stdin，
                 # stdout/stderr 并发 drain 由 SSHExecutor 保证。
-                from foundation.ssh_executor import ssh_executor
+                from foundation.ssh_runtime.executor import ssh_executor
 
                 result = ssh_executor.run(
                     ssh, install, timeout=900, get_pty=True,

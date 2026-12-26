@@ -408,7 +408,7 @@ def main() -> int:
     p_install.add_argument(
         "--client",
         default="auto",
-        choices=["auto", "codex", "kimi", "kkagent", "none"],
+        choices=["auto", "codex", "kimi", "kkagent", "claude", "gemini", "agy", "none"],
         help="target agent client; none installs only the local runtime/CLI",
     )
     p_install.add_argument("--server", default="", help="Controller base URL (default $GMS_REMOTE_TEST_SERVER)")
@@ -461,7 +461,9 @@ def main() -> int:
         "doctor", help="检查安装、身份和客户端接入状态"
     )
     p_doctor.add_argument(
-        "--client", default="auto", choices=["auto", "codex", "kimi", "kkagent"]
+        "--client",
+        default="auto",
+        choices=["auto", "codex", "kimi", "kkagent", "claude", "gemini", "agy"],
     )
     p_doctor.add_argument("--profile", default="")
     p_doctor.add_argument("--json", action="store_true")
@@ -472,7 +474,9 @@ def main() -> int:
     )
     profile_sub = p_profile.add_subparsers(dest="profile_action", required=True)
     p_profile_list = profile_sub.add_parser("list")
-    p_profile_list.add_argument("--client", choices=["codex", "kimi", "kkagent"])
+    p_profile_list.add_argument(
+        "--client", choices=["codex", "kimi", "kkagent", "claude", "gemini", "agy"]
+    )
     p_profile_list.add_argument("--json", action="store_true")
     p_profile_list.set_defaults(func=cmd_profile)
     p_profile_show = profile_sub.add_parser("show")
@@ -481,7 +485,9 @@ def main() -> int:
     p_profile_show.set_defaults(func=cmd_profile, client="")
     p_profile_use = profile_sub.add_parser("use")
     p_profile_use.add_argument("name")
-    p_profile_use.add_argument("--client", choices=["codex", "kimi", "kkagent"])
+    p_profile_use.add_argument(
+        "--client", choices=["codex", "kimi", "kkagent", "claude", "gemini", "agy"]
+    )
     p_profile_use.set_defaults(func=cmd_profile)
 
     from gms_agent.cli_context import command_profile_env
@@ -489,6 +495,52 @@ def main() -> int:
     p_profile_env = profile_sub.add_parser("env", help="select a profile for the current terminal")
     p_profile_env.add_argument("name", nargs="?", default="")
     p_profile_env.set_defaults(func=command_profile_env)
+
+    def _cmd_mcp_config(parsed_args) -> int:
+        import json as _json
+
+        import agent_mcp_config
+
+        server_url = (parsed_args.server or os.environ.get("GMS_REMOTE_TEST_SERVER", "")).strip()
+        if not server_url:
+            print(
+                "Error: --server 或 GMS_REMOTE_TEST_SERVER 未设置",
+                file=sys.stderr,
+            )
+            return 2
+        rendered = agent_mcp_config.render_client_config(
+            parsed_args.client,
+            server_url,
+            transport=parsed_args.transport,
+            toolsets=parsed_args.toolsets,
+            readonly=parsed_args.readonly,
+            token_env=parsed_args.token_env,
+            mcp_server_path=str(SCRIPT_DIR / "mcp_launcher.py"),
+            profile=parsed_args.profile,
+            token_file=parsed_args.token_file,
+            ca_cert=parsed_args.ca_cert,
+        )
+        print(_json.dumps(rendered, indent=2, ensure_ascii=False))
+        return 0
+
+    p_mcp_cfg = sub.add_parser(
+        "mcp-config",
+        help="生成任意 Agent 客户端（Claude/Codex/Gemini/AGY/Kimi/kkagent/Grok/DeepSeek）的 MCP 接入配置",
+    )
+    p_mcp_cfg.add_argument(
+        "--client",
+        required=True,
+        choices=["codex", "kimi", "kkagent", "claude", "gemini", "agy", "grok", "deepseek", "generic"],
+    )
+    p_mcp_cfg.add_argument("--transport", default="http", choices=["http", "stdio"])
+    p_mcp_cfg.add_argument("--server", default="")
+    p_mcp_cfg.add_argument("--toolsets", default="core")
+    p_mcp_cfg.add_argument("--readonly", action="store_true")
+    p_mcp_cfg.add_argument("--token-env", default="GMS_AGENT_TOKEN")
+    p_mcp_cfg.add_argument("--profile", default="")
+    p_mcp_cfg.add_argument("--token-file", default="")
+    p_mcp_cfg.add_argument("--ca-cert", default="")
+    p_mcp_cfg.set_defaults(func=_cmd_mcp_config)
 
     if len(sys.argv) == 1:
         print(f'GMS Agent {runtime_version()}\n\n'

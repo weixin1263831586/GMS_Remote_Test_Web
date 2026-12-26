@@ -227,7 +227,7 @@ class SSHGitProviderTests(unittest.TestCase):
         self.assertFalse(result["limited"])
 
     def test_grep_truncated_output_reports_limited(self):
-        from foundation.ssh_executor import _TRUNCATION_MARKER
+        from foundation.ssh_runtime.executor import _TRUNCATION_MARKER
 
         # 截断标记紧跟完整记录：记录保留，limited=True。
         gateway = _FakeSSHGateway(_remote_git_handler(

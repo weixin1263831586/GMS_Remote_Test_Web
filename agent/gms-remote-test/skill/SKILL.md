@@ -65,9 +65,20 @@ curl --cacert "$GMS_INSTALL_CA_CERT" -fsSL \
 gms-agent doctor --client codex --json
 ```
 
-`--client auto` requires at least one detected Codex, Kimi, or kkagent when
-enrollment is requested. On a CLI-only host, either name the client that will
-own the profile explicitly or omit the paircode to install only the runtime.
+`--client auto` detects installed Codex, Kimi, kkagent, Claude Code, Gemini CLI,
+and AGY clients. On a CLI-only host, either name the client that will own the
+profile explicitly or omit the paircode to install only the runtime.
+
+For zero-install remote MCP access (Claude Code, Codex, Gemini CLI, AGY, Kimi,
+kkagent, Grok, DeepSeek, or any MCP Streamable HTTP client), connect directly to
+the Controller's stateless Streamable HTTP MCP gateway (`POST /mcp`,
+`/mcp/readonly`, `/mcp/x/{toolsets}`, `/mcp/x/{toolsets}/readonly`) with
+`Authorization: Bearer $GMS_AGENT_TOKEN`. Fetch ready-to-paste snippets from
+`GET /api/mcp/client-config` or generate them locally via:
+
+```bash
+gms-agent mcp-config --client claude --server https://<CONTROLLER_HOST>:5001 --toolsets core
+```
 For direct `gms-rt-*` calls, select `GMS_RT_PROFILE=NAME` when profiles are
 ambiguous. Equivalent client aliases may share a direct context only when
 Controller, TLS policy and token contents match. MCP selection remains

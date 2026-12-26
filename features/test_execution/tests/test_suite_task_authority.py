@@ -17,8 +17,8 @@ from features.test_execution.suite_tasks import SUITE_TRANSFER, SuiteTaskStore
 from features.test_execution.transfers_api import recover_suite_tasks
 from foundation.error_model import ApiError
 from foundation.task_lifecycle import idempotency_key
-from foundation.task_mirror import bind_task_registry, flush_task_outbox
 from foundation.task_registry import TaskRegistry
+from foundation.task_runtime.mirror import bind_task_registry, flush_task_outbox
 
 
 def _task(task_id='task-1'):
@@ -166,7 +166,7 @@ def test_refused_creation_is_never_resumed_after_delivery_recovers(store_and_reg
     store, registry = store_and_registry
     with (
         patch.object(suite_transfers.runtime, "suite_task_store", store),
-        patch("foundation.task_mirror._deliver_task", return_value=(False, "")),pytest.raises(ApiError) as refused
+        patch("foundation.task_runtime.mirror._deliver_task", return_value=(False, "")),pytest.raises(ApiError) as refused
     ):
         suite_transfers.open_transfer(
             SimpleNamespace(owner_id="owner-1", actor_id="actor-1"),

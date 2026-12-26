@@ -1,11 +1,11 @@
 """Resolve source/target mappings without treating a recording as target evidence."""
-from foundation import cluster_port
-from foundation.aoa_calibration import TouchMapping, complete_context, context_matches, mapping_options
-from foundation.aoa_certification import FAMILY_KEYS
-from foundation.aoa_display import display_contexts
-from foundation.aoa_semantics import compile_plan, validate_plan
-from foundation.cluster_port import get_cluster_service
+from foundation.aoa.calibration import TouchMapping, complete_context, context_matches, mapping_options
+from foundation.aoa.certification import FAMILY_KEYS
+from foundation.aoa.display import display_contexts
+from foundation.aoa.semantics import compile_plan, validate_plan
 from foundation.error_model import ApiError
+from foundation.ports import cluster as cluster_port
+from foundation.ports.cluster import get_cluster_service
 
 from .calibrations import calibration_store
 from .certifications import certification_store

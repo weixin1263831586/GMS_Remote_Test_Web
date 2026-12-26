@@ -6,7 +6,7 @@ import asyncio
 import logging
 from typing import Any
 
-from features.retrieval import fuse_rankings, local_embedding
+from foundation.retrieval import fuse_rankings, local_embedding
 
 from .knowledge.journal_semantic import JournalSemantic
 from .users import RESOLVED_STATUS_NAMES

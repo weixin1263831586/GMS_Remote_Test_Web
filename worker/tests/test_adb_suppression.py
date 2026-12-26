@@ -140,7 +140,7 @@ def test_per_pid_flags_survive_other_process_session_end(tmp_path, monkeypatch):
     # flag 归属的 PID 是伪造值，存活探测在本测试里恒为真：这里只验证
     # 每个进程只清理自己的 flag。
     monkeypatch.setattr(
-        "foundation.adb_suppression._pid_exists", lambda _pid: True)
+        "foundation.adb.suppression._pid_exists", lambda _pid: True)
     stopped_pids = []
     monkeypatch.setattr(adb_suppression, "_kill_adb_server",
                         lambda: stopped_pids.append(pid_holder["pid"]))
@@ -182,7 +182,7 @@ def test_per_pid_flags_survive_other_process_session_end(tmp_path, monkeypatch):
 
 def test_flag_publishes_serials_under_replay(suppression_env):
     """跨进程读者要能区分「这台在回放」和「adb 不可用」。"""
-    from foundation import adb_suppression as shared
+    from foundation.adb import suppression as shared
 
     session = adb_suppression.begin_suppression("RK3588-1")
     try:
@@ -197,7 +197,7 @@ def test_flag_publishes_serials_under_replay(suppression_env):
 
 def test_concurrent_sessions_track_each_serial(suppression_env):
     """同进程并发回放两台：结束任意一台都不影响另一台的序列记录。"""
-    from foundation import adb_suppression as shared
+    from foundation.adb import suppression as shared
 
     first = adb_suppression.begin_suppression("A-1")
     second = adb_suppression.begin_suppression("B-2")
@@ -215,7 +215,7 @@ def test_begin_waits_for_first_daemon_suppression(suppression_env, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
-    from foundation import adb_suppression as shared
+    from foundation.adb import suppression as shared
 
     entered = Event()
     release = Event()
@@ -256,7 +256,7 @@ def test_last_end_cannot_remove_a_new_session_flag(suppression_env, monkeypatch)
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
-    from foundation import adb_suppression as shared
+    from foundation.adb import suppression as shared
 
     entered = Event()
     release = Event()
@@ -298,7 +298,7 @@ def test_last_end_cannot_remove_a_new_session_flag(suppression_env, monkeypatch)
 
 def test_flag_from_dead_owner_stops_suppressing_before_ttl(tmp_path, monkeypatch):
     """崩溃/重启进程留下的 flag 立即失效，不必等 TTL 走完。"""
-    from foundation import adb_suppression as shared
+    from foundation.adb import suppression as shared
 
     monkeypatch.setenv("GMS_WORKER_AOA_SUPPRESSION_DIR", str(tmp_path))
     monkeypatch.setattr(adb_suppression, "_SESSIONS", 0)
@@ -317,7 +317,7 @@ def test_flag_from_live_owner_keeps_suppressing(tmp_path, monkeypatch):
     """存活进程的 flag 仍是抑制依据，不能被存活探测误判。"""
     import os
 
-    from foundation import adb_suppression as shared
+    from foundation.adb import suppression as shared
 
     monkeypatch.setenv("GMS_WORKER_AOA_SUPPRESSION_DIR", str(tmp_path))
     monkeypatch.setattr(adb_suppression, "_SESSIONS", 0)
@@ -332,7 +332,7 @@ def test_flag_with_unreadable_owner_keeps_ttl_rule(tmp_path, monkeypatch):
     """归属无法解析时保守沿用 TTL，绝不提前解除真实会话。"""
     import os
 
-    from foundation import adb_suppression as shared
+    from foundation.adb import suppression as shared
 
     monkeypatch.setenv("GMS_WORKER_AOA_SUPPRESSION_DIR", str(tmp_path))
     uid = getattr(os, "getuid", lambda: 0)()
@@ -356,7 +356,7 @@ def _reaped_pid() -> int:
 def test_failed_daemon_stop_does_not_grant_suppression(suppression_env, monkeypatch, failure):
     import subprocess
 
-    from foundation import adb_suppression as shared
+    from foundation.adb import suppression as shared
 
     errors = {
         "timeout": subprocess.TimeoutExpired(["adb", "kill-server"], 15),

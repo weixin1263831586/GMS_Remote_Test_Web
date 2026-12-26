@@ -12,6 +12,10 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+from foundation.auth.approval_tokens import ApprovalTokenServiceMixin
+from foundation.auth.constants import CurrentUser
+from foundation.auth.rate_limit import AuthRateLimitMixin
+from foundation.auth.timestamps import seen_recently
 from foundation.config import settings
 from foundation.database import connect_readonly
 from foundation.runtime_env import env_get
@@ -21,11 +25,7 @@ from foundation.websocket_registry import websocket_registry
 
 from .agent_enrollment import AgentTokenEnrollmentMixin
 from .agent_tokens import AgentTokenServiceMixin
-from .approval_tokens import ApprovalTokenServiceMixin
-from .constants import CurrentUser
-from .rate_limit import AuthRateLimitMixin
 from .schema import initialize_auth_schema
-from .timestamps import seen_recently
 
 
 AUTH_COOKIE_NAME = "gms_session"

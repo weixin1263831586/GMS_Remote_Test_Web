@@ -38,10 +38,9 @@ import secrets
 import time
 from typing import Any
 
+from foundation.auth.constants import AGENT_ROLE, CurrentUser
 from foundation.error_model import ApiError
 from foundation.secrets import derive_application_key
-
-from .constants import AGENT_ROLE, CurrentUser
 
 
 CAPABILITY_TOKEN_PREFIX = "gmscap_v1_"

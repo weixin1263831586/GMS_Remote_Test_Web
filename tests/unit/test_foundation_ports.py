@@ -15,7 +15,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 from bootstrap import dependencies
 from features.redmine import owner_services as redmine_owner_services
-from foundation import automation_port, cluster_port, ops_port
+from foundation import automation_port, ops_port
+from foundation.ports import cluster as cluster_port
 
 
 class ClusterPortConfigureSemanticsTests(unittest.TestCase):

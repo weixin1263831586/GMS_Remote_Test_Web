@@ -3,7 +3,7 @@ import io
 
 import pytest
 
-from foundation.uploads import copy_fileobj_to_path, safe_upload_token
+from foundation.transfer.uploads import copy_fileobj_to_path, safe_upload_token
 
 
 @pytest.mark.parametrize('client, upload', [('owner', '.'), ('owner', '..'), ('.', 'u'), ('..', '..')])

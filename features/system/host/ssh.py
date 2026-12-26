@@ -14,10 +14,10 @@ import paramiko
 from foundation.command_result import CommandResult
 from foundation.config import get_ubuntu_user
 from foundation.networking import split_host_port
-from foundation.ssh import SSHD_INSTALL_GUIDE
-from foundation.ssh_connection import acquire_ssh_async, open_ssh_connection
-from foundation.ssh_executor import ssh_executor
-from foundation.ssh_pool import SSHConnectionPool, SSHLease, close_ssh, connection_pool_key
+from foundation.ssh_runtime.client import SSHD_INSTALL_GUIDE
+from foundation.ssh_runtime.connection import acquire_ssh_async, open_ssh_connection
+from foundation.ssh_runtime.executor import ssh_executor
+from foundation.ssh_runtime.pool import SSHConnectionPool, SSHLease, close_ssh, connection_pool_key
 
 
 logger = logging.getLogger(__name__)
@@ -222,7 +222,7 @@ class SSHManager:
         """执行 SSH 命令，统一返回 :class:`CommandResult`。
 
         同步/异步执行统一委托给
-        :class:`~foundation.ssh_executor.SSHExecutor` 唯一实现，
+        :class:`~foundation.ssh_runtime.executor.SSHExecutor` 唯一实现，
         彻底废除 ``(stdout, stderr, exit_code)`` 裸 tuple（位置错用曾造成
         真实功能 bug）。
         """

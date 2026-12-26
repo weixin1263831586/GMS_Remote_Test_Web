@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from foundation.execution_spec import normalize_retry_dir
+from foundation.task_runtime.execution_spec import normalize_retry_dir
 
 from . import runtime
 from .models import TestParseArgsResponse

@@ -42,8 +42,8 @@ from foundation.remote_execution import (
     reconcile_remote_execution,
     remote_confirmation,
 )
-from foundation.ssh_connection import open_bulk_sftp_channel, open_sftp_channel, open_ssh_connection
-from foundation.ssh_pool import close_ssh
+from foundation.ssh_runtime.connection import open_bulk_sftp_channel, open_sftp_channel, open_ssh_connection
+from foundation.ssh_runtime.pool import close_ssh
 from foundation.tasks import run_owned_thread
 
 from . import runtime
@@ -149,11 +149,11 @@ def open_windows_ssh(device_host: str):
 def windows_exec(ssh, command: str, timeout: int = 30) -> tuple[str, int]:
     """Execute a Windows source-host command through the unified executor.
 
-    统一收口到 :mod:`foundation.ssh_executor`：stdout/stderr 并发 drain，
+    统一收口到 :mod:`foundation.ssh_runtime.executor`：stdout/stderr 并发 drain，
     杜绝历史裸 ``exec_command`` 先读 stdout 再读 stderr 在大输出时的
     channel 窗口互锁死锁。
     """
-    from foundation.ssh_executor import ssh_executor
+    from foundation.ssh_runtime.executor import ssh_executor
 
     result = ssh_executor.run(ssh, command, timeout=timeout)
     output = (result.stdout + ("\n" + result.stderr if result.stderr else "")).strip()

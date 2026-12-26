@@ -4,8 +4,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from features.kkagent import model_catalog_fingerprint
-from foundation.document_progress import check_document_cancelled, document_progress
+from foundation.ai import get_model_gateway, model_catalog_fingerprint
+from foundation.documents.progress import check_document_cancelled, document_progress
 
 from .intelligent import (
     local_document_model,
@@ -38,15 +38,15 @@ from .upload_progress import (
 # 未注入时 ask() 走既有的检索降级路径，不抛出。
 
 
-def _unwired_analyzer() -> Any:
-    raise RuntimeError("AI analyzer 未接入（composition root 未注册）")
+def _default_model_gateway() -> Any:
+    return get_model_gateway()
 
 
-_ask_analyzer_factory: Any = _unwired_analyzer
+_ask_analyzer_factory: Any = _default_model_gateway
 
 
 def set_ask_analyzer_factory(factory: Any) -> None:
-    """Composition-root seam: register the AI analyzer used by ask()."""
+    """Optional override seam (e.g., tests) for the model gateway used by ask()."""
     global _ask_analyzer_factory
     _ask_analyzer_factory = factory
 

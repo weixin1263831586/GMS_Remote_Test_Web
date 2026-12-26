@@ -55,7 +55,7 @@ CURRENT_LINK = RUNTIME_ROOT / "current"
 # (single source of truth, ADR 0003); this module only owns versions/<v>/ + the
 # current link.
 
-CLIENTS = ("codex", "kimi", "kkagent")
+CLIENTS = ("codex", "kimi", "kkagent", "claude", "gemini", "agy")
 PACKAGE_SHA_MARKER = ".package-sha256"
 
 # Safe-extract guard rails: the registry archive is
@@ -73,6 +73,15 @@ def detect_clients() -> list[str]:
         found.append("kimi")
     if Path(os.environ.get("KKAGENT_HOME", Path.home() / ".kkagent")).is_dir() or shutil.which("kkagent"):
         found.append("kkagent")
+    if Path(os.environ.get("CLAUDE_HOME", Path.home() / ".claude")).is_dir() or shutil.which("claude"):
+        found.append("claude")
+    if Path(os.environ.get("GEMINI_HOME", Path.home() / ".gemini")).is_dir() or shutil.which("gemini"):
+        found.append("gemini")
+    if (
+        Path(os.environ.get("AGY_HOME", Path.home() / ".gemini" / "antigravity")).is_dir()
+        or shutil.which("agy")
+    ):
+        found.append("agy")
     return found
 
 
@@ -628,6 +637,12 @@ def client_skill_root(client: str) -> Path:
         return Path(os.environ.get("KIMI_CODE_HOME", Path.home() / ".kimi-code")) / "skills"
     if client == "kkagent":
         return Path(os.environ.get("KKAGENT_HOME", Path.home() / ".kkagent")) / "skills"
+    if client == "claude":
+        return Path(os.environ.get("CLAUDE_HOME", Path.home() / ".claude")) / "skills"
+    if client == "gemini":
+        return Path(os.environ.get("GEMINI_HOME", Path.home() / ".gemini")) / "skills"
+    if client == "agy":
+        return Path(os.environ.get("AGY_HOME", Path.home() / ".gemini" / "antigravity")) / "skills"
     return Path(
         os.environ.get("GMS_CODEX_SKILLS_DIR")
         or (Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "skills")
@@ -926,10 +941,16 @@ def install_plugin_for_kkagent(runtime_dir: Path) -> None:
 
 def reconcile_mcp(client: str, server: str, name: str, ca_cert: str) -> None:
     token_file = profile_store.token_file(name)
-    config_path = (
-        client_skill_root(client).parent
-        / ("mcp.json" if client == "kimi" else "config.toml")
-    )
+    if client == "kimi":
+        config_path = client_skill_root(client).parent / "mcp.json"
+    elif client == "claude":
+        config_path = Path(os.environ.get("CLAUDE_CONFIG_PATH", Path.home() / ".claude.json"))
+    elif client == "gemini":
+        config_path = client_skill_root(client).parent / "settings.json"
+    elif client == "agy":
+        config_path = client_skill_root(client).parent / "mcp_config.json"
+    else:
+        config_path = client_skill_root(client).parent / "config.toml"
     # 注册的启动命令必须是 mcp_launcher.py（它强制
     # GMS_AGENT_AUTH_MODE=service-token），而不是直接 exec mcp_server.py——
     # 后者会绕过 launcher 的安全边界，重新暴露密码/提权/审批工具。

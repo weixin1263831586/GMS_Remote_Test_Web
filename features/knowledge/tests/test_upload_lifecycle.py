@@ -11,8 +11,8 @@ from fastapi import HTTPException
 
 from features.knowledge import upload_progress as progress
 from foundation.error_model import ApiError
-from foundation.task_mirror import bind_task_registry
 from foundation.task_registry import TaskRegistry
+from foundation.task_runtime.mirror import bind_task_registry
 
 
 @pytest.fixture(autouse=True)
@@ -174,7 +174,7 @@ def test_terminal_receipt_failure_is_not_reported_as_success(monkeypatch, isolat
 
 
 def test_decode_lease_loss_signals_worker_and_drains_it(monkeypatch, isolated_task_registry):
-    from foundation.document_progress import check_document_cancelled
+    from foundation.documents.progress import check_document_cancelled
 
     monkeypatch.setattr(progress, 'LEASE_TTL', timedelta(seconds=0.03))
     renew = isolated_task_registry.refresh_lease
@@ -494,7 +494,7 @@ def test_decode_cancel_and_lease_loss_right_before_receipt_stage_publish_nothing
 ):
     from features.knowledge.storage import KnowledgeStore
     from foundation.database import connect_sqlite
-    from foundation.document_progress import DocumentDecodeCancelledError
+    from foundation.documents.progress import DocumentDecodeCancelledError
 
     store = KnowledgeStore(tmp_path / 'knowledge.db', tmp_path / 'attachments')
     space = store.default_space_id('owner', 'gms')

@@ -11,7 +11,6 @@ import features.automation.models
 import features.build.models
 import features.cluster.state_machine
 import features.devices.serial.task_contract
-import features.diagnosis.repository
 import features.firmware.task_contract
 import features.gms.radar.repository
 import features.gms.scanner
@@ -36,8 +35,8 @@ from foundation.task_lifecycle import (
     task_kind,
     validate_transition,
 )
-from foundation.task_mirror import bind_task_registry, flush_task_outbox
 from foundation.task_registry import TaskRegistry
+from foundation.task_runtime.mirror import bind_task_registry, flush_task_outbox
 
 
 class RegisteredContractTests(unittest.TestCase):

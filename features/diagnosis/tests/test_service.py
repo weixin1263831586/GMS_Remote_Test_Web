@@ -2,8 +2,8 @@ import asyncio
 
 import pytest
 
-from features.diagnosis import EvidenceBatch, run_diagnosis
-from features.diagnosis.service import RequiredEvidenceUnavailableError
+from foundation.diagnosis import EvidenceBatch, run_diagnosis
+from foundation.diagnosis.service import RequiredEvidenceUnavailableError
 
 
 async def _revalidate_test_batch(name, batch):

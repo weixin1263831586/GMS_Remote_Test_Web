@@ -6,11 +6,11 @@ import json
 import sqlite3
 from datetime import timedelta
 
-from features.kkagent import model_catalog_fingerprint
-from features.retrieval import split_document, understand_passages
+from foundation.ai import model_catalog_fingerprint
 from foundation.config import config_manager
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
 from foundation.redaction import redact_sensitive_text
+from foundation.retrieval import split_document, understand_passages
 from foundation.timestamps import utc_now
 
 from .base import search_terms

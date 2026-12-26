@@ -82,7 +82,7 @@ class TerminalSecurityTests(unittest.TestCase):
                 "GMS_SECURE_COOKIES": "false",
                 "TRUSTED_HOSTS": "testserver",
                 # /bin/true 存在且可执行于所有 runner：ADB 解析器
-                # （foundation.adb_binary）拿到确定值，行为只取决于
+                # （foundation.adb.binary）拿到确定值，行为只取决于
                 # 各测试对公共进程执行器的打桩。
                 "GMS_ADB_PATH": "/bin/true",
             },

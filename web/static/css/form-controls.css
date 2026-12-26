@@ -542,11 +542,11 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
 .settings-field-row > :is(input,select):not([type=checkbox]) { width: 100%; }
 .settings-field-row > :is(input[type=number],input[type=time]) { max-width: 180px; }
 @media (max-width: 900px) {
-    .settings-field-row { grid-template-columns: minmax(140px, 200px) minmax(0, 1fr); }
+    .settings-field-row { grid-template-columns: minmax(140px, 200px) minmax(0, 1fr); row-gap: var(--ui-field-help-gap); }
     .settings-field-row > .settings-field-help { grid-column: 2; }
 }
 @media (max-width: 560px) {
-    .settings-field-row { grid-template-columns: minmax(0, 1fr); gap: var(--ui-spacing-xs); }
+    .settings-field-row { grid-template-columns: minmax(0, 1fr); gap: var(--ui-field-help-gap); }
     .settings-field-row > .settings-field-help { grid-column: 1; }
 }
 

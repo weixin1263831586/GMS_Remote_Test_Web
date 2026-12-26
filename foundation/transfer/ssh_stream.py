@@ -26,8 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.processes import open_process_group
-from foundation.ssh_security import known_hosts_path
-from foundation.uploads import DEFAULT_SSH_TRANSFER_READ_BYTES
+from foundation.transfer.uploads import DEFAULT_SSH_TRANSFER_READ_BYTES
 
 
 logger = logging.getLogger(__name__)
@@ -96,6 +95,8 @@ def _control_socket_path(endpoint: SshEndpoint) -> str | None:
 
 
 def _build_native_ssh_argv(endpoint: SshEndpoint, remote_command: str) -> list[str]:
+    from foundation.ssh_runtime.security import known_hosts_path
+
     argv = [
         "ssh",
         "-T",
@@ -296,7 +297,7 @@ def upload_via_sftp_pipelined(
     chunk_size: int = DEFAULT_SSH_TRANSFER_READ_BYTES,
 ) -> int:
     """Upload a file or stream over high-window pipelined Paramiko SFTP (replaces SCPClient)."""
-    from foundation.ssh_connection import open_bulk_sftp_channel
+    from foundation.ssh_runtime.connection import open_bulk_sftp_channel
 
     opened_handle = None
     if not hasattr(source, "read"):

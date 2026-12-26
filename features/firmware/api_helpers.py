@@ -32,7 +32,7 @@ _REMOTE_FILE_MISSING_MARKER = "__GMS_REMOTE_FILE_MISSING__"
 
 def adb_proxy_devices(devices: list[str]) -> list[str]:
     try:
-        from worker.adb_proxy import imported_device_for_serial
+        from foundation.adb.proxy import imported_device_for_serial
 
         return [
             device_id for device_id in devices

@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from foundation.ssh_connection import open_bulk_sftp_channel
+from foundation.ssh_runtime.connection import open_bulk_sftp_channel
 
 
 logger = logging.getLogger(__name__)

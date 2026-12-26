@@ -1,8 +1,8 @@
 """Legacy pointer coordinates and opt-in direct touch must remain independent."""
 import pytest
 
-from foundation import aoa_profile
-from foundation.aoa_hid_mode import POINTER_TOUCH_DESCRIPTOR, hid_registrations, profile_hid_options
+from foundation.aoa import profile as aoa_profile
+from foundation.aoa.hid_mode import POINTER_TOUCH_DESCRIPTOR, hid_registrations, profile_hid_options
 from worker import aoa_actions
 
 from .test_aoa_actions import _stall_usb

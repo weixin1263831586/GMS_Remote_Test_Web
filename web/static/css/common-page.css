@@ -171,7 +171,7 @@
 
 .agent-question-field {
     display: grid;
-    gap: var(--ui-spacing-xs);
+    gap: var(--ui-field-help-gap);
 
 }
 

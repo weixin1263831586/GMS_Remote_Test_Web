@@ -329,7 +329,7 @@ def read_sdk_source_file(
         }
 
     # Mode 2: Remote/configured build server via features.build public facade
-    # (reuses foundation.ssh_pool inside SshTmuxBuildBackend without touching
+    # (reuses foundation.ssh_runtime.pool inside SshTmuxBuildBackend without touching
     # build internals or opening a fresh SSH connection per file read).
     from features.build import BuildNotFoundError, read_build_server_file
 

@@ -25,7 +25,7 @@ from foundation.error_model import ApiError, sqlite_dependency_error
 from foundation.redaction import redact_sensitive_text
 from foundation.responses import error_response, success_response
 from foundation.tasks import run_owned_thread
-from foundation.uploads import extract_report_name_from_upload, safe_upload_target_path, save_upload_to_path
+from foundation.transfer.uploads import extract_report_name_from_upload, safe_upload_target_path, save_upload_to_path
 
 from .access import principal_has_reports_read as require_permission_reports_read
 from .ai_diagnosis import public_provider_error

@@ -2,7 +2,7 @@
 
 单号分析 / 晨报共用的 AI 结果 schema（``daily_brief_models.IssueResult``）
 是 Redmine 域的原生存储契约；本适配器在 serve 时刻把它投影成
-``foundation.diagnosis_read_model`` 的 canonical 形状，供 CLI / MCP /
+``foundation.diagnosis.read_model`` 的 canonical 形状，供 CLI / MCP /
 Assistant 消费，Web 仍可直接用原生 ``result`` 渲染完整字段。
 
 投影语义：
@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from foundation.diagnosis_read_model import (
+from foundation.diagnosis.read_model import (
     _PRODUCER_REDMINE,
     build_conclusion,
     build_diagnosis_read_model,

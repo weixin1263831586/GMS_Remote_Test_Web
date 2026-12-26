@@ -15,7 +15,7 @@ from foundation.task_lifecycle import (
     register_task_kind,
     validate_transition,
 )
-from foundation.task_mirror import (
+from foundation.task_runtime.mirror import (
     bound_task_registry,
     ensure_task_outbox,
     flush_task_outbox,
@@ -289,8 +289,8 @@ class RepositorySchemaMixin(SqliteStore):
 
     def reset(self) -> None:
         """Delete archived data and derived journal vectors under the indexing lock."""
-        from features.retrieval import VectorIndex
         from foundation.process_sync import hold_sync_lock
+        from foundation.retrieval import VectorIndex
 
         from ..knowledge.journal_semantic import journal_index_location
 

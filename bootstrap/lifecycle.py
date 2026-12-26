@@ -23,7 +23,6 @@ from features.devices.reconnect import (
     stop_usbip_reconnect_tasks,
 )
 from features.devices.serial.service import serial_console_service
-from features.diagnosis import DiagnosisRepository, bind_diagnosis_repository
 from features.redmine.scheduler import (
     start_redmine_agent_scheduler,
     stop_redmine_agent_scheduler,
@@ -32,6 +31,7 @@ from features.system.notifications import bind_event_bus_loop, unbind_event_bus_
 from features.system.state import global_state
 from foundation.config import CLEANUP_INTERVAL_SECONDS
 from foundation.device_locks import device_lock_manager
+from foundation.diagnosis import DiagnosisRepository, bind_diagnosis_repository
 from foundation.loop_watchdog import start_loop_watchdog, stop_loop_watchdog
 from foundation.process_sync import controller_process_lock
 from foundation.remote_execution import (
@@ -40,7 +40,7 @@ from foundation.remote_execution import (
     default_remote_execution_journal,
     reconcile_persisted_remote_executions,
 )
-from foundation.task_mirror import flush_registered_task_outboxes
+from foundation.task_runtime.mirror import flush_registered_task_outboxes
 from foundation.tasks import run_owned_thread, run_periodic
 from foundation.timestamps import utc_iso
 
@@ -405,8 +405,8 @@ def create_lifespan(services: AppServices):
         with controller_process_lock(services.settings.data_root):
             app.state.services = services
             initialize_runtime_data(services)
-            from foundation.task_mirror import bind_task_registry
             from foundation.task_registry import default_registry_path, task_registry
+            from foundation.task_runtime.mirror import bind_task_registry
 
             bind_task_registry(task_registry(default_registry_path(services.settings.data_root)))
             bind_remote_execution_journal(default_remote_execution_journal(services.settings.data_root))
@@ -437,7 +437,7 @@ def create_lifespan(services: AppServices):
                 # contract; bootstrap only asks the registry to close each one.
                 from bootstrap.task_kinds import register_task_kinds
                 from foundation.task_lifecycle import startup_recovery_kinds
-                from foundation.task_mirror import bound_task_registry
+                from foundation.task_runtime.mirror import bound_task_registry
 
                 register_task_kinds()
                 registry = bound_task_registry()

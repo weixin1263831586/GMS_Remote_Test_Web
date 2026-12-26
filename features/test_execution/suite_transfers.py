@@ -21,7 +21,7 @@ from foundation.archives import (
     sanitize_suite_dir_name,
 )
 from foundation.error_model import ApiError
-from foundation.task_mirror import bound_task_registry
+from foundation.task_runtime.mirror import bound_task_registry
 
 from . import runtime, suite_remote_publish, suite_tasks
 from .suites import get_default_suites_path, is_config_host_local

@@ -15,7 +15,7 @@ from typing import Any
 
 from foundation.files import sha256_file
 from foundation.private_config import atomic_write_json
-from foundation.uploads import (
+from foundation.transfer.uploads import (
     DEFAULT_FIRMWARE_CHUNK_BYTES,
     DEFAULT_FIRMWARE_CONCURRENCY,
     DEFAULT_PARALLEL_TRANSFER_THRESHOLD_BYTES,

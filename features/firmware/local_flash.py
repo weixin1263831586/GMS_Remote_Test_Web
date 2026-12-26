@@ -9,16 +9,10 @@ import time
 from collections.abc import Callable
 
 from features.devices import device_lock_manager, parse_adb_device_states
-from foundation.aoa_recovery_policy import (
+from foundation.aoa.recovery_policy import (
     classify_post_burn_aoa_stage,
     format_aoa_recovery_log_line,
     format_post_burn_aoa_failure,
-)
-from foundation.cluster_port import (
-    FirmwareRecoveryResult,
-    PreparedFirmwareRecovery,
-    prepare_local_firmware_recovery,
-    run_local_firmware_recovery,
 )
 from foundation.command_result import remote_work_unconfirmed
 from foundation.common_utils import strip_ansi_codes
@@ -29,12 +23,18 @@ from foundation.firmware_flash_policy import (
     parse_single_rockusb_location,
 )
 from foundation.networking import is_local_host
+from foundation.ports.cluster import (
+    FirmwareRecoveryResult,
+    PreparedFirmwareRecovery,
+    prepare_local_firmware_recovery,
+    run_local_firmware_recovery,
+)
 from foundation.remote_execution import (
     begin_remote_execution,
     observe_remote_execution,
     public_remote_execution,
 )
-from foundation.ssh_executor import ssh_executor
+from foundation.ssh_runtime.executor import ssh_executor
 from foundation.websocket_registry import has_notification_target
 
 from . import runtime
