@@ -45,7 +45,7 @@ def profile_hid_options(metadata: dict | None) -> dict:
         version = 0
     if isinstance(version, bool) or not isinstance(version, int) or version < 0:
         raise ValueError("AOA calibration context version must be a non-negative integer")
-    inferred = context.get("hid_touch_mode", "direct")
+    inferred = context.get("hid_touch_mode", "direct" if version >= 2 else "pointer")
     inferred = calibration.get("hid_touch_mode", inferred)
     mode = validate_touch_mode(metadata.get("hid_touch_mode", inferred))
     # mapping_policy（ADR 0026）：estimated/pointer_calibrated/

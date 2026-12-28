@@ -179,11 +179,13 @@ def describe_tool_call(tool_name: str, tool_input: Any) -> str:
 class DailyBriefAnalysisEventStore(SqliteStore):
     """per-owner 库上的分析事件存储（线程安全，跨进程幂等自举）。"""
 
-    _REQUIRED_TABLES = frozenset({"redmine_daily_brief_analysis_events"})
+    _REQUIRED_TABLES = frozenset({
+        "redmine_daily_brief_analysis_events",
+        "redmine_daily_brief_analysis_checkpoints",
+    })
 
     def __init__(self, db_path: Path):
         self._lock = threading.RLock()
-        self._ready = False
         super().__init__(db_path)
 
     def _open_connection(self) -> sqlite3.Connection:
@@ -195,19 +197,10 @@ class DailyBriefAnalysisEventStore(SqliteStore):
         """幂等 DDL，外层 SqliteStore._init_schema 已持有 BEGIN IMMEDIATE 写锁。"""
         for statement in _SCHEMA_DDL:
             conn.execute(statement)
-        self._ready = True
-
-    def _ensure_schema(self, conn: sqlite3.Connection) -> None:
-        if self._ready:
-            return
-        conn.execute("BEGIN IMMEDIATE")
-        self._apply_schema(conn)
-        conn.commit()
 
     def reset(self, run_id: str, issue_id: int) -> None:
         """清空一次 (run, issue) 的旧时间线：每次重分析从干净时间线开始。"""
-        with self._lock, self._connect() as conn:
-            self._ensure_schema(conn)
+        with self._lock, self._transaction() as conn:
             conn.execute(
                 "DELETE FROM redmine_daily_brief_analysis_events "
                 "WHERE run_id=? AND issue_id=?",
@@ -219,9 +212,7 @@ class DailyBriefAnalysisEventStore(SqliteStore):
         event_type = str(event.get("event_type") or "")
         if event_type not in EVENT_TYPES:
             raise ValueError(f"unknown analysis event type: {event_type}")
-        with self._lock, self._connect() as conn:
-            self._ensure_schema(conn)
-            conn.execute("BEGIN IMMEDIATE")
+        with self._lock, self._write_transaction() as conn:
             row = conn.execute(
                 "SELECT COALESCE(MAX(sequence), 0) + 1 AS next "
                 "FROM redmine_daily_brief_analysis_events "
@@ -248,15 +239,13 @@ class DailyBriefAnalysisEventStore(SqliteStore):
                     str(event.get("created_at") or utc_iso()),
                 ),
             )
-            conn.commit()
             return sequence
 
     def list_after(
         self, run_id: str, issue_id: int, *, after_sequence: int = 0, limit: int = 100
     ) -> list[dict[str, Any]]:
         """按 sequence 增量读取；轮询方携带上次返回的最大 sequence。"""
-        with self._lock, self._connect() as conn:
-            self._ensure_schema(conn)
+        with self._lock, self._transaction() as conn:
             rows = conn.execute(
                 f"SELECT {', '.join(_EVENT_COLUMNS)} "
                 "FROM redmine_daily_brief_analysis_events "
@@ -270,8 +259,7 @@ class DailyBriefAnalysisEventStore(SqliteStore):
         self, run_id: str, issue_id: int, new_attempt_no: int,
     ) -> bool:
         """Close unfinished previous attempt before appending the next attempt."""
-        with self._lock, self._connect() as conn:
-            self._ensure_schema(conn)
+        with self._lock, self._transaction() as conn:
             last = conn.execute(
                 "SELECT attempt_no, event_type FROM redmine_daily_brief_analysis_events "
                 "WHERE run_id=? AND issue_id=? ORDER BY sequence DESC LIMIT 1",
@@ -316,8 +304,7 @@ class DailyBriefAnalysisEventStore(SqliteStore):
         body = json.dumps(safe, ensure_ascii=False, default=str)
         if len(body.encode("utf-8")) > 180000:
             raise ValueError("analysis checkpoint exceeds bounded metadata limit")
-        with self._lock, self._connect() as conn:
-            self._ensure_schema(conn)
+        with self._lock, self._transaction() as conn:
             conn.execute(
                 "INSERT INTO redmine_daily_brief_analysis_checkpoints "
                 "(run_id,issue_id,attempt_no,session_id,snapshot_hash,lease_token,trace_json,status,updated_at) "
@@ -330,8 +317,7 @@ class DailyBriefAnalysisEventStore(SqliteStore):
             )
 
     def load_checkpoint(self, run_id: str, issue_id: int) -> dict[str, Any] | None:
-        with self._lock, self._connect() as conn:
-            self._ensure_schema(conn)
+        with self._lock, self._transaction() as conn:
             row = conn.execute(
                 "SELECT * FROM redmine_daily_brief_analysis_checkpoints "
                 "WHERE run_id=? AND issue_id=?", (run_id, int(issue_id)),
@@ -353,8 +339,7 @@ class DailyBriefAnalysisEventStore(SqliteStore):
         读它）。归属校验由调用方（run owner ACL）完成——本方法只按
         run_id/issue_id 查询。
         """
-        with self._lock, self._connect() as conn:
-            self._ensure_schema(conn)
+        with self._lock, self._transaction() as conn:
             row = conn.execute(
                 "SELECT summary FROM redmine_daily_brief_analysis_events "
                 "WHERE run_id=? AND issue_id=? AND event_type='session_started' "
@@ -374,8 +359,7 @@ class DailyBriefAnalysisEventStore(SqliteStore):
         - run 行已不存在（历史清理残留）→ 一并删除，避免永久孤儿。
         """
         cutoff = _cutoff_iso(now or utc_iso(), days=int(days))
-        with self._lock, self._connect() as conn:
-            self._ensure_schema(conn)
+        with self._lock, self._transaction() as conn:
             cursor = conn.execute(
                 "DELETE FROM redmine_daily_brief_analysis_events "
                 "WHERE (run_id IN (SELECT run_id FROM redmine_daily_brief_runs "

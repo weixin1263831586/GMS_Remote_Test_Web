@@ -45,13 +45,12 @@ class DebugStore(SqliteStore):
         return payload
 
     def get(self, session_id, owner_id):
-        with self.connect() as conn:
+        with self._transaction() as conn:
             return self.decode(conn.execute("SELECT * FROM debug_sessions WHERE id=? AND owner_id=?",
                                             (session_id, owner_id)).fetchone())
 
     def create(self, payload):
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_transaction() as conn:
             count = conn.execute("SELECT count(*) FROM debug_sessions WHERE owner_id=? "
                                  "AND status IN ('pending','approving','active') AND expires_at>?",
                                  (payload["owner_id"], time.time())).fetchone()[0]
@@ -102,15 +101,13 @@ class DebugStore(SqliteStore):
         return None
 
     def reserve_approval(self, session_id, owner_id):
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_transaction() as conn:
             if conn.execute("UPDATE debug_sessions SET status='approving' WHERE id=? AND owner_id=? "
                             "AND status='pending' AND expires_at>?", (session_id, owner_id, time.time())).rowcount != 1:
                 raise ApiError.conflict("调试会话已审批或已过期")
 
     def activate(self, session_id, owner_id, updates):
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_transaction() as conn:
             payload = self.decode(conn.execute("SELECT * FROM debug_sessions WHERE id=? AND owner_id=?",
                                                (session_id, owner_id)).fetchone())
             if payload["status"] != "approving":
@@ -131,7 +128,7 @@ class DebugStore(SqliteStore):
         return self.get(session_id, owner_id)
 
     def approval_heartbeat(self, session_id):
-        with self.connect() as conn:
+        with self._transaction() as conn:
             changed = conn.execute("UPDATE debug_sessions SET expires_at=? "
                                    "WHERE id=? AND status='approving' AND expires_at>?",
                                    (time.time() + 120, session_id, time.time())).rowcount
@@ -139,13 +136,12 @@ class DebugStore(SqliteStore):
             raise ApiError.conflict("调试审批租约失效，请重新申请")
 
     def reset_approval(self, session_id, owner_id):
-        with self.connect() as conn:
+        with self._transaction() as conn:
             conn.execute("UPDATE debug_sessions SET status='pending' WHERE id=? AND owner_id=? AND status='approving'",
                          (session_id, owner_id))
 
     def revoke(self, session_id, owner_id):
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_transaction() as conn:
             self.decode(conn.execute("SELECT * FROM debug_sessions WHERE id=? AND owner_id=?",
                                      (session_id, owner_id)).fetchone())
             conn.execute("UPDATE debug_sessions SET status='revoked' WHERE id=? AND owner_id=?", (session_id, owner_id))
@@ -158,7 +154,7 @@ class DebugStore(SqliteStore):
         （debug_service._reject_duplicate_session）需要在申请阶段就挡住
         同目标重复申请。
         """
-        with self.connect() as conn:
+        with self._transaction() as conn:
             rows = conn.execute(
                 "SELECT * FROM debug_sessions WHERE owner_id=? "
                 "AND status IN ('pending','approving','active') AND expires_at>? "
@@ -173,8 +169,7 @@ class DebugStore(SqliteStore):
 
     def begin(self, session_id, owner_id, actor_id, action, details):
         op_id = uuid.uuid4().hex
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_transaction() as conn:
             payload = self.decode(conn.execute("SELECT * FROM debug_sessions WHERE id=? AND owner_id=?",
                                                (session_id, owner_id)).fetchone())
             if payload["actor_id"] != actor_id:
@@ -192,8 +187,7 @@ class DebugStore(SqliteStore):
         return op_id
 
     def finish(self, session_id, op_id, status, result):
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_transaction() as conn:
             conn.execute("UPDATE debug_operations SET status=?,finished_at=?,result=? "
                          "WHERE id=? AND session_id=? AND status='running'",
                          (status, time.time(), json.dumps(result), op_id, session_id))
@@ -201,7 +195,7 @@ class DebugStore(SqliteStore):
 
     def history(self, session_id, owner_id):
         self.get(session_id, owner_id)
-        with self.connect() as conn:
+        with self._transaction() as conn:
             rows = conn.execute("SELECT * FROM debug_operations WHERE session_id=? ORDER BY started_at DESC LIMIT 20",
                                 (session_id,)).fetchall()
         return [{**dict(r), "details": json.loads(r["details"]), "result": json.loads(r["result"])} for r in rows]

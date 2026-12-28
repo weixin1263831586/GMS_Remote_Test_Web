@@ -20,6 +20,9 @@ from foundation.config.paths import (
     runtime_config_path,
     static_config_path,
     user_tools_path,
+    user_utility_tools_path,
+    utility_tools_config_path,
+    websites_config_path,
 )
 from foundation.config.private import config_file_stamp, write_private_json
 from foundation.config.runtime_env import env_get
@@ -80,6 +83,9 @@ JADX_TIMEOUT = 600
 FIRMWARE_TRANSFER_TIMEOUT = _parse_positive_int_env('GMS_FIRMWARE_TRANSFER_TIMEOUT', 3600)
 REDMINE_ISSUE_ID_CACHE_MAX_SIZE = 100
 TOOLS_DATA_FILE = str(user_tools_path(PROJECT_ROOT))
+USER_UTILITY_TOOLS_FILE = str(user_utility_tools_path(PROJECT_ROOT))
+WEBSITES_CONFIG_FILE = str(websites_config_path(PROJECT_ROOT))
+UTILITY_TOOLS_CONFIG_FILE = str(utility_tools_config_path(PROJECT_ROOT))
 
 # 测试 Wi-Fi 默认值统一从 config.json 的 wifi 节点读取。
 DEFAULT_WIFI_SSID = ""

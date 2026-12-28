@@ -151,7 +151,7 @@ async def redmine_reply(
         message = record_internal_error(
             logger, "回复发送", "[Redmine Reply] send reply failed"
         )
-        return error_response(message, status_code=500)
+        return ApiError.internal(message).to_response()
 
 
 class ReportToRedmineWorkflow:

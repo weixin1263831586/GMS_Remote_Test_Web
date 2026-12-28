@@ -608,7 +608,7 @@ async def diagnose_report_failure(request: ReportDiagnosisRequest, http_request:
         if database_error:
             return database_error.to_response()
         logger.error("Report diagnosis failed: %s", redact_sensitive_text(e), exc_info=True)
-        return error_response("Report diagnosis failed", status_code=500)
+        return ApiError.internal("Report diagnosis failed").to_response()
 
 
 @router.get("/api/reports/diagnosis/{diagnosis_id}")
@@ -769,7 +769,7 @@ async def knowledgebase_search(
         })
     except Exception as exc:
         logger.error("Knowledge base search failed: %s", redact_sensitive_text(exc))
-        return error_response("Knowledge base search failed", status_code=500)
+        return ApiError.internal("Knowledge base search failed").to_response()
 
 
 @router.get("/api/knowledgebase/stats")
@@ -791,4 +791,4 @@ async def knowledgebase_stats(request: Request):
         })
     except Exception as exc:
         logger.error("Knowledge base stats failed: %s", redact_sensitive_text(exc))
-        return error_response("Knowledge base stats failed", status_code=500)
+        return ApiError.internal("Knowledge base stats failed").to_response()

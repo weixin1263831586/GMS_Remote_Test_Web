@@ -62,13 +62,15 @@ USBIP_FIRMWARE_RECONNECT_PAUSE_SECONDS = 2 * 60 * 60
 
 def _runtime_usbip_sources() -> dict[str, dict[str, Any]]:
     runtime_config = runtime.config_manager.get_runtime_config() or {}
-    legacy = runtime_config.get("usbip_devices_source", {})
-    sources = dict(legacy) if isinstance(legacy, dict) else {}
-    # Canonical usbip_cluster_assignments take precedence over legacy dual-key map.
+    assignments = transport_store.load_usbip_assignments(runtime.config_manager)
     canonical = transport_store.derive_local_usbip_sources(
-        transport_store.load_usbip_assignments(runtime.config_manager),
+        assignments,
         local_worker_id=_local_worker_id(),
     )
+    if "usbip_cluster_assignments" in runtime_config:
+        return canonical
+    legacy = runtime_config.get("usbip_devices_source", {})
+    sources = dict(legacy) if isinstance(legacy, dict) else {}
     sources.update(canonical)
     return sources
 
@@ -317,32 +319,43 @@ def _refresh_reenumerated_busids(
     return refreshed
 
 
-def _device_host_has_remote_assignment(device_host: str) -> bool:
-    """Return True if any busid on this source host is assigned to a remote Worker.
+def _device_host_has_remote_assignment(
+    device_host: str,
+    *,
+    expected_devices: Iterable[str] | None = None,
+) -> bool:
+    """Return True if the target source host (or requested devices) is owned by a remote Worker.
 
-    The local reconnect worker re-attaches a whole source host's USB/IP exports.
-    If those exports were explicitly assigned to a remote Worker, a blind local
-    re-attach steals them back and the two hosts flap the device between each
-    other. ``usbip_cluster_assignments`` is written by the connect/disconnect
-    endpoints and is the source of truth for cluster-wide ownership.
+    When ``expected_devices`` is supplied, only block local reconnect if one of
+    those specific devices is assigned to a remote Worker (or no local
+    assignment exists while a remote assignment owns the host). Co-located local
+    BUSIDs on the same multi-device source host can still reconnect safely
+    because local reconnect scopes strictly to ``selected_busids``.
     """
     target = _normalize_host(device_host)
     if not target:
         return False
     local = _local_worker_id()
     now = time.time()
+    wanted = {
+        str(item or "").strip()
+        for item in (expected_devices or ())
+        if str(item or "").strip()
+    }
     getter = getattr(runtime.config_manager, "get_runtime_config", None)
     runtime_config = getter() if callable(getter) else {}
     runtime_config = runtime_config or {}
     assignments = runtime_config.get("usbip_cluster_assignments") or {}
     if not isinstance(assignments, dict):
         return False
+    has_remote_on_host = False
+    has_local_for_wanted = False
     for info in assignments.values():
         if not isinstance(info, dict):
             continue
         status = info.get("status")
         worker_id = str(info.get("worker_id") or "")
-        if not worker_id or worker_id == local:
+        if not worker_id:
             continue
         # "attaching" is transient; ignore stale entries left by a crashed attach.
         if status == "attaching":
@@ -360,9 +373,77 @@ def _device_host_has_remote_assignment(device_host: str) -> bool:
             _normalize_host(info.get("device_host")),
             _normalize_host(info.get("source_host")),
         }
-        if target in candidates:
+        if target not in candidates:
+            continue
+        assigned_serials = {
+            str(serial or "").strip()
+            for serial in info.get("device_serials") or []
+            if str(serial or "").strip()
+        }
+        if worker_id == local:
+            if wanted and (wanted & assigned_serials):
+                has_local_for_wanted = True
+            continue
+        has_remote_on_host = True
+        if not wanted:
             return True
-    return False
+        if wanted & assigned_serials:
+            return True
+    return has_remote_on_host and not has_local_for_wanted
+
+
+def trigger_remote_usbip_reconnect(
+    device_host: str,
+    worker_id: str,
+    busids: list[str],
+    *,
+    reason: str = "remote usbip reconnect",
+    timeout_seconds: float = 45.0,
+) -> dict[str, Any]:
+    """Dispatch a targeted USB/IP reconnect command to a remote Cluster Worker.
+
+    Closes the remote-worker reconnect gap (DT-01) by reusing the cluster
+    ``usbip_attach`` command path with explicit ``busids`` scoping.
+    """
+    clean_host = str(device_host or "").strip()
+    clean_worker = str(worker_id or "").strip()
+    clean_busids = [str(b or "").strip() for b in (busids or []) if str(b or "").strip()]
+    if not clean_host or not clean_worker or not clean_busids:
+        return {"success": False, "error": "Invalid remote USB/IP reconnect parameters"}
+    if clean_worker == _local_worker_id():
+        return {"success": False, "error": "Target worker is local controller"}
+    try:
+        from foundation.ports.cluster import get_cluster_service
+
+        cluster = get_cluster_service()
+    except (AttributeError, RuntimeError):
+        return {"success": False, "error": "Cluster service unavailable"}
+    if cluster is None or not getattr(cluster, "effective_enabled", False):
+        return {"success": False, "error": "Cluster remote dispatch is disabled"}
+    if not cluster.has_command_agent(clean_worker):
+        return {"success": False, "error": f"Remote worker {clean_worker} is offline"}
+    payload = {
+        "device_host": clean_host,
+        "busids": clean_busids,
+        "reconnect": True,
+        "reason": reason,
+    }
+    try:
+        result = cluster.dispatch_command(
+            clean_worker,
+            "usbip_attach",
+            payload,
+            timeout_seconds=timeout_seconds,
+        )
+    except Exception as exc:
+        logger.warning(
+            "[USB/IP Reconnect] remote dispatch failed for %s on %s: %s",
+            clean_host,
+            clean_worker,
+            exc,
+        )
+        return {"success": False, "error": str(exc)}
+    return dict(result) if isinstance(result, dict) else {"success": bool(result)}
 
 
 def filter_suppressed_usbip_devices(devices: Iterable[str]) -> list[str]:
@@ -748,7 +829,9 @@ def _reconnect_worker(
                 return
             if stop_event.is_set():
                 return
-            if _device_host_has_remote_assignment(device_host):
+            if _device_host_has_remote_assignment(
+                device_host, expected_devices=expected_set or None,
+            ):
                 logger.info(
                     "[USB/IP Reconnect] stopping for %s, its devices were reassigned to a remote Worker",
                     device_host,

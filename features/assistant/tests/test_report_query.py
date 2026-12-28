@@ -1,13 +1,16 @@
-"""Latest GTS lookup spans the account registry and every permitted native suite."""
+"""Latest GTS lookup spans the account registry and every permitted native suite, with safe navigation bindings."""
 
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from urllib.parse import parse_qs
 
 import pytest
 
 from features.assistant import report_query
 from features.assistant.executor import ActionExecutor
+from features.assistant.report_query import bind_report_access
+from features.assistant.response import ToolResult, generate
 from features.assistant.tests.test_agent_session_safety import _agent_request
 from features.auth import CurrentUser
 from features.cluster import api as cluster_api
@@ -29,7 +32,7 @@ def native_environment(tmp_path, monkeypatch):
     run = make_result(tools.parent, "2026.11.13_14.22.45.723_8397")
     suites = [{"worker_id": "worker-1", "suite_type": "gts", "suite_version": "14_r4", "tools_path": str(tools)}]
     service = service_double(config=SimpleNamespace(local_worker_id="worker-1"),
-                              repository=SimpleNamespace(list_suites=lambda worker: suites if not worker or worker == "worker-1" else []))
+                             repository=SimpleNamespace(list_suites=lambda worker: suites if not worker or worker == "worker-1" else []))
     monkeypatch.setattr(cluster_api, "service", lambda: service)
     monkeypatch.setattr(cluster_api, "_require_cluster_enabled", lambda **kwargs: None)
     worker = WorkerConfig(worker_id="worker-1", controller_url="https://controller", token="test-token", suite_roots=[root])
@@ -162,7 +165,7 @@ async def test_registry_filters_type_worker_and_account_before_limit(native_envi
     repository, request, queue, _, _ = native_environment
     request.state.current_user = CurrentUser(id="owner-1", username="reader", role=role)
     for owner, kind, worker, name in [("owner-1", "GTS", "worker-1", "mine"), ("owner-2", "GTS", "worker-1", "other"),
-                                       ("owner-1", "CTS", "worker-1", "cts"), ("owner-1", "GTS", "worker-2", "remote")]:
+                                      ("owner-1", "CTS", "worker-1", "cts"), ("owner-1", "GTS", "worker-2", "remote")]:
         repository.add_report({"owner_id": owner, "test_type": kind, "worker_id": worker, "timestamp": name})
     outcome = await report_query.query_reports({}, request, {"test_type": "gts", "worker_id": "worker-1"})
     assert outcome.success and len(outcome.data["reports"]) == count
@@ -186,3 +189,31 @@ async def test_missing_suites_scope_is_an_explicit_gap_not_an_empty_native_inven
 
 def test_unparseable_test_time_never_uses_upload_time_as_evidence_of_latest():
     assert report_query.report_time({"start_time": "未知时间", "timestamp": "2026.11.14_01.02.03.000_1234"}) is None
+
+
+def test_native_result_uses_the_existing_suite_browser_route_and_escaped_parameters():
+    report = {"registered": False, "worker_id": "worker&1", "suite_path": "/suites/GTS #1/tools",
+              "result_directory": "GTSRUN~1", "report_url": "/api/cluster/suites/file?invented"}
+    action = bind_report_access(report)
+    assert action["page"] == "test-suites"
+    query = parse_qs(report["browse_url"].split("?", 1)[1])
+    assert query == {"worker_id": ["worker&1"], "suite_path": ["/suites/GTS #1/tools"], "path": ["results/GTSRUN~1"]}
+    assert "report_url" not in report and not report["access"]["saved_report_analysis"]
+    response = generate(ToolResult(success=True, tool_name="reports_list", page="test-suites", quick_actions=[action]))
+    assert all(item["page"] != "reports" for item in response.quick_actions)
+
+
+@pytest.mark.parametrize("directory", ["", "..", "../private", "nested/run", "nested\\run"])
+def test_missing_or_unsafe_native_locator_never_gets_a_guessed_navigation(directory):
+    report = {"registered": False, "worker_id": "worker", "suite_path": "/suites/tools", "result_directory": directory,
+              "report_url": "/guessed-api", "browse_url": "#reports"}
+    assert bind_report_access(report) is None
+    assert "browse_url" not in report
+    assert "report_url" not in report
+    assert not report["access"]["report_management"]
+
+
+def test_registered_reports_keep_the_management_entry():
+    report = {"registered": True, "report_id": "r1", "timestamp": "t1", "worker_id": "worker"}
+    assert bind_report_access(report)["page"] == "reports"
+    assert report["access"]["saved_report_analysis"]

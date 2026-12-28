@@ -1033,6 +1033,57 @@ def test_firmware_flash_rejects_multiple_loaders_with_their_listing(tmp_path):
     sleep.assert_not_called()
 
 
+def test_firmware_flash_pins_location_id_when_extra_maskrom_device_present(tmp_path):
+    config, image, tool = _flash_fixture(tmp_path)
+    ld_output = (
+        "List of rockusb connected(2)\n"
+        "DevNo=1\tVid=0x2207,Pid=0x350b,LocationID=27\tMode=Loader\tSerialNo=RK3588GMS1\n"
+        "DevNo=2\tVid=0x2207,Pid=0x350b,LocationID=16\tMode=Maskrom\tSerialNo=\n"
+    )
+    responses = [
+        CommandResult(stdout=ld_output, stderr=""),
+        CommandResult(stdout="Upgrade Firmware ok.", stderr=""),
+    ]
+    with patch.dict("os.environ", {"GMS_WORKER_UPGRADE_TOOL": str(tool)}), patch(
+        "worker.device_actions.probe_devices",
+        return_value=[{"serial": "RK3588GMS1", "state": "rockusb-loader"}],
+    ), patch("worker.device_actions.time.sleep") as sleep, patch(
+        "worker.device_actions.run_local_command", side_effect=responses
+    ) as run:
+        result = flash_firmware(config, image, ["ats-worker-controller:RK3588GMS1"])
+    assert result["success"] is True
+    assert [call.args[0] for call in run.call_args_list] == [
+        [str(tool), "ld"],
+        [str(tool), "-s", "27", "uf", str(image)],
+    ]
+    sleep.assert_not_called()
+
+
+def test_reboot_rockusb_loader_pins_location_id_when_extra_maskrom_device_present(tmp_path):
+    tool = tmp_path / "upgrade_tool"
+    tool.write_text("#!/bin/sh\n", encoding="utf-8")
+    tool.chmod(0o755)
+    ld_output = (
+        "List of rockusb connected(2)\n"
+        "DevNo=1\tVid=0x2207,Pid=0x350b,LocationID=27\tMode=Loader\tSerialNo=RK3588GMS1\n"
+        "DevNo=2\tVid=0x2207,Pid=0x350b,LocationID=16\tMode=Maskrom\tSerialNo=\n"
+    )
+    responses = [
+        CommandResult(stdout=ld_output, stderr=""),
+        CommandResult(stdout="Reset Device OK.\n", stderr=""),
+    ]
+    with patch.dict("os.environ", {"GMS_WORKER_UPGRADE_TOOL": str(tool)}), patch(
+        "worker.device_actions.probe_devices",
+        return_value=[{"serial": "RK3588GMS1", "state": "rockusb-loader"}],
+    ), patch("worker.device_actions.run_local_command", side_effect=responses) as run:
+        result = execute_device_action("reboot", ["ats-worker-controller:RK3588GMS1"])
+    assert result["summary"] == {"total": 1, "success": 1, "failed": 0}
+    assert [call.args[0] for call in run.call_args_list] == [
+        [str(tool), "ld"],
+        [str(tool), "-s", "27", "rd"],
+    ]
+
+
 def test_firmware_flash_reports_listing_when_loader_never_appears(tmp_path):
     config, image, tool = _flash_fixture(tmp_path)
     responses = [

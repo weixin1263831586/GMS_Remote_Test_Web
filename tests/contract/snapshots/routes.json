@@ -3853,6 +3853,24 @@
   },
   {
     "methods": [
+      "GET"
+    ],
+    "path": "/api/utility-tools/load"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/utility-tools/save"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/utility-tools/save-defaults"
+  },
+  {
+    "methods": [
       "POST"
     ],
     "path": "/api/vpn/connect"
@@ -3886,6 +3904,12 @@
       "POST"
     ],
     "path": "/api/websites/save"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/websites/save-defaults"
   },
   {
     "methods": [

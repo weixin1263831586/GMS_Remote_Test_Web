@@ -770,6 +770,9 @@ body {
     margin-bottom: calc(-1 * var(--page-body-frame-border-width, 1px));
     min-height: var(--page-header-row-height, var(--ui-compact-heading-height));
     position: relative;
+    /* Paint header controls above the shared ::after page frame (z-index: 20)
+       so focus/hover bottom borders are not overwritten by the frame's top border. */
+    z-index: 21;
 }
 .page-header-row > .section-title {
     gap: var(--ui-control-icon-gap);

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import tempfile
 import threading
 import time
@@ -11,10 +12,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from features.auth import access as auth_access
+from features.devices.serial import access as serial_console_access
 from features.devices.serial import api as serial_console_api
 from features.devices.serial.access import (
     SerialWriterClaim,
@@ -25,10 +29,12 @@ from features.devices.serial.service import (
     SerialConsoleService,
     _port_display_key,
     _tty_natural_key,
+    schedule_idle_stop,
     serial_port_identity,
     usb_bus_node,
 )
 from features.devices.serial.storage import BindingStore
+from foundation.devices.locks import DeviceLockManager
 
 
 class _FakeDevice:
@@ -700,3 +706,330 @@ class SerialConsoleApiTests(unittest.TestCase):
         ):
             pass
         self.assertEqual(raised.exception.code, 4401)
+
+
+# --- Merged from test_serial_console_access.py ---
+
+def test_serial_write_uses_live_permission_and_never_inherits_machine_elevation():
+    user = SimpleNamespace(role="user", has_permission=lambda _: False)
+    connection = SimpleNamespace(state=SimpleNamespace(auth_method="session"))
+    with patch.object(auth_access, "is_elevated", side_effect=[False, True, False]) as elevated:
+        assert not serial_console_api._websocket_can_write(connection, user)
+        assert serial_console_api._websocket_can_write(connection, user)
+        assert not serial_console_api._websocket_can_write(connection, user)
+        assert elevated.call_count == 3
+        elevated.assert_called_with(connection, revalidate_session=True)
+    with patch.object(auth_access, "is_elevated", return_value=True) as elevated:
+        connection.state.auth_method = "agent_token"
+        assert not auth_access.has_permission(connection, user, "devices.inventory")
+        connection.state.auth_method = "machine_authority"
+        assert not auth_access.has_permission(connection, user, "devices.inventory")
+        elevated.assert_not_called()
+
+
+def test_availability_confidence_distinguishes_present_open_and_output():
+    worker_id = "ats-worker-controller"
+    base = {
+        "port_key": "p1",
+        "online": True,
+        "binding": {"device_id": "D1", "worker_id": worker_id},
+    }
+    with patch.object(
+        serial_console_access, "get_local_worker_id", return_value=worker_id
+    ):
+        present = serial_console_access.device_serial_availability(
+            [base], device_id="D1", worker_id=worker_id
+        )
+        opened = serial_console_access.device_serial_availability(
+            [{**base, "capture_active": True}], device_id="D1", worker_id=worker_id
+        )
+        output = serial_console_access.device_serial_availability(
+            [{**base, "capture_active": True, "last_output_at": "now"}],
+            device_id="D1",
+            worker_id=worker_id,
+        )
+    assert present["confidence"] == "explicit_binding"
+    assert opened["confidence"] == "open_verified"
+    assert output["confidence"] == "output_verified"
+
+
+def test_writer_claim_fences_the_bound_device():
+    user = SimpleNamespace(
+        resource_owner_id="owner-1", username="operator", actor_id="user-1"
+    )
+    port = {
+        "port_key": "p1",
+        "binding": {
+            "device_id": "D1",
+            "worker_id": "ats-worker-controller",
+            "identity_verified": True,
+        },
+    }
+    record = {"device_key": "ats-worker-controller:D1", "id": "claim-1"}
+    with patch.object(
+        serial_console_access.device_lock_manager,
+        "lock_devices",
+        return_value=(True, [record]),
+    ) as lock_devices, patch.object(
+        serial_console_access, "audit_console_event"
+    ), patch.object(
+        serial_console_access,
+        "get_local_worker_id",
+        return_value="ats-worker-controller",
+    ):
+        claim = serial_console_access.acquire_writer_claim(user, port)
+    assert claim.device_id == "D1"
+    assert claim.device_key == "ats-worker-controller:D1"
+    assert lock_devices.call_args.kwargs["allow_existing_source"] is False
+
+
+def test_stale_writer_cannot_write_or_release_a_newer_claim(tmp_path, monkeypatch):
+    """A lost serial writer must not emit bytes or drop the successor claim."""
+    manager = DeviceLockManager(
+        tmp_path / "claims.sqlite3", local_worker_id="ats-worker-controller"
+    )
+    monkeypatch.setattr(serial_console_access, "device_lock_manager", manager)
+    monkeypatch.setattr(
+        serial_console_access, "get_local_worker_id", lambda: "ats-worker-controller"
+    )
+    monkeypatch.setattr(serial_console_access, "audit_console_event", lambda *_a, **_k: None)
+    service = SerialConsoleService(tmp_path / "console")
+    service.store.upsert(
+        "p1",
+        {
+            "device_id": "D1",
+            "worker_id": "ats-worker-controller",
+            "baudrate": 115200,
+            "newline": "lf",
+        },
+    )
+    written: list[bytes] = []
+
+    def _write(payload: bytes) -> int:
+        written.append(payload)
+        return len(payload)
+
+    service._runtime("p1").handle = SimpleNamespace(write=_write)
+    port = {
+        "port_key": "p1",
+        "binding": {
+            "device_id": "D1",
+            "worker_id": "ats-worker-controller",
+            "identity_verified": True,
+        },
+    }
+    alice = SimpleNamespace(resource_owner_id="alice", username="alice", actor_id="alice")
+    bob = SimpleNamespace(resource_owner_id="bob", username="bob", actor_id="bob")
+    alice_claim = serial_console_access.acquire_writer_claim(alice, port)
+    assert service.write("p1", "a", claim=alice_claim) == 1
+
+    assert manager.force_unlock_device("D1")[0] is True
+    bob_claim = serial_console_access.acquire_writer_claim(bob, port)
+    with pytest.raises(RuntimeError, match="租约"):
+        service.write("p1", "b", claim=alice_claim)
+    assert written == [b"a"]
+
+    serial_console_access.release_writer_claim(alice_claim, alice, port)
+    active = manager.registry.active_claim(bob_claim.device_key)
+    assert active is not None
+    assert active["id"] == bob_claim.lease_id
+    assert int(active["generation"]) == bob_claim.generation
+    assert service.write("p1", "c", claim=bob_claim) == 1
+    assert written == [b"a", b"c"]
+    serial_console_access.release_writer_claim(bob_claim, bob, port)
+    assert manager.registry.active_claim(bob_claim.device_key) is None
+
+
+def test_writer_claim_rejects_legacy_unverified_binding():
+    with patch.object(
+        serial_console_access,
+        "get_local_worker_id",
+        return_value="ats-worker-controller",
+    ), pytest.raises(RuntimeError, match="重新绑定"):
+        serial_console_access.acquire_writer_claim(
+            None,
+            {
+                "port_key": "p1",
+                "binding": {
+                    "device_id": "D1",
+                    "worker_id": "ats-worker-controller",
+                    "identity_verified": False,
+                },
+            },
+        )
+
+
+# --- Merged from test_serial_console_subscribers.py ---
+
+class _IdleStopService:
+    def __init__(self):
+        self.desired = False
+        self.stopped = []
+
+    def _desired(self, _port_key):
+        return self.desired
+
+    def _stop_worker(self, port_key):
+        self.stopped.append(port_key)
+
+
+def test_idle_stop_waits_for_refresh_reconnect():
+    service = _IdleStopService()
+    schedule_idle_stop(service, "port-1", delay=0.02)
+    service.desired = True
+    time.sleep(0.05)
+    assert service.stopped == []
+
+
+def test_idle_stop_closes_abandoned_console():
+    service = _IdleStopService()
+    schedule_idle_stop(service, "port-1", delay=0.02)
+    time.sleep(0.05)
+    assert service.stopped == ["port-1"]
+
+
+# --- Merged from test_serial_console_ui_contract.py ---
+
+_CONSOLE_UI_SCRIPT = Path("features/devices/ui/page.js").read_text(
+    encoding="utf-8", errors="ignore"
+)
+
+
+def test_port_refresh_rejects_stale_responses_and_deduplicates_background_polling():
+    assert "portsRequestGeneration" in _CONSOLE_UI_SCRIPT
+    assert "portsRequestsInFlight" in _CONSOLE_UI_SCRIPT
+    assert "if (silent && state.portsRequestsInFlight > 0) return;" in _CONSOLE_UI_SCRIPT
+    assert "const generation = ++state.portsRequestGeneration;" in _CONSOLE_UI_SCRIPT
+    assert "if (generation !== state.portsRequestGeneration) return;" in _CONSOLE_UI_SCRIPT
+
+
+def test_history_refresh_is_bound_to_the_console_session_generation():
+    assert "const portKey = session.portKey;" in _CONSOLE_UI_SCRIPT
+    assert "const generation = ++session.historyGeneration;" in _CONSOLE_UI_SCRIPT
+    assert (
+        "if (generation !== session.historyGeneration || session.closed) return;"
+    ) in _CONSOLE_UI_SCRIPT
+    assert "session.historyGeneration += 1;" in _CONSOLE_UI_SCRIPT
+
+
+def test_websocket_disconnect_revokes_write_controls():
+    assert "function setWritable(session, writable, elevationRequired = false)" in _CONSOLE_UI_SCRIPT
+    assert "socket.onerror = () =>" in _CONSOLE_UI_SCRIPT
+    assert "socket.onclose = event =>" in _CONSOLE_UI_SCRIPT
+    assert _CONSOLE_UI_SCRIPT.count("setWritable(session, false);") >= 5
+    assert (
+        "if (message.type === 'backlog') "
+        "setWritable(session, Boolean(message.writable), Boolean(message.elevation_required));"
+    ) in _CONSOLE_UI_SCRIPT
+
+
+def test_failed_send_preserves_user_input():
+    assert "return false;" in _CONSOLE_UI_SCRIPT
+    assert "return true;" in _CONSOLE_UI_SCRIPT
+    assert "if (sendInput(session, input.value, true)) input.value = '';" in _CONSOLE_UI_SCRIPT
+
+
+def test_background_refresh_tracks_embedded_visibility():
+    assert "function syncPortAutoRefresh(visible)" in _CONSOLE_UI_SCRIPT
+    assert "window.GmsResources.listen(window, 'gms:embedded-visibility'" in _CONSOLE_UI_SCRIPT
+    assert "syncPortAutoRefresh(event.detail?.visible !== false);" in _CONSOLE_UI_SCRIPT
+    assert "syncPortAutoRefresh(false);" in _CONSOLE_UI_SCRIPT
+
+
+def test_console_tabs_support_multiple_concurrent_sessions():
+    assert "sessions: []," in _CONSOLE_UI_SCRIPT
+    assert "function sessionByKey(portKey)" in _CONSOLE_UI_SCRIPT
+    assert "function renderConsoleTabs()" in _CONSOLE_UI_SCRIPT
+    assert "function buildConsolePane(session, port)" in _CONSOLE_UI_SCRIPT
+    assert "function closeConsole(portKey)" in _CONSOLE_UI_SCRIPT
+    assert "session.terminal.write(text);" in _CONSOLE_UI_SCRIPT
+    assert "session.socket = socket;" in _CONSOLE_UI_SCRIPT
+    assert "state.sessions.filter(item => item !== session);" in _CONSOLE_UI_SCRIPT
+    assert "session.closed = true;" in _CONSOLE_UI_SCRIPT
+
+
+def test_console_workspace_survives_a_page_refresh_in_the_same_browser_tab():
+    html = Path("features/devices/ui/page.html").read_text(encoding="utf-8")
+    assert "gms_serial_console_workspace_v1" in html
+    assert "GmsPageRefresh.tabs.writeState(WORKSPACE_STORAGE_KEY" in _CONSOLE_UI_SCRIPT
+    shared_tabs = Path("web/static/js/workspace-tabs.js").read_text(encoding="utf-8")
+    assert "GmsPageRefresh.tabs.readState(data.collectionStateKey" in shared_tabs
+    assert "initialCollection" in _CONSOLE_UI_SCRIPT
+    assert "gmsPrivateSessionStorage.setItem(WORKSPACE_STORAGE_KEY" not in _CONSOLE_UI_SCRIPT
+    assert "function restoreWorkspace(workspace = readWorkspace())" in _CONSOLE_UI_SCRIPT
+    assert "workspace.portKeys.forEach" in _CONSOLE_UI_SCRIPT
+    assert "const initialWorkspace = readWorkspace();" in _CONSOLE_UI_SCRIPT
+    assert "restoreWorkspace(saved);" in _CONSOLE_UI_SCRIPT
+    assert "createSession(port, false)" in _CONSOLE_UI_SCRIPT
+
+
+def test_serial_management_uses_shared_elevation_instead_of_role_gate():
+    assert "requireManagePermission" not in _CONSOLE_UI_SCRIPT
+    assert "canManageDevices" not in _CONSOLE_UI_SCRIPT
+    assert "window.GmsApi.requestJson(path, request)" in _CONSOLE_UI_SCRIPT
+    for label in ("保存串口绑定", "删除串口绑定", "启动串口采集", "停止串口采集", "清空串口日志"):
+        assert label in _CONSOLE_UI_SCRIPT
+    assert "window.GmsApi.requestElevation('串口交互写入')" in _CONSOLE_UI_SCRIPT
+    assert "shouldRetry: () => window.GmsEmbeddedWorkspace.isVisible()" in _CONSOLE_UI_SCRIPT
+    assert "&& ModalLifecycle.isCurrentRequest" in _CONSOLE_UI_SCRIPT
+
+
+def test_binding_persists_structured_identity_and_empty_logs_explain_state():
+    assert "device_id: $('binding-label').value" in _CONSOLE_UI_SCRIPT
+    assert "worker_id: $('binding-label').selectedOptions[0]?.dataset.workerId" in _CONSOLE_UI_SCRIPT
+    assert "data.capture_status?.hint" in _CONSOLE_UI_SCRIPT
+
+
+def test_binding_device_is_optional_for_unbootable_boards():
+    """设备无法开机拿不到 SN 时，串口绑定必须仍然可保存。"""
+    html = Path("features/devices/ui/page.html").read_text(
+        encoding="utf-8", errors="ignore"
+    )
+    select = re.search(r'<select\b[^>]*\bid="binding-label"[^>]*>', html)
+    assert select is not None
+    assert not re.search(r'\brequired\b', select.group())
+    assert 'ui-device-select' in select.group()
+    assert 'GmsUi.deviceOption(' in _CONSOLE_UI_SCRIPT
+    assert 'GmsUi.replaceSelectOptions(' in _CONSOLE_UI_SCRIPT
+    assert "设备无法开机" in html
+    assert "不关联设备（无法开机/未枚举的板卡）" in _CONSOLE_UI_SCRIPT
+    assert "未关联（见备注）" in _CONSOLE_UI_SCRIPT
+
+
+def test_console_distinguishes_channel_from_port_and_reconnects():
+    assert "通道已连接" in _CONSOLE_UI_SCRIPT
+    assert "串口已打开" in _CONSOLE_UI_SCRIPT
+    assert "connectSocket(session)" in _CONSOLE_UI_SCRIPT
+    assert 'window.gmsCancelSocketReconnect(session.reconnectTimer)' in _CONSOLE_UI_SCRIPT
+    assert 'session.reconnectTimer = window.gmsScheduleSocketReconnect' in _CONSOLE_UI_SCRIPT
+    assert "session.socketGeneration" in _CONSOLE_UI_SCRIPT
+    assert 'data-console-action="reconnect"' in Path(
+        "features/devices/ui/page.html"
+    ).read_text(encoding="utf-8", errors="ignore")
+
+
+def test_binding_accepts_controller_worker_heartbeat_inventory():
+    """Controller 本机 Worker 心跳清单（source=worker-heartbeat）必须允许绑定本机串口。"""
+    assert "const LOCAL_MANAGEMENT_SOURCES = new Set(['local', 'worker-heartbeat']);" in _CONSOLE_UI_SCRIPT
+    assert "function isLocalManagementInventory(data)" in _CONSOLE_UI_SCRIPT
+    assert "if (typeof data?.is_local === 'boolean') return data.is_local;" in _CONSOLE_UI_SCRIPT
+    assert "const localInventory = isLocalManagementInventory(data);" in _CONSOLE_UI_SCRIPT
+    assert "if (!localInventory && (data.is_local === false || data.source))" in _CONSOLE_UI_SCRIPT
+
+
+def test_closable_tabs_use_shared_component():
+    apk = Path("web/static/js/pages/apk-analysis.js").read_text(encoding="utf-8")
+    styles = Path("features/devices/ui/page.css").read_text(encoding="utf-8")
+    shared = Path("web/static/js/workspace-tabs.js").read_text(encoding="utf-8")
+    assert "GmsWorkspaceTabs.appendClosable" in _CONSOLE_UI_SCRIPT
+    assert "GmsWorkspaceTabs.appendClosable" in apk
+    assert ".console-tab .tab-close" not in styles
+    assert ".console-tab .tab-title" not in styles
+    assert "function appendClosable(" in shared
+    assert "event.key === 'Delete'" in shared
+
+
+def test_offline_bound_port_cards_expose_direct_delete_button():
+    assert "if (!port.online && port.binding)" in _CONSOLE_UI_SCRIPT
+    assert "button('删除', () => removeBinding(port.port_key), 'danger btn-danger')" in _CONSOLE_UI_SCRIPT
+    assert "'删除': 'trash'" in _CONSOLE_UI_SCRIPT

@@ -37,12 +37,13 @@
 .agent-access-list-label h3 { margin: 0;   }
 .agent-access-card-heading p { margin: 6px 0 0; color: var(--text-secondary);  line-height: 1.5; }
 
-.agent-access-form-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--ui-spacing-lg); }
-.agent-access-field { display: flex; flex-direction: column; gap: var(--ui-field-help-gap); min-width: 0; color: var(--text-primary);  }
-.agent-access-field em { margin-left: 4px; color: var(--warning-color);  font-style: normal;  }
-.agent-access-field small { color: var(--text-secondary);  line-height: 1.5; }
-.agent-access-field input { width: 100%; min-width: 0; }
+.agent-access-form-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--ui-spacing-lg); align-items: start; }
+.agent-access-field { display: flex; flex-direction: column; gap: var(--ui-field-help-gap); min-width: 0; color: var(--text-primary); }
+.agent-access-field em { margin-left: 4px; color: var(--warning-color); font-style: normal; }
+.agent-access-field small { color: var(--text-secondary); line-height: 1.5; }
+.agent-access-field > :is(input:not([type=checkbox]):not([type=radio]), select) { flex: 0 0 auto; width: 100%; min-width: 0; }
 .agent-access-input-suffix { display: flex; align-items: center; gap: var(--ui-spacing-sm); }
+.agent-access-input-suffix > input { width: 100%; min-width: 0; }
 .agent-access-input-suffix b {  color: var(--text-secondary); }
 .agent-access-days-field input { max-width: 120px; }
 
@@ -138,6 +139,20 @@
 }
 
 /* 「添加SDK」候选目录多选列表（弹框）：有界滚动，勾选即选中路径。 */
+.agent-sdk-path-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--ui-spacing-sm);
+    min-width: 0;
+}
+
+.agent-sdk-path-header > .ui-action-group {
+    flex: 0 0 auto;
+    margin-inline-start: auto;
+}
+
 .agent-sdk-path-list {
     display: flex;
     flex-direction: column;
@@ -146,21 +161,20 @@
     min-height: 34px;
     padding: 6px;
     border: 1px solid var(--border-color);
-    border-radius: 6px;
+    border-radius: var(--ui-radius-control);
     background: var(--light-bg);
     overflow-y: auto;
 }
 
-
 .agent-sdk-path-item {
     display: grid;
-    grid-template-columns: 14px auto minmax(0, 1fr);
+    grid-template-columns: var(--ui-choice-size) auto minmax(0, 1fr);
     gap: var(--ui-control-icon-gap);
     align-items: center;
     min-width: 0;
     padding: 5px 8px;
     border: 1px solid var(--border-color);
-    border-radius: 5px;
+    border-radius: var(--ui-radius-xs);
     background: var(--card-bg);
     cursor: pointer;
 }
@@ -172,11 +186,9 @@
 
 .agent-sdk-path-kind {
     padding: 1px 7px;
-    border-radius: 999px;
+    border-radius: var(--ui-radius-pill);
     background: var(--lighter-bg);
     color: var(--text-secondary);
-
-
     white-space: nowrap;
 }
 
@@ -184,15 +196,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-
     direction: rtl;
     text-align: left;
 }
 
-.agent-sdk-path-actions {
-    display: flex;
-    gap: var(--ui-spacing-sm);
-    margin-top: 6px;
+.agent-sdk-path-actions[hidden] {
+    display: none;
 }
 
 /* SDK 列表：为操作列保留足够空间，不再用表格最小宽度撑出横向空白。
@@ -213,12 +222,5 @@
 #sdk-config-panel .sdk-source-table col:nth-child(8) {
     width: var(--sdk-action-column-width);
 }
-#agent-sdk-edit-modal .sdk-edit-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--ui-spacing-sm);
-}
 #agent-sdk-edit-modal .sdk-edit-hint { margin: var(--ui-form-note-gap) 0 0; }
 #agent-sdk-edit-modal .agent-access-field > input[readonly] { opacity: .72; }
-@media (max-width: 700px) {
-    #agent-sdk-edit-modal .sdk-edit-grid { grid-template-columns: 1fr; }
-}

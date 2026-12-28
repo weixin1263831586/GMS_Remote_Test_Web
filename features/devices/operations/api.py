@@ -762,7 +762,7 @@ async def connect_wifi(req: WifiConnectRequest, request: Request):
         return exc.to_response()
     except Exception:
         message = record_internal_error(logger, "连接设备 WiFi", "Error connecting WiFi")
-        return error_response(f"{message} Please check configuration and parameters.", status_code=500)
+        return ApiError.internal(message).to_response()
 
 
 @router.post("/api/devices/shell")
@@ -812,11 +812,7 @@ async def open_device_shell(req: DeviceShellRequest, request: Request):
         return exc.to_response()
     except Exception:
         message = record_internal_error(logger, "打开设备 shell", "Error opening device shell")
-        return error_response(
-            message,
-            status_code=500,
-            message=message,
-        )
+        return ApiError.internal(message).to_response()
 
 
 router.include_router(screens_router)

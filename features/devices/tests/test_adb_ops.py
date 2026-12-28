@@ -1,11 +1,25 @@
+import asyncio
+import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from starlette.requests import Request
+
+from features.auth import CurrentUser
+from features.devices import manager as device_manager_module
+from features.devices.adb import api as adb_forward_api
 from features.devices.adb.operations import (
     fastboot_reboot_with_runner,
     reboot_with_runner,
 )
-from features.devices.manager import DeviceManager
+from features.devices.manager import (
+    DeviceManager,
+    _blocked_adb_from_ps,
+    has_blocked_adb_process,
+)
 from foundation.proc.command_result import CommandResult
 
 
@@ -268,6 +282,197 @@ class FactoryResetDeviceWorkflowTests(unittest.TestCase):
                 'fastboot -s ADB001 getvar is-userspace',
             ],
         )
+
+
+# --- Merged from test_adb_health.py ---
+
+def _ps(*rows: str) -> str:
+    header = "STAT     ELAPSED COMMAND"
+    return "\n".join((header, *rows))
+
+
+class BlockedAdbFromPsTests(unittest.TestCase):
+    def setUp(self):
+        device_manager_module._blocked_adb_cache = (0.0, False)
+
+    def test_resident_adb_clients_are_healthy(self):
+        output = _ps(
+            "Ssl   266574 adb -L tcp:5037 fork-server server --reply-fd 4",
+            "S      11568 adb track-devices --proto-text",
+            "S      10531 adb track-devices --proto-text",
+            "S+       986 adb -s 66df75a34ebde4a4 shell logcat -b all -v threadtime,uid",
+        )
+        self.assertFalse(_blocked_adb_from_ps(output))
+
+    def test_d_state_adb_is_blocked(self):
+        output = _ps("D        120 adb devices")
+        self.assertTrue(_blocked_adb_from_ps(output))
+
+    def test_long_running_one_shot_queries_are_blocked(self):
+        output = _ps(
+            "S         42 adb devices",
+            "S         37 /usr/bin/adb devices",
+        )
+        self.assertTrue(_blocked_adb_from_ps(output))
+
+    def test_single_transient_query_is_not_blocked(self):
+        output = _ps("S          1 adb devices")
+        self.assertFalse(_blocked_adb_from_ps(output))
+
+    def test_per_device_shell_commands_are_ignored(self):
+        output = _ps(
+            "S          1 adb -s RK3326GMS1 shell getprop ro.build.version.release",
+            "S         90 adb -s RK3566EVB2GMS01 devices",
+        )
+        self.assertFalse(_blocked_adb_from_ps(output))
+
+    def test_non_adb_processes_are_ignored(self):
+        output = _ps("D          9 /opt/tools/adb_helper devices", "S 5 bash -c ps")
+        self.assertFalse(_blocked_adb_from_ps(output))
+
+    def test_has_blocked_adb_process_reads_ps(self):
+        healthy = CommandResult(stdout=_ps('S 11568 adb track-devices --proto-text'))
+        with patch('features.devices.manager.run_local_command', return_value=healthy):
+            self.assertFalse(has_blocked_adb_process())
+
+        device_manager_module._blocked_adb_cache = (0.0, False)
+        blocked = CommandResult(stdout=_ps('D 120 adb devices'))
+        with patch('features.devices.manager.run_local_command', return_value=blocked):
+            self.assertTrue(has_blocked_adb_process())
+
+    def test_ps_scan_is_reused_within_cache_window(self):
+        healthy = CommandResult(stdout=_ps('S 11568 adb track-devices --proto-text'))
+        with patch('features.devices.manager.run_local_command', return_value=healthy) as run:
+            for _ in range(5):
+                has_blocked_adb_process()
+        self.assertEqual(run.call_count, 1)
+
+    def test_ps_failure_degrades_to_healthy(self):
+        device_manager_module._blocked_adb_cache = (0.0, False)
+        with patch('features.devices.manager.run_local_command', return_value=CommandResult(code=-1)):
+            self.assertFalse(has_blocked_adb_process())
+
+
+# --- Merged from test_adb_forward_authorization.py ---
+
+@pytest.mark.parametrize('action', ['start', 'stop'])
+@pytest.mark.parametrize('role,method,elevated,expected', [
+    (None, 'session', False, 401),
+    ('user', 'session', False, 400),
+    ('admin', 'session', True, 400),
+])
+def test_legacy_tunnels_without_worker_ids_are_rejected(monkeypatch, action, role, method, elevated, expected):
+    monkeypatch.setenv('GMS_AUTH_REQUIRED', 'true')
+    service = Mock(connect=AsyncMock(return_value={'success': True}),
+                   disconnect=AsyncMock(return_value={'success': True}))
+    monkeypatch.setattr(adb_forward_api, 'adb_proxy_service', service)
+    app = FastAPI()
+
+    @app.middleware('http')
+    async def authenticate(request, call_next):
+        if role:
+            request.state.current_user = CurrentUser(
+                id='test', username='test', role=role, extra_permissions=frozenset({'devices.lease'}),
+            )
+            request.state.auth_method = method
+            request.state.is_elevated = elevated
+        return await call_next(request)
+
+    app.include_router(adb_forward_api.router)
+    with TestClient(app) as client:
+        assert client.post('/api/adb-forward/' + action, json={}).status_code == expected
+    service.connect.assert_not_awaited()
+    service.disconnect.assert_not_awaited()
+
+
+@pytest.mark.parametrize('action', ['start', 'stop'])
+@pytest.mark.parametrize('auth_method,workers,expected', [
+    ('session', '*', 200), ('agent_token', 'source,target', 200), ('agent_token', 'source', 403),
+])
+def test_worker_tunnel_retains_resource_authorization_without_legacy_elevation(
+    monkeypatch, action, auth_method, workers, expected,
+):
+    service = Mock(connect=AsyncMock(return_value={'success': True}),
+                   disconnect=AsyncMock(return_value={'success': True}))
+    monkeypatch.setattr(adb_forward_api, 'adb_proxy_service', service)
+    request = Request({'type': 'http', 'method': 'POST', 'headers': []})
+    request.state.current_user = CurrentUser(id='user', username='user', role='user')
+    request.state.auth_method = auth_method
+    request.state.agent_token_record = {'allowed_workers': workers}
+    request.state.is_elevated = False
+    body_type = adb_forward_api.ADBForwardStartRequest if action == 'start' else adb_forward_api.ADBForwardStopRequest
+    body = body_type(source_worker_id='source', target_worker_id='target')
+
+    if expected == 403:
+        with pytest.raises(HTTPException) as caught:
+            asyncio.run(getattr(adb_forward_api, action + '_adb_forward')(request, body))
+        assert caught.value.status_code == 403
+        service.connect.assert_not_awaited()
+        service.disconnect.assert_not_awaited()
+    else:
+        response = asyncio.run(getattr(adb_forward_api, action + '_adb_forward')(request, body))
+        assert response.status_code == 200
+
+
+# --- Merged from test_adb_forward_status_codes.py ---
+
+class _JSONBody:
+    def __init__(self, payload: dict, status_code: int):
+        self._payload = payload
+        self.status_code = status_code
+
+    @property
+    def body(self) -> dict:
+        return json.loads(json.dumps(self._payload))
+
+
+class AdbForwardStartStatusTests(unittest.TestCase):
+    def _start(
+        self,
+        exc: Exception | None = None,
+        service_result: dict | None = None,
+        *,
+        include_workers: bool = True,
+    ):
+        body = (
+            adb_forward_api.ADBForwardStartRequest(
+                source_worker_id="worker-src",
+                target_worker_id="worker-dst",
+                devices=["DEV001"],
+            )
+            if include_workers
+            else adb_forward_api.ADBForwardStartRequest(device_host="127.0.0.1")
+        )
+        request = Request({"type": "http", "method": "POST", "headers": []})
+        request.state.current_user = CurrentUser(id='admin', username='admin', role='admin')
+        request.state.auth_method = 'session'
+        request.state.is_elevated = True
+        connect_mock = AsyncMock(
+            side_effect=exc if exc is not None else None,
+            return_value=service_result or {"success": True},
+        )
+        with patch.object(adb_forward_api.adb_proxy_service, "connect", new=connect_mock):
+            response = asyncio.run(adb_forward_api.start_adb_forward(request, body))
+
+        if isinstance(response, _JSONBody):
+            return response.status_code
+        return getattr(response, "status_code", None)
+
+    def test_runtime_error_maps_to_502(self):
+        status = self._start(
+            exc=RuntimeError(
+                "adb-hub 未能在5037端口完成ADB协议初始化: protocol fault"
+            )
+        )
+        self.assertEqual(status, 502)
+
+    def test_missing_worker_ids_returns_400_after_legacy_tunnel_retirement(self):
+        status = self._start(include_workers=False)
+        self.assertEqual(status, 400)
+
+    def test_unexpected_error_stays_500(self):
+        status = self._start(exc=TypeError("'NoneType' object is not subscriptable"))
+        self.assertEqual(status, 500)
 
 
 if __name__ == '__main__':

@@ -68,13 +68,32 @@ ignore = [
     "RUF001",   # unicode characters in strings (中文字符串)
     "RUF002",   # unicode characters in docstrings (中文文档)
     "RUF003",   # unicode characters in comments (中文注释)
-    "ASYNC230", # blocking open() in async（存量流式写入待渐进迁移）
-    "ASYNC240", # blocking os.path/Path stat in async（存量本地路径探测）
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**/*.py" = ["S102", "S602", "ASYNC110", "ASYNC221", "ASYNC251"]
-"**/tests/**/*.py" = ["S102", "S602", "ASYNC110", "ASYNC221", "ASYNC251"]
+"tests/**/*.py" = ["S102", "S602", "ASYNC110", "ASYNC221", "ASYNC240", "ASYNC251"]
+"**/tests/**/*.py" = ["S102", "S602", "ASYNC110", "ASYNC221", "ASYNC240", "ASYNC251"]
+# 存量异步路径同步文件 I/O 基线（禁止新增；逐文件迁移后移除）
+"features/apk/api.py" = ["ASYNC240"]
+"features/apk/service.py" = ["ASYNC240"]
+"features/cluster/transfers/staging.py" = ["ASYNC240"]
+"features/devices/aoa/api.py" = ["ASYNC240"]
+"features/devices/configuration/config_explorer_api.py" = ["ASYNC240"]
+"features/firmware/burn_pipeline.py" = ["ASYNC240"]
+"features/firmware/firmware_api.py" = ["ASYNC240"]
+"features/firmware/upload_transport.py" = ["ASYNC240"]
+"features/redmine/evidence/fetch.py" = ["ASYNC230", "ASYNC240"]
+"features/redmine/page.py" = ["ASYNC240"]
+"features/reports/analysis_api.py" = ["ASYNC240"]
+"features/reports/downloads.py" = ["ASYNC240"]
+"features/reports/files_api.py" = ["ASYNC240"]
+"features/system/assets.py" = ["ASYNC240"]
+"features/system/audit.py" = ["ASYNC240"]
+"features/system/host/terminal/api.py" = ["ASYNC240"]
+"features/system/icon_fetcher.py" = ["ASYNC240"]
+"features/test_execution/suite_tasks.py" = ["ASYNC240"]
+"features/test_execution/suites_api.py" = ["ASYNC240"]
+"features/test_execution/transfers_api.py" = ["ASYNC240"]
 
 [tool.ruff.lint.isort]
 # import 排序配置

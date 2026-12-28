@@ -84,19 +84,19 @@ def _local_worker_id() -> str:
     return get_local_worker_id()
 
 def _known_usbip_sources() -> dict[str, dict[str, Any]]:
-    """Merge in-memory, canonical cluster assignments, and legacy source maps."""
+    """Return local USB/IP source mappings with canonical assignments as source of truth."""
     with runtime.global_state.usbip_devices_source_lock:
         sources = dict(runtime.global_state.usbip_devices_source)
     sources.update(getattr(usbip_manager, "device_sources", {}) or {})
     runtime_config = runtime.config_manager.get_runtime_config() or {}
-    persisted = runtime_config.get("usbip_devices_source") or {}
-    if isinstance(persisted, dict):
-        sources.update(persisted)
-    # Canonical usbip_cluster_assignments take precedence for local worker records.
     canonical = transport_store.derive_local_usbip_sources(
         _usbip_assignments(),
         local_worker_id=_local_worker_id(),
     )
+    if "usbip_cluster_assignments" not in runtime_config:
+        persisted = runtime_config.get("usbip_devices_source") or {}
+        if isinstance(persisted, dict):
+            sources.update(persisted)
     sources.update(canonical)
     return sources
 

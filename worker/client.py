@@ -8,6 +8,7 @@ import os
 import ssl
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -21,6 +22,12 @@ from foundation.net.outbound import (
 )
 
 from .config import WorkerConfig
+
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None
 
 
 class ControllerClient:
@@ -72,54 +79,73 @@ class ControllerClient:
         self.connection_generation = int(result.get("connection_generation") or 0)
         return result
 
+    @staticmethod
+    def _range_covered(completed_ranges: list[Any], start: int, end: int) -> bool:
+        """Return True when `[start, end)` is completely covered by server ranges."""
+        for item in completed_ranges:
+            if isinstance(item, (list, tuple)) and len(item) == 2:
+                try:
+                    if int(item[0]) <= start and int(item[1]) >= end:
+                        return True
+                except (TypeError, ValueError):
+                    continue
+        return False
+
     def download(self, path: str, destination: Path, max_bytes: int | None = None) -> str:
         """Stream-download with HTTP Range resume, single-pass SHA-256, and atomic replace."""
         destination = Path(destination)
         destination.parent.mkdir(parents=True, exist_ok=True)
         part_path = destination.with_name(f".{destination.name}.part")
-        existing = part_path.stat().st_size if part_path.is_file() else 0
-        if max_bytes is not None and existing > max_bytes:
-            existing = 0
+        lock_path = destination.with_name(f".{destination.name}.part.lock")
+        with contextlib.ExitStack() as stack:
+            if fcntl is not None:
+                lock_handle = stack.enter_context(lock_path.open("a+", encoding="utf-8"))
+                fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+                stack.callback(fcntl.flock, lock_handle.fileno(), fcntl.LOCK_UN)
+            existing = part_path.stat().st_size if part_path.is_file() else 0
+            if max_bytes is not None and existing > max_bytes:
+                existing = 0
 
-        headers = self._headers()
-        if existing > 0:
-            headers["Range"] = f"bytes={existing}-"
+            headers = self._headers()
+            if existing > 0:
+                headers["Range"] = f"bytes={existing}-"
 
-        request = urllib.request.Request(
-            f"{self.config.controller_url}{path}", headers=headers
-        )
-        digest = hashlib.sha256()
-        with self._open(request, timeout=3600) as response:
-            status = getattr(response, "status", 200)
-            resumed = existing > 0 and status == 206
-            mode = "r+b" if resumed else "wb"
-            written = 0
-            with part_path.open(mode) as output:
-                if resumed:
-                    remaining = existing
-                    while remaining > 0:
-                        prefix = output.read(min(4 * 1024 * 1024, remaining))
-                        if not prefix:
-                            break
-                        digest.update(prefix)
-                        remaining -= len(prefix)
-                    written = existing
-                    output.seek(existing)
-                while block := response.read(4 * 1024 * 1024):
-                    written += len(block)
-                    if max_bytes is not None and written > max_bytes:
-                        raise ValueError(f"download exceeds {max_bytes} bytes limit")
-                    digest.update(block)
-                    output.write(block)
-                output.flush()
-        os.replace(part_path, destination)
-        return digest.hexdigest()
+            request = urllib.request.Request(
+                f"{self.config.controller_url}{path}", headers=headers
+            )
+            digest = hashlib.sha256()
+            with self._open(request, timeout=3600) as response:
+                status = getattr(response, "status", 200)
+                resumed = existing > 0 and status == 206
+                mode = "r+b" if resumed else "wb"
+                written = 0
+                with part_path.open(mode) as output:
+                    if resumed:
+                        remaining = existing
+                        while remaining > 0:
+                            prefix = output.read(min(4 * 1024 * 1024, remaining))
+                            if not prefix:
+                                break
+                            digest.update(prefix)
+                            remaining -= len(prefix)
+                        written = existing
+                        output.seek(existing)
+                    while block := response.read(4 * 1024 * 1024):
+                        written += len(block)
+                        if max_bytes is not None and written > max_bytes:
+                            raise ValueError(f"download exceeds {max_bytes} bytes limit")
+                        digest.update(block)
+                        output.write(block)
+                    output.flush()
+            os.replace(part_path, destination)
+            return digest.hexdigest()
 
     def upload_unified(
         self,
         path: Path,
         *,
-        chunk_size: int = 8 * 1024 * 1024,
+        chunk_size: int = 32 * 1024 * 1024,
+        max_workers: int = 4,
         filename: str = "",
         source=None,
     ) -> dict[str, Any]:
@@ -152,9 +178,17 @@ class ControllerClient:
             if session.get("status") == "completed":
                 return session
             tid = session["transfer_id"]
-            handle.seek(0)
-            offset = 0
-            while block := handle.read(chunk_size):
+            effective_chunk = max(64 * 1024, int(session.get("chunk_size") or chunk_size))
+            completed_ranges = session.get("completed_ranges") or []
+            pending_parts = [
+                (offset, min(effective_chunk, size - offset))
+                for offset in range(0, size, effective_chunk)
+                if not self._range_covered(
+                    completed_ranges, offset, min(size, offset + effective_chunk)
+                )
+            ]
+
+            def _put_part(offset: int, block: bytes) -> None:
                 part_sha = hashlib.sha256(block).hexdigest()
                 self._request_with_worker_header(
                     "PUT",
@@ -164,7 +198,24 @@ class ControllerClient:
                     timeout=300,
                     extra_headers={"X-Part-SHA256": part_sha},
                 )
-                offset += len(block)
+
+            if source is None and len(pending_parts) > 1 and max_workers > 1:
+                def _upload_file_part(part: tuple[int, int]) -> None:
+                    offset, length = part
+                    with path.open("rb") as part_handle:
+                        part_handle.seek(offset)
+                        block = part_handle.read(length)
+                    _put_part(offset, block)
+
+                workers = min(int(max_workers), len(pending_parts))
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    for _ in pool.map(_upload_file_part, pending_parts):
+                        pass
+            else:
+                for offset, length in pending_parts:
+                    handle.seek(offset)
+                    block = handle.read(length)
+                    _put_part(offset, block)
         complete_body = json.dumps({"sha256": file_sha}, separators=(",", ":")).encode()
         return self._request_with_worker_header(
             "POST",

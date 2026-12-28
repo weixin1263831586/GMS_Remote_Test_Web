@@ -1,5 +1,9 @@
 <div class="container page-content page-ui-rework" id="page-tools">
-            {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">🧰</span> 常用工具{% include 'components/page-header-end.html' %}
+            {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">🧰</span> 常用工具{% include 'components/page-header-actions.html' %}
+                <div id="ut-save-defaults-group" class="ui-segmented" role="group" aria-label="常用工具环境默认操作" hidden>
+                    <button id="ut-save-defaults-btn" class="btn-xs" type="button" data-click="ut_saveAsEnvDefault" data-busy-size="plain" title="将当前常用工具写入 configs/local/utility_tools.json，供新环境和新账号默认继承">保存为环境默认</button>
+                </div>
+            {% include 'components/page-header-end.html' %}
 
             <div class="tools-container" data-tools-page="tools" data-scroll-id="ut-scroll-container" data-grid-id="ut-grid" data-add-kind="tools">
                 {% include 'components/tools-page-body.html' %}

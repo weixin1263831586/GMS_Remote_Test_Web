@@ -41,6 +41,7 @@ from foundation.devices.fastboot_workflow import (
 from foundation.devices.firmware_flash_policy import (
     format_rockusb_loader_listing_error,
     parse_rockusb_ld_count,
+    resolve_rockusb_target_location,
 )
 from foundation.media.native_tools import resolve_native_tool
 from foundation.net.transport_contract import execute_external_transport
@@ -1184,18 +1185,20 @@ def _reboot_rockusb_loader(
     serial: str,
     validate_fencing: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
-    """Reset a single attached RockUSB Loader device via ``upgrade_tool rd``."""
+    """Reset a target RockUSB Loader device via ``upgrade_tool [-s <LocationID>] rd``."""
     try:
         tool = _resolve_upgrade_tool()
     except RuntimeError as exc:
         return {"device": serial, "success": False, "output": str(exc)}
     listed = run_local_command([str(tool), "ld"], timeout=20)
     count = parse_rockusb_ld_count(listed.stdout or "")
-    if not listed.ok or count != 1:
+    ready, location_id, _ = resolve_rockusb_target_location(listed.stdout or "", serial=serial)
+    if not listed.ok or not ready:
         return {"device": serial, "success": False, "output": _loader_listing_error(listed, count)}
     if callable(validate_fencing):
         validate_fencing()
-    completed = run_local_command([str(tool), "rd"], timeout=30)
+    argv = [str(tool), "-s", location_id, "rd"] if location_id else [str(tool), "rd"]
+    completed = run_local_command(argv, timeout=30)
     return {
         "device": serial,
         "success": completed.ok,
@@ -1204,27 +1207,33 @@ def _reboot_rockusb_loader(
     }
 
 
-def _wait_until_single_loader(tool: Path) -> None:
-    """Poll the RockUSB listing until exactly one loader enumerates.
+def _wait_until_single_loader(tool: Path, serial: str = "") -> str | None:
+    """Poll the RockUSB listing until the target loader is uniquely addressable.
 
-    Re-entering loader re-enumerates USB and can take tens of seconds, so a
-    bounded poll replaces the previous fixed sleep. More than one loader can
-    never become flashable — refuse immediately with the raw listing.
+    Returns ``LocationID`` when ``-s <LocationID>`` is required to disambiguate
+    the target ``SerialNo`` among multiple connected RockUSB devices, or ``None``
+    when only a single unambiguous RockUSB device is attached. Refuses
+    immediately when multiple RockUSB devices cannot be disambiguated by
+    ``SerialNo``.
     """
-    def _probe() -> tuple[bool, tuple[CommandResult, int | None]]:
+    def _probe() -> tuple[bool, tuple[CommandResult, int | None, str | None]]:
         listed = run_local_command([str(tool), "ld"], timeout=20)
         count = parse_rockusb_ld_count(listed.stdout or "")
-        if listed.ok and count == 1:
-            return True, (listed, count)
-        if count is not None and count > 1:
+        ready, location_id, fatal_ambiguity = resolve_rockusb_target_location(
+            listed.stdout or "", serial=serial,
+        )
+        if listed.ok and ready:
+            return True, (listed, count, location_id)
+        if fatal_ambiguity:
             raise RuntimeError(_loader_listing_error(listed, count))
-        return False, (listed, count)
+        return False, (listed, count, None)
 
-    ready, (listed, count) = poll_until(
+    ready, (listed, count, location_id) = poll_until(
         _probe, timeout=60, interval=3, monotonic=time.monotonic, sleep=time.sleep,
     )
     if not ready:
         raise RuntimeError(_loader_listing_error(listed, count))
+    return location_id
 
 
 def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
@@ -1286,9 +1295,15 @@ def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
     # 固定 argv 调用 Worker 本机 rkdeveloptool，无 shell；tool 为服务端
     # 解析的本地工具路径，非用户自由输入。
     _emit(f"[{serial}] 正在等待 RockUSB Loader 设备就绪...")
-    _wait_until_single_loader(tool)
-    _emit(f"[{serial}] Loader 设备已就绪，开始调用 upgrade_tool 烧写固件: {firmware.name}")
-    completed = _run_with_output_stream([str(tool), "uf", str(firmware)], timeout=1800,
+    location_id = _wait_until_single_loader(tool, serial=serial)
+    location_note = f" (LocationID={location_id})" if location_id else ""
+    _emit(f"[{serial}] Loader 设备已就绪{location_note}，开始调用 upgrade_tool 烧写固件: {firmware.name}")
+    burn_argv = (
+        [str(tool), "-s", location_id, "uf", str(firmware)]
+        if location_id
+        else [str(tool), "uf", str(firmware)]
+    )
+    completed = _run_with_output_stream(burn_argv, timeout=1800,
                                         on_output=on_output, use_pty=True)
     from foundation.tradefed.common_utils import strip_ansi_codes
 

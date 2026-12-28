@@ -71,6 +71,40 @@ def _direct_connect_calls(tree: ast.AST) -> list[int]:
     return sorted(lines)
 
 
+def _unclosed_sqlite_store_connect_lines(tree: ast.AST) -> list[tuple[int, str]]:
+    """Find bare ``with self.connect()`` / ``with self._connect()`` inside SqliteStore subclasses.
+
+    ``sqlite3.Connection.__exit__`` only commits or rolls back; it does NOT close
+    the connection handle. Subclasses of ``SqliteStore`` must use
+    ``self._transaction()`` or ``self._write_transaction()`` instead.
+    """
+    violations: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ClassDef):
+            continue
+        inherits_sqlite_store = any(
+            (isinstance(base, ast.Name) and base.id == "SqliteStore")
+            or (isinstance(base, ast.Attribute) and base.attr == "SqliteStore")
+            for base in node.bases
+        )
+        if not inherits_sqlite_store:
+            continue
+        for inner in ast.walk(node):
+            if not isinstance(inner, ast.With):
+                continue
+            for item in inner.items:
+                expr = item.context_expr
+                if (
+                    isinstance(expr, ast.Call)
+                    and isinstance(expr.func, ast.Attribute)
+                    and isinstance(expr.func.value, ast.Name)
+                    and expr.func.value.id == "self"
+                    and expr.func.attr in {"connect", "_connect"}
+                ):
+                    violations.append((inner.lineno, expr.func.attr))
+    return sorted(violations)
+
+
 class DatabaseBoundaryTests(unittest.TestCase):
     def test_whitelist_entries_exist(self):
         stale = sorted(path for path in ALLOWED_DIRECT_CONNECT if not (ROOT / path).exists())
@@ -99,6 +133,29 @@ class DatabaseBoundaryTests(unittest.TestCase):
             violations,
             [],
             "direct sqlite3.connect() outside foundation.storage.database:\n" + "\n".join(violations),
+        )
+
+    def test_no_unclosed_sqlite_store_connect_context_manager(self):
+        violations: list[str] = []
+        for scan_dir in SCAN_DIRS:
+            for path in sorted((ROOT / scan_dir).rglob("*.py")):
+                relative = path.relative_to(ROOT).as_posix()
+                if "tests" in path.relative_to(ROOT).parts:
+                    continue
+                try:
+                    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+                except (OSError, SyntaxError):
+                    continue
+                for lineno, attr in _unclosed_sqlite_store_connect_lines(tree):
+                    violations.append(
+                        f"{relative}:{lineno} bare `with self.{attr}()` on SqliteStore leaks the "
+                        "sqlite3.Connection handle; use self._transaction() or self._write_transaction()"
+                    )
+        self.assertEqual(
+            violations,
+            [],
+            "unclosed sqlite3.Connection context managers in SqliteStore subclasses:\n"
+            + "\n".join(violations),
         )
 
 

@@ -1,10 +1,116 @@
 from __future__ import annotations
 
+import sqlite3
 from contextlib import closing
 from pathlib import Path
 
 from foundation.auth.rate_limit import initialize_auth_attempt_schema
 from foundation.storage.database import open_write_sqlite
+
+
+def apply_auth_schema(conn: sqlite3.Connection) -> None:
+    """Create and migrate authentication tables on an existing write connection.
+
+    Callers are expected to serialize DDL under ``BEGIN IMMEDIATE`` (e.g., via
+    ``SqliteStore._init_schema`` or :func:`initialize_auth_schema`).
+    """
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS platform_users (
+            id TEXT PRIMARY KEY,
+            username TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ('admin', 'device_operator', 'user')),
+            display_name TEXT NOT NULL DEFAULT '',
+            disabled INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS platform_sessions (
+            token_hash TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            idle_expires_at TEXT NOT NULL,
+            revoked_at TEXT,
+            elevated_until TEXT,
+            elevated_by_user_id TEXT,
+            FOREIGN KEY(user_id) REFERENCES platform_users(id)
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_platform_sessions_user ON platform_sessions(user_id)"
+    )
+    initialize_auth_attempt_schema(conn)
+    # Agent Service Token (ADR 0006): long-lived credentials
+    # for build-server agents. Only SHA256(token) is stored; the raw token
+    # is returned once at creation and kept in a 0600 file client-side.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS platform_agent_tokens (
+            id TEXT PRIMARY KEY,
+            token_hash TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            owner_user_id TEXT NOT NULL,
+            scopes TEXT NOT NULL DEFAULT '',
+            allowed_workers TEXT NOT NULL DEFAULT '*',
+            allowed_devices TEXT NOT NULL DEFAULT '*',
+            created_at TEXT NOT NULL,
+            expires_at TEXT,
+            revoked_at TEXT,
+            last_used_at TEXT,
+            FOREIGN KEY(owner_user_id) REFERENCES platform_users(id)
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_platform_agent_tokens_owner "
+        "ON platform_agent_tokens(owner_user_id)"
+    )
+    # One-shot Approval Token (ADR 0006): server-side proof of
+    # a human approval bound to one tool + device + command hash with a
+    # short TTL. Replaces the client-declared authorized=true boolean.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS platform_approval_tokens (
+            token_hash TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            tool TEXT NOT NULL,
+            device TEXT NOT NULL,
+            command_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            used_at TEXT,
+            FOREIGN KEY(user_id) REFERENCES platform_users(id)
+        )
+        """
+    )
+    # One-shot Enrollment Codes (ADR 0006): an admin mints a
+    # short-lived pairing code; the build server exchanges it once for a
+    # real Agent Service Token via gms-rt-agent-enroll.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS platform_agent_enrollments (
+            code_hash TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            created_by TEXT NOT NULL,
+            scopes TEXT NOT NULL DEFAULT '',
+            allowed_workers TEXT NOT NULL DEFAULT '*',
+            allowed_devices TEXT NOT NULL DEFAULT '*',
+            expires_days INTEGER NOT NULL DEFAULT 90,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            used_at TEXT,
+            FOREIGN KEY(created_by) REFERENCES platform_users(id)
+        )
+        """
+    )
 
 
 def initialize_auth_schema(db_path: Path) -> None:
@@ -16,101 +122,5 @@ def initialize_auth_schema(db_path: Path) -> None:
         # Web/Worker/CLI 多进程并发初始化时，先拿写锁再读 schema、
         # 再 ALTER，迁移天然串行且幂等，避免双重 ADD COLUMN 竞态。
         conn.execute("BEGIN IMMEDIATE")
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS platform_users (
-                id TEXT PRIMARY KEY,
-                username TEXT NOT NULL UNIQUE,
-                password_hash TEXT NOT NULL,
-                role TEXT NOT NULL CHECK(role IN ('admin', 'device_operator', 'user')),
-                display_name TEXT NOT NULL DEFAULT '',
-                disabled INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS platform_sessions (
-                token_hash TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                last_seen_at TEXT NOT NULL,
-                expires_at TEXT NOT NULL,
-                idle_expires_at TEXT NOT NULL,
-                revoked_at TEXT,
-                elevated_until TEXT,
-                elevated_by_user_id TEXT,
-                FOREIGN KEY(user_id) REFERENCES platform_users(id)
-            )
-            """
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_platform_sessions_user ON platform_sessions(user_id)"
-        )
-        initialize_auth_attempt_schema(conn)
-        # Agent Service Token (ADR 0006): long-lived credentials
-        # for build-server agents. Only SHA256(token) is stored; the raw token
-        # is returned once at creation and kept in a 0600 file client-side.
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS platform_agent_tokens (
-                id TEXT PRIMARY KEY,
-                token_hash TEXT NOT NULL UNIQUE,
-                name TEXT NOT NULL,
-                owner_user_id TEXT NOT NULL,
-                scopes TEXT NOT NULL DEFAULT '',
-                allowed_workers TEXT NOT NULL DEFAULT '*',
-                allowed_devices TEXT NOT NULL DEFAULT '*',
-                created_at TEXT NOT NULL,
-                expires_at TEXT,
-                revoked_at TEXT,
-                last_used_at TEXT,
-                FOREIGN KEY(owner_user_id) REFERENCES platform_users(id)
-            )
-            """
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_platform_agent_tokens_owner "
-            "ON platform_agent_tokens(owner_user_id)"
-        )
-        # One-shot Approval Token (ADR 0006): server-side proof of
-        # a human approval bound to one tool + device + command hash with a
-        # short TTL. Replaces the client-declared authorized=true boolean.
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS platform_approval_tokens (
-                token_hash TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
-                tool TEXT NOT NULL,
-                device TEXT NOT NULL,
-                command_hash TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                expires_at TEXT NOT NULL,
-                used_at TEXT,
-                FOREIGN KEY(user_id) REFERENCES platform_users(id)
-            )
-            """
-        )
-        # One-shot Enrollment Codes (ADR 0006): an admin mints a
-        # short-lived pairing code; the build server exchanges it once for a
-        # real Agent Service Token via gms-rt-agent-enroll.
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS platform_agent_enrollments (
-                code_hash TEXT PRIMARY KEY,
-                name TEXT NOT NULL,
-                created_by TEXT NOT NULL,
-                scopes TEXT NOT NULL DEFAULT '',
-                allowed_workers TEXT NOT NULL DEFAULT '*',
-                allowed_devices TEXT NOT NULL DEFAULT '*',
-                expires_days INTEGER NOT NULL DEFAULT 90,
-                created_at TEXT NOT NULL,
-                expires_at TEXT NOT NULL,
-                used_at TEXT,
-                FOREIGN KEY(created_by) REFERENCES platform_users(id)
-            )
-            """
-        )
+        apply_auth_schema(conn)
         conn.commit()

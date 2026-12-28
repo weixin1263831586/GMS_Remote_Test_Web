@@ -41,7 +41,7 @@ from typing import Any
 
 from foundation.observability.timestamps import utc_now
 from foundation.proc.processes import process_is_alive, process_start_token
-from foundation.storage.database import connect_readonly, connect_sqlite
+from foundation.storage.sqlite_store import SqliteStore
 from foundation.task_runtime.lifecycle import (
     TaskIdentity,
     TaskPhase,
@@ -158,9 +158,6 @@ def default_registry_path(data_root: Path | str) -> Path:
 
 _SELF_PID: int | None = None
 _SELF_PROCESS_START: str = ''
-_INITIALIZED_SCHEMAS_LOCK = threading.Lock()
-_INITIALIZED_SCHEMAS: dict[tuple[int, str, int, int], None] = {}
-_MAX_INITIALIZED_SCHEMAS = 64
 
 
 def _process_start(pid: int) -> str:
@@ -224,98 +221,84 @@ def _lease_deadline(now) -> str:
     return (now + LEASE_TTL).isoformat()
 
 
-class TaskRegistry:
+class TaskRegistry(SqliteStore):
     """Durable record of every registered task, keyed by the shared contract."""
 
+    _REQUIRED_TABLES = frozenset({'tasks', 'task_events'})
+    _SCHEMA_VERSION = SCHEMA_VERSION
+
     def __init__(self, path: Path | str, *, initialize: bool = True):
-        self.path = Path(path)
+        resolved = Path(path)
         if initialize:
-            self.initialize()
+            resolved.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            super().__init__(resolved)
+            self.path = self.db_path
+        else:
+            self.db_path = resolved
+            self.path = resolved
+            self._schema_lock = threading.RLock()
+            self._verified_schema_identity = None
 
     # ---------------------------------------------------------------- schema
-    def _schema_cache_key(self) -> tuple[int, str, int, int] | None:
-        try:
-            st = self.path.stat()
-        except OSError:
-            return None
-        if st.st_size == 0:
-            return None
-        return (os.getpid(), str(self.path.resolve()), st.st_dev, st.st_ino)
-
     def initialize(self) -> None:
-        cache_key = self._schema_cache_key()
-        if cache_key is not None:
-            with _INITIALIZED_SCHEMAS_LOCK:
-                if cache_key in _INITIALIZED_SCHEMAS:
-                    return
-        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with connect_sqlite(self.path) as conn:
-            # Hold the write lock across read-schema-then-ALTER so concurrent
-            # Controller/Worker first use cannot race the migration.
-            conn.execute('BEGIN IMMEDIATE')
-            current = conn.execute('PRAGMA user_version').fetchone()[0]
-            conn.execute(
-                """CREATE TABLE IF NOT EXISTS tasks (
-                    task_id TEXT PRIMARY KEY,
-                    kind TEXT NOT NULL,
-                    owner_id TEXT NOT NULL DEFAULT '',
-                    actor_id TEXT NOT NULL DEFAULT '',
-                    parent_id TEXT NOT NULL DEFAULT '',
-                    status TEXT NOT NULL,
-                    progress INTEGER,
-                    attempt INTEGER NOT NULL DEFAULT 1,
-                    idempotency_key TEXT NOT NULL,
-                    payload_json TEXT NOT NULL DEFAULT '{}',
-                    result_json TEXT NOT NULL DEFAULT '{}',
-                    error TEXT NOT NULL DEFAULT '',
-                    process_id TEXT NOT NULL DEFAULT '',
-                    executor_id TEXT NOT NULL DEFAULT '',
-                    fence_token TEXT NOT NULL DEFAULT '',
-                    process_start TEXT NOT NULL DEFAULT '',
-                    lease_expires_at TEXT NOT NULL DEFAULT '',
-                    projection_only INTEGER NOT NULL DEFAULT 0,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    finished_at TEXT
-                )"""
-            )
-            conn.execute(
-                """CREATE UNIQUE INDEX IF NOT EXISTS tasks_idempotency
-                   ON tasks(kind, idempotency_key)"""
-            )
-            conn.execute('CREATE INDEX IF NOT EXISTS tasks_owner ON tasks(owner_id, kind, status)')
-            conn.execute(
-                'CREATE INDEX IF NOT EXISTS tasks_kind_status_created '
-                'ON tasks(kind, status, created_at DESC)'
-            )
-            conn.execute('CREATE INDEX IF NOT EXISTS tasks_created ON tasks(created_at DESC)')
-            conn.execute(
-                'CREATE INDEX IF NOT EXISTS tasks_open '
-                'ON tasks(kind, status) WHERE finished_at IS NULL'
-            )
-            conn.execute(
-                """CREATE TABLE IF NOT EXISTS task_events (
-                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
-                    task_id TEXT NOT NULL REFERENCES tasks(task_id) ON DELETE CASCADE,
-                    at TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    phase TEXT NOT NULL,
-                    progress INTEGER,
-                    detail_json TEXT NOT NULL DEFAULT '{}'
-                )"""
-            )
-            conn.execute(
-                'CREATE INDEX IF NOT EXISTS task_events_task_seq '
-                'ON task_events(task_id, seq)'
-            )
-            if current < SCHEMA_VERSION:
-                conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
-        new_key = self._schema_cache_key()
-        if new_key is not None:
-            with _INITIALIZED_SCHEMAS_LOCK:
-                if len(_INITIALIZED_SCHEMAS) >= _MAX_INITIALIZED_SCHEMAS:
-                    _INITIALIZED_SCHEMAS.pop(next(iter(_INITIALIZED_SCHEMAS)))
-                _INITIALIZED_SCHEMAS[new_key] = None
+        self.db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._init_schema()
+
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS tasks (
+                task_id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                owner_id TEXT NOT NULL DEFAULT '',
+                actor_id TEXT NOT NULL DEFAULT '',
+                parent_id TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL,
+                progress INTEGER,
+                attempt INTEGER NOT NULL DEFAULT 1,
+                idempotency_key TEXT NOT NULL,
+                payload_json TEXT NOT NULL DEFAULT '{}',
+                result_json TEXT NOT NULL DEFAULT '{}',
+                error TEXT NOT NULL DEFAULT '',
+                process_id TEXT NOT NULL DEFAULT '',
+                executor_id TEXT NOT NULL DEFAULT '',
+                fence_token TEXT NOT NULL DEFAULT '',
+                process_start TEXT NOT NULL DEFAULT '',
+                lease_expires_at TEXT NOT NULL DEFAULT '',
+                projection_only INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                finished_at TEXT
+            )"""
+        )
+        conn.execute(
+            """CREATE UNIQUE INDEX IF NOT EXISTS tasks_idempotency
+               ON tasks(kind, idempotency_key)"""
+        )
+        conn.execute('CREATE INDEX IF NOT EXISTS tasks_owner ON tasks(owner_id, kind, status)')
+        conn.execute(
+            'CREATE INDEX IF NOT EXISTS tasks_kind_status_created '
+            'ON tasks(kind, status, created_at DESC)'
+        )
+        conn.execute('CREATE INDEX IF NOT EXISTS tasks_created ON tasks(created_at DESC)')
+        conn.execute(
+            'CREATE INDEX IF NOT EXISTS tasks_open '
+            'ON tasks(kind, status) WHERE finished_at IS NULL'
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS task_events (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id TEXT NOT NULL REFERENCES tasks(task_id) ON DELETE CASCADE,
+                at TEXT NOT NULL,
+                status TEXT NOT NULL,
+                phase TEXT NOT NULL,
+                progress INTEGER,
+                detail_json TEXT NOT NULL DEFAULT '{}'
+            )"""
+        )
+        conn.execute(
+            'CREATE INDEX IF NOT EXISTS task_events_task_seq '
+            'ON task_events(task_id, seq)'
+        )
 
     # ------------------------------------------------------------- lifecycle
     def register(
@@ -366,8 +349,7 @@ class TaskRegistry:
         now = utc_now()
         initial_progress = normalize_progress(kind, payload or {})
         execution = None if projection_only else TaskExecution(identity.task_id, 1, uuid.uuid4().hex)
-        with connect_sqlite(self.path) as conn:
-            conn.execute('BEGIN IMMEDIATE')
+        with self._write_transaction() as conn:
             existing = conn.execute(
                 'SELECT task_id FROM tasks WHERE kind=? AND idempotency_key=?',
                 (kind, stable_key),
@@ -435,8 +417,7 @@ class TaskRegistry:
         execution: TaskExecution | None,
     ) -> TaskRecord:
         """Apply an executor-owned transition, validating identity and the kind contract."""
-        with connect_sqlite(self.path) as conn:
-            conn.execute('BEGIN IMMEDIATE')
+        with self._write_transaction() as conn:
             return self._update_locked(
                 conn,
                 task_id,
@@ -463,8 +444,7 @@ class TaskRegistry:
         A replay after Controller restart need not own the original process
         fence, but it must still match the owner and state-machine contract.
         """
-        with connect_sqlite(self.path) as conn:
-            conn.execute('BEGIN IMMEDIATE')
+        with self._write_transaction() as conn:
             return self._update_locked(
                 conn,
                 task_id,
@@ -563,8 +543,7 @@ class TaskRegistry:
         without ``stopping`` still closes on its cancelled edge. Executor callers
         must supply their fence; account-level cancellation is independent of it.
         """
-        with connect_sqlite(self.path) as conn:
-            conn.execute('BEGIN IMMEDIATE')
+        with self._write_transaction() as conn:
             row = conn.execute(
                 'SELECT * FROM tasks WHERE task_id=?',
                 (task_id,),
@@ -617,8 +596,7 @@ class TaskRegistry:
         """
         if outcome not in {'cancelled', 'completed'}:
             raise TaskRegistryError('stop confirmation must be cancelled or completed')
-        with connect_sqlite(self.path) as conn:
-            conn.execute('BEGIN IMMEDIATE')
+        with self._write_transaction() as conn:
             row = conn.execute(
                 'SELECT status, owner_id FROM tasks WHERE task_id=?',
                 (task_id,),
@@ -640,7 +618,7 @@ class TaskRegistry:
 
     # ----------------------------------------------------------------- reads
     def get(self, task_id: str, *, owner_id: str) -> TaskRecord | None:
-        with connect_readonly(self.path) as conn:
+        with self._readonly() as conn:
             try:
                 record = self._read(conn, task_id)
             except TaskRegistryError:
@@ -668,7 +646,7 @@ class TaskRegistry:
             clauses.append(f'status IN ({",".join("?" * len(wanted))})')
             parameters.extend(wanted)
         where = f'WHERE {" AND ".join(clauses)}' if clauses else ''
-        with connect_readonly(self.path) as conn:
+        with self._readonly() as conn:
             rows = conn.execute(
                 f'SELECT task_id FROM tasks {where} ORDER BY created_at DESC LIMIT ?',
                 (*parameters, max(1, min(int(limit), 500))),
@@ -677,7 +655,7 @@ class TaskRegistry:
 
     def count_open(self, kind: str) -> int:
         """Non-terminal tasks of one kind, across owners and processes."""
-        with connect_readonly(self.path) as conn:
+        with self._readonly() as conn:
             row = conn.execute(
                 'SELECT COUNT(*) AS n FROM tasks WHERE kind=? AND finished_at IS NULL',
                 (kind,),
@@ -688,7 +666,7 @@ class TaskRegistry:
         self, task_id: str, *, owner_id: str, after: int = 0, limit: int = _DEFAULT_LIMIT
     ) -> list[dict[str, Any]]:
         """Read events only inside the explicitly supplied owner scope."""
-        with connect_readonly(self.path) as conn:
+        with self._readonly() as conn:
             rows = conn.execute(
                 'SELECT e.* FROM task_events e JOIN tasks t ON t.task_id=e.task_id '
                 'WHERE e.task_id=? AND t.owner_id=? AND e.seq>? ORDER BY e.seq LIMIT ?',
@@ -718,8 +696,7 @@ class TaskRegistry:
         in this registry and are reconciled by their own business lifecycle.
         """
         interrupted: list[str] = []
-        with connect_sqlite(self.path) as conn:
-            conn.execute('BEGIN IMMEDIATE')
+        with self._write_transaction() as conn:
             query = (
                 'SELECT task_id, kind, status, progress, process_id, process_start, lease_expires_at '
                 'FROM tasks WHERE finished_at IS NULL AND projection_only=0'
@@ -789,8 +766,7 @@ class TaskRegistry:
             or not validate_transition(kind, checkpoint_status, terminal_status)
         ):
             raise TaskRegistryError('Invalid committed execution recovery contract')
-        with connect_sqlite(self.path) as conn:
-            conn.execute('BEGIN IMMEDIATE')
+        with self._write_transaction() as conn:
             row = conn.execute('SELECT * FROM tasks WHERE task_id=?', (task_id,)).fetchone()
             if (
                 row is None
@@ -845,7 +821,7 @@ class TaskRegistry:
         status: str,
     ) -> bool:
         """Check durable execution authority before a side effect, without renewing it."""
-        with connect_readonly(self.path) as conn:
+        with self._readonly() as conn:
             row = conn.execute('SELECT * FROM tasks WHERE task_id=?', (task_id,)).fetchone()
             return bool(
                 row is not None
@@ -859,8 +835,7 @@ class TaskRegistry:
 
     def refresh_lease(self, task_id: str, *, owner_id: str, execution: TaskExecution | None) -> bool:
         """Renew a still-live executor lease; an expired lease cannot be revived."""
-        with connect_sqlite(self.path) as conn:
-            conn.execute('BEGIN IMMEDIATE')
+        with self._write_transaction() as conn:
             now = utc_now()
             row = conn.execute('SELECT * FROM tasks WHERE task_id=?', (task_id,)).fetchone()
             if (
@@ -885,8 +860,7 @@ class TaskRegistry:
         contract does not mark resumable is rejected.
         """
         actor = str(actor_id or '').strip()
-        with connect_sqlite(self.path) as conn:
-            conn.execute('BEGIN IMMEDIATE')
+        with self._write_transaction() as conn:
             row = conn.execute('SELECT * FROM tasks WHERE task_id=?', (task_id,)).fetchone()
             if row is None:
                 raise TaskRegistryError(f'unknown task {task_id}')
@@ -951,8 +925,7 @@ class TaskRegistry:
         generation = int(expected_generation)
         if generation < 1:
             raise TaskRegistryError(f'task {task_id} fence generation is invalid')
-        with connect_sqlite(self.path) as conn:
-            conn.execute('BEGIN IMMEDIATE')
+        with self._write_transaction() as conn:
             row = conn.execute('SELECT * FROM tasks WHERE task_id=?', (task_id,)).fetchone()
             if row is None:
                 raise TaskRegistryError(f'unknown task {task_id}')
@@ -1016,7 +989,7 @@ class TaskRegistry:
         than to an implicit grant.
         """
         try:
-            with connect_readonly(self.path) as conn:
+            with self._readonly() as conn:
                 row = conn.execute(
                     'SELECT owner_id, status, attempt, fence_token, projection_only '
                     'FROM tasks WHERE task_id=?',

@@ -151,7 +151,7 @@ async def diagnose_suite_target(
     except Exception as e:
         logger.error("[TestSuites] Diagnosis target failed: %s", e, exc_info=True)
         # 不回显 str(e):异常文本可能含路径/命令,详见 foundation/web/errors.py。
-        return ApiResponse.error("Internal server error", status_code=500)
+        return ApiError.internal("Internal server error").to_response()
 
 
 def _normalize_suite_relative_path(path: str | None) -> str:

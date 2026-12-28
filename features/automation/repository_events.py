@@ -94,6 +94,26 @@ class AutomationEventStoreMixin:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def first_stage_event_times(self, run_ids: list[str], stage: str) -> dict[str, str]:
+        """Batch-fetch earliest created_at per run for a given stage (avoids N+1 sweeps)."""
+        clean_ids = [str(run_id) for run_id in run_ids if run_id]
+        if not clean_ids or not stage:
+            return {}
+        placeholders = ",".join("?" for _ in clean_ids)
+        with sqlite_transaction(self._connect()) as conn:
+            rows = conn.execute(
+                f"SELECT run_id, MIN(created_at) AS entered_at "
+                f"FROM automation_run_events "
+                f"WHERE stage = ? AND run_id IN ({placeholders}) "
+                f"GROUP BY run_id",
+                (stage, *clean_ids),
+            ).fetchall()
+        return {
+            str(row["run_id"]): str(row["entered_at"] or "")
+            for row in rows
+            if row["entered_at"]
+        }
+
     @staticmethod
     def _insert_system_event_conn(
         conn: sqlite3.Connection,

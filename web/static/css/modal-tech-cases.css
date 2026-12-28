@@ -175,7 +175,8 @@
 /* Agent enrollment separates identity, permissions, and Worker/device limits. */
 .tech-dialog--agent-enrollment :is(.agent-access-scope-fieldset,.agent-access-target-details) { margin-top: var(--ui-spacing-lg); border-color: var(--tech-edge-soft); background: var(--tech-panel); border-radius: var(--ui-radius-card); }
 .tech-dialog--sdk-source .sdk-source-section { margin-bottom: var(--ui-spacing-sm); }
-.tech-dialog--sdk-source .agent-access-form-grid { margin: 0; }
+.tech-dialog--sdk-source .sdk-source-section:last-of-type { margin-bottom: 0; }
+.tech-dialog--sdk-source .tech-form-grid { margin: 0; }
 .tech-dialog--sdk-source .agent-sdk-path-list { background: var(--tech-input); border-color: var(--tech-edge-soft); }
 .tech-dialog--update-radar-settings .radar-task-fieldset { background: var(--tech-panel); border-color: var(--tech-edge-soft); border-radius: var(--ui-radius-card); }
 /* Embedded workspaces: metadata cards, connection form, date-range pair, detail table. */

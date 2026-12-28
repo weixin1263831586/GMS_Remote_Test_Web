@@ -6,7 +6,7 @@
     gap: var(--ui-spacing-sm);
 }
 #page-security-audit #audit-disk-panel .audit-disk-facts {
-    gap: 5px;
+    gap: var(--ui-spacing-xs);
     padding: 8px 14px;
 }
 #page-security-audit #audit-disk-panel .audit-disk-facts > div {
@@ -21,7 +21,7 @@
 #page-security-audit #audit-disk-panel .audit-notes-list {
     padding-top: 8px;
     padding-bottom: 8px;
-    gap: 4px;
+    gap: var(--ui-spacing-xs);
     line-height: 1.35;
 }
 #page-security-audit #audit-disk-panel .audit-disk-facts strong {

@@ -87,7 +87,7 @@
     function button(text, action, className = '') {
         const node = element('button', className, text);
         const name = {'打开控制台': 'terminal', '切换控制台': 'terminal', '编辑绑定': 'edit',
-            '绑定': 'link', '启动采集': 'play', '停止采集': 'stop'}[text];
+            '绑定': 'link', '启动采集': 'play', '停止采集': 'stop', '删除': 'trash'}[text];
         if (name) node.innerHTML = GmsUi.icon(name) + GmsUi.escape(text);
         node.type = 'button';
         node.addEventListener('click', action);
@@ -175,6 +175,11 @@
             } else if (port.binding) {
                 actions.append(button('打开控制台', () => openConsole(port), 'primary'));
                 actions.append(captureButton());
+            }
+            if (!port.online && port.binding) {
+                const removeBtn = button('删除', () => removeBinding(port.port_key), 'danger btn-danger');
+                removeBtn.title = '删除离线串口绑定';
+                actions.append(removeBtn);
             }
             card.append(actions);
             list.append(card);
@@ -307,7 +312,7 @@
         $('binding-note').value = binding.note || '';
         $('binding-baudrate').value = binding.baudrate || 1500000;
         $('binding-newline').value = binding.newline || 'cr';
-        $('binding-capture').checked = Boolean(binding.capture_enabled);
+        $('binding-capture').checked = port.binding ? Boolean(binding.capture_enabled) : true;
         $('delete-binding').hidden = !port.binding;
         $('binding-modal').hidden = false;
         $('binding-label').focus();
@@ -351,19 +356,18 @@
         }
     }
 
-    async function deleteBinding() {
-        const key = state.editingKey;
+    async function removeBinding(key, {token = null} = {}) {
         if (!key) return;
-        const token = ModalLifecycle.requestToken($('binding-modal'));
+        const isModal = token !== null;
         if (!await GmsDialogs.confirm('删除串口绑定', '删除此串口绑定？历史日志不会自动删除。')) return;
-        if (!ModalLifecycle.isCurrentRequest($('binding-modal'), token)) return;
+        if (isModal && !ModalLifecycle.isCurrentRequest($('binding-modal'), token)) return;
         try {
             await api(`/api/devices/console/bindings/${encodeURIComponent(key)}`, {method: 'DELETE',
                 elevation: '删除串口绑定',
                 shouldRetry: () => window.GmsEmbeddedWorkspace.isVisible()
-                    && ModalLifecycle.isCurrentRequest($('binding-modal'), token),
+                    && (!isModal || ModalLifecycle.isCurrentRequest($('binding-modal'), token)),
             });
-            if (ModalLifecycle.isCurrentRequest($('binding-modal'), token)) closeBinding();
+            if (isModal && ModalLifecycle.isCurrentRequest($('binding-modal'), token)) closeBinding();
             const session = sessionByKey(key);
             if (session) closeConsole(key);
             notice('串口绑定已删除', 'success');
@@ -371,6 +375,12 @@
         } catch (error) {
             notice(error.message, 'error');
         }
+    }
+
+    async function deleteBinding() {
+        const key = state.editingKey;
+        if (!key) return;
+        await removeBinding(key, {token: ModalLifecycle.requestToken($('binding-modal'))});
     }
 
     async function toggleCapture(port) {

@@ -31,6 +31,17 @@ class _ConfigManager:
         wifi = (config or self.load_config()).get("wifi") or {}
         return {"ssid": wifi["ssid"], "password": wifi["password"]}
 
+    def resolve_wifi_credentials(self, ssid="", password="", config=None):
+        target_ssid = str(ssid or "").strip()
+        target_password = str(password or "")
+        if not target_ssid:
+            defaults = self.get_wifi_defaults(config)
+            return {
+                "ssid": defaults["ssid"],
+                "password": target_password or defaults["password"],
+            }
+        return {"ssid": target_ssid, "password": target_password}
+
     def get_runtime_config(self):
         return {
             "usbip_devices_source": {

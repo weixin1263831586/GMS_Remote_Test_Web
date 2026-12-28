@@ -86,12 +86,12 @@ from .http_client import (
     rejects_disabling_thinking,
     stopped_completion,
 )
-from .sandbox import restricted_runtime
-from .session import (
+from .runtime import (
     KKAGENT_BINARY,
     TURN_TIMEOUT_SECONDS,
     HeadlessTurnResult,
     extract_turn_events,
+    restricted_runtime,
     run_headless_turn,
 )
 

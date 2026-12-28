@@ -557,7 +557,7 @@ async def test_restricted_runtime_isolates_host_home_and_restores_it(catalog, tm
     source = _host_with_role_models(tmp_path)
     monkeypatch.setenv('GMS_ASSISTANT_KKAGENT_CONFIG', str(source))
     monkeypatch.setattr(
-        'features.kkagent.sandbox.run_local_command',
+        'features.kkagent.runtime.run_local_command',
         Mock(return_value=CommandResult(code=0)),
     )
     env = {'HOME': str(tmp_path), 'XDG_CONFIG_HOME': str(tmp_path)}

@@ -30,6 +30,7 @@ _MAX_ROWS = 5000
 
 class EmailOutboxStore(SqliteStore):
     _REQUIRED_TABLES = frozenset({"email_outbox"})
+    _SCHEMA_VERSION = 1
 
     def _apply_schema(self, conn: sqlite3.Connection) -> None:
         conn.execute("""
@@ -61,7 +62,6 @@ class EmailOutboxStore(SqliteStore):
             "CREATE INDEX IF NOT EXISTS idx_email_outbox_owner "
             "ON email_outbox(owner_id, created_at DESC)"
         )
-        conn.execute("PRAGMA user_version = 1")
 
     def record(self, entry: dict[str, Any]) -> str:
         """Insert one ledger row; never raises to the sender.
@@ -71,8 +71,7 @@ class EmailOutboxStore(SqliteStore):
         """
         email_id = "email-" + uuid.uuid4().hex[:12]
         try:
-            with sqlite_transaction(self._connect()) as conn:
-                conn.execute("BEGIN IMMEDIATE")
+            with self._write_transaction() as conn:
                 conn.execute(
                     """INSERT INTO email_outbox
                        (id, created_at, channel, owner_id, username,

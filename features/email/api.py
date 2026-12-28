@@ -205,7 +205,7 @@ async def send_email_endpoint(request: Request):
             message = record_internal_error(
                 logger, "解析报告附件", "resolving report attachments failed"
             )
-            return error_response(message, status_code=500)
+            return ApiError.internal(message).to_response()
         if denied:
             return error_response(
                 "附件报告不存在或无权访问: " + ", ".join(sorted(set(denied))),
@@ -232,7 +232,7 @@ async def send_email_endpoint(request: Request):
         )
     except Exception:
         message = record_internal_error(logger, "发送邮件", "send_email failed")
-        return error_response(message, status_code=500)
+        return ApiError.internal(message).to_response()
     finally:
         for path in kwargs.get("attachment_paths") or []:
             # 临时 ZIP 仅服务本次发送，读完即清理。

@@ -341,3 +341,103 @@ class SuiteBrowserSearchRaceTests(RuntimeUiHarness):
                     self.assertLessEqual(geometry['pageOverflow'], 1, geometry)
         finally:
             page.close()
+
+    def test_rapid_worker_switch_drops_stale_remote_refresh_and_list(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('test-suites', null)")
+            page.wait_for_function("typeof switchSuiteWorker === 'function'")
+            result = page.evaluate(
+                """async () => {
+                  const select = document.getElementById('suite-worker-select');
+                  const originalApiCall = window.apiCall;
+                  const originalOptions = select.innerHTML;
+                  const originalValue = select.value;
+                  const pending = new Map();
+                  const abortedUrls = [];
+                  const requestedUrls = [];
+
+                  select.innerHTML = [
+                    'ats-worker-controller',
+                    'ats-worker-118',
+                    'ats-worker-244',
+                  ].map(id => `<option value="${id}">${id}</option>`).join('');
+                  select.dataset.loaded = '1';
+
+                  window.apiCall = (url, method = 'GET', _body = null, options = {}) => {
+                    requestedUrls.push(`${method} ${url}`);
+                    return new Promise((resolve, reject) => {
+                      const entry = { resolve, reject, signal: options?.signal || null };
+                      pending.set(`${method} ${url}`, entry);
+                      options?.signal?.addEventListener('abort', () => {
+                        abortedUrls.push(`${method} ${url}`);
+                      }, { once: true });
+                    });
+                  };
+
+                  try {
+                    select.value = 'ats-worker-244';
+                    const firstSwitch = switchSuiteWorker();
+                    await Promise.resolve();
+
+                    select.value = 'ats-worker-118';
+                    const secondSwitch = switchSuiteWorker();
+                    await Promise.resolve();
+
+                    select.value = 'ats-worker-controller';
+                    const thirdSwitch = switchSuiteWorker();
+                    await Promise.resolve();
+
+                    pending.get('GET /api/test/suites?force_refresh=1').resolve({
+                      success: true,
+                      suites: [{
+                        tools_path: '/home/controller/android-cts-17/tools',
+                        test_type: 'cts',
+                        version: 'android-cts-17',
+                        suite_key: 'cts-controller',
+                      }],
+                    });
+                    await thirdSwitch;
+
+                    // Resolve stale remote refresh calls AFTER controller already finished.
+                    pending.get('POST /api/cluster/workers/ats-worker-244/refresh?inventory=suites')
+                      .resolve({ success: true });
+                    pending.get('POST /api/cluster/workers/ats-worker-118/refresh?inventory=suites')
+                      .resolve({ success: true });
+                    await Promise.all([firstSwitch, secondSwitch]);
+
+                    const listText = document.getElementById('suite-browser-list').textContent;
+                    const countText = document.getElementById('suite-browser-count').textContent;
+                    return {
+                      selectValue: select.value,
+                      cacheWorkerId: _browserSuitesWorkerId,
+                      listText,
+                      countText,
+                      abortedUrls,
+                      staleClusterListRequested: requestedUrls.some(u => u.includes('/api/cluster/suites?worker_id=')),
+                    };
+                  } finally {
+                    window.apiCall = originalApiCall;
+                    select.innerHTML = originalOptions;
+                    select.value = originalValue;
+                  }
+                }"""
+            )
+            self.assertEqual(result["selectValue"], "ats-worker-controller", result)
+            self.assertEqual(result["cacheWorkerId"], "ats-worker-controller", result)
+            self.assertIn("android-cts-17", result["listText"], result)
+            self.assertEqual(result["countText"], "1", result)
+            self.assertFalse(result["staleClusterListRequested"], result)
+            self.assertIn(
+                "POST /api/cluster/workers/ats-worker-244/refresh?inventory=suites",
+                result["abortedUrls"],
+                result,
+            )
+            self.assertIn(
+                "POST /api/cluster/workers/ats-worker-118/refresh?inventory=suites",
+                result["abortedUrls"],
+                result,
+            )
+        finally:
+            page.close()

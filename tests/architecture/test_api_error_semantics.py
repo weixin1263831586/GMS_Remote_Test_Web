@@ -17,6 +17,8 @@ plus a generic request_id-backed message (see ADR-anchored guidance in
 exception text remains allowed: full detail belongs in server logs only.
 """
 
+from __future__ import annotations
+
 import ast
 import unittest
 from pathlib import Path
@@ -25,6 +27,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 SCAN_ROOTS = ("features", "foundation", "bootstrap")
+ENVELOPE_SCAN_DIRS = ("features", "worker", "foundation", "bootstrap")
+ENVELOPE_KEYS = {"success", "error", "detail", "data", "message", "next_actions", "code"}
+INFRASTRUCTURE_SCAN_DIRS = ("features", "worker")
+INFRASTRUCTURE_STATUS = {500, 502, 503, 504}
 
 # Response-constructor call names whose arguments are client-visible.
 RESPONSE_CALL_NAMES = frozenset({"error_response", "JSONResponse", "HTTPException"})
@@ -162,6 +168,175 @@ class RecordInternalErrorContractTests(unittest.TestCase):
             "record_internal_error call sites must be "
             "(logger, action, log_context[, context={...}]) with literal "
             "log_context free of '%' placeholders.",
+        )
+
+
+def _json_response_names(tree: ast.AST) -> set[str]:
+    names = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom) or node.module != "fastapi.responses":
+            continue
+        for alias in node.names:
+            if alias.name == "JSONResponse":
+                names.add(alias.asname or alias.name)
+    return names
+
+
+def _dict_keys(node: ast.Dict) -> set[str] | None:
+    keys = set()
+    for key in node.keys:
+        if key is None or not isinstance(key, ast.Constant) or not isinstance(key.value, str):
+            return None
+        keys.add(key.value)
+    return keys
+
+
+def pure_failure_envelopes(source: str) -> list[int]:
+    """Return line numbers of hand-built pure failure JSONResponse calls."""
+    tree = ast.parse(source)
+    names = _json_response_names(tree)
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        called = (isinstance(func, ast.Name) and func.id in names) or (
+            isinstance(func, ast.Attribute) and func.attr == "JSONResponse"
+        )
+        if not called:
+            continue
+        content = node.args[0] if node.args else None
+        for keyword in node.keywords:
+            if keyword.arg == "content":
+                content = keyword.value
+        if not isinstance(content, ast.Dict):
+            continue
+        keys = _dict_keys(content)
+        if keys is None or not keys <= ENVELOPE_KEYS or "error" not in keys:
+            continue
+        success = next(
+            (value for key, value in zip(content.keys, content.values)
+             if isinstance(key, ast.Constant) and key.value == "success"),
+            None,
+        )
+        if isinstance(success, ast.Constant) and success.value is False:
+            found.append(node.lineno)
+    return found
+
+
+class FailureEnvelopeTests(unittest.TestCase):
+    def test_detector_ignores_operational_payloads(self):
+        source = """
+from fastapi.responses import JSONResponse as Response
+def ok():
+    return Response(content={"success": False, "error": "busy", "conflicts": []}, status_code=409)
+def pure():
+    return Response(content={"success": False, "error": "missing"}, status_code=404)
+def attribute():
+    return responses.JSONResponse({"success": False, "error": "x"}, status_code=400)
+"""
+        self.assertEqual(pure_failure_envelopes(source), [6, 8])
+
+    def test_production_failure_envelopes_use_error_response(self):
+        offenders = []
+        for scan_dir in ENVELOPE_SCAN_DIRS:
+            for path in sorted((ROOT / scan_dir).rglob("*.py")):
+                parts = path.relative_to(ROOT).parts
+                if "tests" in parts or path.name.startswith("test_") or "__pycache__" in parts:
+                    continue
+                for line in pure_failure_envelopes(path.read_text(encoding="utf-8")):
+                    offenders.append(f"{path.relative_to(ROOT)}:{line}")
+        self.assertEqual(
+            offenders, [],
+            "return error_response(...) so the payload comes from ApiError.envelope():\n"
+            + "\n".join(offenders),
+        )
+
+
+def _imported_http_exception_names(tree: ast.AST) -> set[str]:
+    names = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        if node.module not in {"fastapi", "starlette.exceptions"}:
+            continue
+        for alias in node.names:
+            if alias.name == "HTTPException":
+                names.add(alias.asname or alias.name)
+    return names
+
+
+def _literal_status(node: ast.AST | None) -> int | None:
+    if isinstance(node, ast.Constant) and node.value in INFRASTRUCTURE_STATUS:
+        return int(node.value)
+    return None
+
+
+def infrastructure_http_exceptions(source: str) -> list[tuple[int, int]]:
+    """Return ``(line, status)`` for literal infrastructure HTTPException calls."""
+    tree = ast.parse(source)
+    names = _imported_http_exception_names(tree)
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        called = (
+            isinstance(func, ast.Name) and func.id in names
+        ) or (isinstance(func, ast.Attribute) and func.attr == "HTTPException")
+        if not called:
+            continue
+        status = _literal_status(node.args[0]) if node.args else None
+        for keyword in node.keywords:
+            if keyword.arg == "status_code":
+                status = _literal_status(keyword.value)
+        if status is not None:
+            found.append((node.lineno, status))
+    return found
+
+
+class InfrastructureErrorTests(unittest.TestCase):
+    def test_features_and_workers_do_not_raise_literal_infrastructure_http_exceptions(self):
+        offenders = []
+        for scan_dir in INFRASTRUCTURE_SCAN_DIRS:
+            for path in sorted((ROOT / scan_dir).rglob("*.py")):
+                parts = path.relative_to(ROOT).parts
+                if "tests" in parts or path.name.startswith("test_"):
+                    continue
+                for line, status in infrastructure_http_exceptions(path.read_text(encoding="utf-8")):
+                    offenders.append(f"{path.relative_to(ROOT)}:{line}: HTTPException({status})")
+        self.assertEqual(
+            offenders, [],
+            "raise ApiError.upstream_failure / dependency_unavailable / "
+            "dependency_timeout / internal instead of HTTPException(5xx):\n"
+            + "\n".join(offenders),
+        )
+
+    def test_rule_sees_aliases_keywords_and_ignores_client_errors(self):
+        self.assertEqual(
+            infrastructure_http_exceptions(
+                "from fastapi import HTTPException\nraise HTTPException(503, 'offline')\n"
+            ),
+            [(2, 503)],
+        )
+        self.assertEqual(
+            infrastructure_http_exceptions(
+                "from fastapi import HTTPException as HttpErr\n"
+                "raise HttpErr(status_code=504, detail='slow')\n"
+            ),
+            [(2, 504)],
+        )
+        self.assertEqual(
+            infrastructure_http_exceptions(
+                "import fastapi\nfastapi.HTTPException(502, 'upstream')\n"
+            ),
+            [(2, 502)],
+        )
+        self.assertEqual(
+            infrastructure_http_exceptions(
+                "from fastapi import HTTPException\nraise HTTPException(409, 'conflict')\n"
+            ),
+            [],
         )
 
 

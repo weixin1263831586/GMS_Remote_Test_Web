@@ -90,6 +90,7 @@
     display: grid;
     gap: var(--ui-spacing-sm);
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
 }
 .aoa-device-selectors.aoa-record-selectors {
     display: grid;

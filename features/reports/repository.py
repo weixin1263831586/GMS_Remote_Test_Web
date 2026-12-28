@@ -39,7 +39,6 @@ class TestReportDB(SqliteStore):
         super().__init__(target)
 
     def _apply_schema(self, conn: sqlite3.Connection) -> None:
-        conn.execute("PRAGMA synchronous=NORMAL")
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS reports (
@@ -152,7 +151,7 @@ class TestReportDB(SqliteStore):
         return payload
 
     def add_report(self, report_info: dict[str, Any]) -> bool:
-        with self.lock, self._connect() as conn:
+        with self.lock, self._transaction() as conn:
             report = dict(report_info or {})
             if not report.get("report_id") and report.get("timestamp"):
                 existing = conn.execute(
@@ -223,7 +222,7 @@ class TestReportDB(SqliteStore):
                 values.append(before_created_at)
         where = f"WHERE {' AND '.join(filters)}" if filters else ""
         values.append(max(1, min(int(limit), 5000)))
-        with self._connect() as conn:
+        with self._transaction() as conn:
             rows = conn.execute(
                 f"SELECT * FROM reports {where} "
                 "ORDER BY created_at DESC, report_id DESC LIMIT ?",
@@ -245,7 +244,7 @@ class TestReportDB(SqliteStore):
         if owner_id:
             where += " AND owner_id=?"
             values.append(owner_id)
-        with self._connect() as conn:
+        with self._transaction() as conn:
             row = conn.execute(
                 f"SELECT * FROM reports WHERE {where} ORDER BY created_at DESC LIMIT 1",
                 values,
@@ -266,7 +265,7 @@ class TestReportDB(SqliteStore):
         if owner_id:
             where += " AND owner_id=?"
             values.append(owner_id)
-        with self._connect() as conn:
+        with self._transaction() as conn:
             row = conn.execute(
                 f"SELECT * FROM reports WHERE {where}",
                 values,
@@ -292,7 +291,7 @@ class TestReportDB(SqliteStore):
         report = self.get_report_by_timestamp(timestamp, owner_id=owner_id)
         if report is None:
             return False
-        with self.lock, self._connect() as conn:
+        with self.lock, self._transaction() as conn:
             cursor = conn.execute(
                 "DELETE FROM reports WHERE report_id=?",
                 (report["report_id"],),
@@ -314,7 +313,7 @@ class TestReportDB(SqliteStore):
         if owner_id:
             where += " AND owner_id=?"
             values.append(owner_id)
-        with self.lock, self._connect() as conn:
+        with self.lock, self._transaction() as conn:
             cursor = conn.execute(
                 f"DELETE FROM reports WHERE {where}",
                 values,

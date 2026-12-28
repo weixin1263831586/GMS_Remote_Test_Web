@@ -1,7 +1,11 @@
 """Unified authentication primitives: principal/constants, rate limit, approval tokens, request security."""
 from __future__ import annotations
 
-from . import approval_tokens, constants, rate_limit, request_security, timestamps
+from datetime import datetime, timedelta
+
+from foundation.observability.timestamps import parse_utc
+
+from . import approval_tokens, constants, rate_limit, request_security
 from .approval_tokens import ApprovalTokenServiceMixin
 from .constants import (
     AGENT_ROLE,
@@ -34,7 +38,19 @@ from .request_security import (
     validate_websocket_request_with_service,
     websocket_origin_allowed,
 )
-from .timestamps import RECENT_ACTIVITY_WINDOW, seen_recently
+
+
+RECENT_ACTIVITY_WINDOW = timedelta(seconds=60)
+
+
+def seen_recently(last_seen_at: str | None, now: datetime) -> bool:
+    """Return True if *last_seen_at* falls within the recent-activity write throttle window."""
+    if not last_seen_at:
+        return False
+    try:
+        return now - parse_utc(last_seen_at) < RECENT_ACTIVITY_WINDOW
+    except ValueError:
+        return False
 
 
 __all__ = [
@@ -68,7 +84,6 @@ __all__ = [
     "same_origin",
     "secure_cookies_enabled",
     "seen_recently",
-    "timestamps",
     "validate_websocket_request_with_service",
     "websocket_origin_allowed",
 ]

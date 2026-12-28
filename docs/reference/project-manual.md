@@ -103,10 +103,10 @@ flowchart TB
 
 仓库级治理依赖四项刚性约束：
 
-1. **严格无环与公开导出边界**：`features/` 下各域可导入 `foundation/`，但 `foundation/` 绝不可反向导入 `features/`；跨业务域调用只能通过 `features/<domain>/__init__.py` 公开符号，反向回调统一抽象为 `foundation/*_port.py`（`cluster_port`、`devices_port`、`automation_port`、`ops_port`、`system_event_port`）并在启动期注入，其中 `features/retrieval/` 完全独立于其他业务域和 `bootstrap/`。底层 AI 推理与本地缓存进一步由 `tests/architecture/test_ai_boundary.py` 与 `tests/architecture/test_cache_boundary.py` 强制收口（详见 [统一 AI 内核与本地缓存架构](../architecture/foundation-ai-and-cache.md)）。
-2. **统一任务状态机与双写镜像**：持久化任务身份、幂等键与执行代次（generation）统一由 `foundation/task_registry.py` 与 `foundation/task_execution.py`（`OwnedExecution`）管理；若业务域自有存储负责状态机主写，则在同一数据库事务中通过 `foundation/task_mirror.py` Outbox 记录投影并在提交后重放。
-3. **跨主机时间契约**：所有新事件与跨主机任务时间戳采用带偏移量的 ISO 8601 UTC（`foundation/timestamps.py`），前端展示通过 `formatLocalTimestamp` 按浏览器时区渲染，GMS 雷达与 ATS 定时计划采用 `next_wall_occurrence` 显式处理夏令时（DST）缺失与重复小时。
-4. **统一错误模型**：新增 API 路由统一抛出 `foundation.error_model.ApiError`，返回机器可读 `code` 与可执行 `next_actions`，上游 Worker/SSH 故障映射为 `502`，依赖不可用为 `503`，超时为 `504`，`500` 仅保留给未预期的程序错误。
+1. **严格无环与公开导出边界**：`features/` 下各域可导入 `foundation/`，但 `foundation/` 绝不可反向导入 `features/`；跨业务域调用只能通过 `features/<domain>/__init__.py` 公开符号，反向回调统一抽象为 `foundation/ports/*.py`（`cluster`、`devices`、`automation`、`ops`、`system_event`、`local_worker`）并在启动期注入，其中 `foundation/retrieval/` 完全独立于业务域和 `bootstrap/`。底层 AI 推理与本地缓存进一步由 `tests/architecture/test_ai_boundary.py` 与 `tests/architecture/test_cache_boundary.py` 强制收口（详见 [统一 AI 内核与本地缓存架构](../architecture/foundation-ai-and-cache.md)）。
+2. **统一任务状态机与双写镜像**：持久化任务身份、幂等键与执行代次（generation）统一由 `foundation/task_runtime/registry.py` 与 `foundation/task_runtime/execution.py`（`OwnedExecution`）管理；若业务域自有存储负责状态机主写，则在同一数据库事务中通过 `foundation/task_runtime/mirror.py` Outbox 记录投影并在提交后重放。
+3. **跨主机时间契约**：所有新事件与跨主机任务时间戳采用带偏移量的 ISO 8601 UTC（`foundation/observability/timestamps.py`），前端展示通过 `formatLocalTimestamp` 按浏览器时区渲染，GMS 雷达与 ATS 定时计划采用 `next_wall_occurrence` 显式处理夏令时（DST）缺失与重复小时。
+4. **统一错误模型**：新增 API 路由统一抛出 `foundation.web.error_model.ApiError`，返回机器可读 `code` 与可执行 `next_actions`，上游 Worker/SSH 故障映射为 `502`，依赖不可用为 `503`，超时为 `504`，`500` 仅保留给未预期的程序错误。
 
 ---
 
@@ -183,7 +183,7 @@ flowchart LR
 
 ### 证据门禁驱动的 AI 诊断与联邦知识检索
 
-- **背景召回与已验证根因分离**：`features/knowledge/` 与独立引擎 `features/retrieval/` 提供公共联邦检索（聚合 Android Internals Wiki、CDD 与外部网页规范，每源保留最近 8 个修订，经 RRF 混合排序返回），所有外部命中均显式标记为 `background`，仅用于引导匹配版本的 APK / SDK / CodeSearch 取证，不得直接充当根因结论（ADR-0014）。私有知识按 `owner_id` 严格隔离并复用切片向量，文档编辑引发偏移变动后，旧引用自动失效。
+- **背景召回与已验证根因分离**：`features/knowledge/` 与底座独立引擎 `foundation/retrieval/` 提供公共联邦检索（聚合 Android Internals Wiki、CDD 与外部网页规范，每源保留最近 8 个修订，经 RRF 混合排序返回），所有外部命中均显式标记为 `background`，仅用于引导匹配版本的 APK / SDK / CodeSearch 取证，不得直接充当根因结论（ADR-0014）。私有知识按 `owner_id` 严格隔离并复用切片向量，文档编辑引发偏移变动后，旧引用自动失效。
 - **统一诊断与逐段复核**：Redmine 工单分析与每日晨报（`daily_brief`）共用统一后台分析流水线（ADR-0013）：分析 Worker 先完成工单附件/截图 OCR 取证、Android 版本与 Mainline/Critical Fix 匹配，再经由 `foundation/ai/` 统一模型内核完成推理生成报告，发布前必须经过 **Evidence Gate** 与逐段 **Claim Review** 复核（ADR-0036）；缺失证据必须显式声明，诊断建议不自动执行设备操作、提交 Gerrit 或回写工单。Web、CLI、MCP 与私人助理统一消费 serve-time 投影的七节 `DiagnosisReadModel`，私人助理会话锚点（`assistant/agent_sessions.json`）采用 `0600` 原子替换与跨进程 `flock` 持久化（ADR-0019）。
 
 ---
@@ -240,7 +240,7 @@ flowchart LR
 
 ### 多层次测试矩阵与常用验证命令
 
-仓库围绕 [pyproject.toml](../../pyproject.toml)（Ruff 启用 `E/W/F/I/N/UP/B/SIM/RUF/ASYNC` 与 `S102/S301/S307/S506/S602/S701` 安全规则，Pytest 启用 `asyncio_mode = "auto"` 与 `asyncio_default_fixture_loop_scope = "function"`）与 [Makefile](../../Makefile) 建立了分层验证入口，并在 `.github/workflows/` 下维护了涵盖常规 CI、CodeQL、只读审计、排版与 UI 尺寸校验、弹窗演练、编译发行契约及真机/长稳压测的 19 条工作流：
+仓库围绕 [pyproject.toml](../../pyproject.toml)（Ruff 启用 `E/W/F/I/N/UP/B/SIM/RUF/ASYNC` 与 `S102/S301/S307/S506/S602/S701` 安全规则，Pytest 启用 `asyncio_mode = "auto"` 与 `asyncio_default_fixture_loop_scope = "function"`）与 [Makefile](../../Makefile) 建立了分层验证入口，并在 `.github/workflows/` 下维护了涵盖常规 CI、CodeQL、只读审计、排版与 UI 尺寸校验、弹窗与诊断回归、编译发行验证及真机/长稳压测的 13 条工作流：
 
 ```bash
 # 1. 全量非浏览器单元与架构契约测试（排除 e2e / runtime_ui / soak）

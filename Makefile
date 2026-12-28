@@ -7,7 +7,7 @@ PYTEST_ARGS ?=
 
 help:
 	@echo "repository-test    All default test roots excluding browser and device soak suites"
-	@echo "agent-test         Agent source + generated tests + version contract"
+	@echo "agent-test         Agent source tests + version contract"
 	@echo "agent-check        agent-test + tracked-file secret scan"
 	@echo "agent-release V=X.Y.Z  version bump, sync and full self-check"
 	@echo "agent-sync-check   sync and reject generated worktree drift"
@@ -20,7 +20,6 @@ repository-test:
 # Standalone suites use separate processes and fixtures.
 agent-test:
 	$(PY) -m pytest --confcutdir=agent/gms-remote-test agent/gms-remote-test/tests -q
-	$(PY) -m pytest --confcutdir=plugins/gms-remote-test plugins/gms-remote-test/tests -q
 	$(PY) tools/scripts/agent/release.py --check
 
 agent-check: agent-test

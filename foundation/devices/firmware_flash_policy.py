@@ -19,6 +19,12 @@ _ROCKUSB_ROW_RE = re.compile(
     r"\bDevNo\s*=\s*\d+[^\r\n]*?\bLocationID\s*=\s*([0-9A-Fa-f]+)\s+Mode\s*=\s*(Loader|Maskrom)\b",
     re.I,
 )
+_ROCKUSB_DETAIL_ROW_RE = re.compile(
+    r"\bDevNo\s*=\s*\d+[^\r\n]*?\bLocationID\s*=\s*([0-9A-Fa-f]+)\s+Mode\s*=\s*(Loader|Maskrom)\b"
+    r"(?:[^\r\n]*?\bSerialNo\s*=\s*([^\s\r\n]*))?",
+    re.I,
+)
+_ROCKUSB_SERIAL_FIELD_RE = re.compile(r"\bSerialNo\s*=", re.I)
 _ERASE_FLASH_OK_RE = re.compile(r"erase\s*flash\s*(?:ok|success(?:ful(?:ly)?)?)\b", re.I)
 _UPGRADE_FIRMWARE_OK_RE = re.compile(r"upgrade\s*firmware\s*(?:ok|success(?:ful(?:ly)?)?)\b", re.I)
 
@@ -28,6 +34,57 @@ def parse_rockusb_ld_count(output: str) -> int | None:
     clean = strip_ansi_codes(output or "")
     match = _ROCKUSB_CONNECTED_RE.search(clean)
     return int(match.group(1)) if match else None
+
+
+def parse_rockusb_ld_devices(output: str) -> list[dict[str, str]]:
+    """Parse RockUSB rows (location_id, mode, serial) from ``upgrade_tool ld`` output."""
+    clean = strip_ansi_codes(output or "")
+    devices: list[dict[str, str]] = []
+    for location_id, mode, serial in _ROCKUSB_DETAIL_ROW_RE.findall(clean):
+        devices.append({
+            "location_id": location_id.strip(),
+            "mode": mode.strip().lower(),
+            "serial": (serial or "").strip(),
+        })
+    return devices
+
+
+def resolve_rockusb_target_location(output: str, serial: str = "") -> tuple[bool, str | None, bool]:
+    """Resolve whether ``upgrade_tool`` can safely target ``serial`` from ``ld`` output.
+
+    Returns ``(ready, location_id, fatal_ambiguity)``:
+    - ``ready=True, location_id=<id>``: multiple RockUSB devices are connected, but
+      ``serial`` uniquely matches one ``Mode=Loader`` row with a valid ``LocationID``
+      so callers must pass ``-s <location_id>``.
+    - ``ready=True, location_id=None``: single RockUSB device (``count == 1``) with
+      either a matching ``SerialNo`` or no conflicting ``SerialNo`` column.
+    - ``ready=False, fatal_ambiguity=True``: ``count > 1`` and the listing cannot
+      disambiguate by ``SerialNo`` (e.g. legacy ``ld`` without ``SerialNo=`` or
+      duplicate matching serials), so polling should fail closed immediately.
+    """
+    clean = strip_ansi_codes(output or "")
+    count = parse_rockusb_ld_count(clean)
+    if count is None or count <= 0:
+        return False, None, False
+    devices = parse_rockusb_ld_devices(clean)
+    target = (serial or "").strip()
+    has_serial_column = bool(_ROCKUSB_SERIAL_FIELD_RE.search(clean))
+
+    if count == 1:
+        if len(devices) == 1 and target:
+            row_serial = devices[0]["serial"]
+            if row_serial and row_serial != target:
+                return False, None, False
+        return True, None, False
+
+    if not target or not has_serial_column or len(devices) != count:
+        return False, None, True
+    matches = [row for row in devices if row["serial"] == target and row["mode"] == "loader" and row["location_id"]]
+    if len(matches) == 1:
+        return True, matches[0]["location_id"], False
+    if len(matches) > 1:
+        return False, None, True
+    return False, None, False
 
 
 def parse_single_rockusb_location(output: str) -> tuple[str, str] | None:

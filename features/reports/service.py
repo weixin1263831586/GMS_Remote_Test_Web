@@ -38,6 +38,8 @@ class TestReportManager:
     - 失败用例提取
     """
 
+    __test__ = False
+
     def __init__(self):
         """初始化报告管理器"""
         self.test_report_db = test_report_db

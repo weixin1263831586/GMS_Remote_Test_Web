@@ -31,8 +31,23 @@ def load_usbip_assignments() -> dict[str, dict]:
 
 
 def save_usbip_assignments(assignments: dict[str, dict]) -> bool:
-    """持久化 assignment 快照;失败抛 RuntimeError(调用方以真值判断)。"""
-    return transport_store.save_usbip_assignments(runtime.config_manager, assignments)
+    """持久化 assignment 快照并联动失效受影响来源主机的枚举缓存。"""
+    saved = transport_store.save_usbip_assignments(runtime.config_manager, assignments)
+    if saved:
+        with contextlib.suppress(Exception):
+            from ..inventory.host import invalidate_host_inventory_cache
+
+            hosts = {
+                str(item.get("device_host") or "").strip()
+                for item in (assignments or {}).values()
+                if isinstance(item, dict) and str(item.get("device_host") or "").strip()
+            }
+            if hosts:
+                for host in hosts:
+                    invalidate_host_inventory_cache(host)
+            else:
+                invalidate_host_inventory_cache()
+    return saved
 
 
 def usbip_assignment_key(device_host: str, busid: str) -> str:
@@ -47,23 +62,38 @@ def next_transport_generation(assignments: dict[str, dict]) -> int:
 def prune_stale_legacy_usbip_sources() -> list[str]:
     """Prune legacy ``usbip_devices_source`` entries absent from active assignments.
 
-    Also clears pruned serials from in-memory caches so local device routing
-    immediately reflects the canonical assignment state.
+    Also reconciles in-memory caches against canonical assignments so local
+    device routing immediately reflects removed or detached entries even after
+    ``save_usbip_assignments`` has already cleaned persisted legacy keys.
     """
+    local_worker_id = get_local_worker_id()
     pruned = transport_store.prune_legacy_usbip_sources(
         runtime.config_manager,
-        local_worker_id=get_local_worker_id(),
+        local_worker_id=local_worker_id,
     )
-    if pruned:
-        global_state = getattr(runtime, "global_state", None)
-        if global_state is not None:
-            with global_state.usbip_devices_source_lock:
-                for serial in pruned:
-                    global_state.usbip_devices_source.pop(serial, None)
-        for serial in pruned:
-            with contextlib.suppress(Exception):
-                usbip_manager.device_sources.pop(serial, None)
-    return pruned
+    canonical = transport_store.derive_local_usbip_sources(
+        load_usbip_assignments(),
+        local_worker_id=local_worker_id,
+    )
+    evicted = set(pruned)
+    global_state = getattr(runtime, "global_state", None)
+    if global_state is not None:
+        with global_state.usbip_devices_source_lock:
+            stale_mem = [
+                serial
+                for serial in list(global_state.usbip_devices_source)
+                if serial not in canonical
+            ]
+            for serial in stale_mem:
+                global_state.usbip_devices_source.pop(serial, None)
+            evicted.update(stale_mem)
+    device_sources = getattr(usbip_manager, "device_sources", None)
+    if isinstance(device_sources, dict):
+        for serial in list(device_sources):
+            if serial not in canonical or serial in evicted:
+                with contextlib.suppress(Exception):
+                    device_sources.pop(serial, None)
+    return sorted(evicted)
 
 
 def prune_stale_unknown_usbip_assignments(

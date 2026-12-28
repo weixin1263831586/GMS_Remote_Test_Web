@@ -86,6 +86,9 @@ def partition_runtime(payload: dict) -> dict[str, dict]:
     ordinary, credentials = _extract_secrets(payload)
     parts = {"preferences": {}, "deployment": {}, "devices": {}, "credentials": credentials}
     for key, value in ordinary.items():
+        # Retire empty legacy usbip_devices_source shells once pruned.
+        if key == "usbip_devices_source" and isinstance(value, dict) and not value:
+            continue
         section = "deployment" if key in DEPLOYMENT_KEYS else "devices" if key in DEVICE_STATE_KEYS else "preferences"
         parts[section][key] = value
     return parts
@@ -162,9 +165,20 @@ class RuntimeConfigStore:
         with self.locked():
             parts = partition_runtime(payload)
             previous = {name: read_json_object(path) if path.exists() else None for name, path in self.paths.items()}
+            changed = [
+                (name, path)
+                for name, path in self.paths.items()
+                if previous[name] is None or previous[name] != parts[name]
+            ]
+            if not changed:
+                return
+            if len(changed) == 1:
+                name, path = changed[0]
+                write_private_json(path, parts[name])
+                return
             write_private_json(self.journal, previous)
             try:
-                for name, path in self.paths.items():
+                for name, path in changed:
                     write_private_json(path, parts[name])
             except Exception:
                 self._recover()

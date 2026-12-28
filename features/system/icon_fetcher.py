@@ -15,6 +15,8 @@ import mimetypes
 import os
 import re
 import socket
+import tempfile
+import threading
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -25,6 +27,7 @@ import aiohttp
 from aiohttp.abc import AbstractResolver, ResolveResult
 
 from foundation.config import PROJECT_ROOT
+from foundation.config.private import atomic_write_json
 from foundation.config.runtime_env import env_get
 from foundation.net.outbound import (
     UnsafeOutboundURL,
@@ -36,6 +39,7 @@ from foundation.observability.timestamps import instant_order_key, parse_utc, ut
 
 
 logger = logging.getLogger(__name__)
+_ICON_CACHE_LOCK = threading.Lock()
 
 _RE_APPLE_ICON = re.compile(
     r'<link[^>]*rel=["\']apple-touch-icon["\'][^>]*href=["\']([^"\']+)["\'][^>]*>',
@@ -176,7 +180,7 @@ class IconFetcher:
 
         try:
             # 直接尝试打开文件，避免TOCTOU问题
-            with open(self.CACHE_FILE, encoding='utf-8') as f:
+            with _ICON_CACHE_LOCK, open(self.CACHE_FILE, encoding='utf-8') as f:
                 cache_data = json.load(f)
 
             # 清理过期缓存
@@ -209,29 +213,29 @@ class IconFetcher:
             return
 
         try:
-            # 确保目录存在
-            os.makedirs(os.path.dirname(self.CACHE_FILE), exist_ok=True)
+            with _ICON_CACHE_LOCK:
+                # 确保目录存在
+                os.makedirs(os.path.dirname(self.CACHE_FILE), exist_ok=True)
 
-            # 只更新新条目的时间戳，避免不必要的操作
-            if new_entries:
-                current_time = utc_iso(timespec="auto")
-                for key in new_entries:
-                    if key in self.cache:
-                        self.cache[key]['timestamp'] = current_time
+                # 只更新新条目的时间戳，避免不必要的操作
+                if new_entries:
+                    current_time = utc_iso(timespec="auto")
+                    for key in new_entries:
+                        if key in self.cache:
+                            self.cache[key]['timestamp'] = current_time
 
-            # 实施LRU策略：如果缓存超过最大大小，删除最旧的条目
-            if len(self.cache) > self.MAX_CACHE_SIZE:
-                # 按时间戳排序，删除最旧的条目
-                sorted_items = sorted(
-                    self.cache.items(),
-                    key=lambda x: instant_order_key(x[1].get('timestamp'))
-                )
-                # 保留最新的MAX_CACHE_SIZE个条目
-                self.cache = dict(sorted_items[-self.MAX_CACHE_SIZE:])
-                logger.info(f"缓存已满，删除了 {len(sorted_items) - self.MAX_CACHE_SIZE} 个旧条目")
+                # 实施LRU策略：如果缓存超过最大大小，删除最旧的条目
+                if len(self.cache) > self.MAX_CACHE_SIZE:
+                    # 按时间戳排序，删除最旧的条目
+                    sorted_items = sorted(
+                        self.cache.items(),
+                        key=lambda x: instant_order_key(x[1].get('timestamp'))
+                    )
+                    # 保留最新的MAX_CACHE_SIZE个条目
+                    self.cache = dict(sorted_items[-self.MAX_CACHE_SIZE:])
+                    logger.info(f"缓存已满，删除了 {len(sorted_items) - self.MAX_CACHE_SIZE} 个旧条目")
 
-            with open(self.CACHE_FILE, 'w', encoding='utf-8') as f:
-                json.dump(self.cache, f, ensure_ascii=False, indent=2)
+                atomic_write_json(Path(self.CACHE_FILE), self.cache)
 
         except Exception as e:
             logger.warning(f"保存图标缓存失败: {e}")
@@ -346,7 +350,7 @@ class IconFetcher:
         except UnsafeOutboundURL as exc:
             return IconResult(success=False, error=str(exc))
 
-        existing_url = self._find_existing_local_icon(icon_url)
+        existing_url = await asyncio.to_thread(self._find_existing_local_icon, icon_url)
         if existing_url:
             return IconResult(
                 success=True,
@@ -400,9 +404,23 @@ class IconFetcher:
 
                 def _persist_icon() -> None:
                     os.makedirs(self.LOCAL_ICON_DIR, exist_ok=True)
-                    if not os.path.exists(local_path):
-                        with open(local_path, 'wb') as f:
+                    if os.path.exists(local_path):
+                        return
+                    fd, tmp_path = tempfile.mkstemp(
+                        dir=self.LOCAL_ICON_DIR,
+                        prefix='.icon-',
+                        suffix='.tmp',
+                    )
+                    try:
+                        with os.fdopen(fd, 'wb') as f:
                             f.write(data)
+                        os.replace(tmp_path, local_path)
+                    except BaseException:
+                        try:
+                            os.unlink(tmp_path)
+                        except OSError:
+                            pass
+                        raise
 
                 await asyncio.to_thread(_persist_icon)
 
@@ -432,7 +450,7 @@ class IconFetcher:
         if cached:
             cached_icon = cached.get('icon_url', '')
             cached_path = self.static_url_to_path(cached_icon)
-            if cached_path and os.path.exists(cached_path):
+            if cached_path and await asyncio.to_thread(os.path.exists, cached_path):
                 return IconResult(
                     success=True,
                     icon_url=cached_icon,
@@ -447,10 +465,10 @@ class IconFetcher:
         if downloaded.success:
             downloaded.cache_key = cache_key
             if write_cache:
-                self._cache_result(cache_key, downloaded)
+                await asyncio.to_thread(self._cache_result, cache_key, downloaded)
             return downloaded
 
-        existing_url = self._find_existing_local_icon(icon_url)
+        existing_url = await asyncio.to_thread(self._find_existing_local_icon, icon_url)
         if existing_url:
             return IconResult(
                 success=True,

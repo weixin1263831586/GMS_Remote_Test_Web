@@ -12,6 +12,7 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from multiprocessing import get_context
 from threading import Event
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from cryptography.fernet import Fernet
@@ -21,6 +22,7 @@ from features.system.agent_package.signing import (
     sign_skill_archive,
     skill_verify_key_b64,
 )
+from foundation.security import secrets_equal
 from foundation.security.audit import SecurityAuditLogger
 from foundation.security.secrets import validate_secret_configuration
 
@@ -253,3 +255,23 @@ def test_skill_signing_key_corrupt_file_still_raises(tmp_path, monkeypatch):
 
     with pytest.raises(RuntimeError, match=SIGNING_KEY_ENV):
         skill_verify_key_b64()
+
+
+def test_secrets_equal_matches_ascii_and_unicode():
+    assert secrets_equal("token", "token")
+    assert secrets_equal("密码", "密码")
+    assert secrets_equal("", "")
+    assert not secrets_equal("token", "token ")
+    assert not secrets_equal("密码", "口令")
+    assert not secrets_equal("ascii", "密码")
+
+
+def test_bootstrap_token_non_ascii_is_a_mismatch_not_an_error():
+    from features.auth.request_security import bootstrap_token_matches
+
+    connection = SimpleNamespace(headers={"x-gms-bootstrap-token": "密码"})
+    with patch.dict(os.environ, {"GMS_BOOTSTRAP_TOKEN": "bootstrap-token-value-0123456789"}):
+        assert bootstrap_token_matches(connection) is False
+    connection.headers["x-gms-bootstrap-token"] = "密码"
+    with patch.dict(os.environ, {"GMS_BOOTSTRAP_TOKEN": "密码"}):
+        assert bootstrap_token_matches(connection) is True

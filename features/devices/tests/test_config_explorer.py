@@ -1,10 +1,19 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app import app
+from features.auth import CurrentUser
 from features.devices.configuration import config_explorer
+from features.devices.configuration import config_explorer_api as api
+from foundation.config import APK_MAX_FILE_SIZE
 from foundation.proc.command_result import CommandResult
+from tests.contract.snapshot_tools import read_shell_bundle
 
 
 class ConfigExplorerTests(unittest.TestCase):
@@ -208,6 +217,145 @@ com.android.phone
         argv = run.call_args.args[0]
         self.assertEqual(argv[:7], ['adb', '-s', 'serial', 'shell', 'stat', '-c', '%s'])
         self.assertEqual(argv[-1], "'/sdcard/file name'\\'';literal.apk'")
+
+
+class DecompileBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        upload = tempfile.TemporaryDirectory()
+        self.addCleanup(upload.cleanup)
+        self.upload_dir = Path(upload.name)
+        dependencies = patch.multiple(
+            api,
+            APK_UPLOAD_DIR=upload.name,
+            _generate_help_or_continue=lambda *_args: None,
+            _create_apk_task_fn=lambda *_args: None,
+            _normalize_apk_filename_fn=lambda name: name,
+            _safe_join_fn=os.path.join,
+            _cleanup_files_fn=lambda files: [Path(path).unlink(missing_ok=True) for path in files],
+        )
+        dependencies.start()
+        self.addCleanup(dependencies.stop)
+        self.app = FastAPI()
+
+        @self.app.middleware("http")
+        async def authenticate(request, call_next):
+            request.state.current_user = CurrentUser(id="tester", username="tester", role="user")
+            request.state.auth_method = "session"
+            return await call_next(request)
+
+        self.app.include_router(api.router)
+        self.client = TestClient(self.app)
+        self.addCleanup(self.client.close)
+        locks = patch.object(api, "device_lock_manager")
+        locks_mock = locks.start()
+        locks_mock.get_lock_status.return_value = None
+        self.addCleanup(locks.stop)
+
+    def test_package_detail_uses_device_read_boundary(self):
+        endpoint = '/api/config-explorer/packages-with-path'
+        with patch.object(api, 'installed_package_detail', return_value={'package': 'com.example'}) as detail:
+            response = self.client.get(endpoint, params={'device_id': 'SERIAL', 'package': 'com.example'})
+            self.assertEqual(response.status_code, 200, response.text)
+            detail.assert_called_once_with('SERIAL', 'com.example')
+            detail.reset_mock()
+            api.device_lock_manager.get_lock_status.return_value = {'client_id': 'another-owner'}
+            response = self.client.get(endpoint, params={'device_id': 'SERIAL', 'package': 'com.example'})
+            self.assertEqual(response.status_code, 409, response.text)
+            detail.assert_not_called()
+
+    def post(self, path):
+        return self.client.post(
+            "/api/config-explorer/decompile",
+            json={"device_id": "SERIAL", "path": path},
+        )
+
+    def test_rejects_files_without_apk_or_jar_suffix(self):
+        with patch.object(api, "device_file_size") as size, patch.object(api, "pull_device_file") as pull:
+            response = self.post("/data/local/tmp/payload.bin")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("apk", response.json()["error"])
+        size.assert_not_called()
+        pull.assert_not_called()
+
+    def test_rejects_oversized_file_before_any_bytes_move(self):
+        with patch.object(api, "device_file_size", return_value=APK_MAX_FILE_SIZE + 1) as size, \
+                patch.object(api, "pull_device_file") as pull:
+            response = self.post("/data/app/~~abc/base.apk")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("文件过大", response.json()["error"])
+        size.assert_called_once()
+        pull.assert_not_called()
+        self.assertEqual(list(self.upload_dir.iterdir()), [])
+
+    def test_reports_unreadable_device_size_as_client_error(self):
+        with patch.object(api, "device_file_size", side_effect=RuntimeError("stat failed")), \
+                patch.object(api, "pull_device_file") as pull:
+            response = self.post("/data/app/~~abc/base.apk")
+        self.assertEqual(response.status_code, 400)
+        pull.assert_not_called()
+        self.assertEqual(list(self.upload_dir.iterdir()), [])
+
+    def test_in_range_file_is_pulled_and_registered(self):
+        with patch.object(api, "device_file_size", return_value=4096), \
+                patch.object(api, "pull_device_file",
+                             side_effect=lambda _device, _remote, local: Path(local).write_bytes(b"x" * 4096)) as pull, \
+                patch.object(api, "_create_apk_task_fn") as task:
+            response = self.post("/data/app/~~abc/base.apk")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["data"]["size"], 4096)
+        pull.assert_called_once()
+        task.assert_called_once()
+        self.assertEqual(task.call_args.args[-1], "tester")
+
+    def test_incomplete_transfer_removes_staging_directory(self):
+        def incomplete_pull(_device, _remote, local):
+            Path(local).write_bytes(b"partial")
+            raise RuntimeError("transfer failed")
+
+        with patch.object(api, "device_file_size", return_value=4096), \
+                patch.object(api, "pull_device_file", side_effect=incomplete_pull):
+            response = self.post("/data/app/~~abc/base.apk")
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(list(self.upload_dir.iterdir()), [])
+
+
+class DeviceConfigExplorerMigrationTests(unittest.TestCase):
+    def test_config_explorer_routes_are_registered(self):
+        from foundation.web.routing_introspection import flatten_app_routes
+
+        paths = {route.path for route in flatten_app_routes(app)}
+
+        self.assertIn("/api/config-explorer", paths)
+        self.assertIn("/api/config-explorer/packages-with-path", paths)
+        self.assertIn("/api/config-explorer/features", paths)
+        self.assertIn("/api/config-explorer/props", paths)
+        self.assertIn("/api/config-explorer/decompile", paths)
+
+    def test_device_management_ui_exposes_device_info_modal(self):
+        shell = read_shell_bundle()
+        navigation = Path("web/static/js/navigation.js").read_text(encoding="utf-8")
+        combined = shell + "\n" + navigation
+
+        self.assertIn('id="device-config-modal"', shell)
+        self.assertIn('const actionDeviceId = String(device.device_id || serialNo)', combined)
+        self.assertIn('const serialAttr = escapeIconAttr(actionDeviceId)', combined)
+        self.assertIn('data-serial="${serialAttr}"', combined)
+        self.assertIn(
+            'data-click="openDeviceConfigExplorer"', combined
+        )
+        self.assertIn('data-r0="dataset.serial"', combined)
+        presentation = Path("web/static/js/shell/device-presentation.js").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("const {escape: text, icon, badge} = GmsUi", presentation)
+        for field in ("serial_no", "source_host", "model", "soc_model",
+                      "android_version", "locked_by"):
+            self.assertIn(f"device.{field}", presentation)
+        self.assertIn("${text(serial)}", presentation)
+        self.assertIn("${text(hostLabel(device))}", presentation)
+        self.assertIn("function openDeviceConfigExplorer", combined)
+        self.assertIn("/api/config-explorer/packages-with-path", combined)
+        self.assertIn("/api/config-explorer/decompile", combined)
 
 
 if __name__ == "__main__":

@@ -99,9 +99,12 @@ async def add_local_test_suite(req: TestSuiteAddLocalRequest):
         return error_response("Path cannot be empty", 400)
 
     if is_config_host_local(config):
-        if not os.path.exists(req.path):
+        exists, is_dir = await asyncio.to_thread(
+            lambda: (os.path.exists(req.path), os.path.isdir(req.path))
+        )
+        if not exists:
             return error_response(f"Path not found: {req.path}", 404)
-        if not os.path.isdir(req.path):
+        if not is_dir:
             return error_response(f"Not a directory: {req.path}", 400)
     else:
         async with runtime.ssh_manager.async_optional_connection(config) as ssh:
@@ -167,7 +170,7 @@ async def list_tradefed_results(
         return JSONResponse(content=result)
     except Exception as e:
         logger.exception("Error listing tradefed results: %s", e)
-        return error_response("Internal server error", 500)
+        return ApiError.internal("Internal server error").to_response()
 
 
 @router.post("/api/test/suites/download-url", dependencies=[Depends(require_human_principal_when_auth_required)])
@@ -209,7 +212,7 @@ async def download_test_suite_from_url(
     if is_config_host_local(config):
         # 本地主机才落盘：远端套件目录不该在 Controller 本机被创建
         # （历史行为曾把远端模式下的 save_dir 提前 mkdir 到本机）。
-        os.makedirs(save_dir, exist_ok=True)
+        await asyncio.to_thread(os.makedirs, save_dir, exist_ok=True)
         existing_task = runtime.suite_task_store.find_active_download(archive_path)
         if existing_task:
             if existing_task.get("owner_id") != owner_id:
@@ -225,15 +228,22 @@ async def download_test_suite_from_url(
                 download_method="local_async_existing",
             )
 
-        if is_complete_archive_file(archive_path):
-            file_size = os.path.getsize(archive_path)
+        def _inspect_local_archive() -> tuple[str, int]:
+            if is_complete_archive_file(archive_path):
+                return "complete", os.path.getsize(archive_path)
+            if os.path.exists(archive_path):
+                return "incomplete", 0
+            return "missing", 0
+
+        archive_state, file_size = await asyncio.to_thread(_inspect_local_archive)
+        if archive_state == "complete":
             return success_response(
                 message=f"File already exists: {filename}",
                 archive_path=archive_path,
                 file_size=file_size,
                 download_method="local_existing",
             )
-        if os.path.exists(archive_path):
+        if archive_state == "incomplete":
             return error_response(f"Incomplete or corrupt archive exists: {archive_path}", 409)
 
         task_id, generation = suite_transfers.open_transfer(

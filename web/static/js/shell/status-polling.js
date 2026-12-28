@@ -175,15 +175,21 @@ function startStatusPolling() {
                 updateVpnStatus(status.vpn_connected);
             }
 
-            // 动态调整轮询间隔：如果测试正在运行，使用快速轮询；否则退避
+            // 动态调整轮询间隔：测试运行中或 WS 未连接时保持快轮询补偿；
+            // WS 已连接且空闲时退化为低频兜底心跳，减少双轨重复请求。
+            const wsConnected = Boolean(
+                typeof WebSocket !== 'undefined'
+                && state?.ws
+                && state.ws.readyState === WebSocket.OPEN
+            );
             if (currentWorkerRunning) {
                 pollInterval = 2000;
+            } else if (stateChanged) {
+                pollInterval = wsConnected ? 5000 : 2000;
+            } else if (wsConnected) {
+                pollInterval = Math.min(Math.max(pollInterval * 2, 10000), maxPollInterval);
             } else {
-                if (stateChanged) {
-                    pollInterval = 2000;
-                } else {
-                    pollInterval = Math.min(pollInterval * 1.5, maxPollInterval);
-                }
+                pollInterval = Math.min(pollInterval * 1.5, maxPollInterval);
             }
 
         } catch (error) {

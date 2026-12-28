@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from features.firmware import burn_helpers, firmware_api, runtime
 
-from .test_burn_error_semantics import BurnErrorSemanticsTests as _BurnFixture
+from .test_burn_task_record import BurnErrorSemanticsTests as _BurnFixture
 
 
 class FirmwareAoaRouteTests(unittest.TestCase):

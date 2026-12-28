@@ -60,12 +60,12 @@
                 <details id="vpn-proxy-policy-details">
                     <summary>带宽保护配置：<span id="vpn-proxy-policy-state">等待确认</span></summary>
                     <div class="vpn-proxy-policy-grid">
-                        <label>实测下载 Mbps<input class="entry-field" type="number" id="vpn-proxy-policy-down" min="1" max="1000000" step="1" placeholder="未设置"></label>
-                        <label>实测上传 Mbps<input class="entry-field" type="number" id="vpn-proxy-policy-up" min="1" max="1000000" step="1" placeholder="未设置"></label>
-                        <label>系统保留 %<input class="entry-field" type="number" id="vpn-proxy-policy-reserve" min="10" max="90" step="1" value="20"></label>
-                        <label>单客户端下载 Mbps<input class="entry-field" type="number" id="vpn-proxy-policy-client-down" min="1" step="1" value="30"></label>
-                        <label>单客户端上传 Mbps<input class="entry-field" type="number" id="vpn-proxy-policy-client-up" min="1" step="1" value="10"></label>
-                        <label>单 IP 并发上限<input class="entry-field" type="number" id="vpn-proxy-policy-connections" min="1" max="4096" step="1" value="128"></label>
+                        <label>实测下载 Mbps<input type="number" id="vpn-proxy-policy-down" min="1" max="1000000" step="1" placeholder="未设置"></label>
+                        <label>实测上传 Mbps<input type="number" id="vpn-proxy-policy-up" min="1" max="1000000" step="1" placeholder="未设置"></label>
+                        <label>系统保留 %<input type="number" id="vpn-proxy-policy-reserve" min="10" max="90" step="1" value="20"></label>
+                        <label>单客户端下载 Mbps<input type="number" id="vpn-proxy-policy-client-down" min="1" step="1" value="30"></label>
+                        <label>单客户端上传 Mbps<input type="number" id="vpn-proxy-policy-client-up" min="1" step="1" value="10"></label>
+                        <label>单 IP 并发上限<input type="number" id="vpn-proxy-policy-connections" min="1" max="4096" step="1" value="128"></label>
                     </div>
                     <div class="vpn-proxy-panel-heading"><span class="vpn-proxy-hint">保存需管理员二次验证；运行中的代理会短暂中断。保护采用内核限速，非绝对带宽保证。</span><button class="btn-xxs btn-primary" type="button" id="vpn-proxy-policy-save" data-click="saveVpnProxyBandwidth" disabled>保存策略</button></div>
                 </details>
@@ -76,8 +76,8 @@
                 <div id="vpn-proxy-client-limit" hidden>
                     <div class="vpn-proxy-panel-heading"><strong>客户端限速：<span id="vpn-proxy-limit-target"></span></strong></div>
                     <div class="vpn-proxy-policy-grid">
-                        <label>下载 Mbps<input class="entry-field" type="number" id="vpn-proxy-limit-down" min="0" step="1"></label>
-                        <label>上传 Mbps<input class="entry-field" type="number" id="vpn-proxy-limit-up" min="0" step="1"></label>
+                        <label>下载 Mbps<input type="number" id="vpn-proxy-limit-down" min="0" step="1"></label>
+                        <label>上传 Mbps<input type="number" id="vpn-proxy-limit-up" min="0" step="1"></label>
                         <button type="button" class="btn-xxs btn-primary" id="vpn-proxy-limit-save" data-click="saveVpnProxyClientLimit" disabled>保存限速</button>
                         <button type="button" class="btn-xxs" data-click="closeVpnProxyClientLimit">取消</button>
                     </div>
@@ -112,7 +112,7 @@
                 <div class="vpn-proxy-install-list">
                     <div class="vpn-proxy-install-row">
                         <label for="vpn-proxy-routing-mode">分流模式</label>
-                        <select id="vpn-proxy-routing-mode" class="entry-field" disabled>
+                        <select id="vpn-proxy-routing-mode" disabled>
                             <option value="smart">智能分流</option><option value="specified">指定域名代理</option>
                             <option value="global">应用层全局代理（内网绕过）</option><option value="direct">全部直连</option>
                         </select>
@@ -120,7 +120,7 @@
                     </div>
                     <div class="vpn-proxy-install-row">
                         <label for="vpn-proxy-routing-action">策略操作</label>
-                        <select id="vpn-proxy-routing-action" class="entry-field" disabled><option value="mode">发布模式</option><option value="routing-domain-add" disabled>添加代理域名</option><option value="routing-domain-remove" disabled>移除代理域名</option></select>
+                        <select id="vpn-proxy-routing-action" disabled><option value="mode">发布模式</option><option value="routing-domain-add" disabled>添加代理域名</option><option value="routing-domain-remove" disabled>移除代理域名</option></select>
                     </div>
                     <div class="vpn-proxy-install-row">
                         <label for="vpn-proxy-routing-domain">域名后缀</label>
@@ -130,7 +130,7 @@
                     <p class="vpn-proxy-hint" id="vpn-proxy-routing-history">发布历史待确认</p>
                     <div class="vpn-proxy-install-row">
                         <label for="vpn-proxy-signed-policy-url">签名策略地址</label>
-                        <input class="entry-field" type="text" id="vpn-proxy-signed-policy-url" readonly placeholder="正在确认签名策略" />
+                        <input type="text" id="vpn-proxy-signed-policy-url" readonly placeholder="正在确认签名策略" />
                         <button type="button" class="btn-xxs tech-row-action" id="vpn-proxy-signed-policy-url-copy" data-click="copyVpnProxySignedPolicy" data-busy-size="short" disabled>复制</button>
                     </div>
                 </div>
@@ -141,12 +141,12 @@
                 <div class="vpn-proxy-install-list">
                     <div class="vpn-proxy-install-row">
                         <label for="vpn-proxy-linux-command"><span class="vpn-proxy-install-glyph" aria-hidden="true">🐧</span>Ubuntu</label>
-                        <input type="text" id="vpn-proxy-linux-command" class="entry-field" readonly placeholder="正在确认安装命令" />
+                        <input type="text" id="vpn-proxy-linux-command" readonly placeholder="正在确认安装命令" />
                         <button type="button" class="btn-xxs tech-row-action" id="vpn-proxy-linux-command-copy" data-click="copyVpnProxyLinux" data-busy-size="short" disabled>复制</button>
                     </div>
                     <div class="vpn-proxy-install-row">
                         <label for="vpn-proxy-windows-command"><span class="vpn-proxy-install-glyph" aria-hidden="true"><svg class="tech-brand-icon" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true" focusable="false"><path d="M3 6.5 14.1 5v10H3zM16 4.7 29 3v12H16zM3 17h11.1v10L3 25.5zM16 17h13v12l-13-1.7z"/></svg></span>Windows</label>
-                        <input type="text" id="vpn-proxy-windows-command" class="entry-field" readonly placeholder="正在确认安装命令" />
+                        <input type="text" id="vpn-proxy-windows-command" readonly placeholder="正在确认安装命令" />
                         <button type="button" class="btn-xxs tech-row-action" id="vpn-proxy-windows-command-copy" data-click="copyVpnProxyWindows" data-busy-size="short" disabled>复制</button>
                     </div>
                 </div>

@@ -8,8 +8,9 @@
 !/configs/examples/build_servers.example.json
 !/configs/examples/automation_profiles.example.json
 !/configs/examples/cluster.example.json
+!/configs/examples/websites.example.json
+!/configs/examples/utility_tools.example.json
 !/configs/README.md
-!/configs/AGENTS.md
 
 # 运行数据全部忽略（可再生数据与含敏感数据的迁移备份）
 /data/

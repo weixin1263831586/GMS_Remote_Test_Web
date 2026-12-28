@@ -320,6 +320,7 @@ button:where(
     box-sizing: border-box;
     height: var(--ui-control-height-dialog-field);
     min-height: var(--ui-control-height-dialog-field);
+    max-height: var(--ui-control-height-dialog-field);
     padding-block: 0;
 }
 /* Modal frames are structural column stacks (header, body, footer). Loose
@@ -551,7 +552,7 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
 }
 
 /* Ordinary two-column fields; the wider collapse point keeps ATS editors usable. */
-.ui-form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--ui-spacing-sm); }
+.ui-form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--ui-spacing-sm); align-items:start; }
 @media (max-width: 560px) { .ui-form-grid { grid-template-columns:minmax(0,1fr); } }
 @media (max-width: 980px) { .ui-form-grid--wide { grid-template-columns:minmax(0,1fr); } }
 

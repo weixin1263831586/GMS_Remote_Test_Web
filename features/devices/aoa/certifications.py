@@ -63,14 +63,14 @@ class AoaCertificationStore(SqliteStore):
                                             owner_id=owner_id, label=label.strip())
         except (ValueError, TypeError) as exc:
             raise ApiError.invalid_semantics(str(exc)) from exc
-        with self.connect() as conn:
+        with self._transaction() as conn:
             conn.execute("INSERT INTO certificates VALUES (?,?,?,?,?,?,?)", (
                 certificate_id, owner_id, label.strip(), json.dumps(certificate), json.dumps(command_ids),
                 utc_iso(), ""))
         return certificate
 
     def get(self, certificate_id, owner_id):
-        with self.connect() as conn:
+        with self._transaction() as conn:
             row = conn.execute("SELECT * FROM certificates WHERE id=? AND owner_id=? AND revoked_at=''",
                                (certificate_id, owner_id)).fetchone()
         if row is None:
@@ -83,13 +83,13 @@ class AoaCertificationStore(SqliteStore):
         return certificate
 
     def list(self, owner_id):
-        with self.connect() as conn:
+        with self._transaction() as conn:
             rows = conn.execute("SELECT id,label,created_at,revoked_at,command_ids FROM certificates WHERE owner_id=? ORDER BY created_at,id",
                                 (owner_id,)).fetchall()
         return [{**dict(row), "command_ids": json.loads(row["command_ids"])} for row in rows]
 
     def revoke(self, certificate_id, owner_id):
-        with self.connect() as conn:
+        with self._transaction() as conn:
             cursor = conn.execute("UPDATE certificates SET revoked_at=? WHERE id=? AND owner_id=? AND revoked_at=''",
                 (utc_iso(), certificate_id, owner_id))
             if cursor.rowcount != 1:

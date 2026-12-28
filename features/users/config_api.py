@@ -138,13 +138,36 @@ def _get_tailscale_ip() -> str:
     raise ApiError.dependency_unavailable('Tailscale 尚未连接，请检查 Controller 上的 tailscaled 服务')
 
 
+def _is_trusted_proxy_peer(request: Request | None) -> bool:
+    """Return True only when the immediate peer is loopback or explicitly trusted."""
+    if request is None or request.client is None or not request.client.host:
+        return False
+    peer_host = str(request.client.host).strip()
+    configured = {
+        item.strip()
+        for item in str(env_get('GMS_TRUSTED_PROXIES', '') or '').split(',')
+        if item.strip()
+    }
+    if peer_host in configured:
+        return True
+    try:
+        return ipaddress.ip_address(peer_host).is_loopback
+    except ValueError:
+        return False
+
+
 def _build_tailscale_url(ip: str, request: Request | None = None) -> str:
     """Build Tailscale access URL from IP and GMS port."""
     port = env_get('GMS_PORT', '5001')
+    forwarded_proto = (
+        request.headers.get('x-forwarded-proto')
+        if _is_trusted_proxy_peer(request)
+        else None
+    )
     scheme = (
         env_get('GMS_TAILSCALE_SCHEME')
         or env_get('GMS_PUBLIC_SCHEME')
-        or (request.headers.get('x-forwarded-proto') if request else None)
+        or forwarded_proto
         or (request.url.scheme if request else None)
         or 'http'
     )
@@ -267,7 +290,9 @@ def _config_view(request: Request) -> dict:
             or wifi.get("encrypted_password")
             or wifi.get("password")
         )
-    safe_config["wifi_profiles"] = config_manager.list_wifi_profiles()
+    list_profiles = getattr(config_manager, "list_wifi_profiles", None)
+    raw_profiles = list_profiles() if callable(list_profiles) else []
+    safe_config["wifi_profiles"] = raw_profiles if isinstance(raw_profiles, list) else []
     return safe_config
 
 
@@ -290,16 +315,28 @@ async def get_client_config(
 @router.get("/api/config/wifi-profiles")
 @handle_api_errors
 async def list_wifi_profiles_api(
+    request: Request,
+    include_password: bool = False,
     _user: CurrentUser | None = Depends(require_authenticated_user_when_auth_required),
 ):
-    """Return all configured and historically connected Wi-Fi profiles (without plaintext passwords)."""
-    profiles = config_manager.list_wifi_profiles()
+    """Return all configured and historically connected Wi-Fi profiles.
+
+    Passwords are omitted by default; authenticated human sessions may pass
+    ``include_password=true`` so the Connect Wi-Fi dialog can prefill the
+    saved password field.
+    """
+    if include_password:
+        require_human_principal_when_auth_required(request)
+    profiles = config_manager.list_wifi_profiles(include_secrets=bool(include_password))
     default_ssid = next((item["ssid"] for item in profiles if item.get("is_default")), "")
-    return success_response(
+    response = success_response(
         message=None,
         wifi_profiles=profiles,
         default_ssid=default_ssid,
     )
+    if include_password:
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @router.post("/api/config/wifi-profiles")

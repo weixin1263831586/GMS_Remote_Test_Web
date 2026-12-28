@@ -9,11 +9,10 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[2]
-# Run these in separate pytest processes: the generated package mirrors the
-# source tests, and CodeSearch is an independent MCP plugin.
+# Run these in separate pytest processes: agent package tests and CodeSearch
+# are independent standalone suites.
 SEPARATE_TEST_ROOTS = (
     Path('agent/gms-remote-test/tests'),
-    Path('plugins/gms-remote-test/tests'),
     Path('plugins/codesearch/tests'),
 )
 
@@ -26,6 +25,7 @@ def tracked_test_paths() -> list[Path]:
         check=True,
     ).stdout.decode('utf-8').split('\0')
     return [Path(name) for name in tracked if name.endswith('.py')
+            and (ROOT / name).is_file()
             and (Path(name).name.startswith('test_') or Path(name).name.endswith('_test.py'))]
 
 

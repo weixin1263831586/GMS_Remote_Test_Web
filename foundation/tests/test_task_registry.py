@@ -841,7 +841,7 @@ class DomainFenceTests(unittest.TestCase):
     def test_projection_state_fails_closed_when_database_cannot_open(self):
         from unittest.mock import patch
 
-        with patch("foundation.task_runtime.registry.connect_readonly", side_effect=OSError("unavailable")):
+        with patch("foundation.storage.sqlite_store.connect_readonly", side_effect=OSError("unavailable")):
             self.assertIsNone(self.registry.domain_projection_state("task", owner_id="owner-a"))
 
     def test_domain_fence_verification_fails_closed_on_storage_failure(self):
@@ -855,7 +855,7 @@ class DomainFenceTests(unittest.TestCase):
         self.assertFalse(self.registry.domain_fence_matches(
             record.task_id, owner_id='owner-b', **kwargs,
         ))
-        with patch("foundation.task_runtime.registry.connect_readonly", side_effect=OSError("unavailable")):
+        with patch("foundation.storage.sqlite_store.connect_readonly", side_effect=OSError("unavailable")):
             self.assertFalse(self.registry.domain_fence_matches(
                 record.task_id, owner_id='owner-a', **kwargs,
             ))

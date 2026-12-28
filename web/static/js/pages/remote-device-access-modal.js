@@ -12,15 +12,21 @@
     'use strict';
 
     const TRANSPORT_STATUS_LABELS = Object.freeze({
+        // Canonical transport lifecycle phases (mirrors features/devices/transport/state.py)
+        connecting: '正在接入',
+        connected: '已接入',
+        disconnecting: '正在断开',
+        disconnected: '已断开',
+        degraded: '状态待确认',
+        failed: '接入失败',
         // USB/IP states
         attaching: '正在接入',
         attached: '已接入',
         unknown: '状态待确认',
         cleanup_required: '需断开清理',
         detaching: '正在断开',
+        detached: '已断开',
         // ADB Proxy states
-        connecting: '正在接入',
-        connected: '已接入',
         connect_failed: '接入失败',
         disconnect_failed: '断开失败',
         host_offline: '主机离线',
@@ -28,7 +34,6 @@
         degraded_source: '来源端异常',
         degraded_target: '目标端异常',
         device_missing: '设备缺失',
-        disconnected: '已断开',
     });
 
     const SOURCE_CAPABILITY_LABELS = Object.freeze({
@@ -43,6 +48,13 @@
     let sourceInventoryCache = null;
 
     function formatTransportStatusLabel(rawStatus, fallback = '') {
+        if (rawStatus && typeof rawStatus === 'object') {
+            const serverLabel = String(rawStatus.status_label || '').trim();
+            if (serverLabel) return serverLabel;
+            const nested = rawStatus.status || rawStatus.canonical_status || '';
+            const nestedKey = String(nested).trim().toLowerCase();
+            return TRANSPORT_STATUS_LABELS[nestedKey] || fallback || String(nested);
+        }
         const key = String(rawStatus || '').trim().toLowerCase();
         return TRANSPORT_STATUS_LABELS[key] || fallback || String(rawStatus || '');
     }

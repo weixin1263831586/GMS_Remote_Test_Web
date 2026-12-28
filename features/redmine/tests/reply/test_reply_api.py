@@ -1,19 +1,25 @@
-"""Redmine 回复端点输入校验与错误映射回归。
+"""Redmine 回复端点输入校验、错误映射与 ReplyDrafter 回归。
 
 锁定契约：issue_id 必须是数字（不得拼进 Redmine 路径）、远端失败
-不映射 500、附件有大小上限、文件名不写入日志。
+不映射 500、附件有大小上限、文件名不写入日志，以及成熟案例回复草拟契约。
 """
 
 from __future__ import annotations
 
 import io
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from starlette.datastructures import Headers, UploadFile
 
+from features.redmine.cases.case_extractor import RedmineCaseExtractor
+from features.redmine.cases.mature_cases import MatureCaseBuilder
+from features.redmine.knowledge.repository import RedmineKnowledgeDB
 from features.redmine.reply import api as reply_api
+from features.redmine.reply.drafter import ReplyDrafter
 
 
 class _FakeForm(dict):
@@ -73,7 +79,10 @@ def _manager(with_credentials=True):
 def _ok_client():
     def _ctor(*args, **kwargs):
         async def _reply_issue(issue_id, notes, files=None):
-            return {"issue_url": f"https://redmine.example.test/issues/{issue_id}", "attachments": len(files or [])}
+            return {
+                "issue_url": f"https://redmine.example.test/issues/{issue_id}",
+                "attachments": len(files or []),
+            }
 
         return SimpleNamespace(reply_issue=_reply_issue, close=_noop_close)
 
@@ -119,7 +128,9 @@ class RedmineReplyValidationTests(unittest.IsolatedAsyncioTestCase):
         form = _FakeForm({"issue_id": "12345", "reply_text": "hello", "files": [upload]})
         with patch.object(reply_api, "get_redmine_config_for_request", return_value=_manager()), \
                 patch.object(reply_api, "_MAX_REPLY_ATTACHMENT_BYTES", 4):
-            response = await reply_api.redmine_reply(_FakeRequest("multipart/form-data", form=form), _user=None)
+            response = await reply_api.redmine_reply(
+                _FakeRequest("multipart/form-data", form=form), _user=None
+            )
         self.assertEqual(response.status_code, 400)
 
     async def test_filename_never_reaches_logs_and_success_envelope_kept(self):
@@ -139,6 +150,84 @@ class RedmineReplyValidationTests(unittest.IsolatedAsyncioTestCase):
         payload = json_module.loads(response.body)
         self.assertTrue(payload["success"])
         self.assertEqual(payload["data"]["attachments"], 1)
+
+
+def _seed(db, issue_id, subject, status="Confirmed"):
+    fact = RedmineCaseExtractor.extract(
+        {
+            "issue_id": issue_id,
+            "subject": subject,
+            "description": "system signed with VBMeta test key",
+            "status_name": status,
+            "fixed_version": "RK3576_ANDROID16",
+        }
+    )
+    db.upsert_case_fact(fact)
+
+
+class ReplyDrafterTests(unittest.TestCase):
+    def setUp(self):
+        self.db = RedmineKnowledgeDB(Path(tempfile.mktemp(suffix=".sqlite3")))
+        _seed(self.db, 633454, "[RK3576] BTS VBMeta test key")
+        _seed(self.db, 635211, "RK3576 Android16 BTS VBMeta test key")
+        case = MatureCaseBuilder(self.db).build_from_issues([633454, 635211])
+        self.case_id = case["case_id"]
+
+    def test_new_vbmeta_issue_matches_mature_case(self):
+        drafter = ReplyDrafter(self.db)
+        issue = {
+            "issue_id": 637372,
+            "subject": "RK3576 Android16 EDLA vbmeta signed with VBMeta test key",
+            "description": "EDLA failed, vbmeta test key",
+            "status_name": "New",
+            "fixed_version": "ANDROID16",
+        }
+        result = drafter.draft_reply(issue)
+        self.assertEqual(result["source"], "mature_case")
+        self.assertEqual(result["mature_case_id"], self.case_id)
+        self.assertIn("production", result["reply_draft"])
+        # By default internal refs are hidden from the customer-facing body.
+        self.assertIn("不对客户展示", result["reply_draft"])
+
+    def test_no_mature_case_falls_back_to_similar(self):
+        empty_db = RedmineKnowledgeDB(Path(tempfile.mktemp(suffix=".sqlite3")))
+        _seed(empty_db, 633454, "RK3576 BTS VBMeta test key")
+        drafter = ReplyDrafter(empty_db)
+        issue = {
+            "issue_id": 999,
+            "subject": "RK3576 Android16 VBMeta test key again",
+            "description": "vbmeta test key",
+            "fixed_version": "ANDROID16",
+        }
+        result = drafter.draft_reply(issue)
+        self.assertEqual(result["source"], "similar_issues")
+        self.assertTrue(result["similar_issues"])
+
+    def test_show_internal_refs_exposes_redmine_ids(self):
+        drafter = ReplyDrafter(self.db, show_internal_refs=True)
+        issue = {
+            "issue_id": 637372,
+            "subject": "RK3576 Android16 VBMeta test key",
+            "description": "vbmeta test key",
+            "fixed_version": "ANDROID16",
+        }
+        result = drafter.draft_reply(issue)
+        self.assertIn("#633454", result["reply_draft"])
+
+    def test_reply_does_not_depend_on_reference_outputs(self):
+        # Seed a reference output; the reply must not use it.
+        self.db.insert_reference_output(
+            633454, "gms_assistant", {"markdown": "SECRET_REFERENCE_ANSWER_xyz"}
+        )
+        drafter = ReplyDrafter(self.db)
+        issue = {
+            "issue_id": 637372,
+            "subject": "RK3576 Android16 VBMeta test key",
+            "description": "vbmeta test key",
+            "fixed_version": "ANDROID16",
+        }
+        result = drafter.draft_reply(issue)
+        self.assertNotIn("SECRET_REFERENCE_ANSWER_xyz", result["reply_draft"])
 
 
 if __name__ == "__main__":

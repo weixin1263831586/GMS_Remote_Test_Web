@@ -712,7 +712,7 @@ async def get_desktop_vnc_status(
         message = record_internal_error(
             logger, "获取 VNC 状态", "Error getting VNC status"
         )
-        return error_response(f"{message} 请检查配置和参数是否正确。", status_code=500)
+        return ApiError.internal(message).to_response()
 
 
 @router.post("/api/desktop/vnc/start")

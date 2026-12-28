@@ -429,7 +429,19 @@ def test_reconnect_runtime_usbip_sources_merges_canonical_assignments(monkeypatc
 
     merged = reconnect._runtime_usbip_sources()
     assert merged["SER_CANONICAL"]["source"] == "hcq@172.16.14.66"
-    assert merged["SER_LEGACY"]["source"] == "hcq@172.16.14.99"
+    # Canonical usbip_cluster_assignments is the single source of truth once present.
+    assert "SER_LEGACY" not in merged
+
+    # Legacy-only fallback still works before usbip_cluster_assignments is initialized.
+    legacy_only_cm = _FakeConfigManager(
+        {
+            "usbip_devices_source": {
+                "SER_LEGACY": {"source": "hcq@172.16.14.99", "timestamp": 50.0},
+            },
+        }
+    )
+    monkeypatch.setattr(reconnect.runtime.get_runtime(), "config_manager", legacy_only_cm)
+    assert reconnect._runtime_usbip_sources()["SER_LEGACY"]["source"] == "hcq@172.16.14.99"
 
 
 def test_prune_stale_unknown_assignments_auto_prunes_legacy_sources(monkeypatch) -> None:

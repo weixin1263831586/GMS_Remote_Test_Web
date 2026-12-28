@@ -20,10 +20,7 @@ SCHEMA_VERSION = 6
 def init_db(conn):
     # All domain migrations and the final version stamp share one write lock.
     # A failed migration must not publish a partly upgraded unified database.
-    # WAL permits status queries while independent sources publish their data.
-    if conn.execute('PRAGMA journal_mode').fetchone()[0].lower() != 'wal':
-        if conn.execute('PRAGMA journal_mode=WAL').fetchone()[0].lower() != 'wal':
-            raise RuntimeError('GMS database requires WAL journal mode')
+    # WAL mode is already guaranteed by foundation.storage.database.open_write_sqlite.
     # Subprocesses have independent schema caches; avoid taking a migration
     # write lock when the database is already at the required version.
     if conn.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION:

@@ -319,10 +319,16 @@ async def list_users(
             'status': 'testing' if state.get('running', False) else (
                 'online' if is_online else 'offline'
             ),
-            'devices': state.get('devices', []),
+            # 占用设备由权威 DeviceClaimRegistry + 活跃 Cluster Job 租约统一计算，
+            # 不再直接信任可能陈旧的会话内存 state['devices']。
+            'devices': list(state.get('devices', [])) if state.get('running', False) else [],
             'last_seen': state.get('last_seen', ''),
             'created_at': state.get('created_at', ''),
             'configured': is_configured,
+            'identity_kind': (
+                'account' if account is not None
+                else ('configured_host' if is_configured else 'ephemeral_session')
+            ),
         }
 
         # 平台登录用户是状态隔离边界。多用户可能经同一个反向代理或
@@ -342,6 +348,32 @@ async def list_users(
             temp_users[user_key] = user_info
 
     users = list(temp_users.values())
+
+    # 权威设备占用源：合并 DeviceClaimRegistry 活跃租约（含手动锁、刷机、预留等）。
+    try:
+        from foundation.devices.locks import device_lock_manager
+
+        active_claims = device_lock_manager.registry.list_active(worker_id=None)
+    except Exception:
+        active_claims = []
+    claims_by_owner: dict[str, list[str]] = {}
+    for claim in active_claims or []:
+        if not isinstance(claim, dict):
+            continue
+        claim_owner = str(claim.get("owner_id") or "").strip()
+        claim_device = str(claim.get("serial") or claim.get("device_key") or "").strip()
+        if claim_owner and claim_device:
+            claims_by_owner.setdefault(claim_owner, []).append(claim_device)
+    if claims_by_owner:
+        for user_info in users:
+            uid = str(user_info.get("user_id") or "").strip()
+            cid = str(user_info.get("client_id") or "").strip()
+            claimed = [
+                *(claims_by_owner.get(uid) or []),
+                *(claims_by_owner.get(cid) or [] if cid and cid != uid else []),
+            ]
+            if claimed:
+                user_info["devices"] = list(dict.fromkeys([*(user_info.get("devices") or []), *claimed]))
 
     # 合并持久化 Worker 任务的所有者和设备租约。
     try:
@@ -370,8 +402,14 @@ async def list_users(
             for lease in (job.get("leases") or [])
             if lease.get("status") in {"active", "orphaned"} and lease.get("device_id")
         ]
-        user_info = next((item for item in users
-                          if owner_id == str(item.get("user_id") or "")), None)
+        user_info = next(
+            (
+                item for item in users
+                if owner_id in {str(item.get("user_id") or ""), str(item.get("client_id") or "")}
+                or (owner_display_id and owner_display_id == str(item.get("client_id") or ""))
+            ),
+            None,
+        )
         if user_info is None:
             # Historical jobs remain available in reports/cluster history, but
             # an inactive owner with no client record is not a manageable user.
@@ -394,6 +432,7 @@ async def list_users(
                 "last_seen": owner_jobs[0].get("updated_at", ""),
                 "created_at": owner_jobs[-1].get("created_at", ""),
                 "configured": False,
+                "identity_kind": "cluster_owner",
             }
             users.append(user_info)
         user_info["cluster_running"] = bool(active_jobs)

@@ -973,7 +973,7 @@ async def start_usbip(
         # 操作性失败（凭据缺失、usbipd 未装等）已由上方 manager result 分支
         # 携带策划文案返回，走到这里的都是意外错误。
         message = record_internal_error(logger, "启动 USB/IP", "Error starting USB/IP")
-        return error_response(message, status_code=500)
+        return ApiError.internal(message).to_response()
 
 
 def _release_recorded_usbip_claim(cluster, source: str, tokens, *, status: str) -> None:

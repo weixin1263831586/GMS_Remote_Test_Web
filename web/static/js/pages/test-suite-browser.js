@@ -271,36 +271,96 @@ async function loadSuiteWorkerSelector(signal = window.GmsPageLifecycle?.signalF
 let _browserSuitesCache = [];
 let _browserSuitesWorkerId = '';
 
-// Request generation guard for remote suite listing. A slow response
-// for worker A must not overwrite the browser cache after the user has
-// already switched to worker B.
+// Request generation + abort guard for suite listing. A slow refresh or
+// listing response for worker A must never overwrite the browser cache or
+// UI after the user has already switched to worker B.
 let _browserSuitesRequestGeneration = 0;
+let _browserSuitesAbortController = null;
+let _suiteWorkerSwitchGeneration = 0;
+
+function createLinkedAbortSignal(parentSignal, childController) {
+    if (!parentSignal) return { signal: childController.signal, cleanup: () => {} };
+    if (parentSignal.aborted) {
+        childController.abort(parentSignal.reason);
+        return { signal: childController.signal, cleanup: () => {} };
+    }
+    const onParentAbort = () => childController.abort(parentSignal.reason);
+    parentSignal.addEventListener('abort', onParentAbort, { once: true });
+    return {
+        signal: childController.signal,
+        cleanup: () => parentSignal.removeEventListener('abort', onParentAbort)
+    };
+}
+
+function isStaleBrowserSuitesRequest(generation, workerId) {
+    const activeWorkerId = $('suite-worker-select')?.value || workspaceLocalWorkerId();
+    return generation !== _browserSuitesRequestGeneration || activeWorkerId !== workerId;
+}
 
 async function loadSuitesForBrowserWorker(force = false, signal = window.GmsPageLifecycle?.signalFor('test-suites'), strictRefresh = false) {
     const workerId = $('suite-worker-select')?.value || workspaceLocalWorkerId();
     // Suite Browser 是浏览上下文：只维护 page-local 的选择器，
     // 不改全局 Test Workspace（worker_id），否则浏览 Worker B
     // 的套件会顺手把测试执行上下文切到 B。
-    syncSuiteWorkerSelectOnly(workerId);
     if (!force && _browserSuitesWorkerId === workerId && _browserSuitesCache.length > 0) {
         return _browserSuitesCache;
     }
-    // The LOCAL branch fetches the local suite list directly — never via
-    // loadTestSuites(), which loads by the GLOBAL EXECUTION worker (that
-    // would cache B's suites under the local label).
-    if (isLocalWorkspaceWorker(workerId)) {
-        const generation = ++_browserSuitesRequestGeneration;
-        const url = force ? '/api/test/suites?force_refresh=1' : '/api/test/suites';
-        const response = await apiCall(url, 'GET', null, {signal, silentToast: strictRefresh});
-        if (response?.success === false || !Array.isArray(response?.suites)) {
-            throw new Error(response?.error || '未收到有效的套件清单');
-        }
-        signal?.throwIfAborted();
-        if (generation !== _browserSuitesRequestGeneration) {
-            // A newer request superseded this one; drop the stale result.
+
+    const generation = ++_browserSuitesRequestGeneration;
+    _browserSuitesAbortController?.abort();
+    const requestController = new AbortController();
+    _browserSuitesAbortController = requestController;
+    const { signal: requestSignal, cleanup } = createLinkedAbortSignal(signal, requestController);
+
+    try {
+        // The LOCAL branch fetches the local suite list directly — never via
+        // loadTestSuites(), which loads by the GLOBAL EXECUTION worker (that
+        // would cache B's suites under the local label).
+        if (isLocalWorkspaceWorker(workerId)) {
+            const url = force ? '/api/test/suites?force_refresh=1' : '/api/test/suites';
+            const response = await apiCall(url, 'GET', null, {signal: requestSignal, silentToast: strictRefresh});
+            if (response?.success === false || !Array.isArray(response?.suites)) {
+                throw new Error(response?.error || '未收到有效的套件清单');
+            }
+            signal?.throwIfAborted();
+            if (requestController.signal.aborted || isStaleBrowserSuitesRequest(generation, workerId)) {
+                return _browserSuitesCache;
+            }
+            _browserSuitesCache = (response?.suites || []).map(item => ({
+                tools_path: item.tools_path,
+                test_type: String(item.test_type || '').toLowerCase(),
+                version: item.version,
+                suite_key: item.suite_key || item.tools_path,
+                worker_id: workerId
+            }));
+            _browserSuitesWorkerId = workerId;
             return _browserSuitesCache;
         }
-        _browserSuitesCache = (response?.suites || []).map(item => ({
+        // force 时触发真正的 Worker 端套件扫描，再读回写后的清单。
+        if (force) {
+            try {
+                const result = await apiCall(
+                    `/api/cluster/workers/${encodeURIComponent(workerId)}/refresh?inventory=suites`,
+                    'POST', null, {signal: requestSignal, silentToast: strictRefresh});
+                if (result?.success === false) throw new Error(result.error || 'Worker 套件扫描失败');
+            } catch (refreshError) {
+                if (requestController.signal.aborted && !signal?.aborted) {
+                    return _browserSuitesCache;
+                }
+                if (strictRefresh || isApiRequestCancelled(refreshError, signal)) throw refreshError;
+                debugLog(`[suite-browser] worker refresh failed: ${refreshError.message}`);
+            }
+            if (requestController.signal.aborted || isStaleBrowserSuitesRequest(generation, workerId)) {
+                return _browserSuitesCache;
+            }
+        }
+        const payload = await apiCall(`/api/cluster/suites?worker_id=${encodeURIComponent(workerId)}`, 'GET', null,
+            {cache: 'no-store', signal: requestSignal, silentToast: true});
+        signal?.throwIfAborted();
+        if (requestController.signal.aborted || isStaleBrowserSuitesRequest(generation, workerId)) {
+            return _browserSuitesCache;
+        }
+        _browserSuitesCache = (payload.suites || []).filter(item => item.available).map(item => ({
             tools_path: item.tools_path,
             test_type: String(item.test_type || '').toLowerCase(),
             version: item.version,
@@ -309,51 +369,49 @@ async function loadSuitesForBrowserWorker(force = false, signal = window.GmsPage
         }));
         _browserSuitesWorkerId = workerId;
         return _browserSuitesCache;
-    }
-    // force 时触发真正的 Worker 端套件扫描，再读回写后的清单。
-    if (force) {
-        try {
-            const result = await apiCall(
-                `/api/cluster/workers/${encodeURIComponent(workerId)}/refresh?inventory=suites`,
-                'POST', null, {signal, silentToast: strictRefresh});
-            if (result?.success === false) throw new Error(result.error || 'Worker 套件扫描失败');
-        } catch (refreshError) {
-            if (strictRefresh || isApiRequestCancelled(refreshError, signal)) throw refreshError;
-            debugLog(`[suite-browser] worker refresh failed: ${refreshError.message}`);
+    } catch (error) {
+        if (requestController.signal.aborted && !signal?.aborted) {
+            return _browserSuitesCache;
+        }
+        throw error;
+    } finally {
+        cleanup();
+        if (_browserSuitesAbortController === requestController) {
+            _browserSuitesAbortController = null;
         }
     }
-    const generation = ++_browserSuitesRequestGeneration;
-    const payload = await apiCall(`/api/cluster/suites?worker_id=${encodeURIComponent(workerId)}`, 'GET', null,
-        {cache: 'no-store', signal, silentToast: true});
-    signal?.throwIfAborted();
-    if (generation !== _browserSuitesRequestGeneration) {
-        // Stale response for a previous worker target.
-        return _browserSuitesCache;
-    }
-    _browserSuitesCache = (payload.suites || []).filter(item => item.available).map(item => ({
-        tools_path: item.tools_path,
-        test_type: String(item.test_type || '').toLowerCase(),
-        version: item.version,
-        suite_key: item.suite_key || item.tools_path,
-        worker_id: workerId
-    }));
-    _browserSuitesWorkerId = workerId;
-    return _browserSuitesCache;
 }
 
 async function switchSuiteWorker() {
+    const switchGeneration = ++_suiteWorkerSwitchGeneration;
     const workerId = $('suite-worker-select')?.value || workspaceLocalWorkerId();
+    const signal = window.GmsPageLifecycle?.signalFor('test-suites');
     // Suite Browser 的 Worker 切换只影响浏览目标，不修改全局
     // Test Workspace / 测试运行状态——浏览 Worker B 套件不应把
     // 测试执行上下文切到 B。
-    syncSuiteWorkerSelectOnly(workerId);
+    ++suiteBrowserDirectoryRequestGeneration;
+    _browserSuitesCache = [];
+    _browserSuitesWorkerId = '';
     clearSuiteBrowserSelection('正在加载 Worker 套件...');
+    const listEl = $('suite-browser-list');
+    if (listEl) {
+        listEl.innerHTML = '<div class="suite-empty ui-sidebar-empty">正在加载...</div>';
+    }
     try {
-        _browserSuitesCache = [];
-        await loadSuitesForBrowserWorker(true);
+        await loadSuitesForBrowserWorker(true, signal);
+        if (switchGeneration !== _suiteWorkerSwitchGeneration
+                || ($('suite-worker-select')?.value || workspaceLocalWorkerId()) !== workerId) {
+            return;
+        }
         renderTestSuiteBrowserList();
         clearSuiteBrowserSelection(_browserSuitesCache.length ? '请选择左侧测试套件' : '此 Worker 暂无套件');
     } catch (error) {
+        if (isApiRequestCancelled(error, signal)
+                || switchGeneration !== _suiteWorkerSwitchGeneration
+                || ($('suite-worker-select')?.value || workspaceLocalWorkerId()) !== workerId) {
+            return;
+        }
+        renderTestSuiteBrowserList();
         clearSuiteBrowserSelection(`加载失败: ${error.message}`);
     }
 }
@@ -384,7 +442,14 @@ async function refreshTestSuiteBrowser(preferredSuiteRoot = '', manual = false) 
             }
         });
     }
+    const targetWorkerId = $('suite-worker-select')?.value || workspaceLocalWorkerId();
+    const switchGeneration = _suiteWorkerSwitchGeneration;
     await loadSuitesForBrowserWorker(true, undefined, manual);
+    if (switchGeneration !== _suiteWorkerSwitchGeneration
+            || ($('suite-worker-select')?.value || workspaceLocalWorkerId()) !== targetWorkerId
+            || _browserSuitesWorkerId !== targetWorkerId) {
+        return false;
+    }
     renderTestSuiteBrowserList();
     const normalizedPreferredRoot = (preferredSuiteRoot || '').replace(/\/+$/, '');
     if (normalizedPreferredRoot) {

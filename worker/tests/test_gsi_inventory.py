@@ -5,7 +5,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from foundation.proc.command_result import CommandResult
+from worker.android_inspection import _product_mount_is_rw, validate_export_path
 from worker.device_actions import browse_directory, copy_image_into, flash_gsi
 from worker.suite_actions import scan_suites, suite_details
 
@@ -55,8 +58,6 @@ def test_copy_image_into_reports_size_and_sha256(tmp_path: Path) -> None:
 
 
 def test_copy_image_into_enforces_size_limit(tmp_path: Path) -> None:
-    import pytest
-
     source = tmp_path / "big.img"
     source.write_bytes(b"0" * 16)
     with pytest.raises(ValueError, match="staging limit"):
@@ -181,8 +182,6 @@ def test_worker_gsi_accepts_vendor_only_image(tmp_path: Path) -> None:
 
 
 def test_browse_directory_is_confined_to_allowed_roots(tmp_path: Path) -> None:
-    import pytest
-
     allowed = tmp_path / "allowed"
     (allowed / "inner").mkdir(parents=True)
     outside = tmp_path / "outside"
@@ -199,8 +198,6 @@ def test_browse_directory_is_confined_to_allowed_roots(tmp_path: Path) -> None:
 
 
 def test_copy_image_into_rejects_sources_outside_allowed_roots(tmp_path: Path) -> None:
-    import pytest
-
     allowed = tmp_path / "allowed"
     allowed.mkdir()
     source = allowed / "system.img"
@@ -237,9 +234,52 @@ def test_ats_gsi_execution_receipt_binds_bytes_and_target(tmp_path):
     receipt = validate_gsi_execution_receipt(result, hashes, False, "w:ABC", "1-2")
     assert receipt["targets"] == {"vendor": "boot"}
     assert receipt["verification"] == "fastboot_exit_confirmed"
-    import pytest
-
     with pytest.raises(ValueError, match="execution evidence"):
         validate_gsi_execution_receipt(result, hashes, True, "w:ABC", "1-2")
     with pytest.raises(ValueError, match="execution evidence"):
         validate_gsi_execution_receipt(result, hashes, False, "w:ABC", "1-3")
+
+
+def test_export_path_accepts_canonical_apk_path():
+    assert validate_export_path("/system/app/Settings/Settings.apk") == (
+        "/system/app/Settings/Settings.apk"
+    )
+
+
+@pytest.mark.parametrize("bad", [
+    "/system/app/x;reboot/x.apk",
+    "/system/app/$(reboot)/x.apk",
+    "/system/app/`id`/x.apk",
+    "/system/app/a b/x.apk",
+    "/system/app/a|b/x.apk",
+    "/system/app/a&b/x.apk",
+    "/system/app/a>b/x.apk",
+    "/system/app/*.apk",
+    "/system/app/it's/x.apk",
+])
+def test_export_path_rejects_shell_metacharacters(bad):
+    with pytest.raises(ValueError):
+        validate_export_path(bad)
+
+
+_MOUNT_OUTPUT_RW = "\n".join([
+    "/dev/block/by-name/system on /system type ext4 (ro,seclabel,relatime)",
+    "tmpfs on /product type tmpfs (rw,seclabel,relatime,size=...)",
+    "/dev/block/by-name/metadata on /metadata type ext4 (rw,seclabel,nosuid,nodev)",
+])
+
+
+def test_product_mount_is_rw_strips_parenthesized_options():
+    # 旧实现对 "(rw" 整串做成员判断恒为 False；必须剥括号后精确匹配。
+    assert _product_mount_is_rw(_MOUNT_OUTPUT_RW) is True
+
+
+def test_product_mount_is_rw_false_for_ro_product():
+    output = ("/dev/block/by-name/product on /product type ext4 "
+              "(ro,seclabel,relatime)")
+    assert _product_mount_is_rw(output) is False
+
+
+def test_product_mount_is_rw_no_product_mount():
+    output = "/dev/block/by-name/system on /system type ext4 (rw,seclabel)"
+    assert _product_mount_is_rw(output) is False

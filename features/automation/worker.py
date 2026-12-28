@@ -223,6 +223,21 @@ def poll_running_builds_sync(build_service: Any | None = None) -> int:
     return polled
 
 
+def _batch_stage_entry_times(
+    automation_service: Any, runs: list[dict[str, Any]], stage: str
+) -> dict[str, str] | None:
+    """Resolve stage entry timestamps in one batch query when supported by the service."""
+    batch_fn = getattr(automation_service, "first_stage_event_times", None)
+    if not callable(batch_fn) or not runs:
+        return None
+    try:
+        result = batch_fn([run["id"] for run in runs if run.get("id")], stage)
+        return result if isinstance(result, dict) else None
+    except Exception:
+        logger.debug("failed to batch-resolve %s entry times", stage, exc_info=True)
+        return None
+
+
 def sweep_waiting_device_timeouts(
     cfg: dict[str, Any],
     *,
@@ -232,23 +247,27 @@ def sweep_waiting_device_timeouts(
     auto_svc = automation_service or _resolve_services()[0]
     if auto_svc is None:
         return 0
-    timeout = cfg["waiting_device_timeout_seconds"]
+    runs = list(auto_svc.list_runs(status="waiting_device", limit=100))
+    batch_entries = _batch_stage_entry_times(auto_svc, runs, "waiting_device")
     cancelled = 0
-    for run in auto_svc.list_runs(status="waiting_device", limit=100):
+    for run in runs:
         timeout = run_options(run)['queue_timeout_seconds'] or cfg['waiting_device_timeout_seconds']
         # 从 waiting_device 状态进入事件开始计时，不受轮询刷新影响
-        entered_at = ""
-        try:
-            entered_at = next(
-                (
-                    event.get("created_at") or ""
-                    for event in auto_svc.list_events(run["id"])
-                    if event.get("stage") == "waiting_device"
-                ),
-                "",
-            )
-        except Exception:
-            logger.debug("failed to resolve waiting_device entry time", exc_info=True)
+        if batch_entries is not None:
+            entered_at = batch_entries.get(run["id"], "")
+        else:
+            entered_at = ""
+            try:
+                entered_at = next(
+                    (
+                        event.get("created_at") or ""
+                        for event in auto_svc.list_events(run["id"])
+                        if event.get("stage") == "waiting_device"
+                    ),
+                    "",
+                )
+            except Exception:
+                logger.debug("failed to resolve waiting_device entry time", exc_info=True)
         age = elapsed_seconds(entered_at or run.get("updated_at") or "")
         if age is not None and age > timeout:
             try:
@@ -262,21 +281,28 @@ def sweep_waiting_device_timeouts(
 
 
 def _stage_entry_age_seconds(
-    automation_service: Any, run: dict[str, Any], stage: str
+    automation_service: Any,
+    run: dict[str, Any],
+    stage: str,
+    *,
+    batch_entries: dict[str, str] | None = None,
 ) -> float | None:
     """返回当前阶段的停留时间，不受轮询事件影响。"""
-    entered_at = ""
-    try:
-        entered_at = next(
-            (
-                event.get("created_at") or ""
-                for event in automation_service.list_events(run["id"])
-                if event.get("stage") == stage
-            ),
-            "",
-        )
-    except Exception:
-        logger.debug("failed to resolve %s entry time", stage, exc_info=True)
+    if batch_entries is not None:
+        entered_at = batch_entries.get(run["id"], "")
+    else:
+        entered_at = ""
+        try:
+            entered_at = next(
+                (
+                    event.get("created_at") or ""
+                    for event in automation_service.list_events(run["id"])
+                    if event.get("stage") == stage
+                ),
+                "",
+            )
+        except Exception:
+            logger.debug("failed to resolve %s entry time", stage, exc_info=True)
     return elapsed_seconds(entered_at or run.get("updated_at") or "")
 
 
@@ -314,9 +340,11 @@ def sweep_active_stage_timeouts(
         ),
     )
     for stage, timeout, reason in stages:
-        for run in auto_svc.list_runs(status=stage, limit=500):
+        runs = list(auto_svc.list_runs(status=stage, limit=500))
+        batch_entries = _batch_stage_entry_times(auto_svc, runs, stage)
+        for run in runs:
             effective_timeout = (run_options(run)['execution_timeout_seconds'] if stage == 'test_running' else 0) or timeout
-            age = _stage_entry_age_seconds(auto_svc, run, stage)
+            age = _stage_entry_age_seconds(auto_svc, run, stage, batch_entries=batch_entries)
             if age is None or age <= effective_timeout:
                 continue
             try:
@@ -377,9 +405,9 @@ def run_maintenance_sync(
     if not _stale_swept:
         try:
             stale_sweep_once(cfg, automation_service=auto_svc, build_service=build_svc)
+            _stale_swept = True
         except Exception:
-            logger.exception("[AutomationWorker] stale sweep failed")
-        _stale_swept = True
+            logger.exception("[AutomationWorker] stale sweep failed; will retry on next tick")
 
     global _last_build_poll_at
     polled_builds = 0

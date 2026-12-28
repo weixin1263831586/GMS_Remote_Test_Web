@@ -34,7 +34,7 @@
 
 ## 自托管 Runner 实机字体验证
 
-`tests/runtime_ui/test_typography_rendered.py` 使用浏览器 `getComputedStyle()` 对 1440px 和 390px 页面字号进行验证，生成浏览器截图与 JSON 证据；`.github/workflows/onprem-typography-validation.yml` 通过 `ats-041055-64g` 自托管 Runner 运行。验证在临时隔离的测试实例中进行，不重启或写入生产服务，也不代表线上部署已升级到该分支。
+`tests/runtime_ui/test_typography_rendered.py` 使用浏览器 `getComputedStyle()` 对 1440px 和 390px 页面字号进行验证，生成浏览器截图与 JSON 证据；`.github/workflows/onprem-validation.yml`（`onprem-computed-fonts` job）通过 `ats-041055-64g` 自托管 Runner 运行。验证在临时隔离的测试实例中进行，不重启或写入生产服务，也不代表线上部署已升级到该分支。
 
 ## 动态页面与自动回归
 

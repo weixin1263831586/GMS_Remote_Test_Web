@@ -172,9 +172,40 @@ def _resolve_unified_firmware_transfer(
 
 
 @router.get("/api/burn/upload-progress")
-async def get_firmware_upload_progress(request: Request):
-    """Query firmware upload progress."""
+async def get_firmware_upload_progress(
+    request: Request,
+    transfer_id: str | None = Query(default=None),
+):
+    """Query firmware upload progress (unified CAS transfer_id or legacy client_id)."""
     client_id = runtime.get_client_id_from_request(request)
+
+    if transfer_id:
+        store = get_active_transfer_store()
+        try:
+            session = store.get_session(str(transfer_id).strip())
+        except ValueError:
+            session = None
+        principal = _transfer_principal_id(request, client_id)
+        if session is not None and session.can_read(principal):
+            total_size = int(session.size_bytes or 0)
+            uploaded_size = int(getattr(session, "received_bytes", 0) or 0)
+            if session.status == "completed" and total_size:
+                uploaded_size = total_size
+            progress = (
+                100
+                if session.status == "completed"
+                else (round(uploaded_size * 100 / total_size, 1) if total_size > 0 else 0)
+            )
+            return JSONResponse(content={
+                "in_progress": session.status != "completed",
+                "progress": progress,
+                "filename": session.filename,
+                "uploaded_size": uploaded_size,
+                "total_size": total_size,
+                "stage": "completed" if session.status == "completed" else "uploading_to_server",
+                "upload_id": session.transfer_id,
+                "transport": "unified_transfer",
+            })
 
     with runtime.global_state.firmware_upload_progress_lock:
         current_time = time.time()

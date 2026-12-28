@@ -48,7 +48,6 @@ def device_action_claim_payload(
         str(claim.get("device_key") or ""): claim
         for claim in repository.claims.list_active(owner_id=owner_id)
         if claim.get("source_type") == "cluster-reservation"
-        or str(claim.get("source_id") or "").startswith("reservation:")
     }
     borrowed = [owned[key] for key in device_ids if key in owned]
     records = list(borrowed)

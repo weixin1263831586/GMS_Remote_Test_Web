@@ -95,6 +95,84 @@ def sanitize_product_config(config: dict[str, Any]) -> dict[str, Any]:
                 for key in ("base_url", "endpoint"):
                     if key in provider:
                         provider[key] = ""
+    firmware_shares = result.get("firmware_shares")
+    if isinstance(firmware_shares, dict):
+        for key in ("default_host", "default_user", "default_path"):
+            if key in firmware_shares:
+                firmware_shares[key] = ""
+        if "hosts" in firmware_shares:
+            firmware_shares["hosts"] = {}
+    sdk_sources = result.get("sdk_sources")
+    if isinstance(sdk_sources, dict) and "providers" in sdk_sources:
+        sdk_sources["providers"] = []
+    smtp = result.get("smtp")
+    if isinstance(smtp, dict):
+        if "enabled" in smtp:
+            smtp["enabled"] = False
+        for key in (
+            "smtp_host",
+            "username",
+            "from_addr",
+            "sender_name",
+            "password",
+            "encrypted_password",
+        ):
+            if key in smtp:
+                smtp[key] = ""
+    ops_alerts = result.get("ops_alerts")
+    if isinstance(ops_alerts, dict):
+        if "enabled" in ops_alerts:
+            ops_alerts["enabled"] = False
+        for key in ("webhook_url", "email_to", "webhook_token_file"):
+            if key in ops_alerts:
+                ops_alerts[key] = ""
+    for list_key in ("vpn_gateways", "vpn_target", "wifi_profiles"):
+        if list_key in result:
+            result[list_key] = []
+    static_routes = result.get("static_routes")
+    if isinstance(static_routes, dict):
+        if "enabled" in static_routes:
+            static_routes["enabled"] = False
+        if "routes" in static_routes:
+            static_routes["routes"] = []
+    redmine_dashboard = result.get("redmine_dashboard")
+    if isinstance(redmine_dashboard, dict):
+        for key in ("dashboard_profiles", "project_profiles"):
+            if key in redmine_dashboard:
+                redmine_dashboard[key] = []
+        legacy_email = redmine_dashboard.get("email")
+        if isinstance(legacy_email, dict):
+            for key in (
+                "smtp_host",
+                "from_addr",
+                "username",
+                "password",
+                "encrypted_password",
+            ):
+                if key in legacy_email:
+                    legacy_email[key] = ""
+    wifi = result.get("wifi")
+    if isinstance(wifi, dict):
+        for key in ("ssid", "password"):
+            if key in wifi:
+                wifi[key] = ""
+    return result
+
+
+def sanitize_runtime_config(config: dict[str, Any]) -> dict[str, Any]:
+    """Remove deployment-specific origins, hosts, and credentials from runtime env JSON."""
+    result = sanitize_value(config)
+    for key in (
+        "GMS_ALLOWED_ORIGINS",
+        "TRUSTED_HOSTS",
+        "GMS_FORWARDED_ALLOW_IPS",
+        "GMS_AUTOMATION_OWNER_ID",
+        "GMS_HOST_TOOLS_JDK_URL",
+        "GMS_HOST_TOOLS_PLATFORM_URL",
+        "GMS_HOST_TOOLS_CA_CERT",
+    ):
+        if key in result:
+            result[key] = ""
     return result
 
 
@@ -123,6 +201,8 @@ def sanitize_named_config(path: Path, raw: Any) -> Any:
         return {"servers": [], "templates": []}
     if path.name == "cluster.json":
         return sanitize_cluster_config(raw if isinstance(raw, dict) else {})
+    if path.name == "runtime.json":
+        return sanitize_runtime_config(raw if isinstance(raw, dict) else {})
     return sanitize_value(raw)
 
 
@@ -130,6 +210,7 @@ def _example_for(path: Path) -> Path | None:
     """Find the grouped configuration template."""
     examples = {
         "config.json": "config.example.json",
+        "runtime.json": "runtime.example.json",
         "automation_profiles.json": "automation_profiles.example.json",
         "build_servers.json": "build_servers.example.json",
         "cluster.json": "cluster.example.json",

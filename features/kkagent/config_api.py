@@ -10,7 +10,7 @@ from foundation.config import config_manager
 from foundation.security.redaction import redact_sensitive_data
 from foundation.web.responses import error_response, success_response
 
-from .session import KKAGENT_BINARY
+from .runtime import KKAGENT_BINARY
 
 
 router = APIRouter()

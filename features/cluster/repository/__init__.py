@@ -122,7 +122,7 @@ class ClusterRepository(
         row = quarantined_outbox_head(self.db_path, seq=seq, expected_reason=reason)
         if row is None or row["kind"] != "cluster_job":
             return False
-        with self.connect() as conn:
+        with self._transaction() as conn:
             job = conn.execute(
                 "SELECT status, owner_id, actor_id FROM cluster_jobs WHERE id=?",
                 (str(row["task_id"]),),
@@ -169,7 +169,7 @@ class ClusterRepository(
         return result
 
     def delete_job(self, job_id: str) -> bool:
-        with self._lock, self.connect() as conn:
+        with self._lock, self._transaction() as conn:
             row = conn.execute("SELECT status FROM cluster_jobs WHERE id=?", (job_id,)).fetchone()
             if not row or row["status"] not in {"completed", "failed", "cancelled"}:
                 return False
@@ -256,7 +256,7 @@ class ClusterRepository(
             }
             if requested_keys != reservation_devices:
                 raise ValueError("test devices do not match the active reservation")
-            with self.connect() as conn:
+            with self._transaction() as conn:
                 anchors = self._reservation_claim_fences(conn, reservation_id)
             claim_records = self.claims.list_by_source(reservation_source)
             if (not anchors or set(anchors) != {
@@ -507,8 +507,7 @@ class ClusterRepository(
         claim_records = {
             item["device_key"]: item for item in data.get("_claim_records") or []
         }
-        with self._lock, self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._lock, self._write_transaction() as conn:
             self._expire_device_reservations(conn, now)
             worker = conn.execute("SELECT * FROM cluster_workers WHERE id=?", (worker_id,)).fetchone()
             if worker is None:
@@ -654,7 +653,7 @@ class ClusterRepository(
         return job
 
     def get_job(self, job_id: str) -> dict[str, Any] | None:
-        with self.connect() as conn:
+        with self._transaction() as conn:
             row = conn.execute("SELECT * FROM cluster_jobs WHERE id=?", (job_id,)).fetchone()
             if row is None:
                 return None
@@ -729,7 +728,7 @@ class ClusterRepository(
     def get_job_by_automation_run(self, automation_run_id: str) -> dict[str, Any] | None:
         if not automation_run_id or automation_run_id.startswith("agent-op:"):
             return None
-        with self.connect() as conn:
+        with self._transaction() as conn:
             row = conn.execute(
                 """SELECT id FROM cluster_jobs
                    WHERE json_extract(request_json, '$.automation_run_id')=?
@@ -746,7 +745,7 @@ class ClusterRepository(
         """
         if not request_key:
             return None
-        with self.connect() as conn:
+        with self._transaction() as conn:
             row = conn.execute(
                 """SELECT id FROM cluster_jobs
                    WHERE json_extract(request_json, '$.idempotency_key')=?
@@ -763,7 +762,7 @@ class ClusterRepository(
         owner_id: str = "",
         include_active: bool = False,
     ) -> list[dict[str, Any]]:
-        with self.connect() as conn:
+        with self._transaction() as conn:
             if owner_id and include_active:
                 rows = conn.execute(
                     """SELECT id FROM cluster_jobs
@@ -804,8 +803,7 @@ class ClusterRepository(
     ) -> int:
         """Append job logs. A presented generation must still own this attempt."""
         inserted = 0
-        with self._lock, self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._lock, self._write_transaction() as conn:
             if expected_generation is not None:
                 if not worker_id or not self._connection_generation_matches(
                     conn, worker_id, expected_generation,
@@ -833,7 +831,7 @@ class ClusterRepository(
         return inserted
 
     def list_events(self, job_id: str, after: int = -1, limit: int = 500) -> list[dict[str, Any]]:
-        with self.connect() as conn:
+        with self._transaction() as conn:
             rows = conn.execute("""SELECT * FROM cluster_job_events
                 WHERE job_id=? AND sequence>? ORDER BY sequence LIMIT ?""", (job_id, after, limit)).fetchall()
         result = []
@@ -869,8 +867,7 @@ class ClusterRepository(
     ) -> dict[str, Any] | None:
         """Store an artifact. A presented generation must still own this attempt."""
         artifact_id = f"artifact-{uuid.uuid4().hex}"
-        with self._lock, self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._lock, self._write_transaction() as conn:
             if expected_generation is not None:
                 worker_id = str(data.get("worker_id") or "")
                 if not worker_id or not self._connection_generation_matches(
@@ -905,21 +902,21 @@ class ClusterRepository(
         return dict(row) if row else None
 
     def recent_job_progress(self, job_id: str, attempt_id: str) -> list[dict[str, Any]]:
-        with self.connect() as conn:
+        with self._transaction() as conn:
             rows = conn.execute('''SELECT sequence,payload_json,created_at FROM cluster_job_events
                 WHERE job_id=? AND attempt_id=? AND event_type='module_progress'
                 ORDER BY sequence DESC LIMIT 1000''', (job_id, attempt_id)).fetchall()
         return [{**dict(row), 'payload': json.loads(row['payload_json'])} for row in reversed(rows)]
 
     def job_last_output_at(self, job_id: str, attempt_id: str) -> str:
-        with self.connect() as conn:
+        with self._transaction() as conn:
             row = conn.execute('''SELECT created_at FROM cluster_job_events
                 WHERE job_id=? AND attempt_id=? AND source IN ('stdout','stderr')
                 ORDER BY sequence DESC LIMIT 1''', (job_id, attempt_id)).fetchone()
         return str(row['created_at']) if row else ''
 
     def list_artifacts(self, job_id: str) -> list[dict[str, Any]]:
-        with self.connect() as conn:
+        with self._transaction() as conn:
             return [dict(row) for row in conn.execute(
                 "SELECT * FROM cluster_job_artifacts WHERE job_id=? ORDER BY created_at,filename",
                 (job_id,),
@@ -934,7 +931,7 @@ class ClusterRepository(
     ) -> dict[str, Any]:
         transfer_id = f"transfer-{uuid.uuid4().hex}"
         now = utc_now()
-        with self.connect() as conn:
+        with self._transaction() as conn:
             conn.execute(
                 """INSERT INTO cluster_transfers
                 (id,worker_id,transfer_type,owner_id,metadata_json,status,filename,
@@ -948,7 +945,7 @@ class ClusterRepository(
         return self.get_transfer(transfer_id) or {}
 
     def get_transfer(self, transfer_id: str) -> dict[str, Any] | None:
-        with self.connect() as conn:
+        with self._transaction() as conn:
             row = conn.execute(
                 "SELECT * FROM cluster_transfers WHERE id=?", (transfer_id,)
             ).fetchone()
@@ -985,14 +982,13 @@ class ClusterRepository(
             assignments = ",".join(f"{key}=?" for key, _ in fields)
             parameters = [value for _, value in fields] + [utc_now(), transfer_id]
             if expected_generation is None:
-                with self.connect() as conn:
+                with self._transaction() as conn:
                     conn.execute(
                         f"UPDATE cluster_transfers SET {assignments},updated_at=? WHERE id=?",
                         parameters,
                     )
             else:
-                with self._lock, self.connect() as conn:
-                    conn.execute("BEGIN IMMEDIATE")
+                with self._lock, self._write_transaction() as conn:
                     owner = conn.execute(
                         "SELECT worker_id FROM cluster_transfers WHERE id=?",
                         (transfer_id,),
@@ -1012,7 +1008,7 @@ class ClusterRepository(
 
     def fail_pending_transfer(self, transfer_id: str, error: str) -> None:
         """Record a failed export while the Worker transfer is still incomplete."""
-        with self.connect() as conn:
+        with self._transaction() as conn:
             conn.execute(
                 """UPDATE cluster_transfers SET status='failed',error=?,updated_at=?
                    WHERE id=? AND status IN ('created','uploading')""",

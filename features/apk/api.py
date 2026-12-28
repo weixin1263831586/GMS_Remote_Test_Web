@@ -118,7 +118,7 @@ async def upload_apk(
     owner_quota = _apk_owner_quota_bytes()
     if owner_quota > 0:
         used_bytes = await asyncio.to_thread(_owner_apk_disk_usage_bytes, owner_id)
-        incoming_bytes = int(getattr(session, 'total_size', 0) or 0)
+        incoming_bytes = int(getattr(session, 'size_bytes', 0) or 0)
         if used_bytes + incoming_bytes > owner_quota:
             return ApiResponse.error(
                 f'当前账号 APK 存储空间已达配额上限（{owner_quota // (1024 * 1024)}MB），请先清理旧分析任务',
@@ -137,18 +137,21 @@ async def upload_apk(
     if _task_id_in_use(task_id):
         return ApiResponse.error('Task ID already exists', status_code=409)
 
-    os.makedirs(task_dir, exist_ok=True)
+    def _prepare_task_dir() -> bool:
+        os.makedirs(task_dir, exist_ok=True)
+        with os.scandir(task_dir) as entries:
+            return any(entries)
+
     upload_lock = _get_apk_upload_lock(task_id)
     async with upload_lock:
         if _task_id_in_use(task_id):
             return ApiResponse.error('Task ID already exists', status_code=409)
-        with os.scandir(task_dir) as entries:
-            session_has_files = any(entries)
+        session_has_files = await asyncio.to_thread(_prepare_task_dir)
         if session_has_files:
             return ApiResponse.error('Upload session directory is not empty', status_code=409)
         try:
             await asyncio.to_thread(store.materialize_to, tid, Path(apk_path))
-            file_size = os.path.getsize(apk_path)
+            file_size = await asyncio.to_thread(os.path.getsize, apk_path)
         except FileNotFoundError:
             return ApiResponse.error('Transfer blob is missing', status_code=409)
         try:

@@ -60,9 +60,11 @@ def tracked_source_paths(suffixes: set[str]) -> list[Path]:
         if not name or name.startswith(THIRD_PARTY_PREFIXES):
             continue
         path = REPO_ROOT / name
+        if not path.is_file():
+            continue
         if path.suffix.lower() in suffixes:
             paths.append(path)
-        elif ".sh" in suffixes and not path.suffix and path.is_file():
+        elif ".sh" in suffixes and not path.suffix:
             with path.open("rb") as handle:
                 if handle.read(2) == b"#!":
                     paths.append(path)

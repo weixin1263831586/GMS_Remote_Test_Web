@@ -61,7 +61,7 @@ html[data-ui-type-root="devices"] .console-other-port button { font-size: var(--
 
 /* web/static/css/architecture-scenes.css */
 
-/* web/static/css/architecture-v2.css */
+/* web/static/css/architecture.css */
 
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-info-panel th { font-weight: var(--ui-type-weight-semibold); }
 

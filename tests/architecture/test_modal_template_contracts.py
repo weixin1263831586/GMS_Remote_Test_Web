@@ -1,5 +1,6 @@
 """Source contracts for the entire shell dialog catalog."""
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 
 from tests.contract.snapshot_tools import read_shell_fragment, read_shell_template
@@ -629,3 +630,127 @@ def test_fresh_minimized_window_scroll_reset_runs_after_visibility():
         assert source.index("modal.classList.add('show')") < source.index(
             "ModalLifecycle.prepareWindowOpen(modalId, restore)"
         ), path
+
+
+class _DialogStructure(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+        self.errors = []
+        self.ids = set()
+        self.actions = []
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if values.get("id"):
+            self.ids.add(values["id"])
+        if values.get("data-click"):
+            self.actions.append(values["data-click"])
+        if tag in {"div", "section", "form"}:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag not in {"div", "section", "form"}:
+            return
+        if not self.stack or self.stack[-1] != tag:
+            self.errors.append((tag, self.stack[-1] if self.stack else None))
+        else:
+            self.stack.pop()
+
+
+def test_ssh_dialog_keeps_actions_and_has_no_redundant_section_title():
+    markup = (DIALOGS / "username-detect.html").read_text(encoding="utf-8")
+    parsed = _DialogStructure()
+    parsed.feed(markup)
+    assert not parsed.errors and not parsed.stack
+    assert {
+        "username-detect-ip",
+        "username-detect-username",
+        "username-detect-password",
+        "username-detect-form",
+    } <= parsed.ids
+    assert "submitUsernameDetect" in parsed.actions
+    assert "closeUsernameDetectModal" in parsed.actions
+    assert 'aria-label="SSH 连接信息"' in markup
+    assert ">SSH 连接信息</h3>" not in markup
+
+
+def test_diagnosis_keeps_data_binding_ids_and_new_two_panel_structure():
+    markup = (DIALOGS / "report-diagnosis.html").read_text(encoding="utf-8")
+    parsed = _DialogStructure()
+    parsed.feed(markup)
+    assert not parsed.errors and not parsed.stack
+    assert {"report-diagnostic-summary", "report-diagnostic-result"} <= parsed.ids
+    assert {
+        "rerunReportDiagnosis",
+        "copyReportDiagnosis",
+        "minimizeReportDiagnosisWorkbench",
+        "closeReportDiagnosisWorkbench",
+    } <= set(parsed.actions)
+    assert 'aria-label="诊断摘要"' in markup
+    assert 'aria-label="诊断分析结果"' in markup
+
+
+def test_svg_framed_and_dynamic_dialogs_both_keep_borders():
+    css = (ROOT / "web/static/css/modal-tech-dialogs.css").read_text(encoding="utf-8")
+    assert ".modal-content.tech-dialog:not(:has(> .tech-frame))" in css
+    assert ".modal-content.tech-dialog:has(> .tech-frame)" in css
+    assert "border: 1px solid var(--ui-modal-border);" in css
+    assert "prefers-reduced-motion" in css
+
+
+def test_route_dialogs_reuse_wifi_icon():
+    wifi = (ROOT / "web/shell/dialogs/wifi.html").read_text(encoding="utf-8")
+    vpn = (ROOT / "web/static/js/pages/vpn-control.js").read_text(encoding="utf-8")
+    gerrit = (ROOT / "features/gerrit/ui/page.html").read_text(encoding="utf-8")
+    icon = "/static/icons/ui.svg#wifi"
+    assert icon in wifi
+    route = vpn[vpn.index("async function checkRouting("):]
+    assert icon in route
+    assert 'class="tech-title-glyph"' in route
+    assert '<h2 id="routeCheckModalTitle" class="modal-title">检查路由连通性</h2>' in gerrit
+    assert "<h3>📡 检查路由连通性</h3>" not in gerrit
+    assert icon in gerrit[gerrit.index('<div id="routeCheckModal"'):]
+
+
+def test_no_duplicate_vpn_route_header_wifi_path():
+    vpn = (ROOT / "web/static/js/pages/vpn-control.js").read_text(encoding="utf-8")
+    route = vpn[vpn.index("async function checkRouting("):]
+    header = route.split(
+        '<div class="modal-body modal-stack route-check-form tech-aligned-fields">', 1
+    )[0]
+    assert '<use href="/static/icons/ui.svg#wifi"></use>' in header
+    assert "M4.6 10.2a10 10 0 0 1 14.8 0" not in header
+
+
+def test_shared_dialog_assets_use_one_cache_version_per_resource():
+    from foundation.web.browser_assets import version_browser_assets
+
+    entrypoints = (
+        "web/shell/components/head.html",
+        "features/redmine/ui/page.html",
+        "features/redmine/ui/settings.html",
+        "features/gerrit/ui/page.html",
+        "features/cluster/ui/page.html",
+        "features/devices/ui/page.html",
+        "features/automation/ui/page.html",
+        "features/gms/radar/ui/page.html",
+    )
+    assets = (
+        "modal-tech-dialogs.css",
+        "modal-tech-cases.css",
+        "dialog-frame.js",
+        "modal-lifecycle.js",
+    )
+    versions = {asset: {} for asset in assets}
+    for relative in entrypoints:
+        source = version_browser_assets((ROOT / relative).read_text(encoding="utf-8"))
+        for asset in assets:
+            matches = re.findall(
+                rf"{re.escape(asset)}\?v=([A-Za-z0-9_.-]+)",
+                source,
+            )
+            assert len(matches) == 1, (relative, asset, matches)
+            versions[asset][relative] = matches[0]
+    for asset, entry_versions in versions.items():
+        assert len(set(entry_versions.values())) == 1, (asset, entry_versions)

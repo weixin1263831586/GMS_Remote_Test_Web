@@ -19,7 +19,9 @@ from foundation.devices.firmware_flash_policy import (
     format_rockusb_loader_listing_error,
     is_rockusb_ld_empty,
     parse_rockusb_ld_count,
+    parse_rockusb_ld_devices,
     parse_single_rockusb_location,
+    resolve_rockusb_target_location,
 )
 
 
@@ -40,6 +42,33 @@ def test_rockusb_ld_parsers_handle_ansi_counts_and_fail_closed() -> None:
     ambiguous = single.replace("(1)", "(2)")
     assert parse_rockusb_ld_count(ambiguous) == 2
     assert parse_single_rockusb_location(ambiguous) is None
+
+
+def test_resolve_rockusb_target_location_disambiguates_serial_and_fails_closed() -> None:
+    mixed = (
+        "List of rockusb connected(2)\n"
+        "DevNo=1\tVid=0x2207,Pid=0x350b,LocationID=27\tMode=Loader\tSerialNo=RK3588GMS1\n"
+        "DevNo=2\tVid=0x2207,Pid=0x350b,LocationID=16\tMode=Maskrom\tSerialNo=\n"
+    )
+    assert parse_rockusb_ld_devices(mixed) == [
+        {"location_id": "27", "mode": "loader", "serial": "RK3588GMS1"},
+        {"location_id": "16", "mode": "maskrom", "serial": ""},
+    ]
+    assert resolve_rockusb_target_location(mixed, serial="RK3588GMS1") == (True, "27", False)
+    assert resolve_rockusb_target_location(mixed, serial="OTHER") == (False, None, False)
+
+    no_serial_multi = (
+        "List of rockusb connected(2)\n"
+        "DevNo=1\tVid=0x2207,Pid=0x350a,LocationID=101\tMode=Loader\n"
+        "DevNo=2\tVid=0x2207,Pid=0x350a,LocationID=102\tMode=Loader\n"
+    )
+    assert resolve_rockusb_target_location(no_serial_multi, serial="RK3588GMS1") == (False, None, True)
+
+    wrong_single = (
+        "List of rockusb connected(1)\n"
+        "DevNo=1\tVid=0x2207,Pid=0x350b,LocationID=27\tMode=Loader\tSerialNo=RK3588GMS2\n"
+    )
+    assert resolve_rockusb_target_location(wrong_single, serial="RK3588GMS1") == (False, None, False)
 
 
 def test_upgrade_tool_stage_output_and_listing_error() -> None:

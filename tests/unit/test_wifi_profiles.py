@@ -144,6 +144,15 @@ def test_wifi_profiles_api_crud_and_sanitization(tmp_path: Path):
         assert "corp-secret" not in resp.text
         assert "lab-secret" not in resp.text
 
+        # Opt-in include_password=true returns saved passwords with Cache-Control: no-store
+        # for human sessions (used by the Connect Wi-Fi modal to prefill the masked field).
+        pwd_resp = client.get("/api/config/wifi-profiles", params={"include_password": "true"})
+        assert pwd_resp.status_code == 200
+        assert pwd_resp.headers.get("cache-control") == "no-store"
+        pwd_map = {item["ssid"]: item.get("password") for item in pwd_resp.json()["wifi_profiles"]}
+        assert pwd_map["Corp-WiFi"] == "corp-secret"
+        assert pwd_map["Lab-WiFi"] == "lab-secret"
+
         # Save a new profile via POST.
         post_resp = client.post(
             "/api/config/wifi-profiles",
@@ -169,6 +178,32 @@ def test_wifi_profiles_api_crud_and_sanitization(tmp_path: Path):
         assert all(item["ssid"] != "QA-Hotspot/5G" for item in del_resp.json()["wifi_profiles"])
 
 
+def test_wifi_profiles_include_password_rejects_agent_principal(tmp_path: Path, monkeypatch):
+    from features.auth import CurrentUser
+
+    monkeypatch.setenv("GMS_AUTH_REQUIRED", "true")
+    manager = _make_manager(tmp_path, {
+        "wifi": {"ssid": "Corp-WiFi", "password": "corp-secret"},
+    })
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def attach_agent(request, call_next):
+        request.state.current_user = CurrentUser(id="agent-1", username="bot", role="agent")
+        request.state.auth_method = "agent_token"
+        return await call_next(request)
+
+    app.include_router(config_router)
+    with patch("features.users.config_api.config_manager", manager), TestClient(app) as client:
+        sanitized = client.get("/api/config/wifi-profiles")
+        assert sanitized.status_code == 200
+        assert "corp-secret" not in sanitized.text
+
+        denied = client.get("/api/config/wifi-profiles", params={"include_password": "true"})
+        assert denied.status_code == 403
+        assert "corp-secret" not in denied.text
+
+
 def test_wifi_modal_and_ats_ui_combobox_contracts():
     wifi_html = Path("web/shell/dialogs/wifi.html").read_text(encoding="utf-8")
     assert 'id="wifi-ssid-combobox"' in wifi_html
@@ -176,6 +211,11 @@ def test_wifi_modal_and_ats_ui_combobox_contracts():
     assert 'id="wifi-ssid-toggle"' in wifi_html
     assert 'id="wifi-ssid-listbox"' in wifi_html
     assert 'id="wifi-profile-hint"' in wifi_html
+
+    devices_js = Path("web/static/js/pages/test-suite-browser-devices.js").read_text(encoding="utf-8")
+    assert "/api/config/wifi-profiles?include_password=1" in devices_js
+    assert "loadWifiProfiles({includePassword: true})" in devices_js
+    assert "已自动填充已存密码，可直接连接或修改更新。" in devices_js
 
     ats_html = Path("features/automation/ui/page.html").read_text(encoding="utf-8")
     assert 'list="automation-wifi-ssid-options"' in ats_html

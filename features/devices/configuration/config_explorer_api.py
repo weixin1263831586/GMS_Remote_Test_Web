@@ -279,7 +279,7 @@ async def api_explore(
         return error_response(str(e), status_code=400)
     except Exception:
         message = record_internal_error(logger, "查询配置资源", "config-explorer explore error")
-        return error_response(message, status_code=500)
+        return ApiError.internal(message).to_response()
 
     return success_response(
         data={

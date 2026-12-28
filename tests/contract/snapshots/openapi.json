@@ -9822,7 +9822,25 @@
     },
     "/api/burn/upload-progress": {
       "get": {
-        "description": "Query firmware upload progress.",
+        "description": "Query firmware upload progress (unified CAS transfer_id or legacy client_id).",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "transfer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Transfer Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -9831,6 +9849,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Get Firmware Upload Progress"
@@ -15040,7 +15068,19 @@
         "summary": "Delete Wifi Profile Api"
       },
       "get": {
-        "description": "Return all configured and historically connected Wi-Fi profiles (without plaintext passwords).",
+        "description": "Return all configured and historically connected Wi-Fi profiles.\n\nPasswords are omitted by default; authenticated human sessions may pass\n``include_password=true`` so the Connect Wi-Fi dialog can prefill the\nsaved password field.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_password",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Password",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -15049,6 +15089,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "List Wifi Profiles Api"
@@ -31032,6 +31082,54 @@
         "summary": "Patch Workspace Context"
       }
     },
+    "/api/utility-tools/load": {
+      "get": {
+        "description": "Return the calling user's utility tools state, falling back to environment defaults.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Load Utility Tools State"
+      }
+    },
+    "/api/utility-tools/save": {
+      "post": {
+        "description": "Persist the calling user's utility tools state into data/settings/user_utility_tools.json.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Save Utility Tools State"
+      }
+    },
+    "/api/utility-tools/save-defaults": {
+      "post": {
+        "description": "Persist environment-level default utility tools to configs/local/utility_tools.json.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Save Default Utility Tools Endpoint"
+      }
+    },
     "/api/vpn/connect": {
       "post": {
         "description": "连接VPN（使用nmcli），账号密码由 Ubuntu 主机 NetworkManager 管理",
@@ -31153,6 +31251,22 @@
           }
         },
         "summary": "Save User Tools"
+      }
+    },
+    "/api/websites/save-defaults": {
+      "post": {
+        "description": "Persist environment-level default websites to configs/local/websites.json.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Save Default Websites Endpoint"
       }
     },
     "/api/websites/sync": {

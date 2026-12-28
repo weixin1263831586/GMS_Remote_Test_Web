@@ -73,7 +73,7 @@ async def start_adb_forward(
         return error_response(f"{exc!s}. 请检查配置和参数是否正确。", status_code=502)
     except Exception:
         message = record_internal_error(logger, "启动 ADB 转发", "Error starting ADB forward")
-        return error_response(f"{message} 请检查配置和参数是否正确。", status_code=500)
+        return ApiError.internal(message).to_response()
 
 
 @router.post("/api/adb-forward/stop")
@@ -103,7 +103,7 @@ async def stop_adb_forward(
         return error_response(f"{exc!s}. 请检查配置和参数是否正确。", status_code=502)
     except Exception:
         message = record_internal_error(logger, "停止 ADB 转发", "Error stopping ADB forward")
-        return error_response(f"{message} 请检查配置和参数是否正确。", status_code=500)
+        return ApiError.internal(message).to_response()
 
 
 @router.post("/api/cluster/workers/{worker_id}/adb-proxy/pair-code")

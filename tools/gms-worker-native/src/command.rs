@@ -83,9 +83,11 @@ impl PipeReader {
 
 fn terminate(child: &mut std::process::Child, process_group: i32) {
     #[cfg(unix)]
-    unsafe {
-        // The child was placed in a dedicated process group before spawn.
-        libc::kill(-process_group, libc::SIGKILL);
+    if process_group > 0 {
+        unsafe {
+            // The child was placed in a dedicated process group before spawn.
+            libc::kill(-process_group, libc::SIGKILL);
+        }
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -126,7 +128,7 @@ pub fn run(
         .ok_or_else(|| NativeError::operation(format!("failed to capture {program} stderr")))?;
     let stdout_reader = PipeReader::spawn(stdout);
     let stderr_reader = PipeReader::spawn(stderr);
-    let process_group = child.id() as i32;
+    let process_group = i32::try_from(child.id()).unwrap_or(0);
     let remaining = deadline.saturating_duration_since(Instant::now());
     let status = match child.wait_timeout(remaining) {
         Err(error) => {

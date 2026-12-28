@@ -35,7 +35,7 @@ from foundation.net.outbound import UnsafeOutboundURL, resolve_outbound_target
 from foundation.net.outbound_aiohttp import pinned_http_session
 from foundation.observability.timestamps import try_parse_utc, utc_iso
 from foundation.task_runtime.tasks import run_owned_thread
-from foundation.web.error_model import record_internal_error
+from foundation.web.error_model import ApiError, record_internal_error
 from foundation.web.request_cancel import request_cancellation
 from foundation.web.responses import error_response, success_response
 
@@ -1118,7 +1118,9 @@ async def get_weekly_report_ai_summary(
     try:
         analyzer = factory()
     except Exception:
-        return error_response(record_internal_error(logger, "AI 分析器初始化失败", "factory failed"), status_code=500)
+        return ApiError.internal(
+            record_internal_error(logger, "AI 分析器初始化失败", "factory failed")
+        ).to_response()
 
     system_prompt = "你是资深 Android 系统工程师，擅长把零散的工单、代码提交、移植任务与 GMS 认证测试结果归纳成清晰的中文周报。"
     # 优先使用本地模型 glm_local；若未启用则回退到通用主 provider

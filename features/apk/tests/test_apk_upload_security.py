@@ -92,6 +92,24 @@ class ApkUploadSecurityTests(unittest.TestCase):
             self.assertEqual(oversized.status_code, 413)
             self.assertEqual(list(Path(tmp).rglob('*.apk')), [])
 
+    def test_enforces_owner_quota_including_incoming_session_size_bytes(self):
+        from features.apk import api as apk_api
+
+        tid = self._ingest('owner', 'app.apk', b'123456')
+        with (
+            TemporaryDirectory() as tmp,
+            patch.object(runtime, 'apk_upload_dir', tmp),
+            patch.object(apk_api, '_apk_owner_quota_bytes', return_value=10),
+            patch.object(apk_api, '_owner_apk_disk_usage_bytes', return_value=6),
+        ):
+            over_quota = self.client.post('/api/apk/upload', data={
+                'transfer_id': tid,
+                'upload_id': '00000000-0000-0000-0000-000000000013',
+                'file_name': 'app.apk',
+            })
+            self.assertEqual(over_quota.status_code, 413)
+            self.assertEqual(list(Path(tmp).rglob('*.apk')), [])
+
     def test_capacity_never_evicts_analyzing_task(self):
         existing_id = '00000000-0000-0000-0000-000000000004'
         runtime.global_state.apk_analysis_tasks[existing_id] = {

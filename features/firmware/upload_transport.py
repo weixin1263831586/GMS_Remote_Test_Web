@@ -179,7 +179,7 @@ async def upload_firmware_to_test_host(
                 last_percentage = percentage
                 last_update_time = now
 
-        thread.join(timeout=300)
+        await asyncio.to_thread(thread.join, 300)
         if thread.is_alive():
             cancel_event.set()
             raise ApiError.dependency_timeout('Firmware upload to test host timed out')
@@ -208,9 +208,13 @@ async def download_remote_firmware(ssh, remote_path: str, local_path: str) -> No
 
     def _get() -> None:
         sftp = open_bulk_sftp_channel(ssh)
+        target_dir = os.path.dirname(os.path.abspath(local_path)) or "."
+        os.makedirs(target_dir, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(dir=target_dir, prefix=".fw-", suffix=".part")
         try:
             total = int(sftp.stat(remote_path).st_size or 0)
-            with open(local_path, "wb") as destination:
+            with os.fdopen(fd, "wb") as destination:
+                fd = -1
                 if total > 0:
                     written = 0
                     with sftp.open(remote_path, "rb") as source:
@@ -223,7 +227,15 @@ async def download_remote_firmware(ssh, remote_path: str, local_path: str) -> No
                         )
                 else:
                     sftp.getfo(remote_path, destination)
+            os.replace(tmp_path, local_path)
+            tmp_path = ""
         finally:
+            if fd >= 0:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+            if tmp_path:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp_path)
             sftp.close()
 
     timeout_seconds = transfer_timeout_seconds()

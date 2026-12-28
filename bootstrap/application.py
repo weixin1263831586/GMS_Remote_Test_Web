@@ -351,7 +351,12 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                     for k in stale:
                         self._buckets.pop(k, None)
                     if len(self._buckets) >= 2048:
-                        self._buckets.clear()
+                        oldest = sorted(
+                            self._buckets.items(),
+                            key=lambda item: item[1][-1] if item[1] else 0.0,
+                        )[:256]
+                        for k, _ in oldest:
+                            self._buckets.pop(k, None)
                 bucket = deque()
                 self._buckets[key] = bucket
             while bucket and bucket[0] <= cutoff:

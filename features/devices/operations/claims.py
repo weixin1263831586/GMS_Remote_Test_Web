@@ -62,11 +62,7 @@ _BORROWABLE_SOURCE_TYPES = {"cluster-reservation", "local", "manual"}
 
 def _borrowable(claim: dict) -> bool:
     source_type = str(claim.get("source_type") or "")
-    if source_type in _BORROWABLE_SOURCE_TYPES:
-        return True
-    # Local test runs register cluster-source-like ids without source_type.
-    source_id = str(claim.get("source_id") or "")
-    return source_id.startswith("reservation:")
+    return source_type in _BORROWABLE_SOURCE_TYPES
 
 
 def _has_permission(user, permission: str) -> bool:

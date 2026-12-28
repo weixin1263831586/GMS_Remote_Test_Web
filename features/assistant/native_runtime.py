@@ -1,10 +1,10 @@
-"""Native AI runtime fallback for Personal Assistant when kkagent is unavailable.
+"""Native AI runtime for Personal Assistant via ``foundation.ai.ModelGateway``.
 
 Uses ``foundation.ai`` directly (OpenAI/Anthropic provider chain from
-``ai_models`` config) so the Personal Assistant can continue multi-step JSON
-planning even without the external ``kkagent`` CLI binary. Opt-in via
-``GMS_ASSISTANT_NATIVE_FALLBACK=1`` so deployments expecting deterministic
-rules-only fallback when ``kkagent`` is absent preserve existing behavior.
+``ai_models`` config) by default whenever a valid provider is configured, so
+the Personal Assistant runs natively without requiring the external ``kkagent``
+CLI binary. Set ``GMS_ASSISTANT_NATIVE_FALLBACK=0`` to explicitly disable the
+native runtime and fall back to deterministic rules only.
 """
 
 from __future__ import annotations
@@ -27,8 +27,8 @@ _NATIVE_SYSTEM_PROMPT = (
 
 
 def native_available() -> bool:
-    """Return True when native AI fallback is enabled and a valid provider is configured."""
-    if env_get("GMS_ASSISTANT_NATIVE_FALLBACK", "0").strip().lower() not in {"1", "true", "on"}:
+    """Return True when native AI runtime is not explicitly disabled and a provider is configured."""
+    if env_get("GMS_ASSISTANT_NATIVE_FALLBACK", "1").strip().lower() in {"0", "false", "off", "no"}:
         return False
     order, _ = provider_catalog()
     return bool(order)

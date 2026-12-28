@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "categories": {
+    "常用工具": [
+      {
+        "icon": "📦",
+        "title": "Gerrit Patch导出与导入",
+        "description": "从Gerrit导出patch并应用到本地Android源码，支持批量导出Change的patch文件到指定目录，也支持将patch应用到本地代码",
+        "tool_id": "gerrit-patch"
+      }
+    ],
+    "测试工具": []
+  },
+  "category_meta": {},
+  "hidden_builtins": [],
+  "hidden_categories": [],
+  "download_manifest": {}
+}

@@ -354,7 +354,7 @@ async def ping_route_test(request: Request):
     except Exception:
         # str(e) 可能内嵌 SSH 命令/主机名/网络路径，只进日志不回显。
         message = record_internal_error(logger, "Ping 路由测试", "Error in ping route test")
-        return error_response(message, status_code=500)
+        return ApiError.internal(message).to_response()
 
 
 @router.get("/api/vpn/connections", dependencies=_HUMAN_ONLY)

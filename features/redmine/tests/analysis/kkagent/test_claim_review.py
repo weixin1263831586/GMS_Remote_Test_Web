@@ -13,10 +13,11 @@ from features.redmine.analysis.kkagent.claim_review import (
     structured_review_actions,
     validate_review,
 )
-from features.redmine.analysis.kkagent.evidence_gate import evaluate_evidence_gate
-from features.redmine.analysis.kkagent.native_summary import native_summary_result
+from features.redmine.analysis.kkagent.evidence_gate import evaluate_evidence_gate, gate_errors
+from features.redmine.analysis.kkagent.native_summary import native_evidence_repair_prompt, native_summary_result
 from features.redmine.analysis.kkagent.preflight import McpHealthProbe
 from features.redmine.analysis.kkagent.trace import ToolTrace, consume_line
+from features.redmine.reference_recall import reference_check_summary
 from features.redmine.tests.analysis.kkagent.review_support import review_payload, review_trace
 from features.redmine.tests.analysis.kkagent.test_native_summary import ENTRY, complete_trace, final_trace
 
@@ -367,3 +368,219 @@ def test_review_findings_survive_an_incomplete_followup_round():
     merged = _merge_traces(trace, final_trace())
     assert merged.analysis_review_findings == trace.analysis_review_findings
     assert merged.to_summary()["analysis_review_findings"] == trace.analysis_review_findings
+
+
+# ---------------------------------------------------------------------------
+# Structural Markdown heading review (merged from test_heading_review.py)
+# ---------------------------------------------------------------------------
+
+HEADING_REPORT = (
+    "## 机制与归因证据（本会话直接核验）\n\n"
+    "已读取本次工单的证据，根因仍待验证。\n\n"
+    "## 剩余不确定性 / 不可得证据\n\n"
+    "实际构建属性尚待核实。"
+)
+
+
+def test_headings_and_separators_are_context_for_their_prose_without_losing_text():
+    report = "# 工单分析\n\n" + HEADING_REPORT + "\n\n---\n\n## 下一步\n\n读取实际构建属性。\n\n## 附录"
+    units = report_units(report)
+    assert len(units) == 3
+    assert "\n\n".join(unit["text"] for unit in units) == report
+    assert units[0]["text"].startswith("# 工单分析\n\n## 机制")
+    assert units[1]["text"].startswith("## 剩余不确定性")
+    assert units[-1]["text"].endswith("## 附录")
+
+
+def test_setext_headings_are_grouped_with_body_too():
+    units = report_units("诊断结论\n=====\n\n证据待补充。")
+    assert len(units) == 1 and units[0]["text"].endswith("证据待补充。")
+
+
+@pytest.mark.asyncio
+async def test_structural_headings_do_not_require_separate_content_evidence_or_a_rewrite(monkeypatch):
+    analyzer = KkAgentRedmineAnalyzer()
+    payload = review_payload(HEADING_REPORT, assessment="supported")
+    for receipt, unit in zip(payload["units"], report_units(HEADING_REPORT), strict=True):
+        if "\n" not in unit["text"] and unit["text"].startswith("#"):
+            receipt.update(evidence_ids=[], reason="标题，无事实断言")
+    stream = AsyncMock(side_effect=[
+        (complete_trace(report=HEADING_REPORT), _StreamFallback(), False),
+        (final_trace(report=json.dumps(payload)), _StreamFallback(), False),
+    ])
+    monkeypatch.setattr(analyzer, "_run_stream", stream)
+    monkeypatch.setattr("features.redmine.analysis.kkagent.analyzer.probe_kkagent_mcp_health",
+                        AsyncMock(return_value=McpHealthProbe(ok=True, skipped=True)))
+    outcome = await analyzer.analyze(SUMMARY_ENTRY)
+    assert outcome.ok and outcome.result["detailed_report"] == HEADING_REPORT
+    assert outcome.result["analysis_review"]["version"] == 2
+    assert len(outcome.result["claims"]) == 2
+    assert stream.await_count == 2
+
+
+def test_assertions_in_headings_still_require_causal_evidence():
+    report = "## 平台无责\n\n仅有一次 RSS 观测。"
+    trace = complete_trace(report=report)
+    result = native_summary_result(trace, SUMMARY_ENTRY)
+    payload = review_payload(report, assessment="supported", category="responsibility")
+    _review, errors = validate_review(payload, result, trace, SUMMARY_ENTRY)
+    assert any("correlation cannot confirm" in error for error in errors)
+    payload = review_payload(report, assessment="contradicted", category="responsibility")
+    assert any("contradicts evidence" in error for error in validate_review(payload, result, trace, SUMMARY_ENTRY)[1])
+
+
+@pytest.mark.parametrize("report", ["## 结论\n\n### 证据", "---"])
+def test_a_report_with_only_structure_cannot_be_published(report):
+    trace = complete_trace(report=report)
+    result = native_summary_result(trace, SUMMARY_ENTRY)
+    assert any("no substantive paragraphs" in error
+               for error in validate_review(review_payload(report), result, trace, SUMMARY_ENTRY)[1])
+
+
+def test_heading_like_code_is_not_exempt_from_evidence_requirements():
+    report = "```text\n## 平台无责\n```"
+    trace = complete_trace(report=report)
+    result = native_summary_result(trace, SUMMARY_ENTRY)
+    payload = review_payload(report, assessment="supported", refs=[])
+    assert any("no content-bearing evidence" in error
+               for error in validate_review(payload, result, trace, SUMMARY_ENTRY)[1])
+
+
+# ---------------------------------------------------------------------------
+# Official reference publication & revision budget (merged from test_reference_publication.py)
+# ---------------------------------------------------------------------------
+
+REFERENCE = "ref:mainline:security_patch:observed"
+OFFICIAL = {
+    "snapshot_id": "snap-123", "issue_id": 123, "coverage_complete": True,
+    "sources": {"security_patches": {"status": "matched", "items": [{
+        "reference": REFERENCE, "cve_id": "CVE-2026-58835", "mainline_module": "Bluetooth",
+        "version_note": "Fix ag/40830952 is included in the October Bluetooth module.",
+        "source_url": "https://example.com/official-release",
+    }]}},
+}
+OFFICIAL_SUMMARY_ENTRY = {**ENTRY, "output_style": "summary", "_official_reference_context": OFFICIAL}
+
+
+def official_trace(report):
+    trace = complete_trace(report=report)
+    trace.tool_calls.append(ToolTrace(
+        tool_name="gms_rt_redmine_references", tool_call_id="official", status="succeeded",
+        tool_input={"snapshot_id": "snap-123"}, reference_lookup=reference_check_summary(OFFICIAL),
+    ))
+    return trace
+
+
+def mock_stream(monkeypatch, analyzer, responses):
+    stream = AsyncMock(side_effect=[(trace, _StreamFallback(), False) for trace in responses])
+    monkeypatch.setattr(analyzer, "_run_stream", stream)
+    monkeypatch.setattr("features.redmine.analysis.kkagent.analyzer.probe_kkagent_mcp_health",
+                        AsyncMock(return_value=McpHealthProbe(ok=True, skipped=True)))
+    return stream
+
+
+def test_official_citation_accepts_the_actual_controller_evidence_id():
+    report = "Mainline 发布记录列出 Bluetooth 修复；设备是否集成仍待验证（EV-006）。"
+    trace = official_trace(report)
+    result = native_summary_result(trace, OFFICIAL_SUMMARY_ENTRY)
+    assert not any("omitted" in error for error in gate_errors(result["evidence_gate"], result))
+
+
+@pytest.mark.parametrize("citation", ["EV-005", "EV-0060", "EV-999"])
+def test_unrelated_or_invented_evidence_ids_do_not_satisfy_official_citations(citation):
+    report = f"Mainline 已检查（{citation}）。"
+    trace = official_trace(report)
+    gate = evaluate_evidence_gate(trace, OFFICIAL_SUMMARY_ENTRY)
+    assert any("omitted" in error for error in gate_errors(gate, {"detailed_report": report}))
+
+
+def test_another_issues_official_call_does_not_satisfy_this_issues_citation():
+    trace = official_trace("发布记录见 EV-007。")
+    trace.tool_calls.append(ToolTrace(
+        tool_name="gms_rt_redmine_references", status="succeeded", tool_call_id="other",
+        tool_input={"snapshot_id": "snap-other"}, reference_lookup=reference_check_summary(OFFICIAL),
+    ))
+    gate = evaluate_evidence_gate(trace, OFFICIAL_SUMMARY_ENTRY)
+    assert any("omitted" in error for error in gate_errors(gate, {"detailed_report": trace.final_event["message"]}))
+
+
+@pytest.mark.asyncio
+async def test_report_reference_gaps_are_repaired_before_claim_review(monkeypatch):
+    analyzer = KkAgentRedmineAnalyzer()
+    corrected = "官方发布记录列出修复，设备集成情况待验证（EV-006）。"
+    stream = mock_stream(monkeypatch, analyzer, [
+        official_trace("报告漏掉了官方资料。"), final_trace(report=corrected),
+        review_trace(corrected, refs=["EV-006"]),
+    ])
+    outcome = await analyzer.analyze(OFFICIAL_SUMMARY_ENTRY)
+    assert outcome.ok
+    assert "skeptical evidence reviewer" not in stream.await_args_list[1].args[0][-1]
+    assert "official" in stream.await_args_list[1].args[0][-1]
+    assert "ag/40830952" in stream.await_args_list[1].args[0][-1]
+    assert "skeptical evidence reviewer" in stream.await_args_list[2].args[0][-1]
+
+
+def test_review_and_repair_receive_queried_content_not_only_reference_metadata():
+    report = "是否已集成修复待验证（EV-006）。"
+    trace = official_trace(report)
+    result = native_summary_result(trace, OFFICIAL_SUMMARY_ENTRY)
+    for prompt in (
+        review_prompt(result, trace, OFFICIAL_SUMMARY_ENTRY),
+        native_evidence_repair_prompt([], trace.evidence_ledger(), official_references=OFFICIAL),
+    ):
+        assert OFFICIAL["sources"]["security_patches"]["items"][0]["version_note"] in prompt
+        assert "not proof" in prompt
+
+
+@pytest.mark.asyncio
+async def test_factual_revision_has_a_budget_after_output_repairs(monkeypatch):
+    analyzer = KkAgentRedmineAnalyzer()
+    bad = "SPL 声明保持 2026-10-01。"
+    fixed = "实际 SPL 未知，先读取构建的 security_patch 属性再确定复测条件。"
+    rejection = review_payload(bad)
+    rejection.update(status="needs_revision", findings=["SPL 尚未读取，不能预设实际声明值。"])
+    initial = complete_trace(report=bad)
+    initial.last_round_visible_output = False
+    empty = final_trace()
+    empty.last_round_visible_output = False
+    entry = {**ENTRY, "output_style": "summary"}
+    stream = mock_stream(monkeypatch, analyzer, [
+        initial, empty, final_trace(report=bad), final_trace(report=json.dumps(rejection)),
+        final_trace(report=fixed), review_trace(fixed),
+    ])
+    outcome = await analyzer.analyze(entry)
+    assert outcome.ok and outcome.result["detailed_report"] == fixed
+    assert outcome.trace["analysis_review_findings"] == []
+    assert "SPL 尚未读取" in stream.await_args_list[4].args[0][-1]
+    assert stream.await_count == 6
+
+
+@pytest.mark.asyncio
+async def test_repeated_factual_revision_is_bounded_and_never_published(monkeypatch):
+    analyzer = KkAgentRedmineAnalyzer()
+    bad = "SPL 保持未核实的日期。"
+    rejection = review_payload(bad)
+    rejection.update(status="needs_revision", findings=["实际 SPL 未核实。"])
+    responses = [complete_trace(report=bad), final_trace(report=json.dumps(rejection))]
+    for _ in range(2):
+        responses.append(final_trace(report=bad))
+    stream = mock_stream(monkeypatch, analyzer, responses)
+    outcome = await analyzer.analyze({**ENTRY, "output_style": "summary"})
+    assert not outcome.ok and "实际 SPL 未核实" in outcome.error
+    assert outcome.error_type == "claim_review_failed"
+    assert stream.await_count == 4
+
+
+@pytest.mark.asyncio
+async def test_new_report_does_not_inherit_an_older_reports_review_findings(monkeypatch):
+    analyzer = KkAgentRedmineAnalyzer()
+    trace = official_trace("旧报告")
+    trace.tool_calls = [call for call in trace.tool_calls if "sdk" not in call.tool_name]
+    trace.analysis_review_findings = ["旧报告预设了 SPL。"]
+    stream = AsyncMock(return_value=(final_trace(report="SPL 待核实，但未引用官方资料。"), _StreamFallback(), False))
+    monkeypatch.setattr(analyzer, "_run_stream", stream)
+    outcome, merged = await analyzer._repair({**OFFICIAL_SUMMARY_ENTRY, "subject": "BTS warning"}, trace,
+                                             trace.analysis_review_findings)
+    assert outcome is None
+    assert merged.analysis_review_findings == []
+    assert stream.await_count <= 4

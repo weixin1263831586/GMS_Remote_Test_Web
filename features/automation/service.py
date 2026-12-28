@@ -919,6 +919,9 @@ class AutomationService:
         self.get_run(run_id)
         return self.store.list_events(run_id)
 
+    def first_stage_event_times(self, run_ids: list[str], stage: str) -> dict[str, str]:
+        return self.store.first_stage_event_times(run_ids, stage)
+
     def list_system_events(
         self, run_id: str, *, level: str = '', query: str = '',
         limit: int = 100, offset: int = 0,

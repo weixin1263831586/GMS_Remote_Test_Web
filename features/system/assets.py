@@ -166,7 +166,7 @@ async def list_files(
         )
     except Exception:
         logger.exception("Error listing files")
-        return error_response('Internal server error', status_code=500)
+        return ApiError.internal('Internal server error').to_response()
 
 
 def _build_opengrok_search_url(base_url: str, project: str, query: str, full: bool) -> str:
@@ -322,14 +322,14 @@ async def proxy_favicon(
 
     if url and IconFetcher.is_local_static_url(url):
         local_path = IconFetcher.static_url_to_path(url)
-        if local_path and os.path.exists(local_path):
+        if local_path and await asyncio.to_thread(os.path.exists, local_path):
             icon_path = local_path
     elif url and IconFetcher.is_remote_url(url):
         fetcher = IconFetcher(timeout=timeout)
         try:
             icon_result = await fetcher.localize_icon_url(url)
             local_path = IconFetcher.static_url_to_path(icon_result.icon_url)
-            if icon_result.success and local_path and os.path.exists(local_path):
+            if icon_result.success and local_path and await asyncio.to_thread(os.path.exists, local_path):
                 icon_path = local_path
             else:
                 logger.debug(f"[FaviconProxy] Using fallback for {url}: {icon_result.error}")

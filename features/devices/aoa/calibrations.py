@@ -104,7 +104,7 @@ class AoaCalibrationStore(SqliteStore):
             raise ApiError.invalid_semantics("AOA calibration payload exceeds 65536 bytes")
         calibration_id = uuid.uuid4().hex
         now = utc_iso()
-        with self._lock, self.connect() as conn:
+        with self._lock, self._transaction() as conn:
             conn.execute("DELETE FROM aoa_calibrations WHERE owner_id=? AND match_key=?",
                          (owner_id, key))
             conn.execute(
@@ -123,7 +123,7 @@ class AoaCalibrationStore(SqliteStore):
     def list_calibrations(self, owner_id: str, include_all: bool = False) -> list[dict[str, Any]]:
         where = "" if include_all else "WHERE owner_id=?"
         values = () if include_all else (owner_id,)
-        with self.connect() as conn:
+        with self._transaction() as conn:
             rows = conn.execute(
                 f"SELECT * FROM aoa_calibrations {where}"
                 " ORDER BY created_at DESC, id", values).fetchall()
@@ -133,7 +133,7 @@ class AoaCalibrationStore(SqliteStore):
                         include_all: bool = False) -> dict[str, Any]:
         where = ("WHERE id=? " if include_all else "WHERE id=? AND owner_id=? ")
         values = (calibration_id,) if include_all else (calibration_id, owner_id)
-        with self.connect() as conn:
+        with self._transaction() as conn:
             row = conn.execute(f"SELECT * FROM aoa_calibrations {where}", values).fetchone()
         if row is None:
             raise ApiError.not_found("AOA 标定记录不存在")
@@ -141,7 +141,7 @@ class AoaCalibrationStore(SqliteStore):
 
     def delete_calibration(self, calibration_id: str, owner_id: str) -> None:
         self.get_calibration(calibration_id, owner_id)
-        with self._lock, self.connect() as conn:
+        with self._lock, self._transaction() as conn:
             conn.execute("DELETE FROM aoa_calibrations WHERE id=? AND owner_id=?",
                          (calibration_id, owner_id))
 
@@ -153,7 +153,7 @@ class AoaCalibrationStore(SqliteStore):
         只能降级为按轴估算并标记 unverified。
         """
         query_touch_mode = str(query_context.get("hid_touch_mode") or "")
-        with self.connect() as conn:
+        with self._transaction() as conn:
             rows = conn.execute(
                 "SELECT * FROM aoa_calibrations WHERE owner_id=? AND verified=1"
                 " ORDER BY created_at DESC, id", (owner_id,)).fetchall()

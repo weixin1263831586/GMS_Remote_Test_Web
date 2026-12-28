@@ -1,23 +1,31 @@
 // Shell 模块：服务器同步（从 shell.html 内联脚本尾部提取）。
 // ==================== 服务器同步功能 ====================
 let syncInProgress = false;
+let syncPending = false;
 
 async function syncToolsToServer() {
-    if (syncInProgress || !window.gmsPrivateStorageKey(CATEGORIES_STORAGE_KEY)) return;
+    if (!window.gmsPrivateStorageKey(CATEGORIES_STORAGE_KEY)) return;
+    if (syncInProgress) {
+        syncPending = true;
+        return;
+    }
 
     syncInProgress = true;
     try {
-        await window.GmsApi.requestJson('/api/websites/save', {
-            requireSuccess: true,
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                tools: categorizedTools,
-                timestamp: new Date().toISOString()
-            })
-        });
+        do {
+            syncPending = false;
+            await window.GmsApi.requestJson('/api/websites/save', {
+                requireSuccess: true,
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    tools: categorizedTools,
+                    timestamp: new Date().toISOString()
+                })
+            });
 
-        debugLog('[ToolsSync] Data synced to server successfully');
+            debugLog('[ToolsSync] Data synced to server successfully');
+        } while (syncPending);
     } catch (error) {
         console.error('[ToolsSync] Error syncing data to server:', error);
     } finally {
@@ -25,13 +33,46 @@ async function syncToolsToServer() {
     }
 }
 
+function canManageEnvShortcutDefaults() {
+    if (typeof state === 'undefined' || !state) return false;
+    if (!state.authRequired) return true;
+    const user = state.currentUser || state.lastConfirmedUser || {};
+    return user.role === 'admin';
+}
+
+function syncWebsitesDefaultsButtonVisibility() {
+    const container = document.getElementById('websites-save-defaults-group')
+        || document.getElementById('websites-save-defaults-btn');
+    if (container) container.hidden = !canManageEnvShortcutDefaults();
+}
+
+async function saveWebsitesAsEnvDefault() {
+    const btn = document.getElementById('websites-save-defaults-btn');
+    if (btn) btn.disabled = true;
+    try {
+        await window.GmsApi.requestJson('/api/websites/save-defaults', {
+            requireSuccess: true,
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tools: categorizedTools }),
+        });
+        showToast('已保存常用网址为环境默认配置（configs/local/websites.json）', 'success');
+    } catch (error) {
+        showToast('保存环境默认网址失败: ' + (error?.message || '未知错误'), 'error');
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+window.saveWebsitesAsEnvDefault = saveWebsitesAsEnvDefault;
+
 async function loadToolsFromServer(signal = window.GmsPageLifecycle.signalFor('websites')) {
+    syncWebsitesDefaultsButtonVisibility();
     try {
         const result = await window.GmsApi.requestJson('/api/websites/load', {signal});
         signal?.throwIfAborted();
 
         if (result.success && result.tools) {
-            debugLog('[ToolsSync] Data loaded from server:', result.last_updated);
+            debugLog('[ToolsSync] Data loaded from server:', result.source, result.last_updated);
 
             if (result.tools && Object.keys(result.tools).length > 0) {
                 categorizedTools = filterWebsiteOnlyTools(result.tools);

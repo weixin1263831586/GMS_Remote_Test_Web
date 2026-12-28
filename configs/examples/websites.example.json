@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "tools": {
+    "Google": [
+      {
+        "icon": "🔍",
+        "title": "Google",
+        "url": "https://www.google.com"
+      },
+      {
+        "icon": "📧",
+        "title": "Gmail",
+        "url": "https://gmail.com"
+      }
+    ],
+    "开发工具": [
+      {
+        "icon": "📦",
+        "title": "GitHub",
+        "url": "https://github.com"
+      }
+    ]
+  }
+}

@@ -147,9 +147,124 @@ function ut_getCategoryInfo(category) {
     return ut_categoryMeta[category] || UT_DEFAULT_CATEGORIES[category] || { icon: '📁', color: 'var(--text-muted)' };
 }
 
-function ut_loadToolsList() {
+let ut_syncInProgress = false;
+let ut_syncPending = false;
+
+function ut_syncDefaultsButtonVisibility() {
+    const container = document.getElementById('ut-save-defaults-group')
+        || document.getElementById('ut-save-defaults-btn');
+    if (!container) return;
+    const allowed = typeof canManageEnvShortcutDefaults === 'function'
+        ? canManageEnvShortcutDefaults()
+        : (typeof state !== 'undefined' && state && (!state.authRequired || (state.currentUser || state.lastConfirmedUser || {}).role === 'admin'));
+    container.hidden = !allowed;
+}
+
+function ut_buildStatePayload() {
+    return {
+        schema_version: 1,
+        categories: ut_categorizedTools || {},
+        category_meta: ut_categoryMeta || {},
+        hidden_builtins: [...ut_getHiddenBuiltins()],
+        hidden_categories: [...ut_getHiddenCategories()],
+    };
+}
+
+async function ut_syncToServer() {
+    if (!window.gmsPrivateStorageKey(UT_STORAGE_KEY)) return;
+    if (ut_syncInProgress) {
+        ut_syncPending = true;
+        return;
+    }
+    ut_syncInProgress = true;
+    try {
+        do {
+            ut_syncPending = false;
+            await window.GmsApi.requestJson('/api/utility-tools/save', {
+                requireSuccess: true,
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ state: ut_buildStatePayload() }),
+            });
+            debugLog('[UtilityToolsSync] State synced to server');
+        } while (ut_syncPending);
+    } catch (error) {
+        console.error('[UtilityToolsSync] Error syncing state to server:', error);
+    } finally {
+        ut_syncInProgress = false;
+    }
+}
+
+function ut_applyServerState(serverState) {
+    if (!serverState || typeof serverState !== 'object') return;
+    ut_categorizedTools = (serverState.categories && typeof serverState.categories === 'object')
+        ? serverState.categories
+        : {};
+    ut_categoryMeta = (serverState.category_meta && typeof serverState.category_meta === 'object')
+        ? serverState.category_meta
+        : {};
+    const hiddenBuiltins = Array.isArray(serverState.hidden_builtins)
+        ? serverState.hidden_builtins.filter(v => typeof v === 'string')
+        : [];
+    const hiddenCategories = Array.isArray(serverState.hidden_categories)
+        ? serverState.hidden_categories.filter(v => typeof v === 'string')
+        : [];
+    window.gmsWritePrivateStorage(UT_HIDDEN_BUILTINS_KEY, JSON.stringify(hiddenBuiltins));
+    window.gmsWritePrivateStorage(UT_HIDDEN_CATEGORIES_KEY, JSON.stringify(hiddenCategories));
+    ut_ensureBuiltInTools({ sync: false });
+    ut_saveCategories({ sync: false });
+    ut_renderToolsGrid();
+}
+
+async function ut_loadFromServer(hasLegacyLocal, signal = window.GmsPageLifecycle.signalFor('tools')) {
+    try {
+        const result = await window.GmsApi.requestJson('/api/utility-tools/load', { signal });
+        signal?.throwIfAborted();
+        if (!result || !result.success) return;
+
+        if (result.has_user_data && result.state) {
+            debugLog('[UtilityToolsSync] Loaded user state from server:', result.last_updated);
+            ut_applyServerState(result.state);
+            return;
+        }
+        if (hasLegacyLocal) {
+            debugLog('[UtilityToolsSync] Migrating legacy browser localStorage state to server');
+            void ut_syncToServer();
+            return;
+        }
+        if (result.state) {
+            debugLog('[UtilityToolsSync] Loaded environment default state:', result.source);
+            ut_applyServerState(result.state);
+        }
+    } catch (error) {
+        if (typeof isApiRequestCancelled === 'function' && isApiRequestCancelled(error, signal)) throw error;
+        console.error('[UtilityToolsSync] Error loading state from server:', error);
+    }
+}
+
+async function ut_saveAsEnvDefault() {
+    const btn = document.getElementById('ut-save-defaults-btn');
+    if (btn) btn.disabled = true;
+    try {
+        await window.GmsApi.requestJson('/api/utility-tools/save-defaults', {
+            requireSuccess: true,
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ state: ut_buildStatePayload() }),
+        });
+        showToast('已保存常用工具为环境默认配置（configs/local/utility_tools.json）', 'success');
+    } catch (error) {
+        showToast('保存环境默认工具失败: ' + (error?.message || '未知错误'), 'error');
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+window.ut_saveAsEnvDefault = ut_saveAsEnvDefault;
+
+function ut_loadToolsList(signal = window.GmsPageLifecycle.signalFor('tools')) {
     if (!window.gmsPrivateStorageKey(UT_STORAGE_KEY)) return;
     initToolsPageBody('tools');
+    ut_syncDefaultsButtonVisibility();
     try {
         ut_categoryMeta = JSON.parse(window.gmsReadPrivateStorage(UT_CATEGORY_META_KEY) || '{}') || {};
     } catch (e) {
@@ -158,36 +273,41 @@ function ut_loadToolsList() {
     }
 
     const stored = window.gmsReadPrivateStorage(UT_STORAGE_KEY);
+    let hasLegacyLocal = false;
     if (stored) {
         try {
             ut_categorizedTools = JSON.parse(stored);
-            ut_ensureBuiltInTools();
+            hasLegacyLocal = true;
+            ut_ensureBuiltInTools({ sync: false });
             ut_renderToolsGrid();
-            return;
-        } catch (e) { console.error('加载常用工具数据失败:', e); }
+        } catch (e) {
+            console.error('加载常用工具数据失败:', e);
+        }
     }
-    // 默认数据
-    ut_categorizedTools = {
-        '常用工具': [
-            {
-                icon: '📦',
-                title: '共享固件',
-                description: '登记编译服务器上的固件路径，其他客户端可直接从远端主机流式下载',
-                action: 'shareFirmware',
-                builtin_id: 'builtin-share-firmware'
-            },
-            {
-                icon: '📦',
-                title: 'Gerrit Patch导出与导入',
-                description: '从Gerrit导出patch并应用到本地Android源码，支持批量导出Change的patch文件到指定目录，也支持将patch应用到本地代码',
-                tool_id: 'gerrit-patch'
-            }
-        ],
-        '测试工具': []
-    };
-    ut_ensureBuiltInTools();
-    ut_saveCategories();
-    ut_renderToolsGrid();
+    if (!hasLegacyLocal) {
+        // 默认数据（服务端返回前先展示基础入口，避免首屏闪烁）
+        ut_categorizedTools = {
+            '常用工具': [
+                {
+                    icon: '📦',
+                    title: '共享固件',
+                    description: '登记编译服务器上的固件路径，其他客户端可直接从远端主机流式下载',
+                    action: 'shareFirmware',
+                    builtin_id: 'builtin-share-firmware'
+                },
+                {
+                    icon: '📦',
+                    title: 'Gerrit Patch导出与导入',
+                    description: '从Gerrit导出patch并应用到本地Android源码，支持批量导出Change的patch文件到指定目录，也支持将patch应用到本地代码',
+                    tool_id: 'gerrit-patch'
+                }
+            ],
+            '测试工具': []
+        };
+        ut_ensureBuiltInTools({ sync: false });
+        ut_renderToolsGrid();
+    }
+    return ut_loadFromServer(hasLegacyLocal, signal);
 }
 
 const UT_HIDDEN_BUILTINS_KEY = 'gms_utility_tools_hidden_builtins';
@@ -209,6 +329,7 @@ function ut_setCategoryHidden(category, hidden) {
     if (hidden) categories.add(category);
     else categories.delete(category);
     window.gmsWritePrivateStorage(UT_HIDDEN_CATEGORIES_KEY, JSON.stringify([...categories]));
+    void ut_syncToServer();
 }
 
 function ut_getHiddenBuiltins() {
@@ -225,7 +346,7 @@ function ut_hideBuiltin(builtinId) {
     window.gmsWritePrivateStorage(UT_HIDDEN_BUILTINS_KEY, JSON.stringify([...hidden]));
 }
 
-function ut_ensureBuiltInTools() {
+function ut_ensureBuiltInTools({ sync = true } = {}) {
     let changed = false;
     const hidden = ut_getHiddenBuiltins();
     const hiddenCategories = ut_getHiddenCategories();
@@ -250,12 +371,15 @@ function ut_ensureBuiltInTools() {
             }
         });
     });
-    if (changed) ut_saveCategories();
+    if (changed) ut_saveCategories({ sync });
 }
 
-function ut_saveCategories() {
+function ut_saveCategories({ sync = true } = {}) {
     window.gmsWritePrivateStorage(UT_STORAGE_KEY, JSON.stringify(ut_categorizedTools));
     window.gmsWritePrivateStorage(UT_CATEGORY_META_KEY, JSON.stringify(ut_categoryMeta));
+    if (sync) {
+        void ut_syncToServer();
+    }
 }
 
 function ut_renderToolsGrid() {

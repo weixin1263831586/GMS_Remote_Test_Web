@@ -114,9 +114,9 @@ bootstrap/           →  foundation/ / features/
 - **`tests/architecture/`**：上节的静态架构门禁。
 - **`tests/integration/`、`tests/e2e/`、`tests/reliability/`、`tests/soak/`**：
   启动装配、前端交互与稳定性/耐久测试。
-- **Agent 包与生成树分开跑**：`agent/gms-remote-test/tests`（源码）与
-  `plugins/gms-remote-test/tests`（生成载荷）必须在**独立 pytest 进程**中分别
-  运行，随后执行 `tools/scripts/agent/release.py --check` 与秘密扫描。参考
+- **Agent 包测试独立跑**：`agent/gms-remote-test/tests`（唯一源码测试根，不再镜像复制到
+  `plugins/gms-remote-test/tests`）须在**独立 pytest 进程**中运行，随后执行
+  `tools/scripts/agent/release.py --check` 与秘密扫描。参考
   `agent/gms-remote-test/skill/references/project-map.md` 的测试路由表。
 
 `conftest.py` 在应用导入前设置测试环境（`GMS_SKIP_RUNTIME_ENV=1`、

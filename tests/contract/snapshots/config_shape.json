@@ -162,6 +162,17 @@
   "sidebar_visible_pages": [
     "str"
   ],
+  "smtp": {
+    "enabled": "bool",
+    "encrypted_password": "str",
+    "from_addr": "str",
+    "sender_name": "str",
+    "smtp_host": "str",
+    "smtp_port": "int",
+    "use_ssl": "bool",
+    "use_tls": "bool",
+    "username": "str"
+  },
   "static_routes": {
     "enabled": "bool",
     "routes": [

@@ -14,7 +14,7 @@ Mapping (source → generated):
     manifests/kk.plugin.json   → plugins/gms-remote-test/kk.plugin.json
     manifests/kimi.plugin.json → plugins/gms-remote-test/kimi.plugin.json
     manifests/codex.plugin.json→ plugins/gms-remote-test/.codex-plugin/plugin.json
-    tests/*                  → plugins/gms-remote-test/tests/*
+    (tests/* stay in agent/gms-remote-test/tests/ — not mirrored into plugin payload)
     templates/README.md → plugins/gms-remote-test/README.md
     (the payload README is a distribution template, never an AGENTS.md under
     the canonical docs/ tree)
@@ -277,11 +277,7 @@ def main() -> int:
     sync_one(manifest_files["kk"], plugin_dir / rel_plugin("kk.plugin.json"), content=rendered_manifests["kk"])
     sync_one(manifest_files["kimi"], plugin_dir / rel_plugin("kimi.plugin.json"), content=rendered_manifests["kimi"])
     sync_one(manifest_files["codex"], plugin_dir / rel_plugin(".codex-plugin", "plugin.json"), content=rendered_manifests["codex"])
-    # tests/*
-    for source in sorted(tests.rglob("*")):
-        if not source.is_file() or "__pycache__" in source.parts:
-            continue
-        sync_one(source, plugin_dir / rel_plugin("tests", source.relative_to(tests).as_posix()))
+    # tests/* remain solely under agent/gms-remote-test/tests/ (not mirrored into plugin payload).
     # docs → plugin root. Both payload docs are sourced from templates/ so
     # the canonical tree never carries files that look like generated-plugin
     # instructions (they would override the root AGENTS.md for Codex/Kimi

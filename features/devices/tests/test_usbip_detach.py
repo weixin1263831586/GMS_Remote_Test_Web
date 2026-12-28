@@ -7,9 +7,18 @@ that was never released.
 
 from __future__ import annotations
 
+import contextlib
+import os
+import types
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from features.auth import CurrentUser
+from features.devices.usbip import install_api as usbip_install_api
 from features.devices.usbip import manager as usbip
 from foundation.proc.command_result import CommandResult
 
@@ -557,6 +566,7 @@ class ForceDisconnectClaimReleaseTests(unittest.TestCase):
                 "generation": 3,
                 "owner_id": "user-1",
                 "username": "hcq",
+                "source_id": "local-gsi-flash:1",
                 "source_type": "local-gsi-flash",
             },
             # 同一 device_key 重复条目应去重，避免重复释放。
@@ -567,11 +577,16 @@ class ForceDisconnectClaimReleaseTests(unittest.TestCase):
                 "generation": 3,
                 "owner_id": "user-1",
                 "username": "hcq",
+                "source_id": "local-gsi-flash:1",
                 "source_type": "local-gsi-flash",
             },
         ]
         with (
-            patch.object(claims.device_lock_manager.registry, "force_release") as force_release_mock,
+            patch.object(
+                claims.device_lock_manager.registry,
+                "force_release",
+                return_value=records[0],
+            ) as force_release_mock,
             patch.object(claims, "audit_device_operation") as audit_mock,
         ):
             released = claims.force_release_conflicting_claims(
@@ -580,7 +595,10 @@ class ForceDisconnectClaimReleaseTests(unittest.TestCase):
                 reason="usbip force disconnect (hcq@10.99.99.99)",
             )
 
-        force_release_mock.assert_called_once_with("ats-worker-controller:RK3588GMS1")
+        force_release_mock.assert_called_once_with(
+            "ats-worker-controller:RK3588GMS1",
+            expected_claim=records[0],
+        )
         audit_mock.assert_called_once_with(
             request,
             "usbip-force-disconnect-release",
@@ -727,6 +745,104 @@ class ForceDisconnectClaimReleaseTests(unittest.TestCase):
                 "username": "hcq",
             }],
         )
+
+
+# --- Merged from test_usbip_adb_readiness.py ---
+
+class _StubSSHManager:
+    def __init__(self, results):
+        self._results = list(results)
+        self.commands = []
+
+    def execute_command(self, ssh, command, timeout=30, get_pty=False):
+        self.commands.append(command)
+        return self._results.pop(0)
+
+
+class WaitForAdbSerialReadyTests(unittest.TestCase):
+    def test_returns_ready_when_adb_reports_device(self):
+        stub = _StubSSHManager([
+            CommandResult(),
+            CommandResult(stdout="device\n", code=0),
+            CommandResult(stdout="ready\n", code=0),
+        ])
+        manager = types.SimpleNamespace(ssh_manager=stub)
+        with patch.object(usbip, "usbip_manager", manager):
+            result = usbip.wait_for_adb_serial_ready(object(), "RK3562GMS7", timeout=10)
+
+        self.assertEqual(result, {"ready": True})
+        self.assertEqual(stub.commands[1], "adb -s RK3562GMS7 get-state")
+
+    def test_reports_state_and_devices_when_not_ready(self):
+        stub = _StubSSHManager([
+            CommandResult(),
+            CommandResult(stdout="offline\n", code=1),
+        ])
+        manager = types.SimpleNamespace(ssh_manager=stub)
+        with patch.object(usbip, "usbip_manager", manager):
+            result = usbip.wait_for_adb_serial_ready(object(), "RK3562GMS7", timeout=0)
+
+        self.assertFalse(result["ready"])
+        self.assertEqual(result["state"], "")
+        self.assertEqual(result["devices"], "offline")
+
+
+# --- Merged from test_usbip_install_authorization.py ---
+
+class UsbipInstallAuthorizationTests(unittest.TestCase):
+    def setUp(self):
+        self.manager = MagicMock()
+        self.manager.install_usbipd.return_value = {"success": True, "running": True}
+        self.app = FastAPI()
+
+        @self.app.middleware("http")
+        async def authenticate(request, call_next):
+            if self.role:
+                request.state.current_user = CurrentUser(
+                    id="test", username="test", role=self.role,
+                    extra_permissions=frozenset({"devices.lease"}),
+                )
+                request.state.auth_method = self.method
+                request.state.is_elevated = self.elevated
+            return await call_next(request)
+
+        self.role = None
+        self.method = "session"
+        self.elevated = False
+        self.app.include_router(usbip_install_api.router)
+        self.client = TestClient(self.app)
+
+    def _install(self):
+        runtime = SimpleNamespace(
+            config_manager=SimpleNamespace(load_config=lambda: {"usbip_device_host": "admin@192.0.2.10"}),
+            get_client_id_from_request=lambda _request: "client-a",
+            resolve_tailscale_device_host=lambda _request, _client: (None, None),
+        )
+        with patch.object(usbip_install_api, "runtime", runtime), \
+                patch.object(usbip_install_api, "usbip_manager", self.manager), \
+                patch.object(usbip_install_api, "find_device_host_password", return_value=""), \
+                patch.object(usbip_install_api, "DeviceSSHConnection", lambda _config: contextlib.nullcontext(MagicMock())):
+            return self.client.post("/api/usbip/install")
+
+    def test_unauthenticated_or_unauthorized_callers_are_rejected(self):
+        with patch.dict(os.environ, {"GMS_AUTH_REQUIRED": "true"}):
+            for role, method, elevated, expected in (
+                (None, "session", False, 401),
+                ("user", "session", False, 403),
+                ("user", "agent_token", True, 403),
+                ("admin", "agent_token", True, 403),
+            ):
+                with self.subTest(role=role, method=method, elevated=elevated):
+                    self.role, self.method, self.elevated = role, method, elevated
+                    self.assertEqual(self._install().status_code, expected)
+        self.manager.install_usbipd.assert_not_called()
+
+    def test_admin_installs_without_second_elevation_on_the_authorized_host(self):
+        self.role, self.method, self.elevated = "admin", "session", False
+        response = self._install()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["success"])
+        self.assertEqual(self.manager.install_usbipd.call_count, 1)
 
 
 if __name__ == "__main__":

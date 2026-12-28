@@ -105,10 +105,26 @@ def _is_path_under(path: str, root: str) -> bool:
 def _is_registered_report_file_path(
     path: str,
     request: Request,
+    *,
+    selected_report: dict[str, Any] | None = None,
 ) -> bool:
     if not path:
         return False
     principal = require_authenticated_user(request)
+    if selected_report is not None and can_access_report(request, selected_report):
+        result_dir = selected_report.get("result_dir")
+        if result_dir and _is_path_under(path, result_dir):
+            return True
+        run_folder = tradefed_result_folder_name(
+            report_display_name(selected_report),
+            selected_report.get("source_timestamp"),
+            selected_report.get("timestamp"),
+        )
+        if result_dir and run_folder:
+            android_suite_dir = os.path.dirname(os.path.dirname(result_dir))
+            logs_dir = os.path.join(android_suite_dir, "logs", run_folder)
+            if _is_path_under(path, logs_dir):
+                return True
     for report in test_report_db.get_reports(
         limit=500,
         owner_id=None if principal.role == "admin" else principal.resource_owner_id,
@@ -728,7 +744,7 @@ async def download_report(
                     )
 
             report_dir = report.get("result_dir")
-            if not report_dir or not os.path.exists(report_dir):
+            if not report_dir or not await asyncio.to_thread(os.path.exists, report_dir):
                 logger.error("[DOWNLOAD] Report directory not found")
                 return error_response("Report directory not found", 404)
 
@@ -739,7 +755,7 @@ async def download_report(
                 report_timestamp,
             ) or report_timestamp
             logs_dir = os.path.join(android_suite_dir, "logs", run_folder)
-            has_logs = os.path.exists(logs_dir)
+            has_logs = await asyncio.to_thread(os.path.exists, logs_dir)
 
             if file:
                 relative = str(file or "").strip().replace("\\", "/")
@@ -755,7 +771,15 @@ async def download_report(
                 # read; raw additionally bounds the served bytes to the exact
                 # result/logs root of the report selected here, so a symlinked
                 # or sibling report directory cannot widen it.
-                if not _is_registered_report_file_path(candidate, request) or not os.path.isfile(candidate):
+                def _verify_candidate() -> bool:
+                    return (
+                        _is_registered_report_file_path(
+                            candidate, request, selected_report=report
+                        )
+                        and os.path.isfile(candidate)
+                    )
+
+                if not await asyncio.to_thread(_verify_candidate):
                     return error_response("Report file not found", 404)
                 return await _read_selected_member(
                     report, report_timestamp, relative, candidate, root, principal, raw=raw,

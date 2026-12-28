@@ -1824,8 +1824,9 @@ BUSID  VID:PID    DEVICE                                                        
                 ]["device_serials"],
                 ["RK3576GMS1"],
             )
+            self.assertNotIn("usbip_devices_source", runtime_config)
             self.assertEqual(
-                runtime_config["usbip_devices_source"]["RK3576GMS1"]["source"],
+                global_state.usbip_devices_source["RK3576GMS1"]["source"],
                 "hcq@172.16.14.66",
             )
         finally:

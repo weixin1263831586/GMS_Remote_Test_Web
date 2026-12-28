@@ -1,11 +1,23 @@
-name: Audit on-prem repository and live feature validation
+name: Audit on-prem repository, inventory, policy and live validation
 
 on:
   push:
     # Audit and UI review branches validate every module change, not only
     # edits to the audit scripts. Runner jobs are independent of CI jobs.
-    branches: ['audit/**', 'ui/**']
+    branches: ['main', 'audit/**', 'ui/**']
   workflow_dispatch:
+    inputs:
+      suite:
+        description: "Audit validation suite to run"
+        required: false
+        type: choice
+        default: all
+        options:
+          - all
+          - repository-regression
+          - live-on-host
+          - inventory-and-contracts
+          - external-policy-live
 
 permissions:
   contents: read
@@ -15,7 +27,49 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  inventory-and-contracts:
+    name: Current repository integrity and contracts audit
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      inputs.suite == 'all' ||
+      inputs.suite == 'inventory-and-contracts'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: "3.11"
+      - name: Audit every tracked file and write evidence
+        run: |
+          python tools/scripts/maintenance/audit_repository_inventory.py \
+            --output artifacts/current-repo-audit --strict
+      - name: Install test dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
+      - name: Verify CodeSearch MCP subprocess bounds
+        run: make codesearch-check PY=python
+      - name: Verify architecture, contracts, documentation and diagrams
+        run: |
+          python -m pytest tests/architecture tests/contract -q \
+            --junitxml=artifacts/current-repo-audit/contracts.xml
+      - name: Upload repository audit and contract results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: current-repo-audit-${{ github.run_number }}
+          path: artifacts/current-repo-audit/
+          if-no-files-found: warn
+          retention-days: 7
+
   repository-regression:
+    name: Full repository regression
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      inputs.suite == 'all' ||
+      inputs.suite == 'repository-regression'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -84,6 +138,12 @@ jobs:
           test "$(cat "$RUNNER_TEMP/gms-full-regression.exit")" = 0
 
   live-on-host:
+    name: Live read-only on-host feature validation
+    if: >-
+      (github.event_name == 'push' &&
+        (startsWith(github.ref, 'refs/heads/audit/') || startsWith(github.ref, 'refs/heads/ui/'))) ||
+      (github.event_name == 'workflow_dispatch' &&
+        (inputs.suite == 'all' || inputs.suite == 'live-on-host'))
     runs-on: [self-hosted, linux, x64]
     timeout-minutes: 20
     steps:
@@ -170,3 +230,59 @@ jobs:
           set -euo pipefail
           test -s "$RUNNER_TEMP/gms-live-modules.exit"
           test "$(cat "$RUNNER_TEMP/gms-live-modules.exit")" = 0
+
+  external-policy-public-cdd:
+    name: External policy knowledge live validation (public CDD)
+    if: >-
+      github.repository == 'weixin1263831586/GMS_Remote_Test_Web' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/audit/')) ||
+       (github.event_name == 'workflow_dispatch' && (inputs.suite == 'all' || inputs.suite == 'external-policy-live')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.10'
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Test isolated indexes against public CDD
+        shell: bash
+        env:
+          GMS_EXTERNAL_POLICY_LIVE: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/external-policy.XXXXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          export GMS_DATA_ROOT="$scratch/data"
+          python3 -m pytest -q -s \
+            features/knowledge/tests/test_web_sources.py features/knowledge/tests/test_web_sources_live.py \
+            features/knowledge/tests/test_policy_imports.py \
+            tests/unit/retrieval features/knowledge/tests/test_external_federation.py \
+            features/knowledge/tests/test_cdd_semantic.py features/knowledge/tests/test_personal_semantic.py \
+            tests/architecture/test_dependency_rules.py \
+            features/reports/tests/test_diagnosis_system_background.py \
+            --basetemp="$scratch/pytest"
+
+  external-policy-snapshot-replay:
+    name: External policy synthetic Redmine snapshot replay
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/audit/')) ||
+      (github.event_name == 'workflow_dispatch' && (inputs.suite == 'all' || inputs.suite == 'external-policy-live'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.10'
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Replay isolated synthetic Redmine snapshots
+        env:
+          GMS_DATA_ROOT: ${{ runner.temp }}/external-policy-replay
+        run: python -m pytest -q features/redmine/tests/knowledge/test_reference_recall.py

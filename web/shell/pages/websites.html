@@ -1,5 +1,9 @@
 <div class="container page-content page-ui-rework" id="page-websites">
-            {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">🌐</span> 常用网址{% include 'components/page-header-end.html' %}
+            {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">🌐</span> 常用网址{% include 'components/page-header-actions.html' %}
+                <div id="websites-save-defaults-group" class="ui-segmented" role="group" aria-label="常用网址环境默认操作" hidden>
+                    <button id="websites-save-defaults-btn" class="btn-xs" type="button" data-click="saveWebsitesAsEnvDefault" data-busy-size="plain" title="将当前常用网址写入 configs/local/websites.json，供新环境和新账号默认继承">保存为环境默认</button>
+                </div>
+            {% include 'components/page-header-end.html' %}
 
             <div class="tools-container" data-tools-page="websites" data-scroll-id="tools-scroll-container" data-grid-id="tools-grid" data-add-kind="websites">
                 {% include 'components/tools-page-body.html' %}

@@ -67,7 +67,7 @@ class AoaProfileStore(SqliteStore):
     def list_profiles(self, owner_id: str, include_all: bool = False) -> list[dict[str, Any]]:
         where = "" if include_all else "WHERE owner_id=?"
         values = () if include_all else (owner_id,)
-        with self.connect() as conn:
+        with self._transaction() as conn:
             rows = conn.execute(
                 f"SELECT * FROM aoa_profiles {where} ORDER BY name", values).fetchall()
         return [self._decode(row) for row in rows]
@@ -82,7 +82,7 @@ class AoaProfileStore(SqliteStore):
         where = ("WHERE id=? " if include_all
                  else "WHERE id=? AND owner_id=? ")
         values = (profile_id,) if include_all else (profile_id, owner_id)
-        with self.connect() as conn:
+        with self._transaction() as conn:
             return conn.execute(
                 f"SELECT * FROM aoa_profiles {where}", values).fetchone()
 
@@ -144,7 +144,7 @@ class AoaProfileStore(SqliteStore):
         now = utc_iso()
         profile_id = uuid.uuid4().hex
         metadata_json = self._metadata_json(metadata if metadata is not None else {}, commands)
-        with self._lock, self.connect() as conn:
+        with self._lock, self._transaction() as conn:
             try:
                 conn.execute(
                     "INSERT INTO aoa_profiles (id,owner_id,name,description,commands,"
@@ -180,7 +180,7 @@ class AoaProfileStore(SqliteStore):
             return current
         updates["updated_at"] = utc_iso()
         assignments = ", ".join(f"{key}=?" for key in updates)
-        with self._lock, self.connect() as conn:
+        with self._lock, self._transaction() as conn:
             try:
                 conn.execute(
                     f"UPDATE aoa_profiles SET {assignments}, revision=revision+1 WHERE id=? AND owner_id=?",
@@ -191,7 +191,7 @@ class AoaProfileStore(SqliteStore):
 
     def delete_profile(self, profile_id: str, owner_id: str) -> None:
         self.get_profile(profile_id, owner_id)
-        with self._lock, self.connect() as conn:
+        with self._lock, self._transaction() as conn:
             conn.execute("DELETE FROM aoa_profiles WHERE id=? AND owner_id=?",
                          (profile_id, owner_id))
 

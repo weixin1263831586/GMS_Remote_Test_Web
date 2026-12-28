@@ -72,7 +72,7 @@ async def get_status(
         if database_error:
             return database_error.to_response()
         logger.exception("Error getting test status")
-        return error_response("Internal server error", status_code=500)
+        return ApiError.internal("Internal server error").to_response()
 
 
 @router.get("/api/test/logs/stream")

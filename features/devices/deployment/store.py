@@ -39,13 +39,20 @@ class DeploymentStore(SqliteStore):
                 claim_receipt TEXT NOT NULL DEFAULT '{}',
                 remote_pending INTEGER NOT NULL DEFAULT 0
             )""")
+        existing_cols = {row["name"] for row in conn.execute("PRAGMA table_info(deployments)")}
+        for col_name, col_ddl in (
+            ("execution_token", "TEXT NOT NULL DEFAULT ''"),
+            ("claim_receipt", "TEXT NOT NULL DEFAULT '{}'"),
+            ("remote_pending", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if col_name not in existing_cols:
+                conn.execute(f"ALTER TABLE deployments ADD COLUMN {col_name} {col_ddl}")
 
     def connect(self):
         return self._connect()
 
     def create(self, payload: dict):
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_transaction() as conn:
             count = conn.execute(
                 "SELECT count(*) FROM deployments WHERE owner_id=? "
                 "AND status IN ('pending', 'queued', 'running') AND expires_at>?",
@@ -60,7 +67,7 @@ class DeploymentStore(SqliteStore):
         return self.get(payload["id"], payload["owner_id"])
 
     def get(self, request_id: str, owner_id: str):
-        with self.connect() as conn:
+        with self._transaction() as conn:
             row = conn.execute(
                 "SELECT * FROM deployments WHERE id=? AND owner_id=?", (request_id, owner_id),
             ).fetchone()
@@ -76,7 +83,7 @@ class DeploymentStore(SqliteStore):
                 "部署执行租约已失效；请核实设备包名、签名及 APK SHA256，禁止盲目重放安装",
             ).envelope()
             error["execution_phase"] = prior_state
-            with self.connect() as conn:
+            with self._transaction() as conn:
                 conn.execute("UPDATE deployments SET status='interrupted',result=? "
                              "WHERE id=? AND status IN ('queued','running') AND expires_at<=?",
                              (json.dumps({**result["result"], **error}), request_id, time.time()))
@@ -85,8 +92,7 @@ class DeploymentStore(SqliteStore):
         return result
 
     def start(self, request_id: str, owner_id: str, approved_by: str):
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_transaction() as conn:
             changed = conn.execute(
                 "UPDATE deployments SET status='queued', result=?, expires_at=? "
                 "WHERE id=? AND owner_id=? AND status='pending' AND expires_at>?",
@@ -101,7 +107,7 @@ class DeploymentStore(SqliteStore):
         if not tokens:
             raise ApiError.conflict("部署缺少原始设备租约")
         receipt = json.dumps({"source": source, "tokens": tokens}, sort_keys=True)
-        with self.connect() as conn:
+        with self._transaction() as conn:
             changed = conn.execute(
                 """UPDATE deployments SET claim_receipt=?
                    WHERE id=? AND owner_id=? AND status='queued' AND claim_receipt='{}'""",
@@ -111,7 +117,7 @@ class DeploymentStore(SqliteStore):
                 raise ApiError.conflict("部署租约凭证无法持久化")
 
     def claim_receipt(self, request_id, owner_id):
-        with self.connect() as conn:
+        with self._transaction() as conn:
             row = conn.execute(
                 "SELECT claim_receipt,remote_pending FROM deployments WHERE id=? AND owner_id=?",
                 (request_id, owner_id),
@@ -122,7 +128,7 @@ class DeploymentStore(SqliteStore):
 
     def set_remote_pending(self, request_id, execution_token, pending):
         """Commit the mutation intent before dispatch; clear only after observed return."""
-        with self.connect() as conn:
+        with self._transaction() as conn:
             changed = conn.execute(
                 """UPDATE deployments SET remote_pending=?
                    WHERE id=? AND status='running' AND execution_token=? AND expires_at>?
@@ -133,8 +139,7 @@ class DeploymentStore(SqliteStore):
                 raise ApiError.conflict("部署远端执行凭证已失效")
 
     def reset_before_execution(self, request_id: str, owner_id: str):
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_transaction() as conn:
             row = conn.execute("SELECT payload FROM deployments WHERE id=? AND owner_id=?",
                                (request_id, owner_id)).fetchone()
             if row:
@@ -147,8 +152,7 @@ class DeploymentStore(SqliteStore):
         if not token:
             raise ApiError.conflict("部署执行必须携带执行令牌")
         expired = False
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_transaction() as conn:
             changed = conn.execute("UPDATE deployments SET status='running',expires_at=?,execution_token=? "
                                    "WHERE id=? AND status='queued' AND expires_at>?",
                                    (time.time() + 120, token, request_id, time.time())).rowcount
@@ -172,8 +176,7 @@ class DeploymentStore(SqliteStore):
         return True
 
     def heartbeat(self, request_id, execution_token=None):
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_transaction() as conn:
             row = conn.execute(
                 "SELECT execution_token FROM deployments WHERE id=? AND status='running' AND expires_at>?",
                 (request_id, time.time()),
@@ -190,7 +193,7 @@ class DeploymentStore(SqliteStore):
             raise ApiError.conflict("部署执行租约失效，请核对设备状态")
 
     def approval_heartbeat(self, request_id):
-        with self.connect() as conn:
+        with self._transaction() as conn:
             changed = conn.execute("UPDATE deployments SET expires_at=? "
                                    "WHERE id=? AND status='queued' AND expires_at>?",
                                    (time.time() + 120, request_id, time.time())).rowcount
@@ -198,8 +201,7 @@ class DeploymentStore(SqliteStore):
             raise ApiError.conflict("部署审批租约失效，请重新审批")
 
     def record_precheck(self, request_id, metadata):
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_transaction() as conn:
             row = conn.execute("SELECT result FROM deployments WHERE id=? AND status='queued'",
                                (request_id,)).fetchone()
             if not row:
@@ -209,8 +211,7 @@ class DeploymentStore(SqliteStore):
                          (json.dumps(result), request_id))
 
     def reconcile(self, request_id, owner_id, result, *, completed=False):
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_transaction() as conn:
             row = conn.execute("SELECT result FROM deployments WHERE id=? AND owner_id=? AND status='interrupted'",
                                (request_id, owner_id)).fetchone()
             if row:
@@ -223,8 +224,7 @@ class DeploymentStore(SqliteStore):
 
     def expire_pending(self):
         now = time.time()
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_transaction() as conn:
             rows = conn.execute("SELECT id FROM deployments WHERE status='pending' AND expires_at<=?",
                                 (now,)).fetchall()
             conn.execute("UPDATE deployments SET status='expired' WHERE status='pending' AND expires_at<=?",
@@ -232,7 +232,7 @@ class DeploymentStore(SqliteStore):
         return [row["id"] for row in rows]
 
     def discard_before_execution(self, request_id, owner_id):
-        with self.connect() as conn:
+        with self._transaction() as conn:
             conn.execute("UPDATE deployments SET status='failed',result=? WHERE id=? AND owner_id=? AND status='pending'",
                          (json.dumps({"error": "调试授权校验失败，请重新提交"}), request_id, owner_id))
 
@@ -241,8 +241,7 @@ class DeploymentStore(SqliteStore):
         token = str(execution_token or "").strip()
         if not token:
             return False
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_transaction() as conn:
             changed = conn.execute("UPDATE deployments SET status='failed',execution_token=?,result=? "
                                    "WHERE id=? AND status='queued'",
                                    (token, json.dumps(result), request_id)).rowcount
@@ -261,8 +260,7 @@ class DeploymentStore(SqliteStore):
         token = str(execution_token or "").strip()
         if not token:
             return False
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_transaction() as conn:
             row = conn.execute("SELECT result FROM deployments WHERE id=? AND owner_id=? "
                                "AND status='interrupted' AND execution_token=''",
                                (request_id, owner_id)).fetchone()
@@ -273,8 +271,7 @@ class DeploymentStore(SqliteStore):
                                 (token, request_id)).rowcount == 1
 
     def finish(self, request_id: str, status: str, result: dict, execution_token=None):
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._write_transaction() as conn:
             row = conn.execute(
                 "SELECT result, execution_token, status FROM deployments WHERE id=?",
                 (request_id,),

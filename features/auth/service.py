@@ -12,10 +12,10 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+from foundation.auth import seen_recently
 from foundation.auth.approval_tokens import ApprovalTokenServiceMixin
 from foundation.auth.constants import CurrentUser
 from foundation.auth.rate_limit import AuthRateLimitMixin
-from foundation.auth.timestamps import seen_recently
 from foundation.config import settings
 from foundation.config.runtime_env import env_get
 from foundation.net.websocket_registry import websocket_registry
@@ -25,7 +25,7 @@ from foundation.storage.sqlite_store import SqliteStore
 
 from .agent_enrollment import AgentTokenEnrollmentMixin
 from .agent_tokens import AgentTokenServiceMixin
-from .schema import initialize_auth_schema
+from .schema import apply_auth_schema, initialize_auth_schema
 
 
 AUTH_COOKIE_NAME = "gms_session"
@@ -87,16 +87,15 @@ SESSION_CACHE_MAX_ENTRIES = 1024
 
 class _AuthSqliteStore(SqliteStore):
     _REQUIRED_TABLES = frozenset({"platform_users", "platform_sessions", "platform_auth_attempts"})
-    _BEGIN_IMMEDIATE_SCHEMA = False
 
     def _apply_schema(self, conn: sqlite3.Connection) -> None:
-        initialize_auth_schema(self.db_path)
+        apply_auth_schema(conn)
 
 
 class AuthService(
     AgentTokenServiceMixin, AgentTokenEnrollmentMixin, ApprovalTokenServiceMixin, AuthRateLimitMixin
 ):
-    _REQUIRED_TABLES = frozenset({"platform_users", "platform_sessions", "platform_auth_attempts"})
+    _REQUIRED_TABLES = _AuthSqliteStore._REQUIRED_TABLES
 
     def __init__(self, db_path: Path | None = None):
         self.db_path = db_path or (settings.data_root / "platform_auth.sqlite3")

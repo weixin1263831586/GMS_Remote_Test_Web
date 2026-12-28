@@ -64,6 +64,19 @@ def user_tools_path(project_root: Path | str) -> Path:
     return runtime_data_root(root) / "settings/user_tools.json"
 
 
+def user_utility_tools_path(project_root: Path | str) -> Path:
+    root = Path(project_root).resolve()
+    return runtime_data_root(root) / "settings/user_utility_tools.json"
+
+
+def websites_config_path(project_root: Path | str) -> Path:
+    return config_root(project_root) / "local/websites.json"
+
+
+def utility_tools_config_path(project_root: Path | str) -> Path:
+    return config_root(project_root) / "local/utility_tools.json"
+
+
 def local_worker_data_root(project_root: Path | str | None = None) -> Path:
     """Where a Worker on *this* host keeps job data (``<data_root>/worker``).
 

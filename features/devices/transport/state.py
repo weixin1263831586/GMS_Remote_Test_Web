@@ -62,6 +62,42 @@ ONLINE_PROTOCOL_STATES: frozenset[str] = frozenset({
     "recovery",
 })
 
+# Single authoritative Chinese display labels for both USB/IP and ADB Proxy
+# adapter states as well as canonical lifecycle phases.
+TRANSPORT_STATUS_LABELS: dict[str, str] = {
+    # Canonical phases
+    "connecting": "正在接入",
+    "connected": "已接入",
+    "disconnecting": "正在断开",
+    "disconnected": "已断开",
+    "degraded": "状态待确认",
+    "failed": "接入失败",
+    # USB/IP adapter states
+    "attaching": "正在接入",
+    "attached": "已接入",
+    "detaching": "正在断开",
+    "detached": "已断开",
+    "unknown": "状态待确认",
+    "cleanup_required": "需断开清理",
+    # ADB Proxy adapter states
+    "connect_failed": "接入失败",
+    "disconnect_failed": "断开失败",
+    "host_offline": "主机离线",
+    "recovering": "恢复中",
+    "degraded_source": "来源端异常",
+    "degraded_target": "目标端异常",
+    "device_missing": "设备缺失",
+}
+
+
+def transport_status_label(raw_state: str, fallback: str = "") -> str:
+    """Return the unified Chinese display label for any transport status."""
+    key = str(raw_state or "").strip().lower()
+    if key in TRANSPORT_STATUS_LABELS:
+        return TRANSPORT_STATUS_LABELS[key]
+    canonical = normalize_transport_state(key)
+    return TRANSPORT_STATUS_LABELS.get(canonical, fallback or str(raw_state or ""))
+
 
 def normalize_transport_state(raw_state: str) -> str:
     """Map adapter-specific status strings onto a single canonical lifecycle phase."""

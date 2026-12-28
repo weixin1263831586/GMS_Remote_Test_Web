@@ -750,7 +750,7 @@ async def send_department_reminder_email(request: Request):
         message = record_internal_error(
             logger, "发送提醒邮件", "_send_reminder_email failed"
         )
-        return error_response(message, status_code=500)
+        return ApiError.internal(message).to_response()
     if not result.get("sent"):
         return error_response(result.get("error", "邮件发送失败"), status_code=503, data=result)
     return {"success": True, "data": {"to": to_addr, "subject": subject, "body": body_text, **result}}

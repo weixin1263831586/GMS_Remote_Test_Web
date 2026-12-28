@@ -30,6 +30,7 @@ from foundation.net.outbound import (
 from foundation.net.outbound_aiohttp import pinned_http_session
 from foundation.security.redaction import redact_sensitive_text
 from foundation.transfer.uploads import safe_upload_target_path
+from foundation.web.error_model import ApiError
 from foundation.web.responses import error_response, success_response
 
 from .analysis_agent import ReportScanIncompleteError
@@ -419,7 +420,7 @@ async def get_redmine_config(request: Request):
     except ValueError as e:
         return error_response(str(e), status_code=404)
     except Exception:
-        return error_response("Failed to get Redmine config", status_code=500)
+        return ApiError.internal("Failed to get Redmine config").to_response()
 
 
 @router.post("/api/reports/extract-redmine-attachment")

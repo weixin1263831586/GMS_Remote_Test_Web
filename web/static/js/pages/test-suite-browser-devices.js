@@ -733,19 +733,28 @@ function findWifiProfileBySsid(ssid) {
 function mergeWifiProfiles(serverProfiles) {
     const merged = [];
     const seen = new Set();
+    const prevSavedBySsid = new Map(
+        (wifiComboboxState.profiles || [])
+            .filter(item => item && item.ssid && item.savedPassword)
+            .map(item => [item.ssid, item.savedPassword])
+    );
     const list = Array.isArray(serverProfiles) ? serverProfiles : [];
     for (const item of list) {
         if (!item || typeof item !== 'object') continue;
         const ssid = String(item.ssid || '').trim();
         if (!ssid || seen.has(ssid)) continue;
         seen.add(ssid);
+        const savedPassword = typeof item.password === 'string'
+            ? item.password
+            : (prevSavedBySsid.get(ssid) || '');
         merged.push({
             ssid,
-            has_password: Boolean(item.has_password),
+            has_password: Boolean(item.has_password || savedPassword),
             is_default: Boolean(item.is_default),
             source: String(item.source || 'config'),
             removable: Boolean(item.removable),
             last_used_at: String(item.last_used_at || ''),
+            savedPassword,
             legacyPassword: '',
         });
     }
@@ -759,6 +768,7 @@ function mergeWifiProfiles(serverProfiles) {
             source: 'history',
             removable: false,
             last_used_at: '',
+            savedPassword: '',
             legacyPassword: String(legacy.password || ''),
         });
     } else if (legacySsid && legacy.password) {
@@ -769,14 +779,17 @@ function mergeWifiProfiles(serverProfiles) {
     }
     wifiComboboxState.profiles = merged;
     if (state.config && typeof state.config === 'object') {
-        state.config.wifi_profiles = merged.map(({legacyPassword, ...rest}) => rest);
+        state.config.wifi_profiles = merged.map(({legacyPassword, savedPassword, ...rest}) => rest);
     }
     return merged;
 }
 
-async function loadWifiProfiles() {
+async function loadWifiProfiles({includePassword = false} = {}) {
+    const endpoint = includePassword
+        ? '/api/config/wifi-profiles?include_password=1'
+        : '/api/config/wifi-profiles';
     try {
-        const data = await apiCall('/api/config/wifi-profiles', 'GET');
+        const data = await apiCall(endpoint, 'GET');
         return mergeWifiProfiles(data?.wifi_profiles || []);
     } catch (_) {
         const fallback = Array.isArray(state.config?.wifi_profiles) ? state.config.wifi_profiles : [];
@@ -793,28 +806,50 @@ async function loadWifiProfiles() {
     }
 }
 
-function updateWifiPasswordFieldState(ssid) {
+function updateWifiPasswordFieldState(ssid, {prefillSaved = false} = {}) {
     const pwdInput = document.getElementById('wifi-password');
     const hint = document.getElementById('wifi-profile-hint');
     const profile = findWifiProfileBySsid(ssid);
     if (!pwdInput) return;
 
-    if (profile && profile.has_password && !profile.legacyPassword) {
+    if (profile && profile.savedPassword) {
+        if (prefillSaved || !pwdInput.value || pwdInput.dataset.autofilledSsid) {
+            pwdInput.value = profile.savedPassword;
+            pwdInput.dataset.autofilledSsid = profile.ssid;
+        }
+        pwdInput.placeholder = '请输入 Wi-Fi 密码';
+        pwdInput.dataset.hasSavedPassword = '1';
+        if (hint) {
+            hint.textContent = '已自动填充已存密码，可直接连接或修改更新。';
+            hint.hidden = false;
+        }
+    } else if (profile && profile.has_password && !profile.legacyPassword) {
+        if (pwdInput.dataset.autofilledSsid) {
+            pwdInput.value = '';
+            delete pwdInput.dataset.autofilledSsid;
+        }
         pwdInput.placeholder = '已保存密码，留空沿用已存密码（输入可覆盖）';
         pwdInput.dataset.hasSavedPassword = '1';
         if (hint) {
-            hint.textContent = '已匹配已保存的 Wi-Fi 配置：留空密码将自动使用已存加密密码，输入新密码可更新保存。';
+            hint.textContent = '留空沿用已存密码，输入新密码可更新。';
             hint.hidden = false;
         }
     } else if (profile && profile.legacyPassword) {
-        if (!pwdInput.value) pwdInput.value = profile.legacyPassword;
+        if (prefillSaved || !pwdInput.value || pwdInput.dataset.autofilledSsid) {
+            pwdInput.value = profile.legacyPassword;
+            pwdInput.dataset.autofilledSsid = profile.ssid;
+        }
         pwdInput.placeholder = '请输入 Wi-Fi 密码';
         delete pwdInput.dataset.hasSavedPassword;
         if (hint) {
-            hint.textContent = '已从本地历史回填密码，连接成功后将转为服务端加密保存。';
+            hint.textContent = '已回填历史密码，连接后将加密保存。';
             hint.hidden = false;
         }
     } else {
+        if (pwdInput.dataset.autofilledSsid) {
+            pwdInput.value = '';
+            delete pwdInput.dataset.autofilledSsid;
+        }
         pwdInput.placeholder = '请输入 Wi-Fi 密码';
         delete pwdInput.dataset.hasSavedPassword;
         if (hint) {
@@ -931,6 +966,33 @@ function renderWifiComboboxOptions({showAll = false} = {}) {
     });
 }
 
+function positionWifiComboboxDropdown() {
+    const inputWrap = document.querySelector('#wifi-ssid-combobox .wifi-combobox-input-wrap')
+        || document.getElementById('wifi-ssid-combobox');
+    const listbox = document.getElementById('wifi-ssid-listbox');
+    if (!inputWrap || !listbox || listbox.hidden) return;
+    const rect = inputWrap.getBoundingClientRect();
+    const dialogEl = document.querySelector('#wifi-modal .modal-content');
+    const dialogRect = dialogEl ? dialogEl.getBoundingClientRect() : null;
+    const gap = 4;
+    const edgeMargin = 12;
+    const dialogInset = 10;
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 600;
+    const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 800;
+    const bottomLimit = dialogRect
+        ? Math.min(dialogRect.bottom - dialogInset, viewportHeight - edgeMargin)
+        : viewportHeight - edgeMargin;
+    const availableBelow = Math.max(72, bottomLimit - rect.bottom - gap);
+    const maxHeight = Math.min(260, availableBelow);
+    const width = Math.min(rect.width, Math.max(180, viewportWidth - edgeMargin * 2));
+    const left = Math.max(edgeMargin, Math.min(rect.left, viewportWidth - width - edgeMargin));
+    listbox.style.left = `${Math.round(left)}px`;
+    listbox.style.width = `${Math.round(width)}px`;
+    listbox.style.maxHeight = `${Math.round(maxHeight)}px`;
+    listbox.style.bottom = 'auto';
+    listbox.style.top = `${Math.round(rect.bottom + gap)}px`;
+}
+
 function openWifiCombobox({showAll = false} = {}) {
     const combobox = document.getElementById('wifi-ssid-combobox');
     const input = document.getElementById('wifi-ssid');
@@ -941,14 +1003,18 @@ function openWifiCombobox({showAll = false} = {}) {
     if (input) input.setAttribute('aria-expanded', 'true');
     listbox.hidden = false;
     renderWifiComboboxOptions({showAll});
+    positionWifiComboboxDropdown();
 }
 
 function selectWifiProfileOption(ssid) {
     const input = document.getElementById('wifi-ssid');
     const pwdInput = document.getElementById('wifi-password');
     if (input) input.value = ssid;
-    if (pwdInput) pwdInput.value = '';
-    updateWifiPasswordFieldState(ssid);
+    if (pwdInput) {
+        pwdInput.value = '';
+        delete pwdInput.dataset.autofilledSsid;
+    }
+    updateWifiPasswordFieldState(ssid, {prefillSaved: true});
     closeWifiCombobox();
 }
 
@@ -972,8 +1038,15 @@ function initWifiComboboxEvents() {
     const combobox = document.getElementById('wifi-ssid-combobox');
     const input = document.getElementById('wifi-ssid');
     const toggleBtn = document.getElementById('wifi-ssid-toggle');
+    const pwdInput = document.getElementById('wifi-password');
     if (!combobox || !input || !toggleBtn) return;
     wifiComboboxState.initialized = true;
+
+    if (pwdInput) {
+        pwdInput.addEventListener('input', () => {
+            delete pwdInput.dataset.autofilledSsid;
+        });
+    }
 
     input.addEventListener('focus', () => {
         if (wifiComboboxState.profiles.length) {
@@ -1025,9 +1098,17 @@ function initWifiComboboxEvents() {
         }
     });
     document.addEventListener('mousedown', (event) => {
-        if (wifiComboboxState.isOpen && !combobox.contains(event.target)) {
+        const listbox = document.getElementById('wifi-ssid-listbox');
+        if (
+            wifiComboboxState.isOpen
+            && !combobox.contains(event.target)
+            && !(listbox && listbox.contains(event.target))
+        ) {
             closeWifiCombobox();
         }
+    });
+    window.addEventListener('resize', () => {
+        if (wifiComboboxState.isOpen) positionWifiComboboxDropdown();
     });
 }
 
@@ -1036,7 +1117,7 @@ async function connectWifi() {
     initWifiComboboxEvents();
     closeWifiCombobox();
 
-    const profiles = await loadWifiProfiles();
+    const profiles = await loadWifiProfiles({includePassword: true});
     const saved = readSavedWifiCredentials();
     const wifi = state.config?.wifi || {};
     const ssidInput = document.getElementById('wifi-ssid');
@@ -1048,13 +1129,22 @@ async function connectWifi() {
         pwdInput.value = '';
         pwdInput.onfocus = null;
         delete pwdInput.dataset.savedPassword;
+        delete pwdInput.dataset.autofilledSsid;
     }
-    updateWifiPasswordFieldState(initialSsid);
+    updateWifiPasswordFieldState(initialSsid, {prefillSaved: true});
     ModalManager.open('wifi-modal');
 }
 
 function closeWifiModal() {
     closeWifiCombobox();
+    const pwdInput = document.getElementById('wifi-password');
+    if (pwdInput) {
+        pwdInput.value = '';
+        delete pwdInput.dataset.autofilledSsid;
+    }
+    wifiComboboxState.profiles.forEach(item => {
+        if (item) item.savedPassword = '';
+    });
     ModalManager.close('wifi-modal');
 }
 

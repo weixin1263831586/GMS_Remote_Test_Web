@@ -1,8 +1,8 @@
 # 配置与密钥
 
 本文描述当前配置路径与加载行为。配置文件修改后，环境变量需重启消费它们的进程才生效。
-源码依据为 `foundation/config_paths.py`、`foundation/config.py`、
-`foundation/runtime_config_store.py`、`bootstrap/env_loader.py` 和 `install.sh`。
+源码依据为 `foundation/config/paths.py`、`foundation/config/__init__.py`、
+`foundation/config/runtime_store.py`、`bootstrap/env_loader.py` 和 `install.sh`。
 
 ## 目录与 Git 跟踪
 
@@ -15,6 +15,8 @@
 | `configs/local/cluster.json` | 集群与 Controller 设置 | 本机配置，不入库 |
 | `configs/local/build_servers.json` | 构建主机与命令模板 | 本机配置，不入库 |
 | `configs/local/automation_profiles.json` | 自动化方案 | 本机配置，不入库 |
+| `configs/local/websites.json` | 环境默认常用网址分类与书签（无个人覆盖时自动继承） | 本机配置，不入库 |
+| `configs/local/utility_tools.json` | 环境默认常用工具分类、卡片、隐藏项与扩展下载清单 | 本机配置，不入库 |
 | `configs/local/soak.json` | 实机验收专用显式目标（device_host、worker_id、busids 等）；不用于生产应用设置 | 本机配置，不入库；不得存放密码 |
 | `configs/local/layout.json` | 配置布局迁移标记 | 迁移工具维护 |
 | `configs/secrets/environment.json` | 密码、API Key、Bootstrap / Metrics / Webhook Token | 私密配置，不入库 |
@@ -22,6 +24,7 @@
 | `configs/secrets/worker_tokens.json` | Controller 持有的 Worker Token | 私密配置，不入库 |
 | `configs/secrets/certs/` | 部署证书、私钥及可选 CA | 私密配置，不入库 |
 | `configs/secrets/<feature>/by_user/<owner>/config_runtime.json` | Redmine / Gerrit 等账号配置和凭据 | 按账号隔离，不读取全局凭据 |
+| `configs/secrets/sdk_sources/user_sources.json` | 按用户隔离的 SDK 代码源配置与凭据 | 私密配置，不入库 |
 
 `configs/` 的实际跟踪白名单以仓库根 `.gitignore` 为准；不要把本机文件加入白名单。
 仓库没有随代码交付的 AOA 设备命令 JSON。账号 Profile 需由工作台或 Profile API 保存，

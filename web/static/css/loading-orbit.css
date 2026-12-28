@@ -28,7 +28,7 @@
     height: 100%;
     /* 与 .loading-orbit 同构的行距：文字行（含空占位）把星轨中心上推
        同样的距离，保证骨架屏 → 数据区揭示时圆心零位移。 */
-    gap: 26px;
+    gap: calc(var(--ui-spacing-lg) + var(--ui-spacing-sm));
 }
 
 .loading-orbit {
@@ -44,7 +44,7 @@
     min-height: 320px;
     height: 100%;
     padding: 40px 20px;
-    gap: 26px;
+    gap: calc(var(--ui-spacing-lg) + var(--ui-spacing-sm));
 }
 
 /* The Shell owns the visible stage until the child reports layout ready.

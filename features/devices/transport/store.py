@@ -46,12 +46,36 @@ def save_usbip_assignments(
     config_manager: Any,
     assignments: dict[str, dict[str, Any]],
 ) -> bool:
-    """Persist USB/IP cluster assignments; raise RuntimeError on failure."""
+    """Persist USB/IP cluster assignments and prune stale legacy source keys.
+
+    Keeps ``usbip_cluster_assignments`` as the single source of truth: any
+    serial in legacy ``usbip_devices_source`` that is no longer present in an
+    active assignment is removed atomically in the same config update so
+    detached/expired devices cannot resurrect from stale legacy keys.
+    """
     if config_manager is None:
         raise RuntimeError("USB/IP config manager is not configured")
-    saved = config_manager.update_runtime_config({
+    payload: dict[str, Any] = {
         USBIP_ASSIGNMENTS_KEY: assignments,
-    })
+    }
+    legacy = _read_runtime_dict(config_manager, USBIP_LEGACY_SOURCES_KEY)
+    if legacy:
+        active_serials = {
+            str(serial or "").strip()
+            for item in (assignments or {}).values()
+            if isinstance(item, dict)
+            and str(item.get("status") or "") in ACTIVE_USBIP_STATES
+            for serial in item.get("device_serials") or []
+            if str(serial or "").strip()
+        }
+        cleaned = {
+            serial: record
+            for serial, record in legacy.items()
+            if serial in active_serials
+        }
+        if cleaned != legacy:
+            payload[USBIP_LEGACY_SOURCES_KEY] = cleaned
+    saved = config_manager.update_runtime_config(payload)
     if not saved:
         raise RuntimeError("无法保存USB/IP集群分配状态")
     return True

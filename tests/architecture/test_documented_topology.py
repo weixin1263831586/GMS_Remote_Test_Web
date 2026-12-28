@@ -135,7 +135,7 @@ def test_architecture_page_uses_shared_styles_and_full_width():
     content = (ROOT / 'web/templates/architecture.html').read_text(encoding='utf-8')
     # Shared styles must preserve the full-width page and strict script policy.
     css = (ROOT / 'web/static/css/architecture-layers.css').read_text(encoding='utf-8')
-    v2_css = (ROOT / 'web/static/css/architecture-v2.css').read_text(encoding='utf-8')
+    v2_css = (ROOT / 'web/static/css/architecture.css').read_text(encoding='utf-8')
     sizing = (ROOT / 'web/static/css/ui-sizing.css').read_text(encoding='utf-8')
     # The architecture iframe uses the shared 8px page-edge primitive.
     # The legacy `main { margin: 0 auto; }` rule was intentionally removed.

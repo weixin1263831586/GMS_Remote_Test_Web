@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import ast
 import re
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
+
+import pytest
 
 from tests.architecture.page_resource_scope import (
     REGISTRY_EXEMPT,
@@ -14,6 +18,7 @@ from tests.architecture.page_resource_scope import (
     line_of,
     scope_text,
 )
+from tests.contract.snapshot_tools import read_shell_template
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -236,6 +241,142 @@ class ShellPageLifecycleTests(unittest.TestCase):
                     if modal_id in line:
                         offenders.append(f'{relative}:{idx} ({modal_id})')
         self.assertEqual(offenders, [])
+
+
+class _ShellScripts(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.scripts = []
+
+    def handle_starttag(self, tag, attributes):
+        attrs = dict(attributes)
+        if tag == 'script' and attrs.get('src'):
+            self.scripts.append(attrs)
+
+
+def test_shell_runtime_scripts_are_deferred_in_dependency_order():
+    parser = _ShellScripts()
+    parser.feed(read_shell_template())
+    blocking = [attrs['src'].split('?')[0] for attrs in parser.scripts if 'defer' not in attrs]
+    assert blocking == ['/static/js/browser-session.js', '/static/js/shell/shell-early-boot.js']
+    assert all('async' not in attrs for attrs in parser.scripts)
+    deferred = [attrs['src'].split('?')[0] for attrs in parser.scripts if 'defer' in attrs]
+    assert deferred[0] == '/static/js/shell/shell-config.js'
+    registry = '/static/js/embedded-ui/resource-registry.js'
+    assert registry in deferred
+    assert deferred.index(registry) < deferred.index('/static/js/shell/shell-client-identity.js')
+    assert deferred.index(registry) < deferred.index('/static/js/shell/shell-page-switching.js')
+    registry_attrs = next(attrs for attrs in parser.scripts if attrs['src'].split('?')[0] == registry)
+    assert 'data-shell-runtime' not in registry_attrs
+    assert deferred.index('/static/js/shell/shell-main.js') < deferred.index('/static/js/navigation.js')
+    assert deferred.index('/static/js/state.js') < deferred.index('/static/js/api.js')
+    assert deferred.index('/static/js/api.js') < deferred.index('/static/js/navigation.js')
+    for dependency in ('aoa-playback.js', 'aoa-debug.js', 'aoa-recorder.js'):
+        assert deferred.index(f'/static/js/shell/{dependency}') < deferred.index('/static/js/shell/shell-aoa.js')
+
+    assert deferred.index('/static/js/gms-scan-controller.js') < deferred.index('/static/js/shell/utility-tools.js')
+
+
+def raw_shell_reads(source):
+    tree = ast.parse(source)
+    aliases = set()
+
+    def references_entry(node):
+        return any(
+            (isinstance(item, ast.Constant) and isinstance(item.value, str)
+             and item.value.replace("\\", "/").endswith("shell.html"))
+            or (isinstance(item, ast.Name) and item.id in aliases)
+            for item in ast.walk(node)
+        )
+
+    # Follow path variables as well as inline Path(...).read_text() calls.
+    assignments = [node for node in ast.walk(tree) if isinstance(node, ast.Assign)]
+    for _ in range(len(assignments) + 1):
+        previous = set(aliases)
+        for node in assignments:
+            if references_entry(node.value):
+                aliases.update(target.id for target in node.targets if isinstance(target, ast.Name))
+        if aliases == previous:
+            break
+    return [
+        node.lineno for node in ast.walk(tree) if isinstance(node, ast.Call)
+        and references_entry(node)
+        and ((isinstance(node.func, ast.Attribute) and node.func.attr in {"read_text", "read_bytes", "open"})
+             or (isinstance(node.func, ast.Name) and node.func.id == "open"))
+    ]
+
+
+@pytest.mark.parametrize("source", [
+    'shell = Path("web/shell/shell.html").read_text()',
+    'entry = ROOT / "web" / "shell" / "shell.html"\nhtml = entry.read_text()',
+    'entry = "web/shell/shell.html"\nwith open(entry) as handle: html = handle.read()',
+])
+def test_gate_detects_raw_entry_reads(source):
+    assert raw_shell_reads(source)
+
+
+@pytest.mark.parametrize("source", [
+    'shell = read_shell_template()',
+    'shell = read_shell_bundle()',
+    'script = Path("web/static/js/navigation.js").read_text()',
+    'entry = ROOT / "web/shell/shell.html"\nsize = entry.stat().st_size',
+])
+def test_gate_allows_assembly_and_file_metadata(source):
+    assert not raw_shell_reads(source)
+
+
+def test_ui_structure_tests_use_shell_assembly():
+    paths = list((ROOT / "tests").rglob("test_*.py"))
+    paths += [path for path in (ROOT / "features").glob("*/tests/test_*.py")]
+    violations = []
+    for path in paths:
+        lines = raw_shell_reads(path.read_text(encoding="utf-8"))
+        violations.extend(f"{path.relative_to(ROOT)}:{line}" for line in lines)
+    assert not violations, (
+        "Use tests.contract.snapshot_tools.read_shell_template/read_shell_bundle: "
+        + ", ".join(violations)
+    )
+
+
+_MISPLACED_SOCKET_SCOPE = """
+function createSocket() {
+    const socket = window.gmsCreateSocket('ws://host/a');
+    socket.onopen = () => {};
+    return socket;
+}
+
+function registerElsewhere(socket) {
+    GmsResources.socket(socket);
+}
+"""
+
+_CORRECT_SOCKET_SCOPE = """
+function connect() {
+    const socket = window.gmsCreateSocket('ws://host/a');
+    session.scope?.socket(socket);
+    return socket;
+}
+"""
+
+
+def _registered_in_creating_function(source: str) -> bool:
+    blocks = blocks_of(source)
+    for match in creation_sites(r'\bgmsCreateSocket\s*\(', source):
+        scope = scope_text(source, match.start(), blocks)
+        assigned = assignment_before(source, match.start(), r'gmsCreateSocket')
+        if assigned is None:
+            return False
+        if f'.socket({assigned.group(1).split(".")[-1]}' in scope:
+            return True
+    return False
+
+
+def test_registration_in_another_function_is_outside_the_creating_scope():
+    assert not _registered_in_creating_function(_MISPLACED_SOCKET_SCOPE)
+
+
+def test_optional_chaining_still_counts_as_the_same_scope():
+    assert _registered_in_creating_function(_CORRECT_SOCKET_SCOPE)
 
 
 if __name__ == '__main__':

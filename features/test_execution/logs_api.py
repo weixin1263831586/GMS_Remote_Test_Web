@@ -83,7 +83,7 @@ async def get_test_logs(request: Request):
 
     except Exception as e:
         logger.exception("Error getting test logs: %s", e)
-        return error_response("Internal server error", status_code=500)
+        return ApiError.internal("Internal server error").to_response()
 
 
 @router.post("/api/test/logs/batch")
@@ -114,7 +114,7 @@ async def download_test_logs(req: dict, request: Request):
             return error_response("Log file not found", status_code=status_code)
     except Exception as e:
         logger.exception("Error downloading logs: %s", e)
-        return error_response("Internal server error", status_code=500)
+        return ApiError.internal("Internal server error").to_response()
 
 
 @router.post("/api/test/logs/save")
@@ -166,7 +166,7 @@ async def save_current_log(req: dict, request: Request):
         )
     except Exception as e:
         logger.exception("Error saving log: %s", e)
-        return error_response("Internal server error", status_code=500)
+        return ApiError.internal("Internal server error").to_response()
 
 
 @router.get("/api/test/logs/list")

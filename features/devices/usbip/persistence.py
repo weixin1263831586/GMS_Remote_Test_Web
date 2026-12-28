@@ -213,7 +213,13 @@ def persist_local_usbip_sources(
     serials: list[str],
     source_os: str = "",
 ) -> None:
-    """Persist USB/IP source metadata used by local device-list endpoints."""
+    """Update in-memory USB/IP source lookup caches for local device-list endpoints.
+
+    Canonical persistence lives exclusively in ``usbip_cluster_assignments``
+    (see ``transport_store.save_usbip_assignments``).  We no longer dual-write
+    the retired ``usbip_devices_source`` runtime-config key here so detached
+    devices cannot resurrect from stale legacy entries.
+    """
     serials = list(dict.fromkeys(
         str(serial or "").strip()
         for serial in serials
@@ -224,40 +230,27 @@ def persist_local_usbip_sources(
 
     timestamp = time.time()
     updates: dict[str, dict[str, object]] = {}
-    try:
-        with usbip_assignment_lock, runtime.config_manager.runtime_config_transaction():
-            runtime_config = runtime.config_manager.get_runtime_config() or {}
-            persisted = runtime_config.get("usbip_devices_source") or {}
-            if not isinstance(persisted, dict):
-                persisted = {}
-            persisted = dict(persisted)
-            for serial in serials:
-                existing = persisted.get(serial) or {}
-                existing_source = str(existing.get("source") or "").strip()
-                if existing_source and existing_source != device_host:
-                    logger.info(
-                        "[USB/IP] Keep existing source for %s: %s (new: %s)",
-                        serial,
-                        existing_source,
-                        device_host,
-                    )
-                    continue
-                record = {"source": device_host, "timestamp": timestamp}
-                resolved_os = str(source_os or "").strip() or str(
-                    existing.get("source_os") or ""
-                ).strip()
-                if resolved_os:
-                    record["source_os"] = resolved_os
-                updates[serial] = record
-            if updates:
-                persisted.update(updates)
-                if not runtime.config_manager.update_runtime_config({"usbip_devices_source": persisted}):
-                    raise RuntimeError("无法保存USB/IP设备来源")
-    except Exception as exc:
-        logger.warning("[USB/IP] Failed to persist local device sources: %s", exc)
-        return
-    if not updates:
-        return
     with runtime.global_state.usbip_devices_source_lock:
-        runtime.global_state.usbip_devices_source.update(updates)
-    getattr(usbip_manager, "device_sources", {}).update(updates)
+        current_mem = dict(runtime.global_state.usbip_devices_source)
+        for serial in serials:
+            existing = current_mem.get(serial) or {}
+            existing_source = str(existing.get("source") or "").strip()
+            if existing_source and existing_source != device_host:
+                logger.info(
+                    "[USB/IP] Keep existing source for %s: %s (new: %s)",
+                    serial,
+                    existing_source,
+                    device_host,
+                )
+                continue
+            record: dict[str, object] = {"source": device_host, "timestamp": timestamp}
+            resolved_os = str(source_os or "").strip() or str(
+                existing.get("source_os") or ""
+            ).strip()
+            if resolved_os:
+                record["source_os"] = resolved_os
+            updates[serial] = record
+        if updates:
+            runtime.global_state.usbip_devices_source.update(updates)
+    if updates:
+        getattr(usbip_manager, "device_sources", {}).update(updates)
