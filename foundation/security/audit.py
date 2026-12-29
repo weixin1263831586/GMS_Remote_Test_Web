@@ -246,7 +246,9 @@ class SecurityAuditLogger:
         if configured:
             path = Path(configured)
         else:
-            path = settings.project_root / 'configs/secrets/audit_hmac.key'
+            canonical = settings.project_root / 'configs/secrets/audit_hmac.key'
+            legacy = settings.data_root / 'secrets/audit_hmac.key'
+            path = legacy if not canonical.exists() and legacy.exists() else canonical
         return _cached_audit_key(
             f'file:{path}',
             lambda: _audit_key_fingerprint(path),

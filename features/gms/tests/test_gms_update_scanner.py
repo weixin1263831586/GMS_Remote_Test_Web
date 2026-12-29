@@ -17,8 +17,14 @@ from features.gms.fetching import BatchFetcher, canonical_url
 from features.gms.mainline_records import upsert_issues
 from features.gms.parsers.mainline import KnownIssue, ReleasePage
 from features.gms.repository import connect
-from features.gms.scan_locks import acquire_sources, busy_sources, release_sources
-from features.gms.sources import SOURCES, TASK_SOURCES, sources_for_tasks
+from features.gms.sources import (
+    SOURCES,
+    TASK_SOURCES,
+    acquire_sources,
+    busy_sources,
+    release_sources,
+    sources_for_tasks,
+)
 from foundation.web.error_model import ApiError, register_api_error_handler
 
 

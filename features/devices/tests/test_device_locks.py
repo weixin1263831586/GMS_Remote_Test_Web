@@ -4,11 +4,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from features.devices.support import DeviceLockManager
+
 
 class DeviceLockManagerTests(unittest.TestCase):
     def test_separate_managers_compete_without_database_error(self):
-        from features.devices.locks import DeviceLockManager
-
         with tempfile.TemporaryDirectory() as directory:
             db_path = Path(directory) / 'locks.sqlite3'
             managers = [DeviceLockManager(db_path), DeviceLockManager(db_path)]
@@ -30,8 +30,6 @@ class DeviceLockManagerTests(unittest.TestCase):
             self.assertEqual(sorted(success for success, _ in results), [False, True])
 
     def test_unlock_all_does_not_release_same_source_on_other_worker(self):
-        from features.devices.locks import DeviceLockManager
-
         with tempfile.TemporaryDirectory() as directory:
             db_path = Path(directory) / 'claims.sqlite3'
             local = DeviceLockManager(db_path, local_worker_id='worker-a')
@@ -45,8 +43,6 @@ class DeviceLockManagerTests(unittest.TestCase):
             self.assertIsNotNone(remote.get_lock_status('REMOTE'))
 
     def test_plain_unlock_cannot_release_cluster_job_of_same_owner(self):
-        from features.devices.locks import DeviceLockManager
-
         with tempfile.TemporaryDirectory() as directory:
             locks = DeviceLockManager(Path(directory) / 'claims.sqlite3')
             ok, _ = locks.lock_devices(
@@ -66,8 +62,6 @@ class DeviceLockManagerTests(unittest.TestCase):
         强制释放活动 Bootloader 操作会与未确认退出的远端命令重叠；
         退出未确认的占用必须等待 review_required 审核释放。
         """
-        from features.devices.locks import DeviceLockManager
-
         with tempfile.TemporaryDirectory() as directory:
             locks = DeviceLockManager(Path(directory) / 'claims.sqlite3')
             ok, _ = locks.lock_device('MANUAL', 'alice', 'Alice')
@@ -90,8 +84,6 @@ class DeviceLockManagerTests(unittest.TestCase):
                     self.assertIsNotNone(locks.get_lock_status(serial))
 
     def test_refresh_locks_only_renews_devices_owned_by_client(self):
-        from features.devices.locks import DeviceLockManager
-
         locks = DeviceLockManager()
         locks.lock_device("SERIAL-1", "client-1", "alice")
         locks.lock_device("SERIAL-2", "client-2", "bob")
@@ -103,8 +95,6 @@ class DeviceLockManagerTests(unittest.TestCase):
         self.assertEqual(locks.get_lock_status("SERIAL-2")["client_id"], "client-2")
 
     def test_force_unlock_releases_other_users_device_lock(self):
-        from features.devices.locks import DeviceLockManager
-
         locks = DeviceLockManager()
         locks.lock_device("SERIAL-1", "client-id-1", "alice")
 
@@ -122,8 +112,6 @@ class DeviceLockManagerTests(unittest.TestCase):
 
 
     def test_stale_unlock_keeps_a_reused_local_source(self):
-        from features.devices.locks import DeviceLockManager
-
         with tempfile.TemporaryDirectory() as directory:
             locks = DeviceLockManager(Path(directory) / "claims.sqlite3")
             self.assertTrue(locks.lock_device("SERIAL-1", "alice", "Alice")[0])
@@ -155,8 +143,6 @@ class DeviceLockManagerTests(unittest.TestCase):
             self.assertEqual(active["id"], successor_id)
 
     def test_unlock_releases_the_lease_it_still_holds(self):
-        from features.devices.locks import DeviceLockManager
-
         with tempfile.TemporaryDirectory() as directory:
             locks = DeviceLockManager(Path(directory) / "claims.sqlite3")
             self.assertTrue(locks.lock_device("SERIAL-1", "alice", "Alice")[0])
@@ -166,8 +152,6 @@ class DeviceLockManagerTests(unittest.TestCase):
             self.assertIsNone(locks.registry.active_claim(device_key))
 
     def test_stale_unlock_all_keeps_a_reused_local_source(self):
-        from features.devices.locks import DeviceLockManager
-
         with tempfile.TemporaryDirectory() as directory:
             locks = DeviceLockManager(Path(directory) / "claims.sqlite3")
             self.assertTrue(locks.lock_device("SERIAL-1", "alice", "Alice")[0])
@@ -201,8 +185,6 @@ class DeviceLockManagerTests(unittest.TestCase):
 
     def test_force_unlock_rejects_active_local_factory_reset(self):
         """活动 local-factory_reset 不可强制释放：与 bootloader 同一保护。"""
-        from features.devices.locks import DeviceLockManager
-
         with tempfile.TemporaryDirectory() as directory:
             locks = DeviceLockManager(Path(directory) / 'claims.sqlite3')
             ok, _ = locks.lock_device(
@@ -217,8 +199,6 @@ class DeviceLockManagerTests(unittest.TestCase):
             )
 
     def test_force_unlock_cannot_release_successor_or_transferred_claim(self):
-        from features.devices.locks import DeviceLockManager
-
         for transfer in (False, True):
             with self.subTest(transfer=transfer):
                 locks = DeviceLockManager()

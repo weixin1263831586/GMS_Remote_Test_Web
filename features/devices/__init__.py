@@ -16,7 +16,6 @@ from .bootloader_api import (
     unlock_bootloader as unlock_bootloader,
 )
 from .integrations_api import get_usbip_status as get_usbip_status
-from .locks import DeviceLockManager, device_lock_manager
 from .management_api import devices_management as devices_management
 from .manager import device_manager
 from .models import (
@@ -39,9 +38,11 @@ from .operations.api import (
 )
 from .screens_api import show_device_screens as show_device_screens
 from .support import (
+    DeviceLockManager,
     DeviceSSHConnection,
     broadcast_device_lock_update,
     device_fencing_owner_id,
+    device_lock_manager,
     get_or_create_user_state,
     iter_websocket_targets,
     release_device_locks,

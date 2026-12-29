@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 
 from fastapi.responses import JSONResponse
 
 from features.auth import (
+    auth_service,
     ensure_agent_device_allowed,
     ensure_agent_worker_allowed,
     require_authenticated_user,
+)
+from foundation.devices.locks import (
+    configure_display_name_resolver,
+    device_lock_manager,
 )
 from foundation.ports import cluster as cluster_port
 from foundation.ports.cluster import get_cluster_service, get_local_worker_id
@@ -17,7 +23,27 @@ from foundation.security import sanitize_device_ids
 from foundation.web.error_model import ApiError
 from foundation.web.responses import error_response
 
-from ..locks import device_lock_manager
+
+def devices_display_name_resolver(client_id: str, username: str | None) -> str:
+    """Resolve a lock owner's display name from user identity."""
+    cleaned = str(username or "").strip()
+    with contextlib.suppress(Exception):
+        from features.users import resolve_client_display_id
+
+        return resolve_client_display_id(client_id, cleaned)
+    if cleaned and cleaned not in {"unknown", client_id}:
+        return cleaned
+    with contextlib.suppress(Exception):
+        for user in auth_service.list_users():
+            if str(user.get("id") or "") == str(client_id):
+                return str(user.get("username") or user.get("display_name") or client_id)
+    return cleaned or client_id
+
+
+# Install the resolver at the lowest devices-layer module that touches
+# device_lock_manager so direct imports of operations.claims (isolated CLI,
+# worker, or test entry points) never depend on support.py being imported first.
+configure_display_name_resolver(devices_display_name_resolver)
 
 
 _RESERVATION_EXIT_REQUIRED = {"bootloader-lock", "bootloader-unlock", "factory_reset"}

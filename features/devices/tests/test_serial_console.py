@@ -35,6 +35,7 @@ from features.devices.serial.service import (
 )
 from features.devices.serial.storage import BindingStore
 from foundation.devices.locks import DeviceLockManager
+from foundation.observability.timestamps import parse_utc
 
 
 class _FakeDevice:
@@ -530,9 +531,9 @@ class SerialConsoleApiTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_rest_endpoints(self):
-        self.assertEqual(
-            self.client.get("/api/devices/console/ports").json()["data"]["count"], 1
-        )
+        ports_data = self.client.get("/api/devices/console/ports").json()["data"]
+        self.assertEqual(ports_data["count"], 1)
+        self.assertIsNotNone(parse_utc(ports_data["updated_at"]))
         availability = self.client.get(
             "/api/devices/console/availability/DEVICE-1"
         ).json()["data"]

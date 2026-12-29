@@ -12,9 +12,8 @@ from foundation.task_runtime.tasks import start_daemon_thread
 from foundation.web.error_model import ApiError
 
 from .repository import DB_PATH, connect
-from .scan_locks import acquire_sources, busy_sources, release_sources
 from .scanner import begin_run, flush_scan_events, interrupt_run
-from .sources import TASK_SOURCES, select_sources
+from .sources import TASK_SOURCES, acquire_sources, busy_sources, release_sources, select_sources
 
 
 _guard = threading.Lock()

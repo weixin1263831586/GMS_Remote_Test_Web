@@ -1,6 +1,7 @@
 """System router - WebSocket, health check, docs, help, skills download, root page."""
 
 import asyncio
+import hashlib
 import html
 import logging
 import os
@@ -11,10 +12,11 @@ from fastapi.responses import (
     FileResponse,
     HTMLResponse,
     PlainTextResponse,
+    Response,
 )
 
 from features.auth import browser_actor_key, browser_session_page, get_authenticated_user, is_elevated
-from features.system import gms_assistant_proxy, jq_binary
+from features.system import gms_assistant_proxy
 from features.system.agent_package import registry as agent_package_registry
 from features.system.api_catalog import build_api_catalog, format_catalog_help
 from features.system.host.ssh import ssh_manager
@@ -140,13 +142,64 @@ async def root(request: Request):
 # itself over the GitHub fallback. Integrity is double-checked: the endpoint
 # only serves the pinned file path, and the installer verifies the
 # SHA-256 it receives in the X-GMS-SHA256 header before installing.
-# Implementation lives in features/system/jq_binary.py (api.py size budget).
+JQ_BIN_PATH = os.path.join(PROJECT_ROOT, "tools", "jq-linux-amd64")
+_JQ_MIN_BYTES = 1024 * 1024
+_JQ_EM_X86_64 = 62  # e_machine value for EM_X86_64
+
+
+def jq_binary_rejection_reason(data: bytes) -> str | None:
+    """Return why ``data`` is not a usable Linux x86-64 jq binary, else None."""
+    if len(data) < _JQ_MIN_BYTES:
+        return (
+            f"文件过小（{len(data)} 字节），不像 jq 发布二进制"
+            "（可能是依赖 libjq 的发行版包装或截断文件）"
+        )
+    if data[:4] != b"\x7fELF":
+        return "不是 ELF 文件（可能是文本/HTML 误存为二进制）"
+    if len(data) < 20:
+        return "ELF 头不完整"
+    if data[4] != 2:  # ELFCLASS64
+        return "不是 64 位 ELF"
+    if data[5] != 1:  # little-endian
+        return "不是小端 ELF"
+    machine = int.from_bytes(data[18:20], "little")
+    if machine != _JQ_EM_X86_64:
+        return f"不是 x86-64 二进制（e_machine={machine}）"
+    return None
+
+
+def load_jq_binary() -> tuple[bytes, str, str | None]:
+    """Read the pinned file and return ``(data, sha256, rejection_reason)``."""
+    with open(JQ_BIN_PATH, "rb") as jq_file:
+        data = jq_file.read()
+    digest = hashlib.sha256(data).hexdigest()
+    return data, digest, jq_binary_rejection_reason(data)
 
 
 @router.get("/api/system/tools/jq")
-async def download_jq_binary(request: Request):
+async def download_jq_binary(request: Request) -> Response:
     """Serve the pinned jq binary for the skill installer."""
-    return await jq_binary.serve(request)
+    try:
+        data, digest, rejection = await asyncio.to_thread(load_jq_binary)
+    except OSError:
+        logger.warning("[TOOLS_JQ] pinned jq binary missing: %s", JQ_BIN_PATH)
+        return error_response("jq 二进制不可用", status_code=404)
+    if rejection:
+        logger.error(
+            "[TOOLS_JQ] staged jq binary rejected (%s): %s",
+            JQ_BIN_PATH,
+            rejection,
+        )
+        return error_response(f"jq 二进制不可用: {rejection}", status_code=404)
+    return Response(
+        content=data,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": 'attachment; filename="jq"',
+            "X-GMS-SHA256": digest,
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 # ==================== Agent Package Registry ====================

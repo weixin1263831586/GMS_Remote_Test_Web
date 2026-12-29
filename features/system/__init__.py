@@ -12,6 +12,7 @@ from .api_docs_list import API_DOCS_LIST
 from .assets import (
     list_files,
     list_utility_tools,
+    load_user_tools,
     search_opengrok,
 )
 from .audit import (
@@ -41,7 +42,6 @@ from .integrations import (
 from .models import VNCStartRequest, VPNConnectRequest
 from .network import check_local_vpn_connected
 from .notifications import queue_notification
-from .tools_data_api import load_user_tools
 
 
 __all__ = [

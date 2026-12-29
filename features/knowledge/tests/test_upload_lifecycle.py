@@ -7,7 +7,6 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
 
 from features.knowledge import upload_progress as progress
 from foundation.task_runtime.mirror import bind_task_registry
@@ -46,7 +45,7 @@ def test_import_transition_and_stale_context_cannot_change_new_upload():
         progress.finish_upload('partial')
         progress.finish_upload('completed')
         assert progress.upload_status('owner', upload_id) == {'phase': 'partial', 'percent': 95}
-    with pytest.raises(HTTPException) as duplicate, progress.track_upload('owner', upload_id, actor_id='owner'):
+    with pytest.raises(ApiError) as duplicate, progress.track_upload('owner', upload_id, actor_id='owner'):
         pytest.fail('duplicate upload must not execute')
     assert duplicate.value.status_code == 409
     next_upload_id = 'b' * 32
@@ -60,7 +59,7 @@ def test_import_transition_and_stale_context_cannot_change_new_upload():
 def test_missing_client_id_cannot_bypass_import_capacity(monkeypatch):
     monkeypatch.setattr(progress, '_MAX_ACTIVE', 1)
     with progress.track_upload('owner', None, actor_id='owner'):
-        with pytest.raises(HTTPException) as error, progress.track_upload('other', None, actor_id='other'):
+        with pytest.raises(ApiError) as error, progress.track_upload('other', None, actor_id='other'):
             pytest.fail('capacity exceeded')
         assert error.value.status_code == 429
     with progress.track_upload('owner', None, actor_id='owner'):
@@ -530,7 +529,7 @@ def test_decode_cancel_and_lease_loss_right_before_receipt_stage_publish_nothing
 
         with (
             progress.track_upload('owner', 'b2' * 16, actor_id='creator'),
-            pytest.raises((HTTPException, DocumentDecodeCancelledError)),
+            pytest.raises((ApiError, DocumentDecodeCancelledError)),
         ):
             await progress.decode_upload(SimpleNamespace(receive=receive), decode_with_disconnect)
 
@@ -539,3 +538,41 @@ def test_decode_cancel_and_lease_loss_right_before_receipt_stage_publish_nothing
         assert conn.execute('SELECT COUNT(*) FROM knowledge_docs').fetchone()[0] == 0
         assert conn.execute('SELECT COUNT(*) FROM knowledge_import_receipts').fetchone()[0] == 0
     assert not any(path.is_file() for path in store.attachment_dir.rglob('*'))
+
+
+def test_purge_removes_only_stale_files_staged_by_this_service(tmp_path, monkeypatch):
+    import os
+
+    from features.knowledge import api
+
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", tmp_path)
+    now = time.time()
+    stale = now - api.STAGED_UPLOAD_COOLDOWN_SECONDS - 60
+    removed = tmp_path / "_tmp" / "owner-a" / "0123456789ab_guide.pdf"
+    fresh = tmp_path / "_tmp" / "owner-a" / "ba9876543210_manual.pdf"
+    foreign = tmp_path / "_tmp" / "owner-a" / "notes.txt"
+    nested = tmp_path / "_tmp" / "owner-a" / "fedcba987654_bundle"
+    other = tmp_path / "_tmp" / "owner-b" / "0123456789ab_guide.pdf"
+    for path in (removed, fresh, foreign, other):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"staged")
+    nested.mkdir()
+    (nested / "index.html").write_text("bundle", encoding="utf-8")
+    for path in (removed, foreign, nested, other):
+        os.utime(path, (stale, stale))
+
+    purged = api.purge_staged_uploads(now=now)
+
+    assert sorted(purged) == sorted([str(removed), str(other)])
+    assert not removed.exists() and not other.exists()
+    assert not other.parent.exists(), "an emptied account directory is removed"
+    assert fresh.exists() and foreign.exists()
+    assert (nested / "index.html").exists(), "directories are never touched"
+
+
+def test_purge_tolerates_a_missing_staging_root(tmp_path, monkeypatch):
+    from features.knowledge import api
+
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", tmp_path / "absent")
+
+    assert api.purge_staged_uploads() == []

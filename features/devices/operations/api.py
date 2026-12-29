@@ -45,7 +45,6 @@ from foundation.web.responses import ApiResponse, error_response, success_respon
 
 from .. import reconnect, runtime
 from ..inventory.management import aliased_device_claims, claim_alias_for_review
-from ..locks import device_lock_manager
 from ..management_api import (
     known_usbip_device_ids,
 )
@@ -66,6 +65,7 @@ from ..support import (
     broadcast_device_lock_update,
     device_claim_conflict_response,
     device_fencing_owner_id,
+    device_lock_manager,
     device_mutation_guard,
 )
 from ..usbip.manager import wait_for_adb_serial_ready

@@ -9,6 +9,12 @@ from typing import Any
 
 from fastapi.responses import JSONResponse
 
+from foundation.devices.locks import (
+    DeviceLockManager as DeviceLockManager,
+)
+from foundation.devices.locks import (
+    device_lock_manager,
+)
 from foundation.net.websocket_registry import notification_targets, send_notification
 from foundation.observability.timestamps import utc_iso
 from foundation.ssh_runtime.connection import acquire_ssh_async
@@ -17,12 +23,14 @@ from foundation.web.responses import error_response
 from foundation.web.responses import ssh_connection_failed_response as _ssh_connection_failed_response
 
 from . import runtime
-from .locks import device_lock_manager
 from .manager import device_manager
 from .operations.claims import (
     acquire_device_operation_claim,
     audit_device_operation,
     release_device_operation_claim,
+)
+from .operations.claims import (
+    devices_display_name_resolver as devices_display_name_resolver,
 )
 
 
@@ -57,6 +65,7 @@ def iter_websocket_targets() -> list[tuple[str, Any]]:
 
 
 # ==================== 设备锁管理 ====================
+
 
 def device_mutation_guard(
     operation: str,

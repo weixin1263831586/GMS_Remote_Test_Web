@@ -33,12 +33,12 @@ from foundation.web.error_model import ApiError, record_internal_error
 from foundation.web.responses import error_response, success_response
 
 from . import runtime
-from .locks import device_lock_manager
 from .models import DeviceActionRequest, DeviceLockRequest, VerifiedBootState
 from .support import (
     AsyncSSHConnection,
     device_claim_conflict_response,
     device_fencing_owner_id,
+    device_lock_manager,
     device_mutation_guard,
     read_device_info,
 )

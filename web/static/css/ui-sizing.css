@@ -33,6 +33,7 @@
     --ui-status-padding-inline: 6px;
     --ui-workspace-toolbar-height: 36px;
     --ui-workspace-navigation-width: 250px;
+    --ui-sidebar-item-height: 34px;
     --ui-compact-list-item-height: 44px;
     --ui-compact-list-inset: var(--ui-spacing-xs);
     --ui-compact-list-item-inline-inset: 6px;

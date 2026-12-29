@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from features.test_execution.suite_remote_scripts import SUITE_DIR_CLEANUP_SCRIPT, SUITE_DIR_ZIP_SCRIPT
+from features.test_execution.suites_api import SUITE_DIR_CLEANUP_SCRIPT, SUITE_DIR_ZIP_SCRIPT
 
 
 def setup_suite(tmp_path):

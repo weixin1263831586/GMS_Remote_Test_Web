@@ -26,8 +26,7 @@ from foundation.web.error_model import ApiError, record_internal_error
 from foundation.web.errors import handle_api_errors
 from foundation.web.responses import error_response, success_response
 
-from ..locks import device_lock_manager
-from ..support import device_fencing_owner_id
+from ..support import device_fencing_owner_id, device_lock_manager
 from .config_explorer import (
     device_file_size,
     explore,

@@ -908,7 +908,7 @@ def test_radar_reservation_uses_the_single_manual_process_lock(tmp_path, monkeyp
 
     db = tmp_path / 'gms_update.sqlite3'
     monkeypatch.setattr(scanning.service, 'DB_PATH', db)
-    from features.gms.scan_locks import source_lock
+    from features.gms.sources import source_lock
 
     path = source_lock(db, 'cts_downloads')
     manual = try_acquire_sync_lock(path)

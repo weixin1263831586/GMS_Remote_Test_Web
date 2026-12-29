@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from features.system import tools_data_api, utility_tools_api
+from features.system import assets, utility_tools_api
 from foundation.config.paths import (
     example_config_path,
     user_utility_tools_path,
@@ -22,8 +22,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 def _make_client() -> TestClient:
     app = FastAPI()
-    app.include_router(tools_data_api.router)
-    app.include_router(utility_tools_api.router)
+    app.include_router(assets.router)
     return TestClient(app)
 
 
@@ -44,7 +43,7 @@ def test_example_templates_exist_and_validate():
     assert utility_example.is_file()
 
     websites_payload = json.loads(websites_example.read_text(encoding='utf-8'))
-    tools_data_api._validate_tools_data(websites_payload['tools'])
+    assets._validate_tools_data(websites_payload['tools'])
 
     utility_payload = json.loads(utility_example.read_text(encoding='utf-8'))
     validated = utility_tools_api._validate_utility_tools_state(utility_payload)
@@ -55,10 +54,10 @@ def test_example_templates_exist_and_validate():
 def test_websites_three_tier_precedence_and_save_defaults(tmp_path, monkeypatch):
     user_file = tmp_path / 'data' / 'settings' / 'user_tools.json'
     local_file = tmp_path / 'configs' / 'local' / 'websites.json'
-    monkeypatch.setattr(tools_data_api, 'TOOLS_DATA_FILE', str(user_file))
-    monkeypatch.setattr(tools_data_api, 'WEBSITES_CONFIG_FILE', str(local_file))
-    monkeypatch.setattr(tools_data_api, 'owner_id_from_request', lambda _req: 'alice')
-    monkeypatch.setattr(tools_data_api, 'require_human_principal_when_auth_required', lambda _req: None)
+    monkeypatch.setattr(assets, 'TOOLS_DATA_FILE', str(user_file))
+    monkeypatch.setattr(assets, 'WEBSITES_CONFIG_FILE', str(local_file))
+    monkeypatch.setattr(assets, 'owner_id_from_request', lambda _req: 'alice')
+    monkeypatch.setattr(assets, 'require_human_principal_when_auth_required', lambda _req: None)
 
     client = _make_client()
 

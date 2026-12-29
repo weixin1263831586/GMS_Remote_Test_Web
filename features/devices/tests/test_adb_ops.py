@@ -163,7 +163,10 @@ class RebootDeviceFastbootPathTests(unittest.TestCase):
             config_manager=_FakeConfigManager(),
         )
 
-        with patch.object(DeviceManager, 'get_fastboot_devices', return_value=[]):
+        with (
+            patch.object(DeviceManager, 'get_fastboot_devices', return_value=[]),
+            patch.object(DeviceManager, 'get_rockusb_loader_devices', return_value=[]),
+        ):
             result = manager.reboot_device('ADB001', wait_for_online=True)
 
         self.assertTrue(result['success'])

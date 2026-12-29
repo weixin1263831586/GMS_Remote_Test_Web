@@ -172,3 +172,10 @@ html[data-ui-type-root="data-table"] code { font-family: var(--ui-type-font-mono
 
 /* Minimize glyph is an icon-sized exception; business CSS owns only geometry. */
 .tech-dialog .modal-window-minimize-glyph { font-size: var(--ui-type-size-page); font-weight: var(--ui-type-weight-medium); }
+
+/* Wi-Fi combobox dropdown and profile hint typography (owned here, not modal-tech-dialogs.css). */
+.wifi-combobox-dropdown .wifi-combobox-ssid { font-size: var(--ui-type-size-small); }
+.wifi-combobox-dropdown .wifi-combobox-badge { font-size: var(--ui-type-size-compact); }
+.wifi-combobox-dropdown .wifi-combobox-remove { font-size: var(--ui-type-size-body); }
+.wifi-combobox-dropdown .wifi-combobox-empty { font-size: var(--ui-type-size-small); }
+.tech-dialog .wifi-profile-hint { font-size: var(--ui-type-size-small); }

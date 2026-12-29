@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from features.system import assets, tools_data_api
+from features.system import assets
 from features.system.icon_fetcher import FaviconResolver, IconFetcher
 from foundation.net.outbound import ResolvedOutboundTarget
 from foundation.proc.command_result import CommandResult
@@ -181,19 +181,19 @@ class WebsiteToolsValidationTests(unittest.TestCase):
             ]
         }
 
-        tools_data_api._validate_tools_data(tools)
+        assets._validate_tools_data(tools)
 
     def test_rejects_script_protocol(self):
         tools = {"Bad": [{"title": "Unsafe", "url": "javascript:alert(1)", "icon": ""}]}
 
         with self.assertRaisesRegex(ValueError, "Unsupported"):
-            tools_data_api._validate_tools_data(tools)
+            assets._validate_tools_data(tools)
 
     def test_rejects_protocol_relative_url(self):
         tools = {"Bad": [{"title": "Unsafe", "url": "//example.com", "icon": ""}]}
 
         with self.assertRaisesRegex(ValueError, "Invalid"):
-            tools_data_api._validate_tools_data(tools)
+            assets._validate_tools_data(tools)
 
 
 if __name__ == "__main__":

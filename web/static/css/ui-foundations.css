@@ -99,7 +99,7 @@ button.ui-icon-button--dense,
 button > .ui-icon:last-child:first-child { margin-inline-end: 0; }
 /* Native select with a compact icon trigger; retain platform keyboard/menu behavior. */
 .ui-icon-select { position: relative; flex: none; }
-.ui-icon-select:focus-within { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+.ui-icon-select:focus-within { border-color: var(--primary-color); outline: 1px solid var(--primary-color); outline-offset: -1px; }
 /* The invisible native trigger includes the wrapper's 1px border on every side. */
 .ui-icon-select > select { position: absolute; inset: -1px; width: calc(100% + 2px); height: calc(100% + 2px); box-sizing: border-box; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
 .ui-icon-select > .ui-icon { pointer-events: none; }

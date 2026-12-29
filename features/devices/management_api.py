@@ -22,9 +22,8 @@ from .inventory.management import (
     local_management_inventory,
     merged_lock_view,
 )
-from .locks import device_lock_manager
 from .manager import device_manager, has_blocked_adb_process
-from .support import SSHConnection, device_fencing_owner_id
+from .support import SSHConnection, device_fencing_owner_id, device_lock_manager
 from .usbip.persistence import update_usbip_source_records
 from .usbip.transaction import USBIP_PORT_COMMAND
 from .utils import DeviceUtils

@@ -86,8 +86,7 @@
     <script src="/static/js/shell/shell-main.js" defer data-shell-runtime></script>
     <!-- AOA 工作台独立于不可变 shell bundle，便于设备页增量部署；它依赖
          上面的设备 UI 控制/Worker 轮询函数，但不参与 14 段运行时打包。
-         回放、调试与录制器先声明函数，主脚本初始化时再使用共享状态。 -->
-    <script src="/static/js/shell/aoa-playback.js" defer></script>
+         调试与录制器先声明函数，主脚本（已内联回放控制）初始化时再使用共享状态。 -->
     <script src="/static/js/shell/aoa-debug.js" defer></script>
     <script src="/static/js/shell/aoa-recorder.js" defer></script>
     <script src="/static/js/shell/aoa-calibrate.js" defer></script>

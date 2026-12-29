@@ -322,7 +322,7 @@ body {
 
 .sidebar-nav {
     flex: 1;
-    padding: 6px 2px;
+    padding: var(--ui-compact-list-inset);
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
@@ -333,7 +333,7 @@ body {
     cursor: grab;
     /* A fixed hit area keeps the left gutter compact and independent of fonts. */
     width: 8px;
-    height: 24px;
+    height: var(--ui-control-height-dense);
 
     line-height: 1;
     color: var(--text-muted);
@@ -382,13 +382,15 @@ body {
     display: flex;
     align-items: center;
     gap: var(--ui-control-icon-gap-compact);
-    padding: 5px 3px 5px 2px;
+    height: var(--ui-sidebar-item-height);
+    padding: 0 3px 0 2px;
+    box-sizing: border-box;
     color: var(--text-secondary);
     text-decoration: none;
 
     transition: var(--transition-normal);
-    border-radius: 7px;
-    margin-bottom: 1px;
+    border-radius: var(--ui-radius-control);
+    margin-bottom: 0;
     cursor: pointer;
     position: relative;
     overflow: hidden;

@@ -12,8 +12,8 @@ from features.auth import CurrentUser
 from features.cluster.capabilities import DeviceResources
 from features.cluster.repository import ClusterRepository
 from features.devices import support
-from features.devices.locks import DeviceLockManager
 from features.devices.operations import claims as operation_claims
+from features.devices.support import DeviceLockManager
 from tests.support.cluster_doubles import service_double
 
 

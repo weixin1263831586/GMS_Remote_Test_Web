@@ -711,3 +711,245 @@ def test_jadx_publication_restores_prior_tree_on_failed_commit(tmp_path, monkeyp
     assert not os.path.exists(staged + ".previous")
     assert store.get(task_id)["status"] == "analyzing"
     assert task["status"] == "analyzing"
+
+
+def test_committed_apk_analysis_is_projected_and_a_rollback_is_not(tmp_path):
+    from features.apk.service import APK_ANALYSIS
+    from foundation.storage.database import open_write_sqlite
+    from foundation.task_runtime.mirror import bind_task_registry, flush_task_outbox, stage_task_mirror
+    from foundation.task_runtime.registry import TaskRegistry
+
+    registry = TaskRegistry(tmp_path / "tasks.db")
+    bind_task_registry(registry)
+    try:
+        store = ApkTaskStore(tmp_path / "tasks.sqlite3")
+        store.upsert("apk-1", {
+            "owner_id": "owner-a", "actor_id": "actor-a",
+            "status": "uploaded", "progress": 0,
+        })
+        assert APK_ANALYSIS.kind == "apk_analysis"
+        records = registry.list_tasks(owner_id="owner-a", kind="apk_analysis")
+        assert [(record.status, record.actor_id) for record in records] == [("uploaded", "actor-a")]
+
+        conn = open_write_sqlite(store.db_path)
+        conn.execute("BEGIN")
+        stage_task_mirror(conn, "apk_analysis", "apk-1", owner_id="owner-a",
+                          actor_id="actor-a", status="analyzing", progress=10)
+        conn.rollback()
+        conn.close()
+        flush_task_outbox(store.db_path)
+
+        records = registry.list_tasks(owner_id="owner-a", kind="apk_analysis")
+        assert [record.status for record in records] == ["uploaded"]
+    finally:
+        bind_task_registry(None)
+
+
+def _stage_completed_without_analyzing(store: ApkTaskStore, *, generation: int) -> None:
+    import json
+
+    from foundation.task_runtime.mirror import stage_task_mirror
+
+    payload = store.get("apk-1")
+    assert payload is not None
+    payload["status"] = "completed"
+    payload["generation"] = generation
+    with connect_sqlite(store.db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "UPDATE apk_analysis_tasks SET status='completed', payload_json=? WHERE task_id='apk-1'",
+            (json.dumps(payload, ensure_ascii=False, separators=(",", ":")),),
+        )
+        stage_task_mirror(
+            conn, "apk_analysis", "apk-1", owner_id="owner-a", actor_id="actor-a", status="completed",
+        )
+
+
+def test_quarantined_apk_completion_is_redelivered_only_after_a_claim(tmp_path):
+    """A completion cannot skip upload unless this task already recorded a claim."""
+    from foundation.task_runtime.mirror import bind_task_registry, flush_task_outbox
+    from foundation.task_runtime.registry import TaskRegistry
+
+    registry = TaskRegistry(tmp_path / "tasks.db")
+    bind_task_registry(registry)
+    try:
+        store = ApkTaskStore(tmp_path / "tasks.sqlite3")
+        store.upsert("apk-1", {
+            "owner_id": "owner-a", "actor_id": "actor-a",
+            "status": "uploaded", "progress": 0, "generation": 0, "fence_token": "",
+        })
+        (record,) = registry.list_tasks(owner_id="owner-a", kind="apk_analysis")
+        assert record.status == "uploaded"
+        _stage_completed_without_analyzing(store, generation=1)
+        assert flush_task_outbox(store.db_path) == 0
+        with connect_sqlite(store.db_path) as conn:
+            seq, reason = conn.execute(
+                "SELECT seq, conflict_reason FROM task_status_outbox"
+            ).fetchone()
+        assert reason
+        assert store.repair_outbox_conflict(seq=seq, expected_reason="wrong") is False
+        assert registry.get(record.task_id, owner_id="owner-a").status == "uploaded"
+        assert store.repair_outbox_conflict(seq=seq, expected_reason=reason) is True
+        assert registry.get(record.task_id, owner_id="owner-a").status == "completed"
+        with connect_sqlite(store.db_path) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM task_status_outbox").fetchone()[0] == 0
+    finally:
+        bind_task_registry(None)
+
+
+def test_apk_repair_does_not_invent_a_claim(tmp_path):
+    from foundation.task_runtime.mirror import bind_task_registry, flush_task_outbox
+    from foundation.task_runtime.registry import TaskRegistry
+
+    registry = TaskRegistry(tmp_path / "tasks.db")
+    bind_task_registry(registry)
+    try:
+        store = ApkTaskStore(tmp_path / "tasks.sqlite3")
+        store.upsert("apk-1", {
+            "owner_id": "owner-a", "actor_id": "actor-a",
+            "status": "uploaded", "progress": 0, "generation": 0, "fence_token": "",
+        })
+        (record,) = registry.list_tasks(owner_id="owner-a", kind="apk_analysis")
+        _stage_completed_without_analyzing(store, generation=0)
+        assert flush_task_outbox(store.db_path) == 0
+        with connect_sqlite(store.db_path) as conn:
+            seq, reason = conn.execute(
+                "SELECT seq, conflict_reason FROM task_status_outbox"
+            ).fetchone()
+        assert store.repair_outbox_conflict(seq=seq, expected_reason=reason) is False
+        assert registry.get(record.task_id, owner_id="owner-a").status == "uploaded"
+    finally:
+        bind_task_registry(None)
+
+
+def _jadx_archive_bytes() -> bytes:
+    import io
+    import zipfile
+
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("bin/jadx", "#!/bin/sh\nexit 0\n")
+        archive.writestr("lib/jadx-1.5.6-all.jar", b"test-jadx-jar")
+    return output.getvalue()
+
+
+def _jadx_response(payload: bytes):
+    import io
+
+    class _Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            self.close()
+
+    return _Response(payload)
+
+
+def _configure_test_jadx_release(monkeypatch, payload: bytes) -> None:
+    import hashlib
+
+    from features.apk import jadx_runtime
+
+    monkeypatch.setattr(jadx_runtime, "RELEASE_ARCHIVE_SIZE", len(payload))
+    monkeypatch.setattr(jadx_runtime, "RELEASE_ARCHIVE_SHA256", hashlib.sha256(payload).hexdigest())
+
+
+def test_lazy_install_verifies_archive_and_extracted_files(tmp_path, monkeypatch):
+    import hashlib
+    import json
+    from pathlib import Path
+
+    from features.apk import jadx_runtime
+
+    payload = _jadx_archive_bytes()
+    _configure_test_jadx_release(monkeypatch, payload)
+    calls = []
+
+    def opener(url, timeout):
+        calls.append((url, timeout))
+        return _jadx_response(payload)
+
+    launcher = Path(jadx_runtime.ensure_jadx_installed(tmp_path, opener=opener))
+    assert launcher.is_file()
+    assert launcher.stat().st_mode & 0o111
+    assert (launcher.parent.parent / "lib" / "jadx-1.5.6-all.jar").read_bytes() == b"test-jadx-jar"
+    marker = json.loads((launcher.parent.parent / "install.json").read_text())
+    assert marker["archive_sha256"] == hashlib.sha256(payload).hexdigest()
+    assert len(calls) == 1
+
+
+def test_valid_cached_install_does_not_download_again(tmp_path, monkeypatch):
+    from features.apk import jadx_runtime
+
+    payload = _jadx_archive_bytes()
+    _configure_test_jadx_release(monkeypatch, payload)
+    launcher = jadx_runtime.ensure_jadx_installed(tmp_path, opener=lambda *_args, **_kwargs: _jadx_response(payload))
+
+    def unexpected_download(*_args, **_kwargs):
+        raise AssertionError("cached JADX must not be downloaded again")
+
+    assert jadx_runtime.ensure_jadx_installed(tmp_path, opener=unexpected_download) == launcher
+
+
+def test_bad_archive_checksum_never_publishes_install(tmp_path, monkeypatch):
+    from features.apk import jadx_runtime
+
+    payload = _jadx_archive_bytes()
+    _configure_test_jadx_release(monkeypatch, payload)
+    monkeypatch.setattr(jadx_runtime, "RELEASE_ARCHIVE_SHA256", "0" * 64)
+
+    with pytest.raises(jadx_runtime.JadxInstallError, match="SHA256"):
+        jadx_runtime.ensure_jadx_installed(tmp_path, opener=lambda *_args, **_kwargs: _jadx_response(payload))
+
+    assert not (tmp_path / "tools" / "jadx" / jadx_runtime.JADX_VERSION).exists()
+
+
+def test_extraction_is_limited_to_required_runtime_files(tmp_path, monkeypatch):
+    import io
+    import zipfile
+    from pathlib import Path
+
+    from features.apk import jadx_runtime
+
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("bin/jadx", "#!/bin/sh\nexit 0\n")
+        archive.writestr("lib/jadx-1.5.6-all.jar", b"test-jadx-jar")
+        archive.writestr("../escaped.txt", b"must not be extracted")
+    payload = output.getvalue()
+    _configure_test_jadx_release(monkeypatch, payload)
+
+    launcher = Path(jadx_runtime.ensure_jadx_installed(
+        tmp_path, opener=lambda *_args, **_kwargs: _jadx_response(payload)
+    ))
+    assert launcher.is_file()
+    assert not (tmp_path / "escaped.txt").exists()
+    assert sorted(p.relative_to(launcher.parent.parent).as_posix()
+                  for p in launcher.parent.parent.rglob("*") if p.is_file()) == [
+        "bin/jadx", "install.json", "lib/jadx-1.5.6-all.jar"
+    ]
+
+
+def test_service_auto_installs_only_the_managed_default(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from features.apk import service
+
+    cache_root = tmp_path / "jadx-cache"
+    monkeypatch.setattr(service, "env_get", lambda _name, _default="": str(cache_root))
+    default_path = str(
+        Path(service.__file__).resolve().parents[2] / "tools" / "jadx" / "bin" / "jadx"
+    )
+    calls = []
+
+    def install(data_root):
+        calls.append(data_root)
+        return str(tmp_path / "cache" / "jadx" / "bin" / "jadx")
+
+    monkeypatch.setattr(service, "ensure_jadx_installed", install)
+    assert service._ensure_jadx_runtime_path(default_path).endswith("/cache/jadx/bin/jadx")
+    assert calls == [str(cache_root)]
+
+    assert service._ensure_jadx_runtime_path("/opt/custom-jadx/bin/jadx") == "/opt/custom-jadx/bin/jadx"
+    assert calls == [str(cache_root)]

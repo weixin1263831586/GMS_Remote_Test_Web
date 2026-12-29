@@ -29,7 +29,6 @@ from .bootloader_api import (
 from .debug.api import router as debug_router
 from .deployment.api import router as deployment_router
 from .inventory.management import local_unresponsive_inventory, local_usb_only_inventory
-from .locks import device_lock_manager
 from .management_api import _prune_inactive_usbip_sources, known_usbip_sources
 from .manager import device_manager
 from .operations.api import (
@@ -42,7 +41,7 @@ from .operations.api import (
     router as operations_router,
 )
 from .screens_api import show_device_screens as show_device_screens
-from .support import AsyncSSHConnection, device_fencing_owner_id, get_or_create_user_state
+from .support import AsyncSSHConnection, device_fencing_owner_id, device_lock_manager, get_or_create_user_state
 from .ui_control_api import router as ui_control_router
 
 

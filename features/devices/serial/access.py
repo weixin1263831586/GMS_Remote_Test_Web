@@ -13,7 +13,7 @@ from foundation.ports.cluster import get_local_worker_id
 from foundation.security.audit import security_audit_logger
 from foundation.web.error_model import ApiError
 
-from ..locks import device_lock_manager
+from ..support import device_lock_manager
 
 
 def _is_agent(connection: Any) -> bool:

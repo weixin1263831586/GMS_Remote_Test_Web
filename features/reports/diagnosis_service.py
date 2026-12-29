@@ -19,7 +19,7 @@ from foundation.diagnosis.version import report_version_context
 from foundation.security.redaction import redact_sensitive_text
 from foundation.task_runtime.tasks import LeaseLostError, TaskLeaseScope, run_owned_thread
 from foundation.web.error_model import ApiError
-from foundation.web.request_cancel import request_cancellation
+from foundation.web.responses import request_cancellation
 
 from .access import principal_has_reports_read
 from .ai_diagnosis import public_provider_error

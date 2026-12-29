@@ -196,11 +196,14 @@ function workspaceWorkerId() {
     return context.worker_id || workspaceLocalWorkerId();
 }
 
-function syncWorkspaceWorkerSelectors(workerId) {
-    // 只同步执行目标选择器（cluster-worker）与 Suite Browser 的浏览目标。
-    // reports-worker-filter 是查询条件，属于 Reports 页本地状态，
-    // 不跟随 Test Worker 联动（否则切测试主机会重写报告筛选）。
-    for (const id of ['cluster-worker', 'suite-worker-select']) {
+function syncWorkspaceWorkerSelectors(workerId, { includeSuiteBrowser = true } = {}) {
+    // 只同步执行目标选择器（cluster-worker）；suite-worker-select 属于 Suite Browser
+    // 页内浏览状态，仅在模式切换或显式切换执行主机（且用户不在 Suite Browser 页）时同步，
+    // 避免后台 workspace-context 变更把正在浏览的套件页下拉框拉回旧主机。
+    const targets = includeSuiteBrowser
+        ? ['cluster-worker', 'suite-worker-select']
+        : ['cluster-worker'];
+    for (const id of targets) {
         const select = document.getElementById(id);
         if (!select) continue;
         if (Array.from(select.options).some(option => option.value === workerId)) {
@@ -377,8 +380,14 @@ window.GmsResources.listen(window, 'gms:workspace-context', event => {
     const previous = event.detail?.previous || {};
     const enabled = context.scope_mode === 'cluster';
     const workerId = enabled ? (context.worker_id || workspaceLocalWorkerId()) : workspaceLocalWorkerId();
+    const previousWorker = previous.scope_mode === 'cluster'
+        ? (previous.worker_id || workspaceLocalWorkerId())
+        : workspaceLocalWorkerId();
     applyClusterMode(enabled);
-    syncWorkspaceWorkerSelectors(workerId);
+    syncWorkspaceWorkerSelectors(workerId, {
+        includeSuiteBrowser: !enabled || (previousWorker !== workerId
+            && (typeof currentPage === 'undefined' || currentPage !== 'test-suites')),
+    });
     updateTestHostScopedControls(workerId);
     if (previous.scope_mode !== context.scope_mode
             && typeof currentPage !== 'undefined' && currentPage === 'devices'
@@ -405,9 +414,6 @@ window.GmsResources.listen(window, 'gms:workspace-context', event => {
         switchLogTab('module');
     }
 
-    const previousWorker = previous.scope_mode === 'cluster'
-        ? (previous.worker_id || workspaceLocalWorkerId())
-        : workspaceLocalWorkerId();
     if (previousWorker !== workerId) {
         state.selectedDevices.clear();
         testSuitesCache = [];
@@ -473,6 +479,10 @@ async function switchTestWorker() {
             ? '已切换到本机测试主机'
             : `已切换到 ${workerId}，发现 ${state.devices.length} 台设备`, 'success');
     } catch (error) {
+        if (
+            switchGeneration !== testWorkerSwitchGeneration
+            || workspaceWorkerId() !== workerId
+        ) return;
         showToast(`切换 Worker 失败: ${error.message}`, 'error');
     }
 }
@@ -882,31 +892,87 @@ function startBurnDeviceProtocolRefresh(deviceIds, options = {}) {
 
 // 测试套件管理
 let testSuitesCache = [];
-let _loadSuitesPromise = null;
+let _loadSuitesInFlight = null;
 let testSuitesWorkerId = '';
+let _testSuitesRequestGeneration = 0;
+
+function awaitTestSuitesEntry(entry, signal) {
+    entry.waiters += 1;
+    let released = false;
+    const release = (abortReason) => {
+        if (released) return;
+        released = true;
+        entry.waiters = Math.max(0, entry.waiters - 1);
+        if (abortReason !== undefined && entry.waiters === 0 && !entry.controller.signal.aborted) {
+            entry.controller.abort(abortReason);
+        }
+    };
+    if (!signal) {
+        return entry.promise.finally(() => release());
+    }
+    if (signal.aborted) {
+        const reason = signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+        release(reason);
+        return Promise.reject(reason);
+    }
+    return new Promise((resolve, reject) => {
+        const onAbort = () => {
+            const reason = signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+            release(reason);
+            reject(reason);
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        entry.promise.then(
+            value => {
+                signal.removeEventListener('abort', onAbort);
+                release();
+                resolve(value);
+            },
+            error => {
+                signal.removeEventListener('abort', onAbort);
+                release();
+                reject(error);
+            }
+        );
+    });
+}
 
 async function loadTestSuites(forceRefresh = false, {signal} = {}) {
     await (window.GmsWorkspace?.ready || Promise.resolve());
     signal?.throwIfAborted();
     const requestedWorker = workspaceWorkerId();
-    // 如果有正在进行的请求，等待它完成
-    if (_loadSuitesPromise) {
-        await _loadSuitesPromise;
-        signal?.throwIfAborted();
-        if (forceRefresh || testSuitesWorkerId !== requestedWorker) return loadTestSuites(forceRefresh, {signal});
-        return testSuitesCache;
+    // 同一 Worker 非强制刷新时复用在途请求（各调用方独立监听自身 signal，
+    // 仅当全部等待方均取消或被新请求取代时才中止底层 HTTP 请求）；
+    // 切换 Worker 或强制刷新时立即中止旧请求，避免慢远端 Worker 覆盖最新主机。
+    if (!forceRefresh && _loadSuitesInFlight && _loadSuitesInFlight.workerId === requestedWorker) {
+        return awaitTestSuitesEntry(_loadSuitesInFlight, signal);
     }
 
     if (!forceRefresh && testSuitesCache.length > 0 && testSuitesWorkerId === requestedWorker) {
         return testSuitesCache;
     }
 
-    _loadSuitesPromise = (async () => {
+    const generation = ++_testSuitesRequestGeneration;
+    _loadSuitesInFlight?.controller.abort();
+    const requestController = new AbortController();
+    const requestSignal = requestController.signal;
+    const isStale = () => requestSignal.aborted
+        || generation !== _testSuitesRequestGeneration
+        || workspaceWorkerId() !== requestedWorker;
+
+    const entry = {
+        workerId: requestedWorker,
+        controller: requestController,
+        waiters: 0,
+        promise: null,
+    };
+
+    entry.promise = (async () => {
         try {
             let response;
             if (isLocalWorkspaceWorker(requestedWorker)) {
                 const url = forceRefresh ? '/api/test/suites?force_refresh=1' : '/api/test/suites';
-                response = await apiCall(url, 'GET', null, {signal});
+                response = await apiCall(url, 'GET', null, {signal: requestSignal});
             } else {
                 // forceRefresh 时触发真正的 Worker 端套件扫描（refresh
                 // 命令回写 Controller），随后读取回写后的清单——否则
@@ -919,13 +985,18 @@ async function loadTestSuites(forceRefresh = false, {signal} = {}) {
                             `/api/cluster/workers/${encodeURIComponent(requestedWorker)}/refresh?inventory=suites`,
                             'POST',
                             null,
-                            {silentToast: true});
+                            {signal: requestSignal, silentToast: true});
                     } catch (refreshError) {
+                        if (isApiRequestCancelled(refreshError, requestSignal) || isStale()) {
+                            return testSuitesCache;
+                        }
                         debugLog(`[loadTestSuites] worker refresh failed: ${refreshError.message}`);
                     }
+                    if (isStale()) return testSuitesCache;
                 }
                 const payload = await window.GmsApi.requestJson(
-                    `/api/cluster/suites?worker_id=${encodeURIComponent(requestedWorker)}`, {cache: 'no-store', signal}
+                    `/api/cluster/suites?worker_id=${encodeURIComponent(requestedWorker)}`,
+                    {cache: 'no-store', signal: requestSignal}
                 );
                 response = {
                     success: true,
@@ -940,9 +1011,8 @@ async function loadTestSuites(forceRefresh = false, {signal} = {}) {
                 };
             }
 
-            signal?.throwIfAborted();
+            if (isStale()) return testSuitesCache;
             if (response.suites) {
-                if (workspaceWorkerId() !== requestedWorker) return testSuitesCache;
                 testSuitesCache = response.suites || [];
                 testSuitesWorkerId = requestedWorker;
                 renderTestSuitesDropdown();
@@ -959,16 +1029,21 @@ async function loadTestSuites(forceRefresh = false, {signal} = {}) {
                 showToast('加载测试套件失败', 'error');
             }
         } catch (error) {
-            if (isApiRequestCancelled(error, signal)) return testSuitesCache;
+            if (isApiRequestCancelled(error, requestSignal) || isStale()) {
+                return testSuitesCache;
+            }
             console.error('[loadTestSuites] 错误:', error);
             showToast('加载测试套件失败: ' + error.message, 'error');
         } finally {
-            _loadSuitesPromise = null;
+            if (_loadSuitesInFlight === entry) {
+                _loadSuitesInFlight = null;
+            }
         }
         return testSuitesCache;
     })();
 
-    return _loadSuitesPromise;
+    _loadSuitesInFlight = entry;
+    return awaitTestSuitesEntry(entry, signal);
 }
 
 async function refreshTestSuites() {

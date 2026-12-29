@@ -10,7 +10,7 @@ from foundation.ports import cluster as cluster_port
 from foundation.ports.cluster import worker_devices, worker_record
 
 from .. import runtime
-from ..locks import devices_display_name_resolver
+from ..support import devices_display_name_resolver
 
 
 def aliased_device_claims(device_ids: list[str], worker_id: str = "") -> dict[str, dict[str, Any]]:

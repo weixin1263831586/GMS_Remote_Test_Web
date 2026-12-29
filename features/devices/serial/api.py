@@ -34,6 +34,7 @@ from features.auth import (
 )
 from foundation.config.runtime_env import env_get
 from foundation.net.websocket_registry import WebSocketLimitExceededError, websocket_registry
+from foundation.observability.timestamps import utc_iso
 from foundation.ports.cluster import get_local_worker_id, run_worker_command
 from foundation.web.browser_assets import business_asset_response
 from foundation.web.error_model import ApiError
@@ -144,7 +145,8 @@ def list_ports(request: Request):
     except Exception as exc:
         return _service_error(exc)
     return success_response(
-        data={"ports": ports, "count": len(ports)}, message="串口列表已更新"
+        data={"ports": ports, "count": len(ports), "updated_at": utc_iso()},
+        message="串口列表已更新",
     )
 
 

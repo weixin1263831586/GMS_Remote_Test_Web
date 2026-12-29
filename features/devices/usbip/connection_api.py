@@ -30,13 +30,13 @@ from ..adb.api import (
 from ..adb.api import (
     stop_adb_forward as stop_adb_forward,
 )
-from ..locks import device_lock_manager
 from ..models import USBIPDisconnectRequest, USBIPStartRequest
 from ..operations.claims import force_release_conflicting_claims
 from ..support import (
     DeviceSSHConnection,
     acquire_device_operation_claim,
     audit_device_operation,
+    device_lock_manager,
     format_device_list_info,
     notify_device_change,
     release_device_operation_claim,

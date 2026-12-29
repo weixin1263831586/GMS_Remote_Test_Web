@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_website_storage_only_uses_account_owner():
-    tree = ast.parse((ROOT / "features/system/tools_data_api.py").read_text(encoding="utf-8"))
+    tree = ast.parse((ROOT / "features/system/assets.py").read_text(encoding="utf-8"))
     calls = [node.func.id for node in ast.walk(tree)
              if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)]
     assert "owner_id_from_request" in calls

@@ -220,7 +220,10 @@
         if (silent && state.portsRequestsInFlight > 0) return;
         const generation = ++state.portsRequestGeneration;
         state.portsRequestsInFlight += 1;
-        if (!silent) $('refresh-status').textContent = '扫描中…';
+        if (!silent) {
+            $('refresh-status').textContent = '';
+            $('refresh-status').hidden = true;
+        }
         try {
             const data = await api('/api/devices/console/ports', {signal});
             if (generation !== state.portsRequestGeneration) return;
@@ -232,10 +235,12 @@
                 pendingWorkspace = null;
                 restoreWorkspace(saved);
             }
-            $('refresh-status').textContent = `串口更新于 ${formatLocalTimestamp(new Date(), {precision: 'time'})}`;
+            $('refresh-status').textContent = '';
+            $('refresh-status').hidden = true;
         } catch (error) {
             if (signal?.aborted || error.name === 'AbortError' || generation !== state.portsRequestGeneration) return;
             $('refresh-status').textContent = '刷新失败';
+            $('refresh-status').hidden = false;
             if (!silent) notice(error.message, 'error');
         } finally {
             state.portsRequestsInFlight = Math.max(0, state.portsRequestsInFlight - 1);

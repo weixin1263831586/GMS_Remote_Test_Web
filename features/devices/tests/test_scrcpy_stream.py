@@ -16,9 +16,9 @@ from features.auth import CurrentUser
 from features.devices import scrcpy_stream
 from features.devices.aoa import api as aoa_api
 from features.devices.aoa.api import router as aoa_router
-from features.devices.locks import DeviceLockManager
 from features.devices.operations import claims as operation_claims
 from features.devices.scrcpy_stream import ScrcpySession, server_jar_path
+from features.devices.support import DeviceLockManager
 from foundation.proc.command_result import CommandResult
 from foundation.web.error_model import register_api_error_handler
 from tests.support.cluster_doubles import service_double
