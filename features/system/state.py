@@ -56,8 +56,6 @@ class GlobalState:
         # filename, timestamp, error}}
         self.apk_analysis_tasks = {}
         self.apk_analysis_tasks_lock = threading.Lock()
-        self.apk_upload_locks = {}
-        self.apk_upload_locks_lock = threading.Lock()
         self.background_tasks = set()
 
     @staticmethod

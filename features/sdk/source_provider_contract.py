@@ -133,6 +133,9 @@ class ProviderConfig:
     # 展示元数据：Android 版本标签（如 "16"），来自静态配置或用户注册
     # 记录；仅供管理页「Android 版本」列展示，不参与检索语义。
     android_version: str = ""
+    # 租户归属标识（静态配置为空，用户私有源为规范化后的 owner_id），
+    # 用于隔离远端仓库发现磁盘缓存等租户级状态。
+    owner_id: str = ""
 
 
 def _codesearch_token(item: dict[str, Any]) -> str:
@@ -246,6 +249,7 @@ def load_provider_configs(config: dict[str, Any]) -> list[ProviderConfig]:
                 discover_repos=discover_repos,
                 discover_ttl_hours=discover_ttl,
                 android_version=str(item.get("android_version") or "").strip(),
+                owner_id=str(item.get("owner_id") or "").strip(),
             ))
             continue
         if provider != "local_git":
@@ -261,6 +265,7 @@ def load_provider_configs(config: dict[str, Any]) -> list[ProviderConfig]:
                 repo_root=repo_root,
                 default_revision=str(item.get("default_revision") or "").strip(),
                 android_version=str(item.get("android_version") or "").strip(),
+                owner_id=str(item.get("owner_id") or "").strip(),
             )
         )
     return providers

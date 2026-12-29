@@ -65,12 +65,6 @@ __all__ = ["page_router", "router"]
 
 router = APIRouter(prefix="/api/redmine-agent")
 
-redmine_service = RedmineService(
-    repository=RedmineAgentDB(
-        db_path=settings.data_root / "redmine/redmine.sqlite3",
-        docs_dir=settings.data_root / "redmine/docs",
-    )
-)
 # Same caches are shared by many user / parameter combinations (keys carry the
 # requesting user id and the query parameters). The bound only defends against
 # unbounded key growth (name is free text) within the TTL window.
@@ -78,9 +72,6 @@ _TTL_CACHE_MAX_ENTRIES = 256
 _DEPARTMENT_OVERDUE_CACHE: TTLCache[tuple, dict[str, Any]] = TTLCache(MAX_CACHE_TTL_SECONDS, max_entries=_TTL_CACHE_MAX_ENTRIES)
 _WORKLOAD_STATS_CACHE: TTLCache[tuple, dict[str, Any]] = TTLCache(MAX_CACHE_TTL_SECONDS, max_entries=_TTL_CACHE_MAX_ENTRIES)
 _PROJECT_STATS_CACHE: TTLCache[tuple, dict[str, Any]] = TTLCache(MAX_CACHE_TTL_SECONDS, max_entries=_TTL_CACHE_MAX_ENTRIES)
-def configure_redmine_service(service: RedmineService) -> None:
-    global redmine_service
-    redmine_service = service
 
 
 def get_redmine_service_for_request(request: Request) -> RedmineService:
@@ -136,11 +127,29 @@ def _clear_stats_caches(owner_id: str | None = None) -> None:
     _PROJECT_STATS_CACHE.invalidate_where(_matches_owner)
 
 
-def _clear_historical_trend_cache() -> None:
+def _clear_historical_trend_cache(owner_key: str | None = None) -> None:
     """清除历史趋势长期缓存（缓存所有权在 client 模块，委托其统一入口）。"""
     from features.redmine.client import clear_historical_trend_cache
 
-    clear_historical_trend_cache()
+    clear_historical_trend_cache(owner_key=owner_key)
+
+
+def _trend_cache_owner_key_for_manager(manager) -> str | None:
+    """Compute the RedmineClient cache partition key for an owner's config manager."""
+    from features.redmine.client import trend_cache_owner_key
+
+    try:
+        cfg = manager.load_config() or {}
+        base_url = manager.get_redmine_base_url(cfg)
+        auth = cfg.get("redmine_auth") or cfg.get("redmine") or {}
+        return trend_cache_owner_key(
+            base_url=str(base_url or ""),
+            username=str(auth.get("username") or ""),
+            password=str(auth.get("password") or ""),
+            api_key=str(auth.get("api_key") or ""),
+        )
+    except Exception:
+        return None
 
 
 def _get_redmine_base_url(request: Request | None = None) -> str:
@@ -159,10 +168,14 @@ def _department_ids_from_body(body: dict[str, Any]) -> list[str]:
     return [str(item or "").strip() for item in raw if str(item or "").strip() and str(item or "").strip() != "all"]
 
 
-def _department_from_profiles(profile_ids: list[str]) -> dict[str, str]:
+def _department_from_profiles(
+    profile_ids: list[str],
+    request: Request | None = None,
+) -> dict[str, str]:
     if not profile_ids:
         return {}
-    dashboard = config_manager.get_redmine_dashboard_config()
+    manager = get_redmine_config_for_request(request) if request is not None else config_manager
+    dashboard = manager.get_redmine_dashboard_config()
     for profile in dashboard.get("profiles") or []:
         if profile.get("id") == profile_ids[0]:
             return {
@@ -867,8 +880,8 @@ async def update_stats_config(request: Request):
         return error_response("failed to save stats config", status_code=503)
     _clear_stats_caches(_owner_id_from_request(request))
     if freshness_changed:
-        # 数据新鲜度边界变化后重建缓存分桶。
-        _clear_historical_trend_cache()
+        # 数据新鲜度边界变化后仅重建当前 owner 的缓存分桶。
+        _clear_historical_trend_cache(_trend_cache_owner_key_for_manager(manager))
     return {"success": True, "data": manager.get_redmine_stats_config()}
 
 

@@ -298,6 +298,11 @@ class WorkerAgent:
         self.next_usbip_recovery_at = 0.0
         self.usbip_operation_lock = threading.Lock()
         self.usbip_recovery_in_flight = threading.Event()
+        self._heartbeat_lock = threading.Lock()
+        self._heartbeat_wake = threading.Event()
+        self._heartbeat_stop = threading.Event()
+        self._registered_event = threading.Event()
+        self._usb_monitor = None
 
     def registration(self):
         try:
@@ -378,6 +383,10 @@ class WorkerAgent:
                 "capabilities": capabilities}
 
     def heartbeat(self):
+        with self._heartbeat_lock:
+            self._heartbeat_locked()
+
+    def _heartbeat_locked(self):
         proxy_recovery = recover_adb_proxy_state(secret=self.config.token)
         if proxy_recovery["recovered"]:
             logger.info(
@@ -1775,43 +1784,118 @@ class WorkerAgent:
         self._retry(lambda: self.client.upload_artifact(
             row["job_id"], row["attempt_id"], archive_path, "report-archive"))
 
+    def _on_usb_snapshot_changed(self, _snapshot: dict[str, str], _diff: dict) -> None:
+        """Wake the decoupled heartbeat thread immediately on any USB protocol change."""
+        self._heartbeat_wake.set()
+
+    def _start_usb_monitor(self) -> None:
+        if self._usb_monitor is not None:
+            return
+        try:
+            from foundation.devices.usb_monitor import USBMonitor
+
+            monitor = USBMonitor(
+                device_getter=lambda: probe_devices(
+                    include_details=False,
+                    check_liveness=False,
+                ),
+                on_snapshot_changed=self._on_usb_snapshot_changed,
+                check_interval=2.0,
+                use_udev=True,
+                thread_name=f"WorkerUSB-{self.config.worker_id}",
+            )
+            monitor.start()
+            self._usb_monitor = monitor
+        except Exception:
+            logger.warning("Worker USBMonitor startup failed; continuing with periodic heartbeat", exc_info=True)
+
+    def _stop_usb_monitor(self) -> None:
+        monitor = self._usb_monitor
+        self._usb_monitor = None
+        if monitor is not None:
+            try:
+                monitor.stop()
+            except Exception:
+                logger.debug("Worker USBMonitor stop raised", exc_info=True)
+
+    def _heartbeat_loop(self) -> None:
+        """Dedicated heartbeat loop decoupled from commands/poll long-poll blocking."""
+        while not self._heartbeat_stop.is_set():
+            if not self._registered_event.wait(timeout=1.0):
+                continue
+            if self._heartbeat_stop.is_set():
+                return
+            woken = self._heartbeat_wake.wait(timeout=self.config.heartbeat_interval)
+            if self._heartbeat_stop.is_set():
+                return
+            if woken:
+                self._heartbeat_wake.clear()
+            if not self._registered_event.is_set():
+                continue
+            try:
+                self.heartbeat()
+            except Exception:
+                logger.warning("background heartbeat failed; main loop will re-register", exc_info=True)
+                self._registered_event.clear()
+                self._heartbeat_stop.wait(timeout=2.0)
+
     def run(self):
         registered = False
         recovered = False
-        next_heartbeat = 0.0
-        while True:
-            try:
-                if not registered:
-                    self.client.register(self.registration())
-                    # 注册后的首次心跳强制重新上报设备/套件清单。
-                    # 用 -inf 而不是 0：刚开机的主机 time.monotonic() 可能
-                    # 小于 suite_scan_interval（如 CI 容器 ~40s < 300s），
-                    # `now - 0.0 >= interval` 不成立会导致首次心跳缺失
-                    # suites，Controller 短暂显示"Worker 在线但没有套件"。
-                    self.last_suite_scan = float("-inf")
-                    registered = True
-                    logger.info("registered as %s", self.config.worker_id)
-                if not recovered:
-                    recoverable_jobs = self.runtime.recoverable_jobs()
-                    for item in self.runtime.fail_interrupted_commands():
-                        self._ack_command(
-                            item["id"], item["status"], item["result"], item["error"]
-                        )
-                    for job in recoverable_jobs:
-                        threading.Thread(target=self.monitor_recovered_job, args=(job,),
-                                         name=f"Recovered-{job['worker_job_id']}", daemon=True).start()
-                    recovered = True
-                if time.monotonic() >= next_heartbeat:
-                    self.heartbeat()
-                    next_heartbeat = time.monotonic() + self.config.heartbeat_interval
-                for command in self.client.poll():
-                    self.handle(command)
-            except KeyboardInterrupt:
-                return
-            except Exception:
-                logger.exception("controller loop failed")
-                registered = False
-                time.sleep(5)
+        initial_heartbeat_sent = False
+        self._heartbeat_stop.clear()
+        self._registered_event.clear()
+        self._start_usb_monitor()
+        heartbeat_thread = threading.Thread(
+            target=self._heartbeat_loop,
+            name=f"WorkerHeartbeat-{self.config.worker_id}",
+            daemon=True,
+        )
+        heartbeat_thread.start()
+        try:
+            while True:
+                try:
+                    # 后台心跳线程失败时会清空 _registered_event；主循环必须
+                    # 同步感知该标志，避免 poll() 未报错时心跳线程永久停摆。
+                    if not registered or not self._registered_event.is_set():
+                        self.client.register(self.registration())
+                        # 注册后的首次心跳强制重新上报设备/套件清单。
+                        # 用 -inf 而不是 0：刚开机的主机 time.monotonic() 可能
+                        # 小于 suite_scan_interval（如 CI 容器 ~40s < 300s），
+                        # `now - 0.0 >= interval` 不成立会导致首次心跳缺失
+                        # suites，Controller 短暂显示"Worker 在线但没有套件"。
+                        self.last_suite_scan = float("-inf")
+                        registered = True
+                        initial_heartbeat_sent = False
+                        logger.info("registered as %s", self.config.worker_id)
+                    if not recovered:
+                        recoverable_jobs = self.runtime.recoverable_jobs()
+                        for item in self.runtime.fail_interrupted_commands():
+                            self._ack_command(
+                                item["id"], item["status"], item["result"], item["error"]
+                            )
+                        for job in recoverable_jobs:
+                            threading.Thread(target=self.monitor_recovered_job, args=(job,),
+                                             name=f"Recovered-{job['worker_job_id']}", daemon=True).start()
+                        recovered = True
+                    if not initial_heartbeat_sent:
+                        self.heartbeat()
+                        initial_heartbeat_sent = True
+                        self._registered_event.set()
+                    for command in self.client.poll():
+                        self.handle(command)
+                except KeyboardInterrupt:
+                    return
+                except Exception:
+                    logger.exception("controller loop failed")
+                    registered = False
+                    initial_heartbeat_sent = False
+                    self._registered_event.clear()
+                    time.sleep(5)
+        finally:
+            self._heartbeat_stop.set()
+            self._heartbeat_wake.set()
+            self._stop_usb_monitor()
 
     def monitor_recovered_job(self, job: dict):
         with correlated_logs(str(job.get("command_id") or ""), str(job.get("trace_id") or "")):

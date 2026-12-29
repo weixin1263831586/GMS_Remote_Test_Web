@@ -54,7 +54,6 @@ from features.redmine import apk_import_api as redmine_apk_import
 from features.redmine import credentials_api as redmine_credentials
 from features.redmine import statistics_api as redmine_statistics
 from features.redmine import users_api as redmine_users_api
-from features.redmine.api import configure_redmine_service
 from features.redmine.daily_brief import api as redmine_daily_brief
 from features.redmine.dashboard import (
     denormalize_redmine_dashboard_config,
@@ -197,7 +196,7 @@ def _resolve_device_manager():
 def include_routes(app: FastAPI, templates, services=None) -> None:
     if services is not None:
         cluster.configure_cluster(services.settings.data_root)
-        from features.auth.access import require_authenticated_user_when_auth_required
+        from features.auth.access import transfer_owner_id
         from features.cluster import authenticate_worker as authenticate_cluster_worker
 
         def _resolve_transfer_owner(request) -> str:
@@ -208,10 +207,10 @@ def include_routes(app: FastAPI, templates, services=None) -> None:
                     request.headers.get("Authorization"),
                 )
                 return f"worker:{worker_id}"
-            user = require_authenticated_user_when_auth_required(request)
-            if user is not None and getattr(user, "username", None):
-                return f"user:{user.username}"
-            return f"client:{get_client_id_from_request(request)}"
+            return transfer_owner_id(
+                request,
+                anonymous_owner_resolver=get_client_id_from_request,
+            )
 
         configure_transfer_protocol(
             auth_resolver=_resolve_transfer_owner,
@@ -306,7 +305,6 @@ def include_routes(app: FastAPI, templates, services=None) -> None:
                 / "test_execution/suite_tasks.sqlite3"
             ),
         )
-        configure_redmine_service(services.redmine)
         from foundation.config.paths import automation_profiles_path, build_servers_path
 
         profiles_path = automation_profiles_path(services.settings.project_root)

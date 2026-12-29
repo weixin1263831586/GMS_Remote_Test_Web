@@ -22,14 +22,23 @@ from typing import Literal
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
-from features.auth import principal_actor_id, principal_owner_id, require_agent_scope
+from features.auth import (
+    principal_actor_id,
+    principal_owner_id,
+    principal_owner_id_when_auth_required,
+    require_agent_scope,
+)
 from foundation.web.error_model import ApiError
 from foundation.web.errors import handle_api_errors
 
-from .source_provider import SourceProviderError, source_registry
+from .source_provider import DEFAULT_SDK_OWNER_ID, SourceProviderError, source_registry
 
 
 router = APIRouter(prefix="/api/sdk")
+
+
+def _request_owner_id(request: Request) -> str:
+    return principal_owner_id_when_auth_required(request) or DEFAULT_SDK_OWNER_ID
 
 
 def _error(exc: SourceProviderError) -> JSONResponse:
@@ -53,8 +62,9 @@ def sdk_revision_metadata(
     repo_scope: str = Query("", max_length=256),
 ):
     require_agent_scope("sdk.read")(request)
+    owner_id = _request_owner_id(request)
     try:
-        provider = source_registry().get(source)
+        provider = source_registry(owner_id=owner_id).get(source)
         if repo_scope:
             if provider.kind != "ssh_git":
                 raise SourceProviderError("repo_scope requires a multi-repository SDK source", status_code=422)
@@ -80,8 +90,9 @@ def sdk_workspace_manifest(
     构建/设备证据绑定与后续复核；无法固定的工作区一律 fail closed。
     """
     require_agent_scope("sdk.read")(request)
+    owner_id = _request_owner_id(request)
     try:
-        provider = source_registry().get(source)
+        provider = source_registry(owner_id=owner_id).get(source)
         if not hasattr(provider, "workspace_manifest"):
             raise SourceProviderError(
                 f"SDK 源 '{source}'（{provider.kind}）不支持工作区 manifest 固定",
@@ -102,8 +113,9 @@ def sdk_verify_workspace_manifest(
 ):
     """按签名 ``manifest_id`` 复核工作区，不一致返回 409。"""
     require_agent_scope("sdk.read")(request)
+    owner_id = _request_owner_id(request)
     try:
-        payload = source_registry().verify_workspace_manifest(manifest_id, revision)
+        payload = source_registry(owner_id=owner_id).verify_workspace_manifest(manifest_id, revision)
     except SourceProviderError as exc:
         return _error(exc)
     return {"success": True, "data": payload}
@@ -142,8 +154,9 @@ def sdk_search_exact(
 
 def _search(request, source, revision, query, path_filter, repo_scope, budget_seconds, limit, *, exact=False):
     require_agent_scope("sdk.read")(request)
+    owner_id = _request_owner_id(request)
     try:
-        provider = source_registry().get(source)
+        provider = source_registry(owner_id=owner_id).get(source)
         kwargs = {"path_filter": path_filter, "limit": limit}
         if repo_scope:
             if provider.kind != "ssh_git":
@@ -176,12 +189,13 @@ def sdk_read(
     require_agent_scope("sdk.read")(request)
     # Resolved after the permission gate: cached blob bytes are partitioned by
     # owner and acting principal so a hit never crosses an account or token.
+    owner_id = _request_owner_id(request)
     principal = (principal_owner_id(request), principal_actor_id(request))
     page_limit = limit if limit is not None else (400 if unit == "lines" else 65536)
     if unit == "lines" and (page_limit > 4000 or expected_sha256):
         return ApiError.from_status("Line reads allow up to 4000 lines. Use unit=bytes to check SHA-256.", 422).to_response()
     try:
-        result = source_registry().read_signed(
+        result = source_registry(owner_id=owner_id).read_signed(
             result_id, offset=offset, limit=page_limit, unit=unit,
             expected_sha256=expected_sha256, principal=principal,
         )

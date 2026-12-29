@@ -86,7 +86,8 @@
                 try { await devicesManagementLoadPromise; } catch (_) {}
                 return loadDevicesManagement(options);
             }
-            const pending = loadDevicesManagementOnce(requestedScope, signal);
+            const forceRefresh = Boolean(options && (options.forceRefresh || options.force_refresh));
+            const pending = loadDevicesManagementOnce(requestedScope, signal, forceRefresh);
             devicesManagementLoadPromise = pending;
             devicesManagementLoadScope = requestedScope;
             devicesManagementLoadSignal = signal;
@@ -101,11 +102,12 @@
             }
         }
 
-        async function loadDevicesManagementOnce(requestedScope, signal) {
+        async function loadDevicesManagementOnce(requestedScope, signal, forceRefresh = false) {
             try {
                 const includeCluster = requestedScope === 'cluster';
+                const mgmtUrl = forceRefresh ? '/api/devices/management?force_refresh=true' : '/api/devices/management';
                 const [resp, clusterResp, hostsResp, statusResp] = await Promise.all([
-                    window.GmsApi.requestRaw('/api/devices/management', { cache: 'no-store', signal }),
+                    window.GmsApi.requestRaw(mgmtUrl, { cache: 'no-store', signal }),
                     includeCluster
                         ? window.GmsApi.requestRaw('/api/cluster/devices', { cache: 'no-store', signal }).catch(() => null)
                         : Promise.resolve(null),
@@ -267,9 +269,14 @@
                 }
 
                 if (currentPage === 'devices' && (!devicesPolling || devicesPolling.signal.aborted)) {
+                    // 全 Worker（本机+远端）已通过 WebSocket devices_changed 实时推送；
+                    // WS 健康时降频为 30s 兜底，WS 断开时回退 10s 轮询。
                     devicesPolling = window.gmsStartPolling(
                         pollSignal => loadDevicesManagement({trailing: true, signal: pollSignal}),
-                        {interval: 10000, signal: window.GmsPageLifecycle.signalFor('devices')}
+                        {
+                            interval: () => (state.wsConnected ? 30000 : 10000),
+                            signal: window.GmsPageLifecycle.signalFor('devices'),
+                        }
                     );
                 }
                 return true;

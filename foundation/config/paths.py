@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 from pathlib import Path
 
 from foundation.config.runtime_env import env_get
@@ -136,16 +138,32 @@ def sanitize_owner_id(owner_id: object) -> str:
 
 
 def require_owner_id(owner_id: object) -> str:
-    """Return a cleaned owner identifier, rejecting a blank one.
+    """Return a collision-resistant, filesystem-safe owner identifier.
 
     Account-private storage (credentials, preferences, per-user databases) must
-    never fall back to a shared directory: a blank identity is an upstream bug,
-    not a user, and accepting it would mix unrelated accounts.
+    never fall back to a shared directory: a blank or literal ``anonymous``
+    identity is an upstream bug, not a user, and accepting it would mix
+    unrelated accounts. Alphanumeric/UUID identifiers stay unchanged; any
+    identifier requiring sanitization, containing ``..``, or exceeding 160
+    characters receives a deterministic 12-hex SHA-256 suffix so distinct raw
+    IDs never collide onto the same directory.
     """
     raw = str(owner_id or "").strip()
-    if not raw:
+    if not raw or raw.lower() == "anonymous":
         raise ValueError("owner identity is required for account-private storage")
-    return sanitize_owner_id(raw)
+    readable = re.sub(r"[^A-Za-z0-9._-]+", "_", raw).strip("._") or "owner"
+    if readable != raw or ".." in readable or len(readable) > 160:
+        safe_prefix = readable.replace("..", "_")
+        suffix = f"_{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:12]}"
+        return safe_prefix[: 160 - len(suffix)] + suffix
+    return readable
+
+
+def ensure_owner_dir(directory: Path) -> Path:
+    """Create an account-private directory with 0700 permissions."""
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    directory.chmod(0o700)
+    return directory
 
 
 def owner_config_path(project_root: Path | str, feature: str, owner_id: str) -> Path:
@@ -160,8 +178,7 @@ def owner_config_path(project_root: Path | str, feature: str, owner_id: str) -> 
 
 def ensure_owner_config_dir(path: Path) -> Path:
     """创建 per-owner 配置目录，权限 0700（父目录缺级时一并收紧）。"""
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path.parent.chmod(0o700)
+    ensure_owner_dir(path.parent)
     return path
 
 
@@ -175,15 +192,23 @@ def build_servers_path(project_root: Path | str) -> Path:
     return root / "local/build_servers.json"
 
 
-def sdk_user_sources_path(project_root: Path | str) -> Path:
-    """用户经「Agent 接入 → 添加SDK」注册的 SDK 源码源（ADR-0007 同类）。
+def sdk_user_sources_path(project_root: Path | str, owner_id: str) -> Path:
+    """按用户隔离的 SDK 源码源配置路径（ADR-0007 同类）。
 
-    属于配置/凭据（SSH 口令 Fernet 加密存储），canonical 在
-    ``configs/secrets/sdk_sources/user_sources.json``；与静态
-    ``configs/local/config.json`` 的 ``sdk_sources.providers`` 合并后进入
-    registry。删 ``data/`` 不得影响，因此不落 data_root。
+    属于账号私有配置/凭据（SSH 口令 Fernet 加密存储），canonical 在
+    ``configs/secrets/sdk_sources/by_user/<owner>/user_sources.json``；
+    与静态 ``configs/local/config.json`` 的 ``sdk_sources.providers``
+    合并后进入该用户的 registry。删 ``data/`` 不得影响，因此不落 data_root。
     """
-    return config_root(project_root) / "secrets" / "sdk_sources" / "user_sources.json"
+    owner = require_owner_id(owner_id)
+    return (
+        config_root(project_root)
+        / "secrets"
+        / "sdk_sources"
+        / "by_user"
+        / owner
+        / "user_sources.json"
+    )
 
 
 def default_suites_path(config: dict[str, str], ubuntu_user: str) -> str:

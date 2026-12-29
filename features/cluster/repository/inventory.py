@@ -174,6 +174,7 @@ class ClusterInventoryRepositoryMixin:
             ))
             if cursor.rowcount == 0:
                 return None
+            before_devices = self._worker_device_snapshot(conn, worker_id)
             self._expire_device_reservations(conn, now)
             self._replace_devices(
                 conn, worker_id, data.get("devices", []), now, external_serials
@@ -265,6 +266,7 @@ class ClusterInventoryRepositoryMixin:
                 "DELETE FROM cluster_worker_metrics WHERE recorded_at < "
                 "strftime('%Y-%m-%dT%H:%M:%SZ','now','-24 hours')"
             )
+            after_devices = self._worker_device_snapshot(conn, worker_id)
         worker = self.get_worker(worker_id)
         if worker is not None:
             worker["revoked_attempt_ids"] = sorted(revoked_attempt_ids)
@@ -273,11 +275,52 @@ class ClusterInventoryRepositoryMixin:
         from foundation.observability.events import EVENT_WORKER_UPDATED, event_bus
 
         event_bus.emit(EVENT_WORKER_UPDATED, {"worker_id": worker_id, "status": status})
+        self._emit_worker_devices_diff(worker_id, before_devices, after_devices)
         # A heartbeat arriving while the stored status is still offline means
         # the Worker recovered without re-registering (session unchanged).
         if worker is not None and previous_status == "offline" and status != "offline":
             emit_worker_availability(worker, "online")
         return worker
+
+    @staticmethod
+    def _worker_device_snapshot(conn, worker_id: str) -> dict[str, str]:
+        from foundation.devices.usb_classification import normalize_protocol_state
+
+        rows = conn.execute(
+            "SELECT serial, state FROM cluster_worker_devices WHERE worker_id=?",
+            (worker_id,),
+        ).fetchall()
+        # 归并业务占用态（available / allocated / busy -> adb），避免任务占机
+        # 或释放被误判为 USB 协议切换。
+        return {
+            str(row["serial"]): normalize_protocol_state(row["state"])
+            for row in rows
+            if row["serial"]
+        }
+
+    @staticmethod
+    def _emit_worker_devices_diff(
+        worker_id: str,
+        before_devices: dict[str, str],
+        after_devices: dict[str, str],
+    ) -> None:
+        from foundation.devices.usb_monitor import diff_device_snapshots
+        from foundation.observability.events import EVENT_WORKER_DEVICES_CHANGED, event_bus
+
+        diff = diff_device_snapshots(before_devices, after_devices)
+        if not diff["changed"]:
+            return
+        event_bus.emit(
+            EVENT_WORKER_DEVICES_CHANGED,
+            {
+                "worker_id": worker_id,
+                "devices": sorted(after_devices),
+                "device_states": dict(after_devices),
+                "connected": diff["connected"],
+                "disconnected": diff["disconnected"],
+                "state_changed": diff["state_changed"],
+            },
+        )
 
     def refresh_worker_devices(
         self,
@@ -309,7 +352,10 @@ class ClusterInventoryRepositoryMixin:
                 worker["connection_generation"] or 0
             ) != int(expected_generation):
                 return False
+            before_devices = self._worker_device_snapshot(conn, worker_id)
             self._replace_devices(conn, worker_id, devices or [], now)
+            after_devices = self._worker_device_snapshot(conn, worker_id)
+        self._emit_worker_devices_diff(worker_id, before_devices, after_devices)
         return True
 
     def mark_worker_offline(self, worker_id: str) -> None:

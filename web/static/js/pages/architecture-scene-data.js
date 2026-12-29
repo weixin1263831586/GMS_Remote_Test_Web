@@ -1,257 +1,937 @@
-/* Eight static topology compositions; see canonical Mermaid diagrams for exact protocol edges.
+/* Fourteen static topology compositions on a compact 1200x520 swimlane grid.
+   Canonical protocol diagrams remain under docs/architecture.
    Edge labels may prefer a zero-based straight segment and side (above/below/left/right).
-   These are placement hints only; the shared renderer owns clearance and fallback.
    These views never assert live device counts, module health, success rates or uptime. */
 window.ArchitectureSceneData = Object.freeze({
  platform: {
-  h:545, nodes:[
-   ['entry','用户与入口','统一接入','users','access',34,92,226,166,['Web 工作台',['桌面 / 终端','主机桌面 / 终端'],['套件 / ATS','测试套件 / ATS'],['私人助理','对话 / CLI Agent']]],
-   ['controller','Controller','控制与调度中心','server','control',387,85,328,181,['认证与权限','任务调度','设备 Claim / Lease','设备管理','服务编排',['审计 / 报告索引','审计、报告索引与受控知识源周期调度']]],
-   ['workers','Worker 集群','执行与结果采集','network','worker',861,92,215,166,[['Worker A','Linux Worker A'],['Worker B','Linux Worker B'],['Tradefed','Tradefed / 测试'],['结果 / 日志','原生结果 / 日志（原生 results / logs）']]],
-   ['external','外部协同与知识','受控集成','branch','external',34,350,210,143,[['工单 / 代码','Redmine / Gerrit'],['源码 / AI','SDK / CodeSearch / AI'],['RAG / 知识','RAG / Wiki / CDD；独立 Retrieval：混合检索、向量索引、证据覆盖；CDD / 已批准 Wiki 自动批次'],['构建服务','受审计 SSH / 构建服务器']]],
-   ['usbip','USB/IP','设备通道','plug','channel',310,350,198,143,['USB 映射','设备透传','热插拔 / 重枚举']],
-   ['device','测试设备','物理资源','device','resource',576,350,199,143,[['TV / STB','Android TV / STB'],'手机 / 平板','本地 USB','远端 USB']],
-   ['adb','ADB Proxy','调试代理','terminal','teal',842,350,233,143,['ADB 连接','多设备代理','命令转发']]],
+  w:1200,h:520,
+  lanes:[[12,230,'接入与外部协同'],[327,230,'控制与 Source 导出'],[642,230,'执行与并行通道'],[957,230,'物理设备层']],
+  nodes:[
+   ['entry','用户与入口','统一接入','users','access',20,58,214,184,[
+    'Web 工作台与看板',
+    ['桌面 / 终端','主机桌面 / 终端访问'],
+    ['套件 / ATS','测试套件 / 自动工坊入口'],
+    ['私人助理','对话与受控 kkagent / CLI']]],
+   ['external','外部协同系统','受控集成','branch','external',20,310,214,184,[
+    ['工单 / 代码','Redmine / Gerrit 受控协同'],
+    ['构建服务','受审计 SSH 远端构建机'],
+    ['外部模型','非 local_only 外部模型 API'],
+    ['严格边界','不含内部 Retrieval 检索引擎']]],
+   ['controller','Controller','控制与调度中心','server','control',335,58,214,184,[
+    '认证、RBAC 与安全审计',
+    '任务调度、服务编排与租约',
+    '内部 Retrieval 与知识源调度',
+    '报告登记索引与工具网关']],
+   ['usbip','Source 主机与 USB/IP','物理导出通道','plug','channel',335,310,214,184,[
+    'Windows Source / Linux Source',
+    '物理 USB 导出至 TCP 3240',
+    'Worker 侧 vhci_hcd 挂载还原',
+    '支持 ADB / Fastboot / AOA']],
+   ['workers','Worker 集群','执行与结果采集','network','worker',650,58,214,184,[
+    ['Worker A / B','Linux Worker A / Linux Worker B'],
+    'Tradefed / 本地固件烧写',
+    'AOAv2 恢复与状态回执',
+    '原生 results / logs 目录采集']],
+   ['adb','ADB Proxy (5038)','并行远端 ADB 通道','terminal','teal',650,310,214,184,[
+    'adb-proxy / adb-hub 独立端口 5038',
+    '与 USB/IP 并列的远端 ADB 接入',
+    '会话鉴权与命令审计留痕',
+    '不支持 Fastboot / AOA 模式']],
+   ['device','测试设备池','物理资源层','device','resource',965,166,214,220,[
+    ['Android TV / STB','Android TV / 机顶盒物理设备'],
+    '手机 / 平板开发板',
+    '本地 USB 直连设备',
+    '远端 Source USB/IP 设备',
+    'ADB / Fastboot / Loader 状态']]],
   edges:[
-   ['M260 175 H387','command','HTTPS / Token',322,155],['M715 175 H861','command','Poll / 命令',788,155],
-   ['M861 222 H715','report','Poll / ACK',788,246],
-   ['M387 235 H285 V422 H244','command','受控协同',320,293],
-   ['M409 266 V350','command','USB/IP',409,308],
-   ['M958 258 V350','command','调试代理',958,304],
-   ['M897 258 V312 H676 V350','data','设备测试',786,292],
-   ['M508 424 H576','both','USB 连接',542,409],['M775 424 H842','both','受控 ADB',809,409]
-  ],
-  legend:[['access','入口 / Agent'],['control','控制与调度'],['worker','Worker 执行'],['resource','设备 / USB'],['external','外部协同']],
-  boundary:['Worker 主动 Heartbeat / Poll，命令随 Poll 返回并以 ACK 汇报。','USB/IP 转发 USB 总线；ADB Proxy 代理受控 ADB 会话。','Controller 通过受控接口集成工单、源码、模型、知识与构建服务。','Feature 通过公共接口 / Foundation Port 交互；Bootstrap 组装运行时依赖。'],
-   cards:[
-    ['核心模块职责','access',[
-     ['Controller','认证、任务与设备租约、状态审计','Web / Worker / 外部服务'],
-     ['Worker','Tradefed / ADB、结果与日志采集','Controller / Android'],
-     ['USB/IP','从 Source 导出 USB 设备并接入 Worker','Source / Worker'],
-     ['ADB Proxy','受控命令代理与设备路由','ADB 客户端 / 设备']]],
-    ['公共能力与基础架构','worker',[
-     ['外部协同','工单、代码、模型、受控构建','Redmine / Gerrit / SDK'],
-     ['Knowledge','公共 / 私有知识、混合召回与授权来源复核','Wiki / CDD / Web / PDF'],
-     ['Bootstrap / Runtime','应用组装、服务注入与类型契约','Feature / Foundation'],
-     ['Feature / Foundation','业务公共接口、Port 与公共基础设施','存储 / SSH / 服务']]],
-    ['核心数据流（事件流）','risk',[
-     ['01','请求接入与权限校验'],['02','资源选择与设备租约'],
-     ['03','Worker Poll / ACK 与测试执行'],['04','日志、原生结果与任务状态回传'],
-     ['05','报告索引、证据快照与知识召回'],['06','证据门禁、结论复核与结果追踪']]]
-   ]
- },
+   ['M234 150 H335','command','HTTPS/Token',285,132,{segment:0,side:'above'}],
+   ['M335 196 H285 V402 H234','command','受控协同',285,276,{segment:1,side:'left'}],
+   ['M442 242 V310','command','SSH / bind',442,276,{segment:0,side:'left'}],
+   ['M549 110 H650','command','Poll / 命令',600,92,{segment:0,side:'above'}],
+   ['M650 166 H549','report','Poll / ACK',600,184,{segment:0,side:'below'}],
+   ['M549 420 H584 V218 H650','data','USB/IP 3240',584,264,{segment:1,side:'left'}],
+   ['M549 218 H616 V364 H650','command','ADB 5038',600,294,{segment:1,side:'right'}],
+   ['M864 200 H965','data','设备测试',915,182,{segment:0,side:'above'}],
+   ['M864 350 H965','both','远端 ADB',915,332,{segment:0,side:'above'}]],
+  legend:[['access','入口 / Agent'],['control','控制与调度'],['worker','Worker 执行'],['channel','Source / USB/IP'],['teal','ADB Proxy 5038'],['resource','物理设备'],['external','外部协同']],
+  boundary:[
+   'Worker 主动 Heartbeat / Poll，命令随 Poll 响应返回并以 ACK 汇报。',
+   'USB/IP（3240）与 ADB Proxy（5038）为两条并列远端通道，ADB Proxy 不支持 Fastboot / AOA。',
+   '内部 Retrieval 属于平台内置能力；Feature 通过公共接口 / Foundation Port 交互。'],
+  cards:[
+   ['核心模块职责','access',[
+    ['Controller','认证、租约、任务编排与内部 Retrieval','Web / Worker'],
+    ['Worker','Tradefed / ADB、烧写与原生日志采集','Controller / Android'],
+    ['Source / USB/IP','Windows / Linux Source 导出物理 USB','Source / Worker'],
+    ['ADB Proxy','独立 5038 端口远端 ADB 通道（无 Fastboot）','Controller / 设备']]],
+   ['公共能力与基础架构','worker',[
+    ['外部协同','Redmine / Gerrit、SSH 构建与外部模型','仅外部系统'],
+    ['Knowledge','公共 / 私有双库与内部混合 Retrieval','Wiki / CDD / PDF'],
+    ['Bootstrap','应用组装、服务注入与类型契约','Feature / Foundation'],
+    ['Foundation','公共存储、CAS、AI 网关与 SSH 端口','SQLite / CAS / SSH']]],
+   ['核心数据流（事件流）','risk',[
+    ['01','请求接入、身份权限校验与设备租约'],
+    ['02','Worker Poll / ACK 与测试烧写执行'],
+    ['03','原生 results / logs 采集与按需报告登记'],
+    ['04','受控取证、证据门禁复核与只读诊断输出']]]]},
+
  usbip: {
-  h:535,nodes:[
-   ['android','Android 设备','物理 USB','device','resource',34,224,220,120,['设备直连','可重枚举 USB']],
-   ['win','Windows Source','usbipd-win','monitor','channel',337,55,215,112,[['绑定 / 导出','设备绑定 / 导出'],'USB/IP 服务']],
-   ['linux','Linux Source','usbipd','terminal','channel',337,402,215,112,[['绑定 / 导出','设备绑定 / 导出'],'USB/IP 服务']],
-   ['control','Controller','协调与控制','server','control',337,224,215,120,['SSH / bind','权限 / 租约']],
-   ['worker','Linux Worker','usbip attach','server','worker',698,224,185,120,['USB 接入',['状态回执','状态 / 回执']]],
-   ['vhci','虚拟 USB 总线','vhci_hcd','plug','resource',941,224,172,120,['USB 语义','设备映射']],
-   ['tools','ADB / Fastboot','Tradefed','test','worker',941,407,172,113,[['ADB','ADB 调试'],'Tradefed']]],
+  w:1200,h:520,
+  lanes:[[12,230,'物理设备层'],[327,230,'导出与协调层'],[642,230,'Worker 挂载层'],[957,230,'虚拟总线与工具']],
+  nodes:[
+   ['android','Android 设备','物理 USB','device','resource',20,184,214,184,[
+    '物理 USB 线缆直连 Source',
+    '支持 ADB / Fastboot 模式',
+    '支持热插拔与可重枚举 USB',
+    '烧写 / AOA 期间保持身份追踪']],
+   ['win','Windows Source','usbipd-win','monitor','channel',335,48,214,114,[
+    'usbipd-win 设备绑定 / 导出',
+    '兼顾本地 RKDevTool 烧写']],
+   ['control','Controller','协调与控制','server','control',335,218,214,114,[
+    '受控 SSH / bind 编排',
+    '设备权限与 Claim / Lease 租约']],
+   ['linux','Linux Source','usbipd','terminal','channel',335,388,214,114,[
+    'Linux usbipd 绑定 / 导出',
+    '纯远端 USB 共享导出节点']],
+   ['worker','Linux Worker','usbip attach','server','worker',650,218,214,114,[
+    '通过 Poll / attach 响应执行挂载',
+    '上报端口状态与 ACK 回执']],
+   ['vhci','虚拟 USB 总线','vhci_hcd','plug','resource',965,58,214,184,[
+    '内核 vhci_hcd 虚拟总线驱动',
+    '完整保留 USB 描述符语义',
+    '映射为 Worker 本地 USB 节点']],
+   ['tools','ADB / Fastboot','Tradefed 执行','test','worker',965,310,214,184,[
+    'ADB 调试与日志抓取',
+    'Tradefed 自动化测试套执行',
+    '受控本地 USB 工具链访问']]],
   edges:[
-   ['M254 246 H286 V113 H337','data','选定 Source',286,179,{segment:1,side:'left'}],['M254 321 H286 V459 H337','data','二选一接入',286,390,{segment:1,side:'left'}],
-   ['M552 110 H791 V224','data','USB/IP TCP 3240',669,94],
-   ['M552 458 H791 V344','data','USB/IP TCP 3240',670,442],
-   ['M552 263 H698','command','Poll / attach',625,246],['M698 314 H552','report','Poll / ACK',625,335],
-   ['M883 284 H941','data','attach',912,264],['M1027 344 V407','data','本地 USB',1073,380],
-   ['M444 224 V167','command','SSH / bind',498,199],['M444 344 V402','command','SSH / bind',498,382]
-  ],
-  legend:[['resource','Android 物理设备'],['channel','Source / USB/IP'],['control','Controller 协调'],['worker','Worker / Tradefed']],
-  boundary:['Windows / Linux Source 各自运行 USB/IP 导出服务；SSH / bind 受审计。','物理 USB 设备经 TCP 3240 透传，Worker 使用 vhci_hcd。','租约与设备归属由 Controller 管理；重枚举须重新发现和 attach。'],
+   ['M234 226 H285 V105 H335','data','选定 Source',285,156,{segment:1,side:'left'}],
+   ['M234 326 H285 V445 H335','data','二选一接入',285,394,{segment:1,side:'left'}],
+   ['M442 218 V162','command','SSH / bind',442,190,{segment:0,side:'right'}],
+   ['M442 332 V388','command','SSH / bind',442,360,{segment:0,side:'right'}],
+   ['M549 105 H757 V218','data','TCP 3240',653,87,{segment:0,side:'above'}],
+   ['M549 445 H757 V332','data','TCP 3240',653,463,{segment:0,side:'below'}],
+   ['M549 252 H650','command','Poll 响应 / attach',600,210,{segment:0,side:'above'}],
+   ['M650 298 H549','report','Poll / ACK',600,316,{segment:0,side:'below'}],
+   ['M864 252 H915 V150 H965','data','attach',915,184,{segment:1,side:'left'}],
+   ['M1072 242 V310','data','本地 USB',1072,276,{segment:0,side:'right'}]],
+  legend:[['resource','物理 / 虚拟 USB'],['channel','Source 导出端'],['control','Controller 协调'],['worker','Worker / 工具链']],
+  boundary:[
+   'Windows / Linux Source 各自导出物理 USB；Controller 经受审计 SSH 编排绑定。',
+   'attach 指令随 Worker 主动 Poll 响应下发（非服务端推送），数据经 TCP 3240 由 vhci_hcd 还原。',
+   '设备重启或重枚举后由 Controller 协调重新绑定与 attach。'],
   cards:[
-   ['接入链路分层','access',[['1','Source','导出物理 USB 设备'],['2','Worker','usbip attach 映射远端资源'],['3','Controller','协调绑定、租约、任务']]],
-   ['关键职责 / 边界','worker',[['设备','物理 USB 连接'],['Source','导出 USB / 维护映射'],['Controller','SSH / bind；Poll 命令协调'],['Linux Worker','attach / ADB / 测试']]],
-   ['常见故障点','risk',[['Source','服务未运行 / 未绑定'],['网络','TCP 3240 不可达'],['Worker','attach 或 vhci_hcd 异常'],['ADB','权限 / 驱动 / 重枚举状态']]]
-  ]
- },
- aoa:{
-  h:585,nodes:[
-   ['web','AOA 工作台','Web','monitor','access',35,65,226,129,['录制 / 标定','Profile 选择']],
-   ['control','Controller','AOA 服务','server','control',341,65,245,129,['权限 / 状态','回放调度']],
-   ['sqlite','SQLite','Profile / 状态','archive','resource',843,65,218,129,['Profile 存储','任务状态']],
-   ['worker','Worker','AOA 回放','settings','worker',342,257,225,125,['物理端口绑定','事件 / ACK']],
-   ['aoa','AOAv2','Accessory / HID','plug','worker',640,257,197,125,[['启动 AOA','启动 Accessory'],'注入 HID']],
-   ['android','Android 设备','开机向导','device','resource',908,257,180,125,['屏幕操作','USB 调试']],
-   ['adb','ADB 状态','连通性检查','terminal','resource',908,454,180,103,[['ADB 检查','adb shell true'],['连通性','设备连通性']]]],
+   ['接入链路分层','access',[
+    ['01 物理直连','Android 设备插入 Windows / Linux Source'],
+    ['02 导出绑定','Source 运行 usbipd 导出总线 ID'],
+    ['03 虚拟挂载','Worker 随 Poll 响应执行 usbip attach 映射至 vhci_hcd'],
+    ['04 工具执行','Tradefed / ADB 透明操作远端设备']]],
+   ['关键职责与边界','worker',[
+    ['Windows Source','导出 USB 及承接 RKDevTool 烧写'],
+    ['Linux Source','轻量导出物理 USB，不承接整包烧写'],
+    ['Controller','权限校验、设备租约与 Poll 响应下发'],
+    ['Linux Worker','attach 挂载、ADB 维护与测试执行']]],
+   ['常见故障排查点','risk',[
+    ['Source 异常','usbipd 服务未运行或设备未 bind'],
+    ['网络阻断','Source 与 Worker 间 TCP 3240 不通'],
+    ['Worker 挂载','vhci_hcd 模块异常或端口占满'],
+    ['设备失联','重枚举后总线号变化需重新发现']]]]},
+
+ transfers: {
+  w:1200,h:520,
+  lanes:[[12,230,'客户端分片层'],[327,230,'传输控制与 CAS'],[642,230,'授权分发与 GC'],[957,230,'业务消费端']],
+  nodes:[
+   ['client','Web / CLI 上传','大文件发起端','users','access',20,58,214,184,[
+    '32 MiB 并发分片切分',
+    '单文件支持 GB 级固件包',
+    '统一接入 /api/transfers']],
+   ['resume','断点续传与同主秒传','owner 隔离预检','shield','access',20,310,214,184,[
+    '客户端计算 SHA-256 摘要',
+    '仅限同 owner 命中触发秒传',
+    '禁止跨用户秒传防账号探测']],
+   ['session','Transfer Session','会话编排','server','control',335,58,214,184,[
+    '创建会话与 meta.json 状态追踪',
+    '并发 os.pwrite 随机偏移写入',
+    '合并前执行整包 SHA-256 校验']],
+   ['cas','CAS 内容寻址库','物理去重存储','package','resource',335,310,214,184,[
+    '物理层按 SHA-256 哈希去重',
+    '业务元数据按 owner_id 逻辑隔离',
+    '只读不可变对象防篡改']],
+   ['dispatch','受控授权拉取','常规鉴权 / Grants','network','worker',650,58,214,184,[
+    '常规身份鉴权 + owner_id 校验',
+    '跨主体访问需显式 POST /grants',
+    '不使用一次性下载 Token']],
+   ['gc','Mark-and-Sweep GC','空间回收','settings','control',650,310,214,184,[
+    '扫描活跃 meta.json 标记可达对象',
+    '非引用计数，采用 mark-and-sweep',
+    '安全清理超时会话与不可达大文件']],
+   ['flash_use','固件烧写 / GSI','镜像消费','device','channel',965,58,214,184,[
+    'update.img 整包烧写消费',
+    'system.img / vendor_boot 拉取',
+    '校验落地文件 SHA-256 完整性']],
+   ['suite_use','套件与 APK 上传','制品输入','test','external',965,310,214,184,[
+    'CTS / VTS / GTS 套件包分发',
+    'APK 分析静态上传入口',
+    '统一制品溯源与审计']]],
   edges:[
-   ['M261 128 H341','data','HTTPS',300,108],['M586 128 H843','data','配置与状态',714,111],
-   ['M437 194 V257','command','Poll / 回放',388,230],['M491 257 V194','report','事件 / ACK',550,230],
-   ['M567 320 H640','data','AOAv2',602,299],['M837 320 H908','data','HID 注入',873,299],
-   ['M998 382 V454','data','USB 调试确认',1040,425],
-   ['M455 382 V506 H908','report','ADB liveness / 状态校验',685,483]
-  ],
-  legend:[['access','AOA 工作台'],['control','Controller / AOA'],['worker','回放 / AOAv2'],['resource','Profile / Android']],
-  boundary:['Profile 按 owner 隔离，关联屏幕、密度、方向和版本。','AOAv2 / HID 注入是设备操作通道，不依赖已有 ADB。','AOA 回放完成不保证 ADB 可用，需检查调试授权与设备连通性。'],
+   ['M234 150 H335','data','32 MiB 分片',285,132,{segment:0,side:'above'}],
+   ['M234 402 H285 V196 H335','command','同 owner 秒传',285,276,{segment:1,side:'left'}],
+   ['M442 242 V310','data','os.pwrite 落盘',442,276,{segment:0,side:'left'}],
+   ['M549 150 H650','command','鉴权/Grants',600,132,{segment:0,side:'above'}],
+   ['M549 402 H650','report','标记清除 GC',600,384,{segment:0,side:'above'}],
+   ['M864 150 H965','data','镜像拉取',915,132,{segment:0,side:'above'}],
+   ['M864 196 H915 V402 H965','data','套件 / APK',915,276,{segment:1,side:'left'}]],
+  legend:[['access','上传 / 续传'],['control','传输控制 / GC'],['resource','CAS 存储'],['worker','受控拉取'],['channel','固件消费'],['external','套件与 APK']],
+  boundary:[
+   '所有大文件上传统一收敛至 /api/transfers；秒传严格按 owner 隔离，禁止跨用户探测。',
+   '下载采用常规鉴权 + owner_id 或显式 POST /grants 授权，不签发一次性下载 Token。',
+   '物理 CAS 对象只读去重，空间回收基于活跃 meta.json 执行 mark-and-sweep（非引用计数）。'],
   cards:[
-   ['执行链路分层','access',[['AOA 工作台','录制、标定、选取 Profile'],['Controller','授权 / 调度 / 回报'],['Worker','执行并报告事件'],['AOAv2','Accessory / HID 输入'],['Android','向导完成 / USB 调试']]],
-   ['Profile / 回放说明','worker',[['Profile','HID 参数与触点坐标'],['回放','Worker 按步骤执行'],['异常','关键步骤结果实时回报'],['适配','设备屏幕差异须重新校验']]],
-   ['ADB 就绪判定','risk',[['1','完成开机向导配置'],['2','开启 USB 调试'],['3','执行 adb shell true'],['4','通过后进入后续测试']]]
-  ]
- },
- firmware:{
- h:635,nodes:[
-   ['firmware','固件库 / 共享固件','固件来源','package','access',28,26,225,139,['固件选择','机型 / 版本','路径 / 校验']],
-   ['controller','Controller 调度','权限 / 归属 / 烧写编排','server','control',470,26,330,139,['任务创建','设备租约','来源路由','状态 / 回执']],
-   ['worker','本地 USB Worker','本地 USB 执行','server','worker',1110,26,250,139,['本地 USB',['Fastboot','Fastboot / Fastbootd / RK'],'GSI / Bootloader']],
-   ['source','Windows Source Agent','交还后在 Source 执行','monitor','channel',28,225,225,135,['解除 USB/IP','RKDevTool','重建 USB/IP']],
-   ['source-device','Source 物理设备','Android / USB','device','resource',420,225,225,135,[['烧写模式','Loader / MaskROM'],['枚举 / 重启','重枚举 / 重启']]],
-   ['loader','本地烧写工具','Loader / Fastbootd / Bootloader','tool','worker',1110,225,250,135,[['upgrade','upgrade_tool'],'fastboot / GSI','vendor_boot / 校验']],
-   ['gsi','GSI System / Vendor 烧写·校验','gsi_flashing / gsi_verifying','package','worker',28,420,275,145,['system.img','vendor_boot-debug.img','GKI · 指纹校验']],
-   ['boot','Bootloader 准备 / 校验','bootloader_preparing / bootloader_verifying','shield','worker',405,420,275,155,['解锁 · 锁定','AOA 恢复','启动身份校验']],
-   ['aoa','AOA USB 恢复（整包 / GSI 后）','向导 / 调试授权','settings','channel',780,420,210,135,['HID 回放（整包 / GSI 后）','ADB 就绪']],
-   ['device','本地 Android 设备','重启 / 实际结果','device','resource',1120,420,240,135,['启动 / 版本','ADB 校验']]
-  ],
+   ['传输核心机制','access',[
+    ['分片并发','32 MiB 固定分片并发上传与 os.pwrite 写入'],
+    ['同主秒传','按 owner 预检 SHA-256，防止跨账号存在性探测'],
+    ['断点续传','会话记录已完成分片位图，按缺口补传'],
+    ['完整性校验','合并落盘前强制核对整包 SHA-256']]],
+   ['CAS 与治理边界','worker',[
+    ['物理去重','物理 CAS 层按 SHA-256 去重且只读不可变'],
+    ['显式授权','跨主体下载通过 POST /grants 授权，无临时 Token'],
+    ['标记清除','基于活跃 meta.json 执行 mark-and-sweep 回收'],
+    ['审计溯源','上传与授权拉取全链路记录归属主体']]],
+   ['异常与恢复策略','risk',[
+    ['分片失败','单分片独立重试，不影响已成功分片'],
+    ['校验不匹配','拒绝入库并清理临时文件，提示重传'],
+    ['磁盘水位','上传前校验可用空间阈值防止写满'],
+    ['拉取校验','Worker 拉取落地后复核文件完整性']]]]},
+
+ 'cluster-lease': {
+  w:1200,h:520,
+  lanes:[[12,230,'请求与节点层'],[327,230,'调度与代际队列'],[642,230,'设备锁与看门狗'],[957,230,'围栏对账与审计']],
+  nodes:[
+   ['task_req','业务任务入口','测试 / 烧写 / AOA','users','access',20,58,214,184,[
+    '测试任务 / 固件烧写请求',
+    'AOA 恢复 / 自动工坊阶段',
+    '区分只读预约与变更类操作']],
+   ['hosts','主机与节点池','Worker / Source','network','worker',20,310,214,184,[
+    'Linux Worker 周期 Heartbeat',
+    '携带 session_id + connection_generation',
+    '上报连接设备列表与在线健康']],
+   ['lease_mgr','Claim / Lease 引擎','互斥调度核心','server','control',335,58,214,184,[
+    '原子校验设备空闲与权限',
+    '签发带 device_claims.generation 租约',
+    '区分 safe_release 与变更类策略']],
+   ['heartbeat','Poll 命令队列','异步指令通道','workflow','control',335,310,214,184,[
+    'Worker 主动拉取待执行命令',
+    '校验 Worker 与 Claim 双层代际',
+    '拒绝旧代际延迟 ACK 防脑裂']],
+   ['device_lock','设备独占与围栏状态','安全不变量','device','resource',650,58,214,184,[
+    '仅 safe_release 类到期自动释放',
+    '变更类超时/失联围栏 review_required',
+    '严禁对变更类租约自动解锁']],
+   ['watchdog','TTL 续租与看门狗','活性与失联判定','shield','channel',650,310,214,184,[
+    '活跃任务随 Heartbeat 续期 TTL',
+    '检测 worker_lost 与租约超时',
+    '变更类触发围栏而非强制解锁']],
+   ['reconcile','对账与人工确认','围栏解除入口','warning','worker',965,58,214,184,[
+    '对 review_required 设备执行状态对账',
+    '确认物理设备无残留烧写/测试',
+    '仅经对账或人工确认后释放回池']],
+   ['audit_log','调度审计与观测','可追溯记录','chart','external',965,310,214,184,[
+    '记录 Claim / 续租 / 围栏与释放轨迹',
+    '记录 worker_lost 与代际切换事件',
+    '支撑主机集群状态看板观测']]],
   edges:[
-   ['M253 95 H470','command','上传 / 校验',361,77],
-   ['M800 84 H1110','command','Poll / 烧写',955,66],
-   ['M1110 138 H800','report','状态 / ACK',955,155],
-   ['M510 165 V192 H140 V225','command','交还 / 调度',325,184],
-   ['M190 225 V206 H570 V165','report','结果 / 回执',610,187],
-   ['M253 292 H420','data','RKDevTool',336,274],
-   ['M1235 165 V225','command','本地烧写',1290,195],
-   ['M1240 360 V420','data','重启 / 校验',1295,390],
-   ['M1180 165 V195 H885 V420','command','可选 AOA',885,385],
-   ['M990 488 H1120','data','ADB 校验',1055,468],
-   ['M1110 130 H1030 V388 H165 V420','command','GSI 烧写 / 校验',580,388],
-   ['M303 492 H405','command','解锁 · 锁定',354,472],
-   ['M542 575 V598 H1240 V555','data','启动 / 校验',890,598]
-  ],
-  legend:[['access','固件输入'],['control','Controller / 调度'],['worker','本地 Worker / 工具'],['channel','Source / AOA'],['resource','物理设备']],
-  boundary:['本地 Worker / Windows Source 是两条整包烧写路径；USB/IP 设备须先交还 Source。','大固件传输统一收敛至 /api/transfers（32 MiB 并发 pwrite 分片 + CAS 秒传 + 断点续传 + SHA-256 校验）。','Linux USB/IP 整包烧写不支持；ADB Proxy 不提供 Fastboot / RockUSB。','ATS 准备链：update.img → AOA USB 恢复 → GSI 烧写·校验 → Bootloader 准备·校验；每步都要回执，成功后才释放设备租约。','Loader / MaskROM 重枚举须重识别；烧写结束不等于启动与 ADB 校验成功。'],
+   ['M234 150 H335','command','申请设备租约',285,132,{segment:0,side:'above'}],
+   ['M234 402 H335','report','Poll / 心跳',285,384,{segment:0,side:'above'}],
+   ['M442 242 V310','command','入队 Poll 命令',442,276,{segment:0,side:'left'}],
+   ['M549 150 H650','data','加锁 / 释放',600,132,{segment:0,side:'above'}],
+   ['M549 402 H650','report','心跳 / 失联',600,384,{segment:0,side:'above'}],
+   ['M757 310 V242','command','围栏 review_required',757,276,{segment:0,side:'right'}],
+   ['M864 116 H965','report','待对账围栏',915,98,{segment:0,side:'above'}],
+   ['M965 184 H864','command','确认释放回池',915,202,{segment:0,side:'below'}],
+   ['M864 402 H965','report','写入失联审计',915,384,{segment:0,side:'above'}],
+   ['M1072 242 V310','report','确认释放留痕',1072,276,{segment:0,side:'right'}]],
+  legend:[['access','调度请求'],['control','租约与代际队列'],['resource','独占与围栏状态'],['channel','TTL 看门狗'],['worker','节点与对账'],['external','审计观测']],
+  boundary:[
+   '仅 safe_release 类（只读/预约）到期可自动释放；变更类租约（cluster-job/firmware/device-action/usbip）禁止自动释放。',
+   '变更类超时或 worker_lost 必须围栏为 review_required，等待对账或人工确认后才允许释放。',
+   '通过 Worker session_id + connection_generation 与 device_claims.generation 双层代际围栏防脑裂。'],
   cards:[
-   ['烧写阶段说明','access',[['1','/api/transfers 统一分片上传与 CAS 校验'],['2','权限、租约及来源确认'],['3','本地 Worker 或 Windows Source'],['4','模式识别 / 镜像写入'],['5','GSI System / Vendor 或 Bootloader 准备'],['6','重启、校验与回执']]],
-   ['执行与所有权','worker',[['本地 USB','Worker / upgrade_tool / Fastboot'],['Windows Source','交还 USB/IP / RKDevTool'],['Linux Source','整包烧写拒绝'],['AOA','按需恢复 / ADB 检查'],['GSI / Bootloader','管理员授权 / 物理 ports 绑定']]],
-   ['风险与恢复','risk',[['模式切换','Loader / MaskROM 重枚举'],['设备失联','重新识别稳定设备身份'],['来源烧写','重建 USB/IP 连接'],['验证','真实启动、版本与 ADB 状态']]]
-  ]
- },
- 'test-flow':{
- w:1830,h:765,nodes:[
-   ['plan','测试计划 / 任务创建','测试入口','test','access',142,45,265,160,['测试计划管理','套件 / 用例选择','设备要求']],
-   ['control','Controller 调度','任务与资源','server','control',542,48,389,151,['权限 / 预检','Claim / Lease',['任务队列','ATS / Cluster Job'],'状态审计']],
-   ['worker','Worker 执行','Tradefed 测试运行','server','worker',1163,45,325,160,['任务领取','Tradefed 执行','异常上报']],
-   ['repair','修复验证 / Gerrit','回归验证','branch','channel',142,299,265,162,['修复变更','构建 / 再测试','结果比对']],
-   ['prep','设备准备','执行前检查','shield','resource',542,260,406,120,['设备租约','整包 / GSI / Bootloader','能力 / 健康检查']],
-   ['engines','测试套件生态','Tradefed','package','control',542,444,406,118,['CTS','GTS','VTS','STS']],
-   ['logs','Worker 原生结果','results / logs','chart','channel',1158,340,327,165,[['Tradefed 日志','Logcat / Tradefed'],'Pass / Fail','原生 Workdir']],
-   ['report','报告浏览 / 登记','按需汇总与分析','book','control',1158,564,327,104,['结果查看',['按需登记 / 分析','单测诊断：公开 CDD 背景候选、来源版本及适用性限制']]],
-   ['redmine','缺陷流转','工单 / 回归','workflow','access',142,564,265,104,['Redmine 工单','缺陷与版本关联']],
-   ['build','预检·构建 update.img','preflight / build','package','access',1535,10,260,156,[['预检','设备 · 套件 · 参数校验'],'update.img','vendor_boot-debug.img']],
-   ['recover','AOA USB 恢复','GSI / Bootloader 准备链','plug','worker',1535,221,260,145,['AOA USB 恢复',['GSI 烧写·校验','GSI System / Vendor 烧写·校验'],'Bootloader 准备 / 校验']],
-   ['wifi','校验 Wi-Fi 连接','verified Wi-Fi','network','worker',1535,421,260,96,['已配置 Wi-Fi','测试前确认连接']],
-   ['cleanup','产物归档 / 租约清理','artifact / claim cleanup','workflow','control',1535,572,260,178,['产物归档','租约释放','命令回执']]
-  ],
+   ['租约分类与释放策略','access',[
+    ['safe_release','只读或预约类租约到期可安全自动释放'],
+    ['变更类租约','cluster-job / firmware / device-action / usbip 禁自动解锁'],
+    ['review_required','变更类超时或 worker_lost 必须进入围栏态'],
+    ['对账释放','核验物理设备现场或人工确认后解除围栏']]],
+   ['双层代际与调度组件','worker',[
+    ['Lease 引擎','原子加锁并递增 device_claims.generation'],
+    ['Worker 会话','校验 session_id + connection_generation'],
+    ['看门狗','识别超时与 worker_lost 并驱动围栏状态转换'],
+    ['审计记录','完整留存加锁、续租、围栏与人工释放轨迹']]],
+   ['并发与安全底线','risk',[
+    ['并发争抢','数据库事务保证同一时刻仅单一有效租约'],
+    ['脑裂防护','双层代际校验拦截旧 Worker 延迟到达的 ACK'],
+    ['防二次破坏','烧写/AOA 失联不自动解锁，避免并发写坏设备'],
+    ['重枚举保持','设备重启重枚举期间保留原租约归属']]]]},
+
+ identity: {
+  w:1200,h:520,
+  lanes:[[12,328,'认证入口与多类凭据'],[436,328,'IdentityContext 与权限门禁'],[860,328,'文件凭据与安全审计']],
+  nodes:[
+   ['browser','Web / API / 机器入口','多通道接入','users','access',22,58,308,184,[
+    'Web Cookie 会话与人工临时提权（Elevation）',
+    'Agent Service Token（scopes / workers / devices）',
+    '一次性 Approval Token（X-GMS-Approval-Token）',
+    'Machine Capability Token 与 Worker Token']],
+   ['idp','身份源与凭据签发','认证校验源','branch','external',22,310,308,184,[
+    '本地账户密码哈希与会话校验',
+    '多类受控 Token 签发、范围限定与吊销',
+    '高危写操作强制校验临时提权或审批令牌']],
+   ['auth','统一认证中心','IdentityContext 四元组','shield','control',446,58,308,184,[
+    '解析 user_id / actor_id / owner_id 四元组',
+    'Host ID 仅按需解析，不作为默认身份主键',
+    '未认证或失效凭据请求默认拒绝']],
+   ['rbac','RBAC 与权限门禁','所有权与范围校验','settings','worker',446,310,308,184,[
+    '管理员 / 普通用户 RBAC 分级授权',
+    '校验 Agent Token scopes / 设备与 Worker 白名单',
+    '所有业务与凭据读取必经此权限门禁，严禁绕过']],
+   ['vault','加密凭据文件存储','Fernet + 环境变量','package','channel',870,58,308,184,[
+    'configs/secrets/ 与 owner_config_path 文件存储',
+    'Fernet 字段级对称加密（非数据库保险库）',
+    'AI Key 支持环境变量注入，运行时按需解密']],
+   ['audit','安全审计日志','全链路留痕','chart','resource',870,310,308,184,[
+    '记录登录、临时提权、审批令牌与权限变更',
+    '记录敏感凭据解封与高危设备操作',
+    '接口响应与日志自动脱敏，严禁明文回显']]],
   edges:[
-   ['M407 125 H542','command','创建任务',474,108],['M931 125 H1163','command','Poll / 任务',1047,107],
-   ['M1357 205 V340','data','执行日志',1357,273],['M1163 175 H931','report','事件 / ACK',1047,193],
-   ['M744 199 V260','command','预检 / 租约',832,230],['M745 380 V444','data','套件准备',745,412,{segment:0,side:'right'}],
-   ['M948 487 H1090 V235 H1283 V205','data','本地套件',1032,465],['M1322 505 V564','report','结果索引',1322,534,{segment:0,side:'right'}],
-   ['M1158 616 H407','data','按需提单',782,593],['M274 564 V461','data','按需修复',274,512],
-   ['M274 299 V205','report','回归反馈',274,252],
-   ['M1325 45 V16 H1535','command','预检 / 构建',1430,16],
-   ['M1380 205 V293 H1535','command','设备准备',1458,273],
-   ['M1665 166 V221','data','update.img',1715,194],
-   ['M1665 366 V421','data','Wi-Fi 校验',1715,394],
-   ['M1665 517 V572','report','完成 / 清理',1715,544],
-   ['M1535 630 H1510 V705 H1322 V668','report','清理归档',1420,705]
-  ],
-  legend:[['access','任务入口 / 缺陷'],['control','Controller / 套件'],['worker','Worker 执行'],['resource','设备与环境']],
-  boundary:['任务与设备租约、原生工作目录均有明确属主；所有测试命令均由统一 ExecutionSpec 构造；关键故障与恢复事实经 system_event_port 写入有界脱敏系统日志。','Worker 失联不自动等于任务可跨主机续跑。','原生 results / logs 与 Controller 已登记报告分开；大构建产物摘要由构建机侧后台封存对账，诊断按需进行。','修复应关联 Gerrit 变更和真实的回归验证结果；支持智能闭环收敛（失败聚类 → 补丁提案/审批 → 定向复测 → 全量回归 PASS）。','固件准备链：预检·构建 update.img → AOA USB 恢复 → GSI System / Vendor 烧写·校验 → Bootloader 准备 / 校验 → 校验 Wi-Fi 连接；需管理员授权。'],
+   ['M330 150 H446','command','受控凭据 / 会话',388,132,{segment:0,side:'above'}],
+   ['M330 402 H388 V196 H446','command','身份与令牌核验',388,276,{segment:1,side:'left'}],
+   ['M600 242 V310','command','IdentityContext',600,276,{segment:0,side:'left'}],
+   ['M754 360 H812 V150 H870','command','过门禁按 owner 读',812,276,{segment:1,side:'left'}],
+   ['M754 432 H870','report','权限与提权留痕',812,414,{segment:0,side:'above'}],
+   ['M1024 242 V310','report','凭据访问审计',1024,276,{segment:0,side:'right'}]],
+  legend:[['access','多通道入口'],['external','身份与令牌源'],['control','IdentityContext'],['worker','RBAC 门禁'],['channel','Fernet 凭据文件'],['resource','审计日志']],
+  boundary:[
+   '认证统一解析 IdentityContext（user_id / actor_id / owner_id / host_id，Host ID 仅按需解析）。',
+   '凭据读取必须先经 RBAC 与 owner_id 权限门禁，严禁由认证层绕过 RBAC 直读外部凭据。',
+   '外部凭据采用 configs/secrets/ Fernet 文件加密 + 环境变量注入，不采用独立数据库保险库。'],
   cards:[
-   ['闭环阶段','access',[['计划','套件 / 设备 / ExecutionSpec'],['调度','租约 / 准入与负载均衡'],['准备','构建 / AOA / GSI / Bootloader / Wi-Fi'],['执行','Worker 跑 CTS / GTS / VTS / STS'],['分析','原生结果 / 失败聚类'],['修复','Redmine + Gerrit / 补丁提案与审批'],['收敛回归','定向复测 → 全量回归并归档']]],
-   ['角色边界','worker',[['测试工程师','任务配置 / 结果分析'],['Controller','资源、队列、状态'],['Worker','测试、日志、回执'],['开发 / 质量','修复 / 构建 / 验证']]],
-   ['关键输出物','risk',[['报告','查看原生结果 / 已登记报告'],['Workdir','原生 Tradefed 结果'],['Redmine','工单证据与状态'],['Gerrit','代码变更与审查'],['知识','经验、规则与配置']]]
-  ]
- },
- 'agent-analysis':{
-  w:1389,h:663,nodes:[
-   ['input','用户 / 私人助理','工单与工具规划','message','access',35,44,292,177,[['问题 / 工单','问题 / 工单 / 私有图片附件'],'每日晨报',['kkagent / CLI','kkagent / CLI / MCP'],'设备 / 版本']],
-   ['control','Controller / 工具网关','权限门禁与任务状态','server','control',482,35,424,190,['Service Token','权限与审计','受控工具调用','任务校验 / 入队','run_id / 状态','报告索引']],
-   ['worker','设备执行 Worker','按需授权 / 独立执行','server','worker',1075,44,260,180,['Worker A','Worker B',['ADB / 测试','ADB / Tradefed'],'回执 / 日志']],
-   ['evidence','实际证据来源','当前工单与匹配版本','search','access',35,290,265,161,['工单 / 附件','日志 / 报告',['Gerrit / 补丁','Gerrit / Mainline / Critical Fix'],['APK / SDK','APK / SDK / CodeSearch']]],
-   ['collect','分析 Worker / 取证','Redmine 后台执行','search','access',393,290,239,161,['证据快照',['版本匹配','SDK / Gerrit 同仓完整 commit 关联'],'证据检索',['来源 / 覆盖','统一证据摘要、检索范围与分页缺口']]],
-   ['review','诊断推理 / 复核','模型分析与补证','chip','control',734,290,231,161,[['证据门禁','Evidence Gate / 证据门禁'],['结论复核','Claim Review / 结论复核'],['根因 / 缺口','根因 / 不确定性'],['补证 / 源码','补证 / 源码验证']]],
-   ['report','诊断结果 / 状态','结论与建议（非执行）','chart','resource',1065,290,266,161,['引用 / 结论','修复建议','验证计划','报告 / run_id']],
-   ['owner','授权参考文档','独立 owner 范围','book','external',33,506,268,112,[['PDF / HTML','owner 授权 PDF / HTML'],['模型授权','内容版本及模型主路由 / 回退绑定']]],
-   ['sources','外部知识源','只读 / 来源可追溯','book','external',379,506,268,112,[['Wiki','Android Internals Wiki'],['CDD / Web','Android CDD / Web 文档']]],
-   ['knowledge','独立 RAG 检索','背景知识 / 版本过滤','search','external',715,506,268,112,['BM25 / 向量 / RRF',['来源 / 覆盖状态','Retrieval：证据引用、覆盖率、有限补证与持久化索引']]],
-   ['output','诊断结果消费','读模型 / 会话反馈','workflow','external',1064,506,268,112,[['原会话 / 晨报','原会话 / 每日晨报'],['报告 / 知识','报告 / 按需知识沉淀']]]
-  ],
+   ['身份模型与令牌体系','access',[
+    ['IdentityContext','统一绑定 user_id / actor_id / owner_id / host_id（按需）'],
+    ['人工提权','敏感管理操作需显式 Elevation 临时提权'],
+    ['Agent Token','Service Token 限定 scopes / allowed_workers / devices'],
+    ['审批与机器令牌','X-GMS-Approval-Token、Machine Capability 与 Worker Token']]],
+   ['授权门禁与多用户隔离','worker',[
+    ['强制门禁','所有业务与凭据读取先过 RBAC 与范围校验'],
+    ['owner_id 隔离','AOA 配置、私有知识库与个人凭据文件互不可见'],
+    ['公共权限','公共资源与公共知识库仅管理员可维护'],
+    ['最小权限','服务仅在授权上下文内读取所需最小凭据']]],
+   ['凭据存储与审计','risk',[
+    ['文件加密','foundation/security/secrets.py 基于 Fernet 文件加密'],
+    ['环境注入','AI 模型 API Key 支持环境变量注入，禁明文落盘'],
+    ['响应脱敏','接口响应与运行日志自动过滤敏感凭据字段'],
+    ['全链路审计','登录、提权、令牌使用与凭据访问全部留痕']]]]},
+
+ aoa: {
+  w:1200,h:520,
+  lanes:[[12,230,'录制与隔离层'],[327,230,'调度与重枚举守护'],[642,230,'AOAv2 与 Worker 回放'],[957,230,'设备与 ADB 验收']],
+  nodes:[
+   ['ui','AOA 工作台','录制与标定','monitor','access',20,58,214,184,[
+    '录制触控轨迹与按键序列',
+    '按分辨率与屏幕方向标定',
+    '触发单步调试或完整回放']],
+   ['isolation','三库 owner_id 隔离','多用户数据边界','shield','resource',20,310,214,184,[
+    'Profile 库：按 owner_id 严格隔离',
+    'Calibrations 库：按 owner_id 独立标定',
+    'Class Certs 库：类证书归属隔离']],
+   ['control','Controller AOA 服务','编排与状态管理','server','control',335,58,214,184,[
+    '校验用户归属与设备租约',
+    '下发 AOA Profile 与步骤指令',
+    '维护回放任务状态与异常记录']],
+   ['reenum','热插拔重枚举容错','USB 链路守护','workflow','channel',335,310,214,184,[
+    '监听 USB 断开与重新枚举事件',
+    '自动重新绑定变化后的总线号',
+    '防止向导切换导致回放中断']],
+   ['aoav2','AOAv2 Accessory','免 ADB 硬件注入','plug','channel',650,58,214,184,[
+    '发送 AOAv2 握手切入 Accessory',
+    '注册虚拟 HID 触控 / 键盘设备',
+    '不依赖系统已有 ADB 调试通道']],
+   ['worker','Worker AOA 回放','主机侧执行','settings','worker',650,310,214,184,[
+    '定位物理 USB 端口与设备节点',
+    '驱动 AOAv2 注入并执行 adb shell true',
+    '实时回传步骤事件与 ACK']],
+   ['android','Android 开机向导','屏幕交互执行','device','resource',965,58,214,184,[
+    '跳过 OOBE / Wi-Fi / 协议页',
+    '进入设置开启开发者选项',
+    '勾选 USB 调试并确认授权弹窗']],
+   ['adb','ADB 连通性验收','回放终态判定','terminal','teal',965,310,214,184,[
+    '由 Worker 执行 adb shell true 校验',
+    '确认设备上线且授权状态就绪',
+    '通过后移交后续自动化测试']]],
   edges:[
-   ['M327 132 H482','command','Service Token',403,114],['M906 132 H1075','command','按需受控执行',991,114],
-   ['M1075 198 H906','report','验证回执',986,213],['M574 225 V264 H513 V290','command','校验入队',574,244,{segment:0,side:'right'}],
-   ['M300 371 H393','data','工单取证',347,354],['M632 371 H734','data','证据包',683,354],['M965 371 H1065','report','复核结果',1014,354],
-   ['M167 506 V478 H455 V451','data','授权召回',311,478,{segment:1,side:'above'}],['M513 506 V451','data','规范召回',513,478,{segment:0,side:'right'}],
-   ['M647 562 H715','data','检索',682,542],['M849 506 V451','data','背景知识',849,478,{segment:0,side:'right'}],
-   ['M1198 451 V506','report','状态 / 结果',1198,478,{segment:0,side:'right'}]
-  ],
-  legend:[['access','用户 / 证据'],['control','Agent 与调度'],['worker','设备执行'],['resource','诊断输出'],['external','知识 / 结果消费']],
-  boundary:['Redmine 后台分析 Worker 与设备执行 Worker 独立；设备操作须另行授权。','外部联邦命中为 background；官方规范是要求依据，不单独证明问题根因。','授权 PDF / HTML 按 owner、内容版本及模型目录召回；共享 Partner 扫描仅供人工查询；授权资料不进入公共索引。','run_id 跟踪权威任务状态；监控恢复复用原任务步骤，查询完成不等于分析完成。'],
+   ['M234 150 H335','command','HTTPS/配置',285,132,{segment:0,side:'above'}],
+   ['M335 196 H285 V402 H234','data','owner_id 读写',285,276,{segment:1,side:'left'}],
+   ['M549 150 H600 V356 H650','both','Poll / 回放与 ACK',600,276,{segment:1,side:'right'}],
+   ['M650 416 H549','report','重枚举守护',600,398,{segment:0,side:'above'}],
+   ['M757 310 V242','data','启动 AOAv2',757,276,{segment:0,side:'right'}],
+   ['M864 150 H965','data','HID 触控注入',915,132,{segment:0,side:'above'}],
+   ['M1072 242 V310','data','开启 USB 调试',1072,276,{segment:0,side:'right'}],
+   ['M864 402 H965','report','ADB 活体校验',915,384,{segment:0,side:'above'}]],
+  legend:[['access','AOA 工作台'],['control','Controller 服务'],['worker','Worker 回放'],['channel','AOAv2 / 重枚举'],['resource','隔离库 / 设备'],['teal','ADB 验收']],
+  boundary:[
+   'Profile、Calibrations 与 Class Certificates 三表均按 owner_id 多用户严格隔离。',
+   'AOAv2 / HID 直接在 USB 底层注入触控，不依赖设备已开启 ADB。',
+   '回放完成不等于测试就绪，必须由 Worker 执行 adb shell true 连通性验收。'],
   cards:[
-   ['诊断链路','access',[['入口','对话 / 晨报 / 工单'],['取证','快照、版本与覆盖'],['召回','混合召回 / 原文引用'],['复核','证据门禁 / Claim Review'],['输出','诊断读模型 / run_id']]],
-   ['证据来源','worker',[['Redmine / 日志','正文、回复、附件及日志'],['Gerrit / SDK','变更、APK / 版本源码'],['官方规范','Mainline / CF / CDD'],['知识联邦','Wiki / CDD / Web，background'],['授权资料','owner PDF / HTML、模型路由绑定']]],
-   ['结果输出','risk',[['结论','引用、不确定性、证据缺口'],['修复建议','方案 / 补丁候选 / 验证计划'],['设备验证','另行授权 / Worker 回执'],['报告','统一读模型 / 原会话弹框'],['沉淀','按需回写 / 经验知识']]]
-  ]
- },
- identity:{
-  w:1389,h:631,nodes:[
-   ['login','登录 / 注销 / 切换','浏览器 Session','users','access',50,26,322,132,['登录账号','管理员 / 普通用户','会话失效','账号切换']],
-   ['identity','公共身份上下文','Identity Context · 请求级','shield','control',496,20,397,145,[['User ID','user_id：人类登录账号，机器请求无浏览器 User ID'],['Actor ID','actor_id：实际操作主体'],['Owner ID','owner_id：私有资源归属'],['Host ID','host_id：按需解析的客户端主机']]],
-   ['machine','Agent / 机器身份','受控服务凭据','terminal','worker',1017,26,322,132,['Service Token','短期能力 Token','明确绑定 Owner','权限范围']],
-   ['permission','统一权限校验','认证主体与服务端门禁','shield','access',50,229,334,146,['角色 / Scope','人类操作限制','公共资源写权限','拒绝无效凭据']],
-   ['business','业务模块复用','公共身份解析与归属接口','workflow','control',496,229,397,170,['用户 / 设备 / 测试','报告 / APK / 套件','知识空间 / 私人助理','Redmine / Gerrit','ATS / 主机集群','终端 / 安全审计']],
-   ['session','会话与工作区隔离','前端身份边界','monitor','channel',1017,229,322,146,['旧请求取消','页面重新加载','Owner 工作区','会话 / iframe']],
-   ['private','私有资源存储','Owner 归属','book','external',50,476,322,132,['个人知识 / 附件','私人助理会话','账号配置 / 工作区']],
-   ['public','公共资源存储','独立公共属主','book','resource',533,476,323,132,['公共知识库','登录用户可读','管理员维护']],
-   ['jobs','任务 / Worker','独立执行与状态追踪','server','worker',1017,476,322,132,['任务归属','设备租约','run_id / 回执']]
-  ],
+   ['执行链路分层','access',[
+    ['AOA 工作台','录制、标定并选取所属 Profile'],
+    ['Controller','校验 owner_id 权限、租约与回放编排'],
+    ['Worker / AOAv2','物理端口发现、HID 注入与重枚举容错'],
+    ['ADB 验收','Worker 执行 adb shell true 验证 USB 调试就绪']]],
+   ['三库隔离与适配','worker',[
+    ['Profile 库','按 owner_id 存储 HID 参数与触控坐标'],
+    ['标定库','按用户与屏幕分辨率独立保存标定映射'],
+    ['类证书库','按归属隔离设备匹配特征与恢复凭证'],
+    ['屏幕适配','分辨率或系统版本变更时支持独立重标定']]],
+   ['ADB 就绪判定','risk',[
+    ['01 向导跳过','完成开机向导与隐私协议确认'],
+    ['02 开启调试','进入开发者选项打开 USB 调试开关'],
+    ['03 授权确认','自动点击 RSA 调试授权弹窗'],
+    ['04 活体校验','worker/aoa_actions.py 执行 adb shell true 验收']]]]},
+
+ firmware: {
+  w:1200,h:520,
+  lanes:[[12,230,'固件与策略层'],[327,230,'调度与 Windows 路径'],[642,230,'执行路径与物理设备'],[957,230,'ATS 准备链顺序验收']],
+  nodes:[
+   ['store','固件库与 CAS','镜像输入','package','access',20,58,214,184,[
+    '统一经 /api/transfers 分片入库',
+    '维护机型、版本与分区标签',
+    '按 SHA-256 校验镜像完整性']],
+   ['policy','烧写编排与门禁','执行约束','shield','access',20,310,214,184,[
+    '校验设备租约与本地 Worker / Windows Source 路由',
+    'Linux USB/IP 整包烧写不支持（强制拦截）',
+    '严格单设备串行防并发冲突']],
+   ['control','Controller 烧写调度','控制中心','server','control',335,58,214,184,[
+    '创建烧写任务与阶段状态机',
+    'USB/IP 设备交还 Windows Source 整包烧写',
+    '本地 USB 设备直接派发本地 Worker']],
+   ['win_src','Windows Source Agent','RKDevTool 整包','monitor','channel',335,310,214,184,[
+    '解绑 USB/IP 回收本地物理 USB',
+    '调用 RKDevTool 直接烧写物理设备',
+    '向 Controller 回传结果并重建 USB/IP']],
+   ['local_w','本地 USB Worker','Linux 烧写执行','server','worker',650,58,214,184,[
+    '本地 USB 调用 upgrade_tool 烧写整包',
+    '承接重建 USB/IP 后的后续阶段操作',
+    '执行 Fastboot / fastbootd 分区刷写']],
+   ['source_dev','Source 物理设备','整包目标终端','device','resource',650,310,214,184,[
+    '切入 Loader / MaskROM 完成整包写入',
+    '冷重启并重新识别 USB 总线身份',
+    '重新导出 USB/IP 供 Worker 接管']],
+   ['aoa_verify','可选 AOA 与固件校验','整包后前置验收','terminal','teal',965,58,214,184,[
+    '整包完成后先按需执行 AOA 恢复',
+    '验证 ADB 连通与 Build ID 固件校验',
+    '未通过固件校验立即阻断后续阶段']],
+   ['gsi_bl','可选 GSI / BL / Wi-Fi','测试前终态准备','workflow','control',965,310,214,184,[
+    '固件校验通过后按需刷写 GSI 分区',
+    '按需执行 Bootloader 锁定与参数核验',
+    '可选 Wi-Fi 配置就绪后移交测试执行']]],
   edges:[
-   ['M372 90 H496','data','Session',434,73],
-   ['M1017 90 H893','command','凭据',955,73],
-   ['M558 165 V197 H217 V229','data','Principal',378,187],
-   ['M831 165 V197 H1178 V229','data','Owner',1004,187],
-   ['M384 302 H496','command','门禁',440,285],
-   ['M1017 302 H893','data','隔离',955,285],
-   ['M558 399 V427 H211 V476','data','Owner',372,417],
-   ['M694 399 V476','data','公共权限',694,438],
-   ['M831 399 V427 H1178 V476','command','任务授权',1004,417]
-  ],
-  legend:[['access','登录 / 权限门禁'],['control','身份上下文 / 业务'],['channel','会话 / 工作区'],['external','私有资源'],['resource','公共资源'],['worker','机器主体 / 执行']],
-  boundary:['User ID 是人类登录账号；机器身份只有 Actor 与明确绑定的 Owner，不冒充浏览器用户。','Host ID 仅按需用于客户端主机路由，不是私有资源归属或管理员凭据。','账号切换重建页面会话并取消旧请求；后台任务继续按原任务归属和授权处理。','公共知识库使用独立属主，登录用户可读，仅管理员可写；各业务模块按实际服务端门禁校验。'],
+   ['M234 150 H335','data','CAS/SHA256',285,132,{segment:0,side:'above'}],
+   ['M234 402 H285 V196 H335','command','租约与策略',285,276,{segment:1,side:'left'}],
+   ['M549 116 H650','command','Poll/烧写',600,98,{segment:0,side:'above'}],
+   ['M650 184 H549','report','状态 / ACK',600,202,{segment:0,side:'below'}],
+   ['M406 242 V310','command','交还 USB/IP',406,262,{segment:0,side:'left'}],
+   ['M478 310 V242','report','RKDevTool 回执',478,296,{segment:0,side:'right'}],
+   ['M549 402 H650','data','RKDevTool',600,384,{segment:0,side:'above'}],
+   ['M757 310 V242','data','重建 USB/IP',757,276,{segment:0,side:'right'}],
+   ['M864 150 H965','command','AOA / 校验',915,132,{segment:0,side:'above'}],
+   ['M1072 242 V310','command','GSI / BL / Wi-Fi',1072,276,{segment:0,side:'right'}]],
+  legend:[['access','固件与门禁'],['control','调度与后置准备'],['channel','Windows Source'],['worker','本地 Worker'],['resource','物理设备'],['teal','AOA 与固件校验']],
+  boundary:[
+   '本地 Worker / Windows Source 为两条独立物理路径；Linux USB/IP 整包烧写不支持。',
+   'Windows Source 完成 RKDevTool 整包烧写后直接回传 Controller 并重建 USB/IP 供 Worker 接管。',
+   'ATS 准备链严格按 整包 → 可选 AOA → 固件校验 → 可选 GSI → 可选 Bootloader → 可选 Wi-Fi → 测试 顺序执行。'],
   cards:[
-   ['身份字段','access',[['User ID','登录账号；机器请求可为空'],['Actor ID','实际操作主体'],['Owner ID','资源所属账号'],['Host ID','按需解析客户端主机'],['Auth Method','Session / Token / 能力凭据']]],
-   ['代码入口','worker',[['认证解析','get_identity_context / require_identity_context'],['资源归属','request_identity_context / owner_id_from_request'],['工作区','workspace_context.py · Owner 存储'],['浏览器会话','browser-session.js · Actor 校验、请求取消和轮询清理']]],
-   ['资源与安全边界','risk',[['私人数据','当前 Owner 范围'],['公共知识','独立公共属主；管理员维护'],['Worker','任务授权、租约与回执'],['验收','全模块归属及跨账号隔离仍以实际回归为准']]]
-  ]
- },
- 'knowledge-assistant':{
-  w:1400,h:631,nodes:[
-   ['private','私有知识库','知识空间 · Owner 范围','book','access',44,26,312,130,['自建文档','导入文件','附件 / 版本','仅本账号管理']],
-   ['public','公共知识库','独立公共属主','book','resource',544,26,312,130,['全员登录可读','管理员上传 / 删除','文档 / 历史版本','独立权限检查']],
-   ['external','外部知识源','来源版本 / 授权边界','book','external',1044,26,312,130,['CDD / Wiki / Web','GMS 授权来源','来源 / 版本','背景知识限制']],
-   ['build','文档与知识构建','Knowledge · 存储及结构','package','control',44,229,312,145,['文件解析 / Markdown','目录 / 章节分片','内容版本 / 附件','结构化知识']],
-   ['retrieve','统一检索与召回','Retrieval · 可读范围','search','control',544,229,312,145,['BM25 / 向量','RRF / Reranker','Owner / 公共范围','覆盖与版本过滤']],
-   ['assistant','私人助理','Assistant · 知识问答','message','access',1044,229,312,145,['用户查询','知识路由','工具调用','模型服务 / kkagent']],
-   ['index','索引与持久化','按来源 / Owner 维护','server','channel',44,476,312,130,['结构索引','全文检索','片段向量复用','引用版本校验']],
-   ['evidence','原文证据与核对','引用 / 版本 / 原文','shield','external',544,476,312,130,['原文片段','证据定位','版本复核','结论门禁']],
-   ['answer','回答与引用输出','可核对结论 / 缺口','chart','resource',1044,476,312,130,['Markdown 回答','引用 / 来源','不确定性 / 缺口','返回原始文档']]
-  ],
+   ['真实烧写与准备顺序','access',[
+    ['01 整包烧写','本地 Worker 或 Windows Source RKDevTool 写入整包'],
+    ['02 可选 AOA','整包重启后先按需执行 AOA 恢复开启 ADB'],
+    ['03 固件校验','核对重启后的 Build ID、版本与基础连通性'],
+    ['04 GSI / BL / Wi-Fi','校验通过后依次可选 GSI、Bootloader 与 Wi-Fi 配置']]],
+   ['执行路径与所有权','worker',[
+    ['本地 USB Worker','直连设备调用 upgrade_tool / Fastboot 刷写'],
+    ['Windows Source Agent','解绑 USB/IP 烧写 Source 物理设备并重建 USB/IP'],
+    ['Linux Source','仅支持 USB 导出，Linux USB/IP 整包烧写不支持'],
+    ['Controller','维护阶段状态机、设备租约与结果回执']]],
+   ['风险与恢复边界','risk',[
+    ['模式重枚举','Loader / MaskROM 切换后重新识别设备身份'],
+    ['USB/IP 恢复','Windows 烧写完毕必须重建 USB/IP 映射再进入后续阶段'],
+    ['顺序不可倒置','必须先完成 AOA 与固件校验，再执行 GSI / Bootloader'],
+    ['失败围栏','烧写异常保留现场日志并按变更类租约围栏待核']]]]},
+
+ 'test-flow': {
+  w:1200,h:520,
+  lanes:[[12,230,'测试触发层'],[327,230,'调度与人工重跑'],[642,230,'Worker 与设备执行'],[957,230,'原生结果与报告索引']],
+  nodes:[
+   ['entry','测试工作台','任务入口','users','access',20,58,214,184,[
+    '选择测试计划、模块与目标设备',
+    '配置过滤参数与执行标签',
+    '纯测试执行不含自动编译/烧写']],
+   ['suite','测试套件库','CTS / VTS / GTS / STS','package','access',20,310,214,184,[
+    '托管标准化认证测试套件包',
+    '版本与 Android API 级别绑定',
+    '经 CAS / 本地路径供 Worker 使用']],
+   ['control','Controller 任务调度','控制与租约','server','control',335,58,214,184,[
+    '校验权限并锁定设备 Claim / Lease',
+    '生成 Tradefed 执行命令入队',
+    '维护任务状态、日志流与事件']],
+   ['retry','人工指定 --retry','历史目录重跑','workflow','control',335,310,214,184,[
+    '支持人工指定历史结果目录 --retry',
+    '不自动执行多轮收敛闭环',
+    '自动收敛重试归属「自动工坊」']],
+   ['worker','Tradefed Worker','设备执行 Worker','test','worker',650,58,214,184,[
+    '通过 Poll 拉取测试任务命令',
+    '拉起 Tradefed 控制台执行用例',
+    '实时推流控制台日志与事件 / ACK']],
+   ['dut','受测 Android 设备','执行终端','device','resource',650,310,214,184,[
+    '通过本地 USB 或 USB/IP 接入',
+    '执行 CTS / VTS / GTS / STS 用例',
+    '全程处于独占 Claim / Lease 保护']],
+   ['logs','Worker 原生结果','results / logs','chart','channel',965,58,214,184,[
+    'Worker 本地留存原生 results XML',
+    '保留完整 logs 与原始执行现场',
+    '原生目录与 Controller 索引独立存储']],
+   ['report','报告浏览 / 登记','按需登记 / 分析','book','external',965,310,214,184,[
+    'Controller 按需登记报告元数据索引',
+    '支撑报告浏览、双版本对比与排查',
+    '按需衔接只读 Agent 诊断分析']]],
   edges:[
-   ['M200 156 V229','data','私有文档',161,192],
-   ['M700 156 V192 H275 V229','data','公共文档',500,181],
-   ['M1200 156 V192 H788 V229','data','授权来源',994,181],
-   ['M200 374 V476','data','增量构建',200,425],
-   ['M356 541 H450 V302 H544','data','范围内召回',450,421,{segment:1,side:'right'}],
-   ['M1044 302 H856','command','查询',950,285],
-   ['M700 374 V476','data','候选证据',700,425],
-   ['M856 541 H1044','report','引用核验',950,524]
-  ],
-  legend:[['access','私人知识 / 问答入口'],['resource','公共知识 / 回答'],['control','构建 / 检索'],['channel','持久化索引'],['external','来源 / 原文证据']],
-  boundary:['公共知识库仅管理员可维护，普通用户可读；私人文档、附件及历史版本按 Owner 校验。','知识空间的管理入口与私人助理问答分离，检索按当前可读范围联合召回。','授权 PDF / HTML 受 Owner、内容版本及模型授权约束，不进入公共索引；Partner 扫描不自动进入模型上下文。','导入正文只读，更新版本保留原件；证据不足或原文变化时不得输出未经核对的结论。'],
+   ['M234 150 H335','command','提交测试任务',285,132,{segment:0,side:'above'}],
+   ['M234 402 H285 V196 H335','data','套件与参数',285,276,{segment:1,side:'left'}],
+   ['M442 310 V242','command','人工 --retry',442,276,{segment:0,side:'left'}],
+   ['M549 116 H650','command','Poll/执行',600,98,{segment:0,side:'above'}],
+   ['M650 184 H549','report','事件 / ACK',600,202,{segment:0,side:'below'}],
+   ['M757 242 V310','data','ADB / Tradefed',757,276,{segment:0,side:'right'}],
+   ['M864 150 H965','data','落盘原生制品',915,132,{segment:0,side:'above'}],
+   ['M1072 242 V310','report','结果索引',1072,276,{segment:0,side:'right'}]],
+  legend:[['access','工作台与套件'],['control','调度与人工重跑'],['worker','Tradefed 执行'],['resource','受测设备'],['channel','原生结果存储'],['external','按需登记报告']],
+  boundary:[
+   '本视图聚焦纯测试执行（features/test_execution）：仅支持人工指定历史目录 --retry，自动收敛归属「自动工坊」。',
+   'Worker 原生 results / logs 目录与 Controller 已登记报告索引是两套独立存储，按需登记 / 分析。',
+   '测试期间设备处于变更类独占租约，所有测试结论以原生 results XML 与原始日志为准。'],
   cards:[
-   ['知识管理','access',[['公共知识库','管理员写 / 登录用户读'],['私有知识库','Owner 隔离'],['文档','自建可编辑 / 导入正文只读'],['版本','原件、历史版本与附件']]],
-   ['真实调用链','worker',[['Knowledge','service / storage / sharing'],['Retrieval','结构、全文、向量、融合排序'],['Assistant','knowledge_turn / knowledge_answer'],['证据','evidence_bundle / personal_semantic'],['模型','kkagent / 模型服务']]],
-   ['回答边界','risk',[['范围','公共 + 当前 Owner 私有知识'],['外部知识','来源、版本及授权过滤'],['引用','原文片段与版本核验'],['缺口','未取得可靠证据时明确提示']]]
-  ]
- }
+   ['测试执行阶段','access',[
+    ['01 任务提交','选定套件、计划与设备，校验并锁定租约'],
+    ['02 套件执行','设备执行 Worker 经 Poll 领单并拉起 Tradefed'],
+    ['03 原生落盘','Worker 侧保存原生 results XML 与 logs 目录'],
+    ['04 按需登记','Controller 索引报告供浏览、对比与按需分析']]],
+   ['双存储与职责边界','worker',[
+    ['原生 results / logs','留存在 Worker 执行目录，保留完整现场日志'],
+    ['报告浏览 / 登记','Controller 侧独立索引层，按需登记 / 分析'],
+    ['人工 --retry','显式指定历史目录重跑，不做无人值守收敛'],
+    ['自动收敛归属','多轮自动重试与收敛引擎见「自动工坊」']]],
+   ['稳定性与隔离保障','risk',[
+    ['设备掉线','监测 ADB 断连并及时止损，保留现场日志'],
+    ['超时保护','单模块与任务级超时保护防止进程挂死'],
+    ['变更类围栏','执行中失联进入 review_required 防并发抢机'],
+    ['目录隔离','多设备独立工作目录避免原生结果互串']]]]},
+
+ 'automation-ops': {
+  w:1200,h:520,
+  lanes:[[12,230,'三步向导与触发'],[327,230,'状态机与本地暂存'],[642,230,'ATS 阶段与收敛分离'],[957,230,'分析与受控回写']],
+  nodes:[
+   ['studio','自动工坊三步向导','固定阶段配置','workflow','access',20,58,214,184,[
+    '三步向导配置构建、烧写与测试参数',
+    '驱动固定阶段状态机（非可视化 DAG）',
+    '支持机型、分支、套件与超时配置']],
+   ['triggers','定时与事件触发','Cron / Gerrit','settings','access',20,310,214,184,[
+    'Cron 夜间无人值守定时触发',
+    'Gerrit Webhook / 轮询补丁事件触发',
+    '人工触发或按阶段恢复重跑']],
+   ['orchestrator','固定阶段状态机','Orchestrator','server','control',335,58,214,184,[
+    '推进构建 → 烧写 → AOA/校验 → 测试',
+    '管理跨阶段上下文与设备租约',
+    '阶段失败按策略熔断并保留现场']],
+   ['build_srv','远端 SSH 构建与暂存','artifact-stage','terminal','worker',335,310,214,184,[
+    '受审计 SSH 触发远端编译构建',
+    'SFTP / HTTP 断点暂存至本地目录',
+    '路径 data/automation/artifact-stage/<run_id>/（非 CAS）']],
+   ['flash_step','准备与烧写阶段','复用底层子系统','plug','channel',650,58,214,184,[
+    '整包 → 可选 AOA → 固件校验',
+    '可选 GSI → Bootloader → Wi-Fi',
+    '复用固件烧写与 AOA 底层能力']],
+   ['test_step','标准 ATS 测试阶段','analyzing 入口','test','worker',650,310,214,184,[
+    '下发 CTS / VTS / 定向冒烟测试',
+    '标准 ATS analyzing 调用 /api/reports/analyze',
+    '与独立 Convergence 收敛引擎职责分离']],
+   ['convergence','独立 Convergence 引擎','收敛与零回归门禁','shield','resource',965,58,214,184,[
+    'features/automation/convergence.py 独立引擎',
+    '基线报告 Diff 零回归门禁与定向收敛',
+    '必要时唤醒外部 Agent 执行分析']],
+   ['notify','受控通知与回写','Gerrit / Redmine','chart','external',965,310,214,184,[
+    'Gerrit 回写 Verified +1 / -1 评审分',
+    'Redmine 仅追加 notes 备注，不修改工单状态',
+    '异常中断推送平台通知提醒']]],
+  edges:[
+   ['M234 150 H335','command','三步向导配置',285,132,{segment:0,side:'above'}],
+   ['M234 402 H285 V196 H335','command','Cron / Gerrit 触发',285,276,{segment:1,side:'left'}],
+   ['M442 242 V310','command','SSH 编译与暂存',442,276,{segment:0,side:'left'}],
+   ['M549 150 H650','command','调度准备阶段',600,132,{segment:0,side:'above'}],
+   ['M549 402 H600 V196 H650','data','本地暂存产物',600,276,{segment:1,side:'right'}],
+   ['M757 242 V310','data','就绪进入 ATS',757,276,{segment:0,side:'right'}],
+   ['M864 360 H915 V150 H965','report','按需进入收敛',915,276,{segment:1,side:'right'}],
+   ['M864 432 H965','report','分析与回写',915,414,{segment:0,side:'above'}],
+   ['M1072 242 V310','report','收敛结论通知',1072,276,{segment:0,side:'right'}]],
+  legend:[['access','向导与触发'],['control','固定状态机'],['worker','构建与 ATS'],['channel','准备与烧写'],['resource','独立收敛引擎'],['external','受控回写']],
+  boundary:[
+   '自动工坊由三步向导驱动固定阶段状态机（非可视化 DAG），构建产物经 SFTP/HTTP 暂存于 Controller 本地 artifact-stage（非 CAS）。',
+   '标准 ATS 的 analyzing 阶段仅调用 /api/reports/analyze；基线 Diff 零回归门禁与外部 Agent 唤醒属于独立 Convergence 引擎。',
+   '通知器支持 Gerrit Verified +1/-1，但对 Redmine 仅追加 notes 备注、不修改工单状态。'],
+  cards:[
+   ['固定状态机流水线','access',[
+    ['01 向导/触发','三步向导配置，支持 Cron 与 Gerrit Webhook/轮询'],
+    ['02 远端构建','受审计 SSH 编译，SFTP/HTTP 断点暂存至 artifact-stage'],
+    ['03 准备烧写','整包 → AOA → 固件校验 → 可选 GSI/BL/Wi-Fi'],
+    ['04 测试与回写','标准 ATS 执行并分析，按需衔接独立收敛与回写']]],
+   ['ATS 与 Convergence 分离','worker',[
+    ['标准 ATS','analyzing 阶段调用 /api/reports/analyze 输出报告分析'],
+    ['Convergence 引擎','独立基线 Diff 零回归门禁、堆栈聚类与外部 Agent 唤醒'],
+    ['Gerrit 回写','支持按门禁结果回写 Verified +1 / -1'],
+    ['Redmine 边界','notifier.py 仅写入 notes 备注，绝不擅自变更工单状态']]],
+   ['容错与安全边界','risk',[
+    ['编译失败','立即终止流程，不申请物理设备租约'],
+    ['断点暂存','构建产物支持断点续传至本地 run_id 暂存目录'],
+    ['租约围栏','烧写/测试异常失联按变更类租约围栏待核'],
+    ['超时熔断','各阶段独立超时阈值防止夜间任务挂死']]]]},
+
+ 'agent-analysis': {
+  w:1200,h:520,
+  lanes:[[12,230,'触发监控与背景知识'],[327,230,'工具网关与后台 Worker'],[642,230,'证据采集与门禁复核'],[957,230,'只读输出与消费边界']],
+  nodes:[
+   ['trigger','诊断入口与 run_id','异步状态监控','users','access',20,58,214,184,[
+    '按 run_id 异步发起与查询进度',
+    '监控恢复复用原任务步骤',
+    '查询完成不等于分析完成']],
+   ['knowledge','背景知识与授权输入','background 边界','package','access',20,310,214,184,[
+    'Android Internals Wiki（仅 background）',
+    'Android CDD / Web（仅 background）',
+    'owner 授权 PDF / HTML（不进入公共索引）']],
+   ['gateway','Controller / 工具网关','权限与审计','server','control',335,58,214,184,[
+    'kkagent / CLI 持 Service Token 接入',
+    '统一权限与审计，仅开放只读取证工具',
+    '写入 AI Execution Ledger（含 unknown 终态）']],
+   ['bg_worker','Redmine 后台执行','独立分析 Worker','settings','worker',335,310,214,184,[
+    'Redmine 后台分析 Worker（非设备执行 Worker）',
+    '拉取工单引用正文与日志片段',
+    '不持有设备锁、不接触测试执行队列']],
+   ['collect','预检证据采集','Version Match','search','channel',650,58,214,184,[
+    '聚合失败断言、日志切片与引用正文',
+    '执行 Version Match 核对 Android 版本',
+    '严格区分直接证据与 background 知识']],
+   ['review','Evidence Gate / 复核','Claim Review','shield','control',650,310,214,184,[
+    'Evidence Gate 核验引用覆盖与事实对齐',
+    'Claim Review 逐条复核结论依据',
+    '证据不足时标注不确定项，禁止臆断']],
+   ['read_model','DiagnosisReadModel','诊断结果消费','chart','resource',965,58,214,184,[
+    '持久化结构化诊断视图供诊断结果消费',
+    '输出 suggested_reply 与证据引用列表',
+    '支撑报告页与 Redmine 页只读展示']],
+   ['readonly_end','结论与建议（非执行）','严格只读边界','branch','external',965,310,214,184,[
+    '仅产出根因结论与建议回复文本',
+    '不自动提单、不推送 Gerrit、不触发复测',
+    '设备操作须另行授权后由人工或独立入口执行']]],
+  edges:[
+   ['M234 116 H335','command','run_id 查询',285,98,{segment:0,side:'above'}],
+   ['M335 184 H234','report','状态 / 结果',285,202,{segment:0,side:'below'}],
+   ['M234 402 H335','data','背景知识',285,384,{segment:0,side:'above'}],
+   ['M442 242 V310','command','受控取证调度',442,276,{segment:0,side:'left'}],
+   ['M549 402 H600 V150 H650','data','引用正文 / 版本',600,276,{segment:1,side:'right'}],
+   ['M757 242 V310','data','预检证据包',757,276,{segment:0,side:'right'}],
+   ['M864 402 H915 V150 H965','report','通过 Claim Review',915,276,{segment:1,side:'right'}],
+   ['M1072 242 V310','report','只读结论输出',1072,276,{segment:0,side:'right'}]],
+  legend:[['access','监控与背景知识'],['control','网关与门禁复核'],['worker','Redmine 后台 Worker'],['channel','预检证据采集'],['resource','DiagnosisReadModel'],['external','只读结论边界']],
+  boundary:[
+   '诊断运行在独立 Redmine 后台分析 Worker（非设备执行 Worker），按 run_id 异步追踪；监控恢复复用原任务步骤，查询完成不等于分析完成。',
+   'Android Internals Wiki 与 Android CDD / Web 仅作为 background；owner 授权 PDF / HTML 不进入公共索引。',
+   '诊断链路严格只读，仅产出 DiagnosisReadModel 与 suggested_reply（结论与建议（非执行）），不自动提单、不推送 Gerrit、不触发复测，设备操作须另行授权。'],
+  cards:[
+   ['异步诊断与门禁流程','access',[
+    ['01 异步追踪','按 run_id 发起与轮询，监控恢复复用原任务步骤'],
+    ['02 预检取证','Redmine 后台 Worker 采集引用正文并做 Version Match'],
+    ['03 门禁复核','Evidence Gate + Claim Review 核验每条结论依据'],
+    ['04 只读沉淀','写入 DiagnosisReadModel 与 suggested_reply 供消费']]],
+   ['核心边界与组件','worker',[
+    ['Controller / 工具网关','kkagent / CLI 持 Service Token 接入，受权限与审计约束'],
+    ['AI Execution Ledger','记录执行轨迹与 unknown 等终态，避免静默丢失'],
+    ['Redmine 后台执行','独立于设备执行 Worker，零设备写权限'],
+    ['DiagnosisReadModel','统一结构化只读模型，供前端诊断结果消费']]],
+   ['严格只读与知识约束','risk',[
+    ['非执行终态','不自动提 Redmine、不推 Gerrit、不触发复测'],
+    ['背景知识降权','Wiki / CDD 仅为 background，不得替代原始日志事实'],
+    ['私有文档隔离','owner 授权 PDF / HTML 严禁进入公共索引'],
+    ['写操作另行授权','任何设备或代码写操作须另行授权确认']]]]},
+
+ 'knowledge-assistant': {
+  w:1200,h:520,
+  lanes:[[12,230,'交互与受控采集'],[327,230,'权限门禁与检索层'],[642,230,'公共与私有双库'],[957,230,'引用生成与受控协同']],
+  nodes:[
+   ['chat','私人助理 / GMS 助手','对话入口','users','access',20,58,214,184,[
+    '自然语言问答与规范检索',
+    '多轮会话上下文延续',
+    '所有查询必先过权限与范围门禁']],
+   ['ingest','受控知识采集','批次与个人入库','package','access',20,310,214,184,[
+    '公共源：CDD / Wiki 由管理员批次同步',
+    '个人源：owner 授权文档仅入私有库',
+    '明确约束：个人文档不进入公共索引']],
+   ['acl','权限与来源门禁','先鉴权后召回','settings','control',335,58,214,184,[
+    '检索前先注入当前 owner_id 与可见域',
+    '公共知识库仅管理员可维护（全员只读）',
+    '严禁问答请求绕过门禁直连知识库']],
+   ['retrieval','独立 Retrieval 引擎','FTS + 可选语义 RRF','server','control',335,310,214,184,[
+    '默认 FTS + CJK 子串召回（稳定降级）',
+    '本地 Embedding / Rerank 为可选增强',
+    '多路结果经 RRF 融合排序']],
+   ['public_kb','公共知识空间','独立属主 / 只读共享','search','channel',650,58,214,184,[
+    'GMS / CTS / CDD 与团队规范文档',
+    '公共知识库仅管理员可维护',
+    '外部 Wiki / CDD 命中仅作 background']],
+   ['private_kb','私有知识与记忆','owner_id 严格隔离','shield','resource',650,310,214,184,[
+    '按 owner_id 严格隔离个人笔记与文档',
+    'owner 授权 PDF / HTML 不进入公共索引',
+    '绝不跨用户共享召回或缓存']],
+   ['synthesis','带引用回答生成','Grounded 输出','chart','external',965,58,214,184,[
+    '经统一 AI 网关（local_rag）合成答复',
+    '逐条附带原始文档与章节引用',
+    '检索无命中时明确提示证据不足']],
+   ['cli_agent','受控 CLI / 工具协同','按需只读 / 确认写','terminal','worker',965,310,214,184,[
+    '按需只读查询平台任务、设备与报告',
+    '写操作严格经过用户显式确认门禁',
+    '所有调用完整写入安全审计日志']]],
+  edges:[
+   ['M234 150 H335','command','问答检索请求',285,132,{segment:0,side:'above'}],
+   ['M442 242 V310','command','注入 owner_id 域',442,276,{segment:0,side:'left'}],
+   ['M234 402 H335','data','受控切片入库',285,384,{segment:0,side:'above'}],
+   ['M549 360 H600 V150 H650','both','公共域 / background',600,276,{segment:1,side:'left'}],
+   ['M549 432 H650','both','私有召回',600,414,{segment:0,side:'above'}],
+   ['M864 150 H965','report','RRF 融合证据',915,132,{segment:0,side:'above'}],
+   ['M864 402 H915 V196 H965','report','授权片段引用',915,276,{segment:1,side:'right'}],
+   ['M1072 242 V310','command','受控工具协同',1072,276,{segment:0,side:'right'}]],
+  legend:[['access','入口与采集'],['control','门禁与 Retrieval'],['channel','公共知识库'],['resource','私有隔离库'],['external','引用生成'],['worker','受控 CLI']],
+  boundary:[
+   '查询必须先经权限门禁注入 owner_id，再由独立 Retrieval 联合召回公共库与私有库，禁止绕过 ACL。',
+   '公共知识库仅管理员可维护；owner 授权导入文档严格隔离于私有库，不进入公共索引；外部 Wiki / CDD 命中仅为 background。',
+   '本地 Embedding / Rerank 为可选增强，默认降级 FTS + CJK 子串并以 RRF 融合；证据不足时禁止编造引用。'],
+  cards:[
+   ['先鉴权后召回链路','access',[
+    ['01 权限门禁','检索前先注入 owner_id 与公共可见域'],
+    ['02 范围内召回','独立 Retrieval 在授权范围内检索双库'],
+    ['03 RRF 融合','默认 FTS + CJK 子串，可选叠加 Embedding / Rerank'],
+    ['04 引用核验','生成带出处答复，证据不足时明确声明边界']]],
+   ['双库所有权边界','worker',[
+    ['公共知识空间','独立属主托管，公共知识库仅管理员可维护'],
+    ['私有知识空间','严格绑定 owner_id，个人文档不进入公共索引'],
+    ['外部 background','Wiki / CDD 命中仅作背景参考，不覆盖实测事实'],
+    ['CLI 协同','受控读取平台状态，敏感写操作须用户确认']]],
+   ['合规与准确保障','risk',[
+    ['防越权召回','私有切片与缓存严禁跨 owner_id 泄露'],
+    ['降级可用','无本地向量模型时无缝回退 FTS + CJK 检索'],
+    ['证据不足','无权威命中时直接说明证据不足，拒绝编造'],
+    ['审计留痕','外部抓取与工具执行全部纳入安全审计']]]]},
+
+ 'ai-gateway': {
+  w:1200,h:520,
+  lanes:[[12,230,'调用方与管理适配'],[327,230,'TaskProfile 与熔断'],[642,230,'内网与外部 Provider'],[957,230,'执行账本与脱敏边界']],
+  nodes:[
+   ['callers','平台 AI 业务方','foundation/ai/gateway','users','access',20,58,214,184,[
+    'Agent 诊断、报告分析与摘要请求',
+    '知识库与私人助理问答合成',
+    '按场景声明标准 TaskProfile 调用']],
+   ['kkagent','kkagent 适配层','features/kkagent','terminal','access',20,310,214,184,[
+    '提供管理接口与 headless kkagent 适配',
+    '通过受控上下文访问网关与工具',
+    '不绕过网关直接拼接外部密钥']],
+   ['profiles','TaskProfile 策略路由','local_only 强约束','server','control',335,58,214,184,[
+    'default_text / structured_json / deep_reasoning',
+    'local_rag / private_vision 强制 local_only=True',
+    '校验 loopback / RFC1918 且 allow_failover=False']],
+   ['breaker','ProviderCircuitBreaker','熔断与主备切换','workflow','control',335,310,214,184,[
+    '基于 TTLCache：失败 3 次熔断 30s',
+    'primary_provider → fallback_providers',
+    'local_only 任务严禁故障转移至外部']],
+   ['local_llm','内网本地 LLM','local_only 目标','network','worker',650,58,214,184,[
+    '仅限 loopback / RFC1918 内网地址',
+    '承载源码、日志与私有知识安全推理',
+    '注：Embedding / Rerank 在 foundation/retrieval']],
+   ['cloud_llm','外部模型 Provider','非 local_only 备选','branch','channel',650,310,214,184,[
+    '仅承接允许外出的非 local_only Profile',
+    '凭据经 Fernet 文件或环境变量注入',
+    '受熔断器保护，异常快速回退']],
+   ['ledger','AI Execution Ledger','调用留痕与终态','chart','resource',965,58,214,184,[
+    '记录 TaskProfile、Provider 与执行终态',
+    '显式追踪 unknown 等异常中断终态',
+    '不含 TPM 配额与 Token 成本中心']],
+   ['config_sec','日志与配置快照脱敏','真实安全边界','shield','external',965,310,214,184,[
+    '对运行日志与配置快照执行密钥脱敏',
+    '凭据来自 configs/secrets/ 与环境变量',
+    '无出站 Prompt 脱敏与提示注入拦截器']]],
+  edges:[
+   ['M234 150 H335','command','Profile 请求',285,132,{segment:0,side:'above'}],
+   ['M234 402 H285 V196 H335','command','headless 适配',285,276,{segment:1,side:'left'}],
+   ['M549 150 H650','data','local_only',600,132,{segment:0,side:'above'}],
+   ['M442 242 V310','command','非 local_only 路由',442,276,{segment:0,side:'left'}],
+   ['M549 360 H600 V196 H650','data','primary / 回退',600,276,{segment:1,side:'right'}],
+   ['M549 432 H650','data','fallback',600,414,{segment:0,side:'above'}],
+   ['M864 150 H965','report','记录执行终态',915,132,{segment:0,side:'above'}],
+   ['M864 360 H915 V196 H965','report','熔断 / 耗时记录',915,276,{segment:1,side:'right'}],
+   ['M1072 242 V310','report','日志快照脱敏',1072,276,{segment:0,side:'right'}]],
+  legend:[['access','业务与 kkagent'],['control','TaskProfile / 熔断'],['worker','内网本地 LLM'],['channel','外部 Provider'],['resource','Execution Ledger'],['external','快照脱敏边界']],
+  boundary:[
+   'foundation/ai/gateway.py 以 TaskProfile 为路由核心：local_rag / private_vision 强制 local_only=True（校验 loopback/RFC1918 且 allow_failover=False）。',
+   '容错依赖 ProviderCircuitBreaker（TTLCache，失败 3 次熔断 30s）与 primary_provider → fallback_providers。',
+   '本地 Embedding / Rerank 属于 foundation/retrieval/semantic.py（不在 AI 网关）；网关无 TPM 配额、无出站 Prompt 脱敏、无提示注入拦截、无 Token 成本中心。'],
+  cards:[
+   ['TaskProfile 与熔断机制','access',[
+    ['5 类 Profile','default_text / local_rag / private_vision / structured_json / deep_reasoning'],
+    ['local_only 锁定','校验 loopback / RFC1918 地址，强制 allow_failover=False'],
+    ['熔断器','ProviderCircuitBreaker（TTLCache）失败 3 次熔断 30s'],
+    ['主备切换','仅非 local_only 任务按 primary → fallback_providers 切换']]],
+   ['模块归属与真实边界','worker',[
+    ['AI 网关','foundation/ai/ 负责文本/结构化/视觉推理路由与熔断'],
+    ['Retrieval 独立','本地 Embedding / Rerank 位于 foundation/retrieval/semantic.py'],
+    ['kkagent 适配','features/kkagent/ 承载管理接口与 headless 适配层'],
+    ['脱敏范围','仅对运行日志与配置快照脱敏，无出站 Prompt 改写']]],
+   ['未实现能力明确划界','risk',[
+    ['无 TPM 配额','当前未实现按用户/场景的 TPM 与并发配额限流'],
+    ['无注入拦截','未内置通用 Prompt 注入拦截防火墙'],
+    ['无成本中心','未提供按模型单价计费的 Token 成本核算中心'],
+    ['内网兜底','敏感数据安全依靠 local_only 强校验而非出站脱敏']]]]},
+
+ 'radar-apk': {
+  w:1200,h:520,
+  lanes:[[12,230,'监测源 / 上传入口'],[327,230,'变更归集 / JADX 解析'],[642,230,'摘要生成 / 源码检索'],[957,230,'邮件触达 / 单机审批']],
+  nodes:[
+   ['radar_src','GMS 更新雷达','上轨：独立监测','search','access',20,58,214,184,[
+    'features/gms/radar/ 独立运行',
+    '周期监测 7 类 GMS / Mainline 更新',
+    '与 APK 分析模块零代码耦合']],
+   ['radar_diff','变更事件归集','更新识别','chart','control',335,58,214,184,[
+    '识别 7 类监测源的版本与公告变更',
+    '沉淀更新事件记录与影响说明',
+    '不自动触发 APK 解析或设备操作']],
+   ['radar_digest','邮件摘要生成','定期汇总','workflow','channel',650,58,214,184,[
+    '按订阅范围聚合近期 GMS 更新事件',
+    '生成可读邮件摘要与变更链接',
+    '仅作信息预警与人工评估依据']],
+   ['radar_mail','邮件通知触达','人工评估','users','external',965,58,214,184,[
+    '投递邮件摘要至目标收件人',
+    '由工程师决定是否调整测试计划',
+    '不自动下载包、不自动部署设备']],
+   ['apk_upload','APK 上传入口','下轨：/api/transfers','package','access',20,310,214,184,[
+    '经 /api/transfers 分片上传待分析 APK',
+    '记录上传者归属与基础文件信息',
+    '不与更新雷达自动串联']],
+   ['jadx','JADX 反编译与解析','Manifest / 权限','settings','control',335,310,214,184,[
+    '调用 JADX 反编译 APK 源码目录',
+    '解析 AndroidManifest 与权限 / 组件',
+    '不含 v1/v2/v3 验签、16KB 对齐或 Diff']],
+   ['apk_search','源码与权限检索','只读静态分析','search','worker',650,310,214,184,[
+    '检索反编译后的 Java / Kotlin / XML',
+    '浏览 Manifest 权限与导出组件',
+    '纯静态只读视图，不直接下发安装']],
+   ['apk_deploy','单设备人工审批安装','独立部署服务','device','resource',965,310,214,184,[
+    'features/devices/deployment 独立入口',
+    '需经人工审批后对单台设备受控安装',
+    '不支持批量设备组部署与首台熔断']]],
+  edges:[
+   ['M234 150 H335','data','7 类源巡检',285,132,{segment:0,side:'above'}],
+   ['M549 150 H650','data','变更事件',600,132,{segment:0,side:'above'}],
+   ['M864 150 H965','report','邮件摘要',915,132,{segment:0,side:'above'}],
+   ['M234 402 H335','data','分片上传',285,384,{segment:0,side:'above'}],
+   ['M549 402 H650','data','JADX 解析',600,384,{segment:0,side:'above'}],
+   ['M864 402 H965','command','独立审批安装',915,384,{segment:0,side:'above'}]],
+  legend:[['access','上轨雷达 / 下轨上传'],['control','归集 / JADX 解析'],['channel','邮件摘要'],['worker','源码检索'],['resource','单机审批安装'],['external','邮件触达']],
+  boundary:[
+   'GMS 更新雷达（features/gms/radar）与 APK 分析（features/apk）为两条并行独立链路，彼此零代码耦合。',
+   'APK 模块聚焦 /api/transfers 上传 + JADX 反编译 + Manifest / 权限解析 + 源码检索，不含签名校验、16KB 页对齐检测或版本 Diff。',
+   '设备侧安装位于独立部署服务（features/devices/deployment/service.py），仅支持单设备人工审批安装，无批量部署与首台熔断。'],
+  cards:[
+   ['上轨：GMS 更新雷达','access',[
+    ['7 类监测源','独立监控 7 类 GMS / Mainline 更新与公告'],
+    ['事件归集','识别新增版本与关键变更并留存记录'],
+    ['邮件摘要','定时生成结构化邮件摘要推送给订阅成员'],
+    ['零自动写机','仅提示人工评估，不串联 APK 解析或安装']]],
+   ['下轨：APK 分析与独立安装','worker',[
+    ['文件上传','统一经 /api/transfers 上传待分析 APK'],
+    ['JADX 反编译','提取反编译源码树、Manifest 与权限清单'],
+    ['源码检索','支持只读全文检索源码与 XML 资源'],
+    ['单机审批安装','独立 deployment 服务经人工审批后单台安装']]],
+   ['能力边界明确划界','risk',[
+    ['无验签/16KB','APK 模块未实现签名校验与 16KB 页对齐检测'],
+    ['无版本 Diff','未实现新旧 APK 权限/组件自动差异比对'],
+    ['无批量部署','不支持按设备组批量下发与冷启动崩溃验收'],
+    ['无首台熔断','单机人工审批安装，不存在批量扩散熔断']]]]},
+
+ 'report-defect': {
+  w:1200,h:520,
+  lanes:[[12,230,'报告与基线输入'],[327,230,'前端报告 Diff 引擎'],[642,230,'独立协同与分析入口'],[957,230,'人工闭环与边界']],
+  nodes:[
+   ['sessions','已登记报告索引','多轮 Session 源','chart','access',20,58,214,184,[
+    '按套件、机型、Build ID 检索报告',
+    '展示每轮 Pass / Fail 统计指标',
+    '来源于 Controller 报告登记索引']],
+   ['baseline','基准与目标选择','双版本对照','package','access',20,310,214,184,[
+    '选定左基准 Session 与右目标 Session',
+    '支持一键互换基准与目标方向',
+    '按 ${abi}|${module}|${testName} 精确对齐']],
+   ['diff_engine','失败报告 Diff 引擎','三类差异计算','server','control',335,58,214,184,[
+    '精确分类：fixed / added / persisted',
+    '按模块折叠并支持关键字过滤',
+    '支持一键复制结构化差异摘要']],
+   ['copy_ctx','摘要复制与诊断查阅','只读协同衔接','search','control',335,310,214,184,[
+    '复制差异摘要供人工排查与贴单',
+    '只读查看关联 Agent 诊断结果',
+    '报告对比页本身不含堆栈聚类与提单']],
+   ['conv_cluster','收敛分析堆栈聚类','独立收敛模块','workflow','worker',650,58,214,184,[
+    '位于 convergence_analysis.py（非报告页）',
+    '按失败堆栈特征归并收敛轮次问题',
+    '服务于自动工坊独立收敛流程']],
+   ['redmine_case','内部工单创建入口','Redmine 案例模块','branch','channel',650,310,214,184,[
+    '位于 features/redmine/cases/internal_issue_creator',
+    '由工程师在 Redmine 案例工作台手动发起',
+    '报告对比页无一键创建/关联 Redmine 按钮']],
+   ['manual_retest','人工定向复测','手动验证闭环','test','resource',965,58,214,184,[
+    '修复合入后由工程师发起定向测试',
+    '再次对比新旧报告确认 added / persisted 清零',
+    '无自动触发复测与自动结单流水线']],
+   ['closure','人工确认与留痕','明确边界','check','external',965,310,214,184,[
+    '工程师结合新报告结果人工更新缺陷状态',
+    '无 Gerrit ↔ Redmine 双向状态自动绑定',
+    '所有外部写操作均需用户显式确认']]],
+  edges:[
+   ['M234 150 H335','data','加载失败明细',285,132,{segment:0,side:'above'}],
+   ['M234 402 H285 V196 H335','data','ABI/模块/用例对齐',285,276,{segment:1,side:'left'}],
+   ['M442 242 V310','data','生成差异摘要',442,276,{segment:0,side:'left'}],
+   ['M549 150 H650','report','收敛场景聚类',600,132,{segment:0,side:'above'}],
+   ['M549 402 H650','command','人工建单',600,384,{segment:0,side:'above'}],
+   ['M864 150 H965','command','人工发起复测',915,132,{segment:0,side:'above'}],
+   ['M864 402 H965','report','工单人工跟进',915,384,{segment:0,side:'above'}],
+   ['M1072 242 V310','report','实测验证后人工结单',1072,276,{segment:0,side:'right'}]],
+  legend:[['access','报告与基线'],['control','前端 Diff 引擎'],['worker','独立收敛聚类'],['channel','Redmine 案例模块'],['resource','人工复测'],['external','人工结单边界']],
+  boundary:[
+   '报告对比页聚焦前端 Diff（${abi}|${module}|${testName} 对齐、fixed/added/persisted、互换基线与复制摘要）。',
+   '堆栈聚类位于独立 convergence_analysis.py；内部建单（create_issue）位于 features/redmine/cases/internal_issue_creator.py，报告页不提供一键提单。',
+   '当前未实现 Gerrit ↔ Redmine 双向状态绑定与复测自动结单，工单更新与复测均由工程师人工闭环。'],
+  cards:[
+   ['报告对比页真实能力','access',[
+    ['01 精确对齐','按 ${abi}|${module}|${testName} 逐项对齐双报告'],
+    ['02 三类差异','准确分类 fixed（已解决）/ added（新增）/ persisted（仍失败）'],
+    ['03 互换基线','支持一键互换左右基准与目标 Session'],
+    ['04 复制摘要','一键复制结构化差异摘要供排查与人工贴单']]],
+   ['跨模块真实归属','worker',[
+    ['堆栈聚类','位于 convergence_analysis.py，服务独立收敛流程'],
+    ['内部建单','create_issue 位于 features/redmine/cases 独立入口'],
+    ['诊断查阅','按需只读查看 DiagnosisReadModel 结论与建议'],
+    ['复测闭环','工程师手动发起定向复测并再次比对新旧报告']]],
+   ['未实现能力明确划界','risk',[
+    ['无一键提单','报告对比页不直接调用 Redmine 创建/关联工单'],
+    ['无双向绑定','未实现 Gerrit Change 与 Redmine 状态自动双向同步'],
+    ['无自动结单','复测通过后不自动关闭 Redmine 缺陷单'],
+    ['凭据隔离','外部系统写操作使用个人加密凭据并须显式确认']]]]}
 });

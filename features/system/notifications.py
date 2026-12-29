@@ -70,11 +70,23 @@ class NotificationStore(SqliteStore):
                 category TEXT NOT NULL,
                 is_read INTEGER NOT NULL DEFAULT 0,
                 data_json TEXT NOT NULL DEFAULT '{}',
+                dedupe_key TEXT NOT NULL DEFAULT '',
                 UNIQUE(owner_id, notification_id)
             );
             CREATE INDEX IF NOT EXISTS idx_notifications_owner_sequence
                 ON notifications(owner_id, sequence DESC);
             """
+        )
+        columns = {
+            str(row[1]) for row in conn.execute("PRAGMA table_info(notifications)").fetchall()
+        }
+        if "dedupe_key" not in columns:
+            conn.execute(
+                "ALTER TABLE notifications ADD COLUMN dedupe_key TEXT NOT NULL DEFAULT ''"
+            )
+        conn.execute(
+            """CREATE INDEX IF NOT EXISTS idx_notifications_owner_dedupe
+               ON notifications(owner_id, dedupe_key)"""
         )
 
     @staticmethod
@@ -89,6 +101,21 @@ class NotificationStore(SqliteStore):
             "read": bool(row["is_read"]),
             "data": json.loads(str(row["data_json"])),
         }
+
+    def _dedupe_key_id(
+        self, conn: sqlite3.Connection, owner_id: str, dedupe_key: str,
+    ) -> str | None:
+        """Deterministic idempotency lookup by explicit caller-supplied dedupe_key."""
+        key = str(dedupe_key or "").strip()
+        if not key:
+            return None
+        row = conn.execute(
+            """SELECT notification_id FROM notifications
+               WHERE owner_id=? AND dedupe_key=?
+               ORDER BY sequence DESC LIMIT 1""",
+            (owner_id, key),
+        ).fetchone()
+        return str(row["notification_id"]) if row is not None else None
 
     def _recent_duplicate_id(
         self, conn: sqlite3.Connection, owner_id: str, message: str,
@@ -119,16 +146,25 @@ class NotificationStore(SqliteStore):
         return str(row["notification_id"])
 
     def upsert(self, owner_id: str, record: dict[str, Any]) -> dict[str, Any]:
+        data_dict = record.get("data") or {}
+        dedupe_key = str(
+            record.get("dedupe_key")
+            or (data_dict.get("dedupe_key") if isinstance(data_dict, dict) else "")
+            or ""
+        ).strip()[:160]
         with sqlite_transaction(self._connect()) as conn:
-            duplicate_id = self._recent_duplicate_id(
-                conn, owner_id, record["message"],
-            )
+            if dedupe_key:
+                duplicate_id = self._dedupe_key_id(conn, owner_id, dedupe_key)
+            else:
+                duplicate_id = self._recent_duplicate_id(
+                    conn, owner_id, record["message"],
+                )
             record_id = duplicate_id or record["id"]
             conn.execute(
                 """INSERT INTO notifications (
                        notification_id, owner_id, timestamp, title, message,
-                       level, category, is_read, data_json
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       level, category, is_read, data_json, dedupe_key
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(owner_id, notification_id) DO UPDATE SET
                        timestamp=excluded.timestamp,
                        title=excluded.title,
@@ -136,7 +172,11 @@ class NotificationStore(SqliteStore):
                        level=excluded.level,
                        category=excluded.category,
                        is_read=excluded.is_read,
-                       data_json=excluded.data_json""",
+                       data_json=excluded.data_json,
+                       dedupe_key=CASE
+                           WHEN excluded.dedupe_key <> '' THEN excluded.dedupe_key
+                           ELSE notifications.dedupe_key
+                       END""",
                 (
                     record_id,
                     owner_id,
@@ -147,10 +187,11 @@ class NotificationStore(SqliteStore):
                     record["category"],
                     int(bool(record["read"])),
                     json.dumps(
-                        record.get("data") or {},
+                        data_dict,
                         ensure_ascii=False,
                         separators=(",", ":"),
                     ),
+                    dedupe_key,
                 ),
             )
             conn.execute(
@@ -340,17 +381,22 @@ def store_notification(
     level: str = "info",
     category: str = "system",
     data: dict[str, Any] | None = None,
+    *,
+    dedupe_key: str | None = None,
 ) -> dict[str, Any]:
     """持久化通知，供页面通知中心读取。
 
     前端同步通知时会通过 data._synced_id 和 data._synced_read
     传递原始 ID 和已读状态，此方法会自动识别并去重。
+    调用方传入显式 dedupe_key（或 data['dedupe_key']）时按确定性幂等键合并，
+    不再依赖 120 秒模糊文本去重窗口。
     """
     normalized_level = level if level in VALID_NOTIFICATION_LEVELS else 'info'
     # 在副本上移除传输元数据，避免修改调用方对象。
     data = dict(data or {})
     synced_id = data.pop('_synced_id', None)
     synced_read = data.pop('_synced_read', None)
+    explicit_dedupe = str(dedupe_key or data.get('dedupe_key') or '').strip()[:160]
 
     record = {
         'id': str(synced_id) if synced_id else str(uuid.uuid4()),
@@ -362,6 +408,8 @@ def store_notification(
         'read': bool(synced_read) if synced_read is not None else False,
         'data': data,
     }
+    if explicit_dedupe:
+        record['dedupe_key'] = explicit_dedupe
 
     owner_id = str(client_id or '').strip()
     if not owner_id:

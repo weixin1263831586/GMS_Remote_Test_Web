@@ -42,8 +42,18 @@ class ApkUploadSecurityTests(unittest.TestCase):
         @app.middleware('http')
         async def authenticate_test_request(request, call_next):
             owner_id = request.headers.get('x-test-owner', 'owner')
+            actor_id = request.headers.get('x-test-actor', owner_id)
+            username = request.headers.get('x-test-username', owner_id)
+            role = request.headers.get('x-test-role', 'user')
+            perms = frozenset(
+                p.strip() for p in request.headers.get('x-test-perms', '').split(',') if p.strip()
+            )
             request.state.current_user = CurrentUser(
-                id=owner_id, username=owner_id, role=request.headers.get('x-test-role', 'user')
+                id=actor_id,
+                username=username,
+                role=role,
+                extra_permissions=perms,
+                resource_owner_id=owner_id,
             )
             return await call_next(request)
 
@@ -58,11 +68,42 @@ class ApkUploadSecurityTests(unittest.TestCase):
     def _ingest(self, owner: str = 'owner', filename: str = 'app.apk', payload: bytes = b'apk') -> str:
         session = self.transfer_store.ingest_bytes_stream(
             iter([payload]),
-            owner_id=f'user:{owner}',
+            owner_id=f'owner:{owner}',
             filename=filename,
             size_bytes=len(payload),
         )
         return session.transfer_id
+
+    def test_same_named_agent_tokens_across_accounts_cannot_collide_on_transfer(self):
+        tid = self._ingest('alice', 'app.apk', b'alice')
+        # Bob has an Agent Token with the exact same display name ('agent:ci')
+        takeover = self.client.post(
+            '/api/apk/upload',
+            headers={
+                'x-test-owner': 'bob',
+                'x-test-actor': 'agent:tok-bob',
+                'x-test-username': 'agent:ci',
+                'x-test-role': 'agent',
+                'x-test-perms': 'apk.analyze_own',
+            },
+            data={'transfer_id': tid, 'file_name': 'app.apk'},
+        )
+        self.assertEqual(takeover.status_code, 409)
+
+        # Alice's own Agent Token (same username 'agent:ci', owner='alice') shares Alice's transfer partition
+        with TemporaryDirectory() as tmp, patch.object(runtime, 'apk_upload_dir', tmp):
+            allowed = self.client.post(
+                '/api/apk/upload',
+                headers={
+                    'x-test-owner': 'alice',
+                    'x-test-actor': 'agent:tok-alice',
+                    'x-test-username': 'agent:ci',
+                    'x-test-role': 'agent',
+                    'x-test-perms': 'apk.analyze_own',
+                },
+                data={'transfer_id': tid, 'file_name': 'app.apk'},
+            )
+        self.assertEqual(allowed.status_code, 200, allowed.text)
 
     def test_rejects_invalid_transfer_id(self):
         response = self.client.post('/api/apk/upload', data={

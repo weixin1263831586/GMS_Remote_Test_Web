@@ -12,16 +12,8 @@
 (function () {
     'use strict';
 
-    // 与 web/static/js/modal.js (Shell ModalManager) 相同的可聚焦契约。
-    var FOCUSABLE_SELECTOR = [
-        '[autofocus]',
-        'input:not([disabled]):not([type="hidden"])',
-        'select:not([disabled])',
-        'textarea:not([disabled])',
-        'button:not([disabled])',
-        '[href]',
-        '[tabindex]:not([tabindex="-1"])'
-    ].join(', ');
+    // 复用 ModalLifecycle 暴露的唯一可聚焦选择器契约。
+    var FOCUSABLE_SELECTOR = ModalLifecycle.FOCUSABLE_SELECTOR;
 
     var EmbeddedModalController = {
         _stack: [],

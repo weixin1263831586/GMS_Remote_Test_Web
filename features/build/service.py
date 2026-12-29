@@ -261,9 +261,15 @@ class BuildService:
                     and not recorded.get("project_identity")):
                 server, _, prepared = self._prepare_definition(req.server_id, req.template_id, req.parameters)
                 server = self._with_runtime_password(server, req.server_password)
-                self._validate_sdk_definition(server, req.sdk_source_id, prepared, patch_requested=True)
+                self._validate_sdk_definition(
+                    server, req.sdk_source_id, prepared, patch_requested=True,
+                    owner_id=req.owner,
+                )
                 self._recheck_workspace_manifest(existing, prepared.workspace, server)
-                fresh = self._resolve_patch_projects(server, prepared.workspace, req.sdk_source_id, patches)
+                fresh = self._resolve_patch_projects(
+                    server, prepared.workspace, req.sdk_source_id, patches,
+                    owner_id=req.owner,
+                )
                 if fresh != expected_project_identity:
                     raise BuildExecutionError("旧构建任务的 SDK 基线无法证明一致，拒绝迁移")
                 compatibility = self._check_patch_compatibility(
@@ -289,7 +295,10 @@ class BuildService:
         )
         server = self._with_runtime_password(server, req.server_password)
         if patch:
-            self._validate_sdk_definition(server, req.sdk_source_id, prepared, patch_requested=True)
+            self._validate_sdk_definition(
+                server, req.sdk_source_id, prepared, patch_requested=True,
+                owner_id=req.owner,
+            )
 
         # 并发控制：非密码认证的服务器才允许排队（密码在重启后丢失）
         start = self._maybe_defer_for_capacity(
@@ -305,6 +314,7 @@ class BuildService:
         # producing a build nothing can be traced back to.
         manifest_pin = self._pin_workspace_manifest(
             req.sdk_source_id, req.sdk_revision, prepared.workspace, server,
+            owner_id=req.owner,
         )
         if require_vendor_boot:
             manifest_pin["require_vendor_boot"] = True
@@ -316,6 +326,7 @@ class BuildService:
         if patch:
             manifest_pin["project_identity"] = self._resolve_patch_projects(
                 server, prepared.workspace, req.sdk_source_id, patches,
+                owner_id=req.owner,
             )
             if expected_project_identity is not None and manifest_pin["project_identity"] != expected_project_identity:
                 raise BuildExecutionError("SDK 仓库身份自 ATS 创建后已变化，请重新创建任务")
@@ -371,10 +382,14 @@ class BuildService:
     def validate_definition(
         self, server_id: str, template_id: str, parameters: dict[str, Any],
         *, sdk_source_id: str = "", patch_requested: bool = False,
+        owner_id: str | None = None,
     ) -> None:
         """Validate configured inputs without opening SSH or creating a job."""
         server, _, prepared = self._prepare_definition(server_id, template_id, parameters)
-        self._validate_sdk_definition(server, sdk_source_id, prepared, patch_requested=patch_requested)
+        self._validate_sdk_definition(
+            server, sdk_source_id, prepared, patch_requested=patch_requested,
+            owner_id=owner_id,
+        )
 
     def preview_definition(
         self, server_id: str, template_id: str, parameters: dict[str, Any],
@@ -501,7 +516,10 @@ class BuildService:
             ),
         )
 
-    def _validate_sdk_definition(self, server, source_id, prepared, *, patch_requested):
+    def _validate_sdk_definition(
+        self, server, source_id, prepared, *, patch_requested,
+        owner_id: str | None = None,
+    ):
         from features.sdk import SourceProviderError, validate_workspace_source
 
         if patch_requested:
@@ -513,6 +531,7 @@ class BuildService:
             validate_workspace_source(
                 source_id, prepared.workspace, self._expected_workspace_binding(prepared.workspace, server),
                 require_registered_root=patch_requested,
+                owner_id=owner_id or None,
             )
         except SourceProviderError as exc:
             raise BuildExecutionError(str(exc)) from exc
@@ -630,14 +649,17 @@ class BuildService:
                 in_place_patch = manifest.get("gerrit_workspace_mode") == "in_place"
                 self._recheck_workspace_manifest(claimed, prepared.workspace, server)
                 if patch:
+                    claimed_owner = str(claimed.get("owner") or "").strip()
                     self._validate_sdk_definition(
                         server, claimed.get("sdk_source_id", ""), prepared, patch_requested=True,
+                        owner_id=claimed_owner or None,
                     )
                     recorded_identity = manifest.get("project_identity")
                     if not recorded_identity:
                         raise BuildExecutionError("Gerrit 构建缺少 SDK 仓库身份凭据，请重新创建任务")
                     current_identity = self._resolve_patch_projects(
                         server, prepared.workspace, claimed.get("sdk_source_id", ""), patch_identities(patch),
+                        owner_id=claimed_owner,
                     )
                     if current_identity != recorded_identity:
                         raise BuildExecutionError("SDK 仓库路径、Remote 或实际基线已变化，请重新创建任务")
@@ -1236,6 +1258,7 @@ class BuildService:
     @staticmethod
     def _pin_workspace_manifest(
         source_id: str, revision: str, workspace: str, server: dict[str, Any],
+        *, owner_id: str | None = None,
     ) -> dict[str, Any] | None:
         """Pin the checkout the build will compile, with its host and account.
 
@@ -1258,6 +1281,7 @@ class BuildService:
             return pin_workspace_manifest(
                 source_id.strip(), revision, workspace=workspace,
                 expected_binding=BuildService._expected_workspace_binding(workspace, server),
+                owner_id=owner_id or None,
             )
         except SourceProviderError as exc:
             raise BuildExecutionError(f"无法固定 SDK 工作区 manifest 版本：{exc}") from exc
@@ -1321,6 +1345,7 @@ class BuildService:
 
         current_pin = self._pin_workspace_manifest(
             source_id, str(claimed.get("sdk_revision") or ""), workspace, server,
+            owner_id=str(claimed.get("owner") or "").strip() or None,
         ) or {}
         mismatch = (
             workspace_binding_conflict(recorded, current_pin)

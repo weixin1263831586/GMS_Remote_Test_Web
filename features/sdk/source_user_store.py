@@ -29,6 +29,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from foundation.config.paths import ensure_owner_config_dir
 from foundation.config.private import write_atomic_text
 from foundation.observability.timestamps import utc_iso
 from foundation.proc.sync import hold_sync_lock
@@ -129,7 +130,7 @@ class UserSourceStore:
     # ---------- 底层 I/O ----------
 
     def _locked(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        ensure_owner_config_dir(self.path)
         return hold_sync_lock(self.path.with_suffix(self.path.suffix + ".lock"))
 
     def _load(self) -> dict[str, dict[str, Any]]:

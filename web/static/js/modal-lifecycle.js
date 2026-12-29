@@ -88,6 +88,17 @@
         }
     }
 
+    const FOCUSABLE_SELECTOR = [
+        '[autofocus]',
+        'input:not([disabled]):not([type="hidden"])',
+        'select:not([disabled])',
+        'textarea:not([disabled])',
+        'button:not([disabled])',
+        '[href]',
+        '[contenteditable="true"]',
+        '[tabindex]:not([tabindex="-1"])'
+    ].join(', ');
+
     function isVisibleFocusTarget(element) {
         if (!element || element.disabled || element.hidden
             || element.getAttribute('tabindex') === '-1'
@@ -108,7 +119,7 @@
             || text === '×' || text === '关闭' || /close|hide|remove/i.test(action);
     }
 
-    function initialFocusTarget(modal, selector) {
+    function initialFocusTarget(modal, selector = FOCUSABLE_SELECTOR) {
         const first = query => Array.from(modal.querySelectorAll(query)).find(isVisibleFocusTarget);
         return first('[data-modal-initial-focus]') || first('[autofocus]')
             || first('input:not([type="hidden"]), select, textarea, [contenteditable="true"]')
@@ -116,7 +127,7 @@
             || null;
     }
 
-    function trapFocus(event, modal, selector, fallback = () => modal.focus({preventScroll: true})) {
+    function trapFocus(event, modal, selector = FOCUSABLE_SELECTOR, fallback = () => modal.focus({preventScroll: true})) {
         if (event.key !== 'Tab' || event.defaultPrevented || !modal) return;
         const controls = Array.from(modal.querySelectorAll(selector)).filter(isVisibleFocusTarget);
         if (!controls.length) {
@@ -390,6 +401,7 @@
     });
 
     window.ModalLifecycle = Object.freeze({
+        FOCUSABLE_SELECTOR,
         nextId, findGroup, mount, applyStack, serialize,
         beginRequest, requestToken, isCurrentRequest, invalidateRequests,
         syncBackgroundInert, isVisibleFocusTarget, initialFocusTarget, isCloseControl,

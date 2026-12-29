@@ -1,5 +1,5 @@
 /**
- * Render the eight architecture compositions from architecture-scene-data.js.
+ * Render the architecture compositions from architecture-scene-data.js.
  * Canonical protocol diagrams remain under docs/architecture, not as duplicate
  * expandable UI content. This renderer uses static local scene descriptions.
  */
@@ -18,21 +18,14 @@
     return '<svg class="arch-scene-icon" aria-hidden="true" focusable="false"><use href="'
       + iconRoot + esc(name) + '"></use></svg>';
   }
-  function chipIcon(label) {
-    const value=String(label);
-    if(/Redmine|工单|缺陷|任务|调度|计划|队列|租约/.test(value))return 'workflow';
-    if(/Gerrit|代码|源码|补丁|Patch|Change|版本关联/.test(value))return 'branch';
-    if(/CLI|终端|命令|shell|ADB|Fastboot|Tradefed/.test(value))return 'terminal';
-    if(/USB|HID|AOAv2|Accessory|触点|热插拔|重枚举|设备透传/.test(value))return 'plug';
-    if(/Android|机型|手机|平板|TV|设备|芯片|DUT/.test(value))return 'device';
-    if(/权限|授权|审计|健康|校验|安全|风险/.test(value))return 'shield';
-    if(/日志|报告|结果|回执|异常|分析|定位/.test(value))return 'chart';
-    if(/固件|镜像|分区|CTS|GTS|VTS|STS|套件/.test(value))return 'package';
-    if(/知识|搜索|证据|检索|根因/.test(value))return 'search';
-    if(/Web|桌面|工作台/.test(value))return 'monitor';
-    if(/服务|配置|工具|资源/.test(value))return 'settings';
-    if(/Worker|Source/.test(value))return 'server';
-    return 'check';
+  function makeLanes(graph) {
+    if (!Array.isArray(graph.lanes) || !graph.lanes.length) return '';
+    const laneHeight = (graph.h || 520) - 16;
+    return graph.lanes.map(function (lane) {
+      return '<div class="arch-scene-lane" style="left:' + lane[0]
+        + 'px;top:8px;width:' + lane[1] + 'px;height:' + laneHeight + 'px">'
+        + '<div class="arch-scene-lane-header">' + esc(lane[2]) + '</div></div>';
+    }).join('');
   }
   function makeNode(node) {
     const id=node[0],title=node[1],sub=node[2],symbol=node[3],tone=node[4],
@@ -43,7 +36,7 @@
       const display=Array.isArray(item)?item[0]:item;
       const full=Array.isArray(item)?item[1]:item;
       return '<span class="arch-scene-chip" title="'+esc(full)+'" aria-label="'+esc(full)+'">'
-        +icon(chipIcon(display))+'<span>'+esc(display)+'</span></span>';
+        +'<span>'+esc(display)+'</span></span>';
     }).join('');
     return '<article class="arch-scene-node arch-scene-node--'+esc(tone)+'" data-scene-node="'+esc(id)
       +'" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px">'
@@ -102,7 +95,7 @@
     return d;
   }
   function makeEdges(id,graph) {
-    const widthLimit=graph.w||1120;
+    const widthLimit=graph.w||1200;
     const defs=['data','command','report','both'].map(function(type){
       return '<marker id="arch-scene-'+id+'-'+type+'" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="7.2" refY="4" orient="auto-start-reverse">'
         +'<path class="arch-scene-marker--'+type+'" d="M0 0 L8 4 L0 8 Z"/></marker>';
@@ -126,6 +119,7 @@
       +defs+'</defs>'+paths+labels+'</svg>';
   }
   function makeScene(id,graph) {
+    const lanes=makeLanes(graph);
     const nodes=graph.nodes.map(makeNode).join('');
     const legend=graph.legend.map(function(pair){
       return '<li><i class="arch-scene-swatch arch-scene-swatch--'+esc(pair[0])+'"></i>'
@@ -134,8 +128,8 @@
     const boundary=graph.boundary.map(function(item){return '<li>'+esc(item)+'</li>';}).join('');
     return '<div class="arch-scene-layout" data-scene-view="'+id+'">'
       +'<div class="arch-scene-scroll" role="region" aria-label="'+esc(id)+' 拓扑，可横向滚动查看全部节点" tabindex="0">'
-      +'<div class="arch-scene-canvas arch-scene-canvas--'+id+'" style="width:'+(graph.w||1120)+'px;height:'+graph.h+'px">'
-      +makeEdges(id,graph)+nodes+'</div></div>'
+      +'<div class="arch-scene-canvas arch-scene-canvas--'+id+'" style="width:'+(graph.w||1200)+'px;height:'+graph.h+'px">'
+      +makeEdges(id,graph)+lanes+nodes+'</div></div>'
       +'<aside class="arch-scene-sidebar" aria-label="图例及关键边界">'
       +'<section class="arch-scene-sidecard"><h3>'+icon('layout')+' 图例说明</h3><ul class="arch-scene-legend">'
       +legend+'</ul><div class="arch-scene-edge-key"><i class="arch-scene-line arch-scene-line--data"></i>设备 / 业务数据</div>'
@@ -178,8 +172,11 @@
   // Chinese and English receive the same padding at the final visual scale.
   function positionEdgeLabels(canvas,graph,scale,textScale,bounds) {
     const occupied=[];
-    const gap=6/scale;
+    const gap=5/scale;
     const nodes=graph.nodes.map(n=>({left:n[5],right:n[5]+n[7],top:n[6],bottom:n[6]+n[8]}));
+    if(Array.isArray(graph.lanes)){
+      graph.lanes.forEach(l=>nodes.push({left:l[0],right:l[0]+l[1],top:8,bottom:38}));
+    }
     const intersects=(a,b,p)=>a.left<b.right+p&&a.right>b.left-p&&a.top<b.bottom+p&&a.bottom>b.top-p;
     const routes=graph.edges.map(edge=>orthogonalPoints(edge[0]));
     const segments=routes.map(points=>points.slice(1).map((b,i)=>[points[i],b]));
@@ -235,7 +232,7 @@
         const half=horizontal?width/2:height/2;
         const safe=Math.min((hi-lo)/2,half+Math.min(20,(hi-lo)/3));
         const clamp=v=>Math.max(lo+safe,Math.min(hi-safe,v));
-        const along=[mid,clamp(projection),clamp(lo+(hi-lo)*.25),clamp(lo+(hi-lo)*.75)];
+        const along=[mid,clamp(projection),clamp(lo+(hi-lo)*.2),clamp(lo+(hi-lo)*.35),clamp(lo+(hi-lo)*.65),clamp(lo+(hi-lo)*.8)];
         along.forEach(v=>{
           const centerPenalty=Math.abs(v-mid)*(preferred?3:.7);
           const place=(side,cx,cy)=>add(cx,cy,segmentPenalty+centerPenalty+
@@ -278,7 +275,7 @@
   // Fit actual content rather than the authoring canvas, retaining one scale
   // for text, nodes and routes. The authored coordinates remain unchanged.
   function contentBounds(canvas,includeLabels=true) {
-    const nodes=[...canvas.querySelectorAll('.arch-scene-node')];
+    const nodes=[...canvas.querySelectorAll('.arch-scene-node,.arch-scene-lane')];
     const boxes=nodes.map(node=>({
       x:node.offsetLeft,y:node.offsetTop,width:node.offsetWidth,height:node.offsetHeight
     }));

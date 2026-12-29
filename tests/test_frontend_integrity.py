@@ -920,8 +920,27 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("await loadTestSuites(true)", navigation_text)
         self.assertIn("setActionButtonBusy(button, true, '刷新中')", navigation_text)
         self.assertIn("setActionButtonBusy(button, false)", navigation_text)
-        self.assertIn("if (forceRefresh || testSuitesWorkerId !== requestedWorker) return loadTestSuites(forceRefresh, {signal})",
-                      navigation_text)
+        self.assertIn(
+            "if (!forceRefresh && _loadSuitesInFlight && _loadSuitesInFlight.workerId === requestedWorker)",
+            navigation_text,
+        )
+        self.assertIn("_loadSuitesInFlight?.controller.abort()", navigation_text)
+
+    def test_report_compare_modal_and_entries_are_wired(self):
+        main_text = read_shell_bundle()
+        navigation_text = read_all_frontend_js()
+
+        self.assertIn('id="report-compare-modal"', main_text)
+        self.assertIn('id="test-results-compare-btn"', main_text)
+        self.assertIn('data-click="compareSelectedTestResults"', main_text)
+        self.assertIn('id="report-compare-base"', main_text)
+        self.assertIn('id="report-compare-target"', main_text)
+        self.assertIn('id="report-compare-list"', main_text)
+        self.assertIn('report-compare-pane-headers', main_text)
+        self.assertIn('data-click="navigateReportCompareDiff"', main_text)
+        self.assertIn("function parseFailuresSuiteHtml(htmlText)", navigation_text)
+        self.assertIn("function diffFailureMaps(baseMap, targetMap, baseName, targetName)", navigation_text)
+        self.assertIn("test_result_failures_suite.html", navigation_text)
 
     def test_single_mode_hides_multi_host_controls_and_sidebar_has_descriptions(self):
         main_text = read_shell_bundle()

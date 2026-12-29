@@ -269,3 +269,47 @@ def test_public_worker_event_only_exposes_inventory_fields(monkeypatch):
         ("alice", {"worker_id": "worker-1", "status": "online"}),
         ("bob", {"worker_id": "worker-1", "status": "online"}),
     ]
+
+
+def test_explicit_dedupe_key_overrides_fuzzy_text_matching(tmp_path):
+    store = notifications.NotificationStore(tmp_path / "notifications.sqlite3")
+    first = store.upsert("alice", {
+        "id": "n-1",
+        "timestamp": "2026-12-29T00:00:00Z",
+        "title": "烧写失败",
+        "message": "device offline",
+        "level": "error",
+        "category": "firmware",
+        "read": False,
+        "data": {"task_id": "t1"},
+        "dedupe_key": "burn:t1:failed",
+    })
+    # Same dedupe_key with different message merges into the original ID.
+    merged = store.upsert("alice", {
+        "id": "n-2",
+        "timestamp": "2026-12-29T00:00:10Z",
+        "title": "烧写失败（重试更新）",
+        "message": "device offline (retry)",
+        "level": "error",
+        "category": "firmware",
+        "read": False,
+        "data": {"task_id": "t1"},
+        "dedupe_key": "burn:t1:failed",
+    })
+    assert merged["id"] == first["id"]
+
+    # Distinct dedupe_key with identical message text does NOT collide.
+    distinct = store.upsert("alice", {
+        "id": "n-3",
+        "timestamp": "2026-12-29T00:00:15Z",
+        "title": "烧写失败",
+        "message": "device offline (retry)",
+        "level": "error",
+        "category": "firmware",
+        "read": False,
+        "data": {"task_id": "t2"},
+        "dedupe_key": "burn:t2:failed",
+    })
+    assert distinct["id"] == "n-3"
+    listing = store.list("alice", limit=10)
+    assert len(listing["records"]) == 2

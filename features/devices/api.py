@@ -137,6 +137,27 @@ async def _scan_connected_inventory(force_refresh: bool, cached_inventory: list[
             "protocol": "rockusb-loader",
             "transport": "local_usb",
         }
+
+    # 无序列号 MaskROM 空片设备（P2 统一可见性）
+    try:
+        sysfs_entries = await asyncio.to_thread(
+            device_manager.get_local_usb_sysfs_devices,
+            set(inventory_by_id),
+        )
+    except Exception:
+        sysfs_entries = []
+    for entry in sysfs_entries:
+        if entry.get("state") != "rockusb-maskrom":
+            continue
+        device_id = str(entry.get("serial") or "").strip()
+        if not device_id or device_id in inventory_by_id:
+            continue
+        inventory_by_id[device_id] = {
+            "device_id": device_id,
+            "status": "maskrom",
+            "protocol": "rockusb-maskrom",
+            "transport": "local_usb",
+        }
     return list(inventory_by_id.values())
 
 
@@ -175,17 +196,29 @@ async def get_connected_devices(
 
     # A fresh owning-Worker USB-only observation must supersede an old ADB
     # label. Fastboot/Loader remain explicit modes rather than HID candidates.
+    from foundation.devices.usb_classification import (
+        PROTOCOL_STATE_FASTBOOT,
+        PROTOCOL_STATE_ROCKUSB_LOADER,
+        PROTOCOL_STATE_ROCKUSB_MASKROM,
+        normalize_protocol_state,
+    )
+
+    explicit_boot_modes = {
+        PROTOCOL_STATE_FASTBOOT,
+        PROTOCOL_STATE_ROCKUSB_LOADER,
+        PROTOCOL_STATE_ROCKUSB_MASKROM,
+    }
     by_id = {item['device_id']: item for item in inventory}
     for serial, observed in usb_only_inventory.items():
         previous = by_id.get(serial, {})
-        if previous.get('status') not in {'fastboot', 'loader'}:
+        if normalize_protocol_state(previous.get('status')) not in explicit_boot_modes:
             by_id[serial] = dict(observed)
     # 心跳权威的 unresponsive（adb 幽灵传输）同样覆盖本机字面扫描：
     # 烧写后停 loader 的设备 adb server 里残留 device 态条目，本机扫描
     # 会标 online → 测试页「ADB 已连接」误导选机（66df75a34ebde4a4）。
     for serial, observed in unresponsive_inventory.items():
         previous = by_id.get(serial, {})
-        if previous.get('status') not in {'fastboot', 'loader'}:
+        if normalize_protocol_state(previous.get('status')) not in explicit_boot_modes:
             by_id[serial] = dict(observed)
     inventory = list(by_id.values())
     if snapshot is not None and any(item.get("stale") or item.get("protocol") == "usb_only" for item in inventory):

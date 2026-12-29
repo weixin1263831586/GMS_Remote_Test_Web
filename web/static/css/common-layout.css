@@ -220,7 +220,7 @@
 /* The category glyph is decoration inside the 36px row: it must not set the
    row's line box, or the header grows past the shared toolbar height. */
 .tools-category-icon { display: inline-flex; align-items: center; cursor: grab; line-height: 1; }
-.tools-category-name { min-width: 0; min-height: var(--ui-control-height-dense); overflow: hidden; text-overflow: ellipsis; padding: 0; border: 0; background: transparent; color: var(--text-primary); cursor: pointer; }
+.tools-category-name { display: inline-flex; align-items: center; min-width: 0; min-height: var(--ui-control-height-dense); overflow: hidden; text-overflow: ellipsis; padding: 0; border: 0; background: transparent; color: var(--text-primary); cursor: pointer; }
 .tools-category-count { margin-left: var(--ui-spacing-xs); }
 .tools-empty-state { padding-block: var(--ui-spacing-lg); }
 .tools-empty-icon { margin-bottom: var(--ui-spacing-sm); }

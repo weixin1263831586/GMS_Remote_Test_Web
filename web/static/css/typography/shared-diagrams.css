@@ -138,10 +138,11 @@ html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-mini p { font-s
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-step { font-size: var(--ui-type-size-compact); }
 
 /* web/static/css/architecture-scenes.css */
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-edge-label { font-size: calc(var(--ui-type-size-body) * var(--scene-text-ratio, 1)); font-weight: var(--ui-type-weight-semibold); }
+html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-lane-header { font-size: calc(var(--ui-type-size-small) * var(--scene-text-ratio, 1)); font-weight: var(--ui-type-weight-bold); }
+html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-edge-label { font-size: calc(var(--ui-type-size-compact) * var(--scene-text-ratio, 1)); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-title strong { font-size: calc(var(--ui-type-size-section) * var(--scene-text-ratio, 1)); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-title small { font-size: calc(var(--ui-type-size-compact) * var(--scene-text-ratio, 1)); font-weight: var(--ui-type-weight-medium); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-chip { font-size: calc(var(--ui-type-size-compact) * var(--scene-text-ratio, 1)); font-weight: var(--ui-type-weight-semibold); }
+html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-chip { font-size: calc(var(--ui-type-size-compact) * var(--scene-text-ratio, 1)); font-weight: var(--ui-type-weight-medium); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-sidecard h3 { font-size: var(--ui-type-size-card); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-legend li { font-size: var(--ui-type-size-compact); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-edge-key { font-size: var(--ui-type-size-compact); }

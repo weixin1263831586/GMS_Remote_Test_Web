@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from foundation.config.paths import sanitize_owner_id
+from foundation.config.paths import ensure_owner_dir, require_owner_id
 from foundation.config.private import write_atomic_text
 from foundation.observability.timestamps import utc_now
 from foundation.security.redaction import redact_sensitive_text
@@ -30,28 +30,17 @@ _LIST_FIELDS = (
 )
 
 
-def _require_owner(owner_id: object) -> str:
-    raw = str(owner_id or "").strip()
-    if not raw:
-        raise ValueError("owner_id is required for assistant preferences")
-    safe = sanitize_owner_id(raw)
-    if not safe or safe == "anonymous":
-        raise ValueError("owner_id is required for assistant preferences")
-    return safe
-
-
 def default_preferences_dir() -> Path:
     from foundation.config import settings
 
     target = settings.data_root / "assistant" / "owner_preferences"
-    target.mkdir(parents=True, exist_ok=True)
-    return target
+    return ensure_owner_dir(target)
 
 
 def preferences_path(owner_id: object, base_dir: Path | str | None = None) -> Path:
-    safe_owner = _require_owner(owner_id)
+    safe_owner = require_owner_id(owner_id)
     root = Path(base_dir) if base_dir is not None else default_preferences_dir()
-    root.mkdir(parents=True, exist_ok=True)
+    ensure_owner_dir(root)
     return root / f"{safe_owner}.json"
 
 

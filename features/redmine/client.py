@@ -60,6 +60,23 @@ _ASSIGNEE_TREND_HISTORICAL_CACHE = TTLCache[tuple, dict](
 )
 
 
+def trend_cache_owner_key(
+    base_url: str,
+    username: str = "",
+    password: str = "",
+    api_key: str = "",
+) -> str:
+    """Compute the irreversible cache partition key for a Redmine endpoint+credential tuple."""
+    return hashlib.sha256(
+        json.dumps((
+            (base_url or "").rstrip("/"),
+            username or "",
+            api_key or "",
+            password or "",
+        )).encode("utf-8")
+    ).hexdigest()
+
+
 def clear_historical_trend_cache(owner_key: str | None = None) -> None:
     """Reset both sides of the trend boundary after configuration changes."""
     if owner_key is None:
@@ -100,9 +117,12 @@ class RedmineClient:
         # assignee 缓存的 owner 维度：端点+凭据的不可逆摘要（摘要只作
         # 分键，不落盘不外发），避免不同 owner 的客户端共享同 assignee_id
         # 的计数/趋势缓存。
-        self._cache_owner_key = hashlib.sha256(
-            json.dumps((self.base_url, self.username, self.api_key, self.password)).encode("utf-8")
-        ).hexdigest()
+        self._cache_owner_key = trend_cache_owner_key(
+            self.base_url,
+            self.username,
+            self.password,
+            self.api_key,
+        )
         kwargs = {"key": self.api_key} if self.api_key else ({"username": self.username, "password": self.password} if self.username and self.password else {})
         # 显式超时：python-redmine 同步调用跑在 to_thread 里，无超时会在
         # Redmine 端卡死时永久占死 worker 线程。

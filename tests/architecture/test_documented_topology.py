@@ -55,6 +55,23 @@ ARCHITECTURE_VIEWS = {
     'knowledge-assistant': 'knowledge-assistant-topology.mmd',
 }
 
+ALL_WEB_VIEWS = (
+    'platform',
+    'identity',
+    'usbip',
+    'cluster-lease',
+    'transfers',
+    'firmware',
+    'aoa',
+    'radar-apk',
+    'test-flow',
+    'automation-ops',
+    'report-defect',
+    'agent-analysis',
+    'knowledge-assistant',
+    'ai-gateway',
+)
+
 
 def test_architecture_views_cover_module_topologies():
     content = (ROOT / 'web/templates/architecture.html').read_text(encoding='utf-8')
@@ -297,10 +314,10 @@ def test_eight_views_use_one_visual_scene_without_duplicate_expanders():
     assert 'architecture-scenes.css' in page
     assert 'architecture-scene-data.js' in page
     assert 'architecture-scenes.js' in page
-    assert page.count('data-arch-pane=') == len(ARCHITECTURE_VIEWS)
-    assert page.count('arch-v2-flow-bottom') == len(ARCHITECTURE_VIEWS)
+    assert page.count('data-arch-pane=') == len(ALL_WEB_VIEWS)
+    assert page.count('arch-v2-flow-bottom') == len(ALL_WEB_VIEWS)
     assert '<details' not in page and '{{' not in page
-    for view in ARCHITECTURE_VIEWS:
+    for view in ALL_WEB_VIEWS:
         assert (f"'{view}':" in data or f'{view}:' in data), view
     assert '<p class="lead">' not in page
     assert 'arch-v2-heading' not in page
@@ -310,7 +327,7 @@ def test_eight_views_use_one_visual_scene_without_duplicate_expanders():
     assert "canvas.style.zoom" in renderer
     assert 'function contentBounds(canvas,includeLabels=true)' in renderer
     assert 'shape.getBBox()' in renderer
-    assert 'graph.w||1120' in renderer
+    assert 'graph.w||1200' in renderer
     assert 'scaleX(' not in renderer
     assert 'min-height:535px' not in css
     assert "getPropertyValue('--scene-content-inset')" in renderer
@@ -327,19 +344,20 @@ def test_eight_views_use_one_visual_scene_without_duplicate_expanders():
 
 def test_scene_data_respects_poll_and_worker_source_boundaries():
     data = (ROOT / 'web/static/js/pages/architecture-scene-data.js').read_text(encoding='utf-8')
-    for token in ('Poll / 命令', 'Poll / attach', '二选一接入',
+    for token in ('Poll / 命令', 'Poll / attach', 'Poll 响应 / attach', '二选一接入',
                   '本地 Worker / Windows Source', 'Redmine 后台执行',
                   '设备执行 Worker', '按需登记 / 分析'):
         assert token in data, token
-    assert "'M698 314 H552','report','Poll / ACK'" in data
+    assert "'M650 166 H549','report','Poll / ACK'" in data
+    assert "'M650 298 H549','report','Poll / ACK'" in data
 
 
 def test_scene_markers_reverse_at_start_and_nodes_retain_icons():
     js = (ROOT / 'web/static/js/pages/architecture-scenes.js').read_text(encoding='utf-8')
     css = (ROOT / 'web/static/css/architecture-scenes.css').read_text(encoding='utf-8')
     assert 'auto-start-reverse' in js
-    assert 'arch-scene-chip .arch-scene-icon' in css
-    assert 'data-scene-view="platform"' in css
+    assert 'arch-scene-node-icon .arch-scene-icon' in css
+    assert 'arch-scene-lane' in css
 
 def test_agent_runtime_is_not_embedded_in_controller_scene():
     data = (ROOT / 'web/static/js/pages/architecture-scene-data.js').read_text(encoding='utf-8')
@@ -389,9 +407,9 @@ def test_scene_edges_leave_minimum_arrow_clearance():
 
 def test_report_receives_centered_direct_arrow_from_worker_results():
     data = (ROOT / 'web/static/js/pages/architecture-scene-data.js').read_text(encoding='utf-8')
-    assert "['logs','Worker 原生结果','results / logs','chart','channel',1158,340,327,165" in data
-    assert "['report','报告浏览 / 登记','按需汇总与分析','book','control',1158,564,327,104" in data
-    assert "['M1322 505 V564','report','结果索引'" in data
+    assert "['logs','Worker 原生结果','results / logs','chart','channel',965,58,214,184" in data
+    assert "['report','报告浏览 / 登记','按需登记 / 分析','book','external',965,310,214,184" in data
+    assert "['M1072 242 V310','report','结果索引'" in data
 
 
 def test_diagnostic_topology_preserves_knowledge_and_execution_boundaries():
@@ -409,18 +427,18 @@ def test_diagnostic_topology_preserves_knowledge_and_execution_boundaries():
 
 def test_web_firmware_and_platform_preserve_execution_ownership():
     data = (ROOT / 'web/static/js/pages/architecture-scene-data.js').read_text(encoding='utf-8')
-    assert "'M387 235 H285 V422 H244','command','受控协同'" in data
-    firmware = data.split(' firmware:{', 1)[1].split(" 'test-flow':{", 1)[0]
-    assert "['worker','本地 USB Worker'" in firmware
-    assert "['source','Windows Source Agent'" in firmware
-    assert "['source-device','Source 物理设备'" in firmware
+    assert "'M335 196 H285 V402 H234','command','受控协同'" in data
+    firmware = data.split(' firmware: {', 1)[1].split(" 'test-flow': {", 1)[0]
+    assert "['local_w','本地 USB Worker'" in firmware
+    assert "['win_src','Windows Source Agent'" in firmware
+    assert "['source_dev','Source 物理设备'" in firmware
     assert 'Linux USB/IP 整包烧写不支持' in firmware
     assert '重建 USB/IP' in firmware
 
 
 def test_scene_routes_attach_to_nodes_and_keep_all_labels_visible():
     data = (ROOT / 'web/static/js/pages/architecture-scene-data.js').read_text(encoding='utf-8')
-    for view in ARCHITECTURE_VIEWS:
+    for view in ALL_WEB_VIEWS:
         key = f"'{view}':" if '-' in view else f'{view}:'
         scene = data.split(key, 1)[1].split('legend:', 1)[0]
         nodes = [tuple(map(int, match)) for match in re.findall(
@@ -428,7 +446,7 @@ def test_scene_routes_attach_to_nodes_and_keep_all_labels_visible():
             scene, re.MULTILINE)]
         boxes = [(x, y, x + w, y + h) for x, y, w, h in nodes]
         routes = re.findall(
-            r"\['(M\d+ \d+(?: [HV]\d+)*)','(?:data|command|report|both)','([^']+)',(\d+),(\d+)\]",
+            r"\['(M\d+ \d+(?: [HV]\d+)*)','(?:data|command|report|both)','([^']+)',(\d+),(\d+)(?:,\{[^}]+\})?\]",
             scene)
         assert boxes and routes, view
         labels = []
@@ -470,3 +488,37 @@ def test_identity_and_knowledge_topologies_preserve_authorization_boundaries():
     data = (ROOT / 'web/static/js/pages/architecture-scene-data.js').read_text(encoding='utf-8')
     for term in ('公共知识库仅管理员可维护', '不进入公共索引', '证据不足', 'Host ID 仅按需'):
         assert term in data
+
+
+def test_fourteen_views_enforce_code_truth_and_safety_invariants():
+    data = (ROOT / 'web/static/js/pages/architecture-scene-data.js').read_text(encoding='utf-8')
+    required_terms = (
+        'review_required',
+        'safe_release',
+        'session_id + connection_generation',
+        'device_claims.generation',
+        'TaskProfile',
+        'local_only=True',
+        'ProviderCircuitBreaker',
+        'mark-and-sweep',
+        'Fernet',
+        'artifact-stage',
+        'JADX',
+        'DiagnosisReadModel',
+        'suggested_reply',
+        'Version Match',
+        'AI Execution Ledger',
+    )
+    for term in required_terms:
+        assert term in data, f'missing architectural invariant: {term}'
+    forbidden_claims = (
+        '租约到期自动释放设备锁',
+        '看门狗强制释放',
+        '可视化编排编译-烧写-测试',
+        '签发一次性或短时下载 Token',
+        '一键关联或草拟 Redmine 缺陷单',
+        '首台验证失败时暂停扩散',
+        '对称加密落库存储',
+    )
+    for claim in forbidden_claims:
+        assert claim not in data, f'forbidden fabricated claim present: {claim}'

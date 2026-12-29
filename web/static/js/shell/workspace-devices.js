@@ -541,9 +541,9 @@ function workspaceDeviceStatus(device) {
     if (['online', 'available', 'device'].includes(status)) {
         if (device.protocol === 'usb_only') return 'usb_only';
         if (device.protocol === 'fastboot') return 'fastboot';
-        if (device.protocol === 'rockusb-loader') return 'loader';
+        if (device.protocol === 'rockusb-loader' || device.protocol === 'rockusb-maskrom') return 'loader';
     }
-    if (['rockusb-loader', 'loader', 'maskrom'].includes(status)) return 'loader';
+    if (['rockusb-loader', 'rockusb-maskrom', 'loader', 'maskrom'].includes(status)) return 'loader';
     return status === 'device' ? 'online' : status;
 }
 

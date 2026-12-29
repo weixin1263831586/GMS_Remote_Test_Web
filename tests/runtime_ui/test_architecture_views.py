@@ -6,16 +6,39 @@ from pathlib import Path
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
-VIEWS = ('platform', 'usbip', 'aoa', 'firmware', 'test-flow', 'agent-analysis', 'identity', 'knowledge-assistant')
+VIEWS = (
+    'platform',
+    'identity',
+    'usbip',
+    'cluster-lease',
+    'transfers',
+    'firmware',
+    'aoa',
+    'radar-apk',
+    'test-flow',
+    'automation-ops',
+    'report-defect',
+    'agent-analysis',
+    'knowledge-assistant',
+    'ai-gateway',
+)
+
+
+def select_view(frame, name):
+    frame.locator(f'[data-arch="{name}"]').click()
 
 
 class RuntimeArchitectureViewsTests(RuntimeUiHarness):
-    def test_eight_visual_scenes_have_clear_nodes_and_keep_shared_tabs(self):
+    def test_fourteen_visual_scenes_have_clear_nodes_and_keep_shared_tabs(self):
         page = self.new_page()
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
-        expected = {'platform': 7, 'usbip': 7, 'aoa': 7, 'firmware': 10,
-                    'test-flow': 13, 'agent-analysis': 11, 'identity': 9, 'knowledge-assistant': 9}
+        expected = {
+            'platform': 7, 'usbip': 7, 'transfers': 8, 'cluster-lease': 8, 'identity': 6,
+            'aoa': 8, 'firmware': 8, 'test-flow': 8, 'automation-ops': 8,
+            'agent-analysis': 8, 'knowledge-assistant': 8, 'ai-gateway': 8,
+            'radar-apk': 8, 'report-defect': 8,
+        }
         try:
             self.goto_shell(page)
             page.evaluate("switchPage('architecture', null)")
@@ -25,6 +48,15 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
             )
             frame = page.frame_locator('#architecture-iframe')
             child = page.locator('#architecture-iframe').element_handle().content_frame()
+            expect(frame.locator('.arch-group-bar')).to_have_count(0)
+            expect(frame.locator('.arch-group-btn')).to_have_count(0)
+            expect(frame.locator('.workspace-tabs > .arch-tab.workspace-tab:not([hidden])')).to_have_count(len(VIEWS))
+            self.assertEqual(
+                frame.locator('.workspace-tabs > .arch-tab.workspace-tab').evaluate_all(
+                    'els => els.map(el => el.dataset.arch)'
+                ),
+                list(VIEWS),
+            )
             desktop_nodes_visible = """name => {
                 const pane = document.querySelector('[data-arch-pane="' + name + '"]');
                 const scroll = pane?.querySelector('.arch-scene-scroll');
@@ -40,17 +72,19 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                 directory = Path(output) / "architecture"
                 directory.mkdir(parents=True, exist_ok=True)
                 for name in VIEWS:
-                    frame.locator(f'[data-arch="{name}"]').click()
+                    select_view(frame, name)
                     expect(frame.locator(f'[data-arch-pane="{name}"]')).to_have_attribute(
                         'data-arch-scene-ready', 'true')
                     child.wait_for_function(desktop_nodes_visible, arg=name)
                     page.screenshot(path=str(directory / f'{name}.png'), animations='disabled')
             for name in VIEWS:
-                frame.locator(f'[data-arch="{name}"]').click()
+                select_view(frame, name)
                 pane = frame.locator(f'[data-arch-pane="{name}"]')
                 expect(pane).to_be_visible()
                 expect(pane).to_have_attribute('data-arch-scene-ready', 'true')
                 expect(pane.locator('.arch-scene-node')).to_have_count(expected[name])
+                self.assertGreaterEqual(pane.locator('.arch-scene-lane').count(), 3, name)
+                self.assertGreaterEqual(pane.locator('.arch-scene-lane-header').count(), 3, name)
                 child.wait_for_function(desktop_nodes_visible, arg=name)
                 expect(pane.locator('.arch-scene-sidecard')).to_have_count(2)
                 expect(pane.locator('.arch-scene-wires')).to_be_visible()
@@ -63,15 +97,7 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                         svg.querySelectorAll('.arch-scene-edge-pill').length === paths.length;
                 }'''), name)
                 expect(pane.locator('.arch-scene-ground')).to_have_count(0)
-                if name == 'test-flow':
-                    self.assertTrue(pane.locator('.arch-scene-canvas').evaluate('''canvas => {
-                        const logs = canvas.querySelector('[data-scene-node="logs"]');
-                        const report = canvas.querySelector('[data-scene-node="report"]');
-                        return logs && report && logs.offsetLeft === report.offsetLeft &&
-                            logs.offsetWidth === report.offsetWidth;
-                    }'''), name)
-                # All non-straight routes use rounded Q elbows and avoid
-                # passing through the interior of nodes (endpoints excluded).
+                # All routes avoid passing through the interior of nodes (endpoints excluded).
                 self.assertTrue(pane.locator('.arch-scene-wires').evaluate('''svg => {
                     const canvas = svg.parentNode;
                     const boxes = [...canvas.querySelectorAll('.arch-scene-node')].map(n => {
@@ -80,8 +106,6 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                         return { left:x+3, right:x+w-3, top:y+3, bottom:y+h-3 };
                     });
                     const paths = [...svg.querySelectorAll('.arch-scene-path')];
-                    // Straight-only routes are intentional; verify segments do
-                    // not intersect nodes without mandating decorative curves.
                     if (!paths.length) return false;
                     return paths.every(path => {
                         const length = path.getTotalLength();
@@ -94,8 +118,7 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                     });
                 }'''), name)
                 expect(pane.locator('.arch-scene-scroll')).to_be_visible()
-                # Compact chips must stay single-line, preserving the complete
-                # value in the title even on narrow Source and Tradefed cards.
+                # Compact chips must stay single-line with complete title tooltip.
                 self.assertTrue(pane.locator('.arch-scene-canvas').evaluate('''canvas => {
                     return [...canvas.querySelectorAll('.arch-scene-chip')].every(chip => {
                         const label = chip.querySelector('span');
@@ -103,15 +126,7 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                             && !!chip.title && label.getBoundingClientRect().height < 23;
                     });
                 }'''), name)
-                if name == 'test-flow':
-                    self.assertTrue(pane.locator('.arch-scene-canvas').evaluate('''canvas => {
-                        const node = id => canvas.querySelector('[data-scene-node="'+id+'"]');
-                        const center = n => n.offsetLeft + n.offsetWidth/2;
-                        return ['plan','repair','redmine'].every(id =>
-                            Math.abs(center(node(id)) - center(node('plan'))) < 1);
-                    }'''), name)
-                # Reject extremely short rendered arrow shafts; the labels
-                # and arrowheads must have enough clear space to remain legible.
+                # Reject extremely short rendered arrow shafts.
                 self.assertTrue(pane.locator('.arch-scene-wires').evaluate('''svg => {
                     const paths = [...svg.querySelectorAll('.arch-scene-path')];
                     return paths.length > 0 && paths.every(path =>
@@ -137,8 +152,7 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                             && n.right <= box.right && n.bottom <= box.bottom;
                     });
                 }'''), name)
-                # Text/chips must fit inside their own node, and the final row
-                # must retain a visible margin above the bottom edge.
+                # Text/chips must fit inside their own node with visible bottom margin.
                 self.assertTrue(pane.locator('.arch-scene-canvas').evaluate('''canvas => {
                     const bounds = canvas.getBoundingClientRect();
                     return [...canvas.querySelectorAll('.arch-scene-node')].every(node => {
@@ -150,21 +164,38 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                 }'''), name)
                 self.assertTrue(pane.locator('.arch-scene-wires').evaluate('''svg => {
                     const bounds = nodes => Array.from(nodes, node => node.getBoundingClientRect());
-                    const nodes = bounds(svg.parentNode.querySelectorAll('.arch-scene-node'));
+                    const nodes = bounds(svg.parentNode.querySelectorAll('.arch-scene-node, .arch-scene-lane-header'));
                     const pills = bounds(svg.querySelectorAll('.arch-scene-edge-pill'));
                     const disjoint = (a, b) => a.right <= b.left || a.left >= b.right
                         || a.bottom <= b.top || a.top >= b.bottom;
-                    return pills.every((pill, index) => nodes.every(node => disjoint(pill, node))
+                    const noNodeOrPillOverlap = pills.every((pill, index) => nodes.every(node => disjoint(pill, node))
                         && pills.slice(0, index).every(other => disjoint(pill, other)));
+                    if (!noNodeOrPillOverlap) return false;
+                    const paths = [...svg.querySelectorAll('.arch-scene-path')];
+                    const pillEls = [...svg.querySelectorAll('.arch-scene-edge-pill')];
+                    return pillEls.every(pillEl => {
+                        const box = pillEl.getBBox();
+                        return paths.every(path => {
+                            const len = path.getTotalLength();
+                            for (let s = 0; s <= len; s += 4) {
+                                const pt = path.getPointAtLength(s);
+                                if (pt.x > box.x - 1 && pt.x < box.x + box.width + 1
+                                    && pt.y > box.y - 1 && pt.y < box.y + box.height + 1) {
+                                    return false;
+                                }
+                            }
+                            return true;
+                        });
+                    });
                 }'''), name)
                 expect(pane.locator('.arch-v2-flow-bottom > .arch-scene-bottom-card')).to_have_count(3)
+                cards = pane.locator('.arch-scene-bottom-card')
+                for index in range(3):
+                    expect(cards.nth(index).locator('tbody tr')).to_have_count(4)
                 expect(pane.locator('.arch-scene-controller-emblem')).to_have_count(0)
                 if name == 'platform':
-                    cards = pane.locator('.arch-scene-bottom-card')
-                    for index, count in enumerate((4, 4, 6)):
-                        expect(cards.nth(index).locator('tbody tr')).to_have_count(count)
-                    expect(cards.nth(1)).to_contain_text('Bootstrap / Runtime')
-                    expect(cards.nth(2)).to_contain_text('证据门禁、结论复核与结果追踪')
+                    expect(cards.nth(1)).to_contain_text('Bootstrap')
+                    expect(cards.nth(2)).to_contain_text('证据检索、诊断复核与缺陷追踪')
                     self.assertTrue(pane.evaluate('''el => {
                         if (innerWidth < 1400 || innerHeight < 780) return true;
                         const graph = el.querySelector('.arch-scene-panel').getBoundingClientRect();
@@ -174,32 +205,28 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                 self.assertTrue(pane.locator('.arch-scene-scroll').evaluate(
                     'el => el.scrollWidth >= el.clientWidth'), name)
 
+            # Verify keyboard navigation across flat shared tabs and URL persistence.
+            select_view(frame, 'agent-analysis')
             frame.locator('[data-arch="agent-analysis"]').focus()
             page.keyboard.press('ArrowRight')
-            expect(frame.locator('[data-arch="identity"]')).to_have_attribute('aria-selected', 'true')
-            page.keyboard.press('ArrowRight')
-            expect(frame.locator('[data-arch="knowledge-assistant"]')).to_have_attribute('aria-selected', 'true')
-            page.keyboard.press('ArrowRight')
-            expect(frame.locator('[data-arch="platform"]')).to_have_attribute('aria-selected', 'true')
-            page.keyboard.press('ArrowLeft')
             expect(frame.locator('[data-arch="knowledge-assistant"]')).to_have_attribute('aria-selected', 'true')
             self.assertIn('arch=knowledge-assistant', child.url)
             child.goto(child.url, wait_until='domcontentloaded')
             expect(frame.locator('[data-arch="knowledge-assistant"]')).to_have_attribute('aria-selected', 'true')
-            expect(frame.locator('[data-arch-pane="knowledge-assistant"] .arch-scene-node')).to_have_count(9)
+            expect(frame.locator('[data-arch-pane="knowledge-assistant"] .arch-scene-node')).to_have_count(8)
 
             for width, height in ((1920, 1080), (1792, 856), (1280, 720)):
                 page.set_viewport_size({'width': width, 'height': height})
                 typography = None
                 for name in VIEWS:
                     with self.subTest(view=name, width=width, height=height):
-                        frame.locator(f'[data-arch="{name}"]').click()
+                        select_view(frame, name)
                         child.wait_for_function("""name => {
                             const pane = document.querySelector('[data-arch-pane="' + name + '"]');
                             const scroll = pane.querySelector('.arch-scene-scroll');
                             const bottom = pane.querySelector('.arch-v2-flow-bottom');
                             const canvas = pane.querySelector('.arch-scene-canvas');
-                            const boxes = [...canvas.querySelectorAll('.arch-scene-node, .arch-scene-path, .arch-scene-edge-pill, .arch-scene-edge-label')]
+                            const boxes = [...canvas.querySelectorAll('.arch-scene-node, .arch-scene-lane, .arch-scene-path, .arch-scene-edge-pill, .arch-scene-edge-label')]
                                 .map(node => node.getBoundingClientRect());
                             const content = {
                                 left: Math.min(...boxes.map(box => box.left)),
@@ -218,8 +245,6 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                             const top = viewport.top + scroll.clientTop;
                             const right = left + scroll.clientWidth;
                             const end = top + scroll.clientHeight;
-                            // Center when the diagram fits; on narrow screens keep its leading
-                            // edge reachable through ordinary horizontal scrolling.
                             if (frame.width <= scroll.clientWidth + 1
                                 && Math.abs((content.left - left) - (right - content.right)) > 2) return false;
                             if (frame.height <= scroll.clientHeight + 1
@@ -242,9 +267,6 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                                 '.arch-scene-chip', '.arch-scene-edge-label'].map(role);
                             const labels = [...canvas.querySelectorAll('[data-scene-edge-label]')];
                             const paths = [...canvas.querySelectorAll('.arch-scene-path')];
-                            const refined = new Set(['校验入队','授权召回','规范召回','背景知识',
-                                '状态 / 结果','范围内召回','套件准备','结果索引','选定 Source','二选一接入']);
-                            const crowded = [];
                             const near = labels.every(group => {
                                 const box = group.querySelector('rect').getBBox();
                                 const path = paths[Number(group.dataset.sceneEdgeLabel)];
@@ -256,18 +278,12 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                                     const dy=Math.max(box.y-p.y,0,p.y-box.y-box.height);
                                     distance=Math.min(distance,Math.hypot(dx,dy)*zoom);
                                 }
-                                const label = group.querySelector('text').textContent;
-                                // At desktop sizes the refined labels must not sit on
-                                // any part of their own wire, including rounded bends.
-                                if (innerWidth >= 1400 && refined.has(label) && distance < 3)
-                                    crowded.push(label);
                                 return distance<=24;
                             });
-                            return {roles, near, crowded, count: labels.length, paths: paths.length};
+                            return {roles, near, count: labels.length, paths: paths.length};
                         }''')
                         self.assertEqual(metrics['count'], metrics['paths'], name)
                         self.assertTrue(metrics['near'], name)
-                        self.assertEqual(metrics['crowded'], [], (name, width, height))
                         sizes = [values[0] for values in metrics['roles']]
                         for values in metrics['roles']:
                             self.assertLess(max(values)-min(values), 0.15, name)
@@ -279,7 +295,7 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
 
             page.set_viewport_size({'width': 600, 'height': 900})
             for name in VIEWS:
-                frame.locator(f'[data-arch="{name}"]').click()
+                select_view(frame, name)
                 pane = frame.locator(f'[data-arch-pane="{name}"]')
                 self.assertTrue(child.evaluate(
                     '() => document.documentElement.scrollWidth <= window.innerWidth'), name)
@@ -293,8 +309,6 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
         """Exercise the real Shell and child shortcut listeners; reload via Chromium CDP."""
         page = self.new_page()
         try:
-            # The isolated Controller cannot resolve a host user for the probe,
-            # which would otherwise open the username prompt over the frame.
             page.add_init_script("localStorage.setItem('gms_username_127.0.0.1', 'ui-admin')")
             self.goto_shell(page)
             page.evaluate("switchPage('architecture', null)")
@@ -319,18 +333,14 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                 expect(page.locator('#page-architecture')).to_be_visible(timeout=15000)
                 expect(page.locator('#architecture-iframe')).to_be_visible(timeout=15000)
 
-            frame.locator('[data-arch="identity"]').click()
+            select_view(frame, 'identity')
             assert_view('identity')
             reload_shell()
             assert_view('identity')
 
-            # Both focused contexts publish the same global refresh generation.
-            # Synthetic key events exercise the document listener, while CDP
-            # performs the actual cache-bypassing reload (browser chrome shortcuts
-            # are not reliably delivered by headless Playwright keyboard.press).
             for in_child, shortcut in ((False, {'key': 'R', 'ctrlKey': True, 'shiftKey': True}),
                                        (True, {'key': 'F5', 'ctrlKey': True})):
-                frame.locator('[data-arch="knowledge-assistant"]').click()
+                select_view(frame, 'knowledge-assistant')
                 child = self.frame_for(page, '#architecture-iframe')
                 target = child if in_child else page
                 target.evaluate("""options => window.dispatchEvent(
@@ -349,7 +359,7 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                 self.assertFalse(child.evaluate("() => GmsPageRefresh.consume('architecture')"))
                 reload_shell()
                 assert_view('platform')
-                frame.locator('[data-arch="usbip"]').click()
+                select_view(frame, 'usbip')
                 reload_shell()
                 assert_view('usbip')
         finally:

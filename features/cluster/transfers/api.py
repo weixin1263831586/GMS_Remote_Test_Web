@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse
 
 from features.auth import (
     CurrentUser,
+    is_cross_owner_admin,
     is_elevated,
     principal_actor_id,
     principal_owner_id,
@@ -66,7 +67,7 @@ def _require_report_copy_access(
     worker_id 时同样拒绝，重新索引即恢复）。admin 不受限。
     """
     principal = require_human_principal(request)
-    if principal.role == "admin" or is_elevated(request):
+    if is_cross_owner_admin(request, principal) or is_elevated(request):
         return
 
     suite_root = str(source_suite_path or "").replace("\\", "/").rstrip("/")

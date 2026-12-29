@@ -209,6 +209,8 @@ button > .ui-icon:last-child:first-child { margin-inline-end: 0; }
    Keep icon-bearing and intrinsic status chips on their existing layout. */
 .ui-status.ui-status--bounded {
     display: inline-block;
+    align-content: center;
+    vertical-align: middle;
     min-inline-size: 0;
     max-inline-size: 100%;
     overflow: hidden;
@@ -544,7 +546,7 @@ button.ui-compact-list-copy {
 }
 /* Canonical data-table alignment contract: left-align headers and cells by
    default; only explicit numeric/checkbox/empty-state modifiers deviate. */
-:is(table.ui-table, table.list-table, table.users-table, table.agent-access-table, table.dept-table, table.dash-resource-table, table.firmware-share-table, table:has(> thead)):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .analysis-doc table)) :is(th, td) {
+:is(table.ui-table, table.list-table, table.users-table, table.agent-access-table, table.dept-table, table.dash-resource-table, table.firmware-share-table, table:has(> thead)):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .analysis-doc table)) :is(th, td):not(.table-placeholder) {
     text-align: left;
 }
 :is(th, td, span).ui-col-num {
@@ -1000,7 +1002,8 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
 .ui-empty-state.ui-empty-state--compact { padding: var(--ui-spacing-sm); }
 .ui-empty-state.is-error { color: var(--danger-color); }
 .ui-empty-state.ui-empty-state--inline { padding: 0; text-align: inherit; }
-:is(.users-empty-message, .agent-access-empty, .table-placeholder) { color: var(--text-secondary); text-align: center; }
+:is(.users-empty-message, .agent-access-empty, .table-placeholder),
+:is(table.ui-table, table.list-table, table.users-table, table.agent-access-table, table.dept-table, table.dash-resource-table, table.firmware-share-table) > tbody > tr > td.table-placeholder { color: var(--text-secondary); text-align: center; }
 :is(.ui-log-toolbar, .log-frame-header, .build-log-toolbar) {
     display: flex;
     align-items: center;
@@ -1152,7 +1155,8 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
     height: var(--ui-control-height-dense);
     min-height: var(--ui-control-height-dense);
     min-width: var(--ui-control-height-dense);
-    padding: 0 var(--ui-button-inset-compact);
+    padding-block: 0;
+    padding-inline: var(--ui-button-inset-compact);
     border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-control);
     background: var(--light-bg);
@@ -1160,6 +1164,7 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
     white-space: nowrap;
     cursor: pointer;
 }
+.ui-pagination button:not(:has(> *)) { padding-block-start: var(--ui-action-content-block-start, 2px); }
 .ui-pagination button.active {
     border-color: var(--primary-color);
     background: var(--ui-filter-selected-bg);
@@ -1187,28 +1192,50 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
 
 /* Title-level view and layout switchers share one segmented capsule. */
 .ui-segmented { box-sizing: border-box; display: flex; align-items: center; gap: 0; padding: 0; height: var(--ui-control-height-dense); border: 0; box-shadow: inset 0 0 0 1px var(--border-color); border-radius: var(--ui-radius-control); background: var(--darker-bg); overflow: hidden; }
-.ui-segmented .btn-xs { box-sizing: border-box; height: var(--ui-control-height-dense); min-height: var(--ui-control-height-dense); max-height: var(--ui-control-height-dense); padding: 0 var(--ui-button-inset); border: 0; border-radius: 0; background: transparent; box-shadow: none; transition: none; white-space: nowrap; }
+.ui-segmented .btn-xs { box-sizing: border-box; height: var(--ui-control-height-dense); min-height: var(--ui-control-height-dense); max-height: var(--ui-control-height-dense); padding-block: 0; padding-inline: var(--ui-button-inset); border: 0; border-radius: 0; background: transparent; box-shadow: none; transition: none; white-space: nowrap; }
+.ui-segmented .btn-xs:not(:has(> *)) { padding-block-start: var(--ui-action-content-block-start, 2px); }
 .ui-segmented > div { display: flex; align-items: stretch; border-left: 1px solid var(--border-color); }
 .ui-segmented > div > .btn-xs { flex: 1; }
 .ui-segmented > .btn-xs + .btn-xs { border-left: 1px solid var(--border-color); }
-.ui-segmented .btn-xs:hover:not(:disabled) { background: var(--lighter-bg); box-shadow: none; transform: none; }
+.ui-segmented .btn-xs:hover:not(:disabled):not(.active) { background: var(--lighter-bg); box-shadow: none; transform: none; }
 .ui-segmented .btn-xs.active { color: var(--text-on-accent); background: var(--primary-strong); box-shadow: inset 0 0 0 1px var(--border-color); }
+.ui-segmented .btn-xs:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--primary-light); }
 
-/* Shared transient notification geometry for the embedded dashboards. */
+/* Shared transient notification geometry for the embedded dashboards, aligned with Shell .toast. */
 .ui-dashboard-local-toast {
     position: fixed;
-    right: 16px;
-    bottom: 16px;
-    z-index: var(--ui-z-toast, 20000);
-    max-width: min(460px, calc(100vw - 32px));
-    padding: 10px 12px;
-    border-radius: var(--ui-radius-control, 6px);
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: var(--ui-z-overlay-max, 21000);
+    min-width: 320px;
+    max-width: min(520px, calc(100vw - 32px));
+    padding: 18px 28px;
+    border-radius: var(--ui-radius-lg, 10px);
     background: var(--card-bg);
     color: var(--text-primary);
     border: 1px solid var(--border-color);
-    box-shadow: var(--shadow-md);
+    box-shadow: var(--ui-modal-shadow, var(--shadow-md));
+    text-align: center;
+    backdrop-filter: blur(20px);
     overflow-wrap: anywhere;
-    pointer-events: none;
+    pointer-events: auto;
+}
+.ui-dashboard-local-toast.success {
+    border-left: 5px solid var(--success-color);
+    background: color-mix(in srgb, var(--success-color) var(--ui-status-bg-percent), var(--card-bg));
+}
+.ui-dashboard-local-toast.error {
+    border-left: 5px solid var(--danger-color);
+    background: color-mix(in srgb, var(--danger-color) var(--ui-status-bg-percent), var(--card-bg));
+}
+.ui-dashboard-local-toast.info {
+    border-left: 5px solid var(--primary-color);
+    background: color-mix(in srgb, var(--primary-color) var(--ui-status-bg-percent), var(--card-bg));
+}
+.ui-dashboard-local-toast.warning {
+    border-left: 5px solid var(--warning-color);
+    background: color-mix(in srgb, var(--warning-color) var(--ui-status-bg-percent), var(--card-bg));
 }
 
 /* Embedded header action groups use the same 24px desktop control role. */

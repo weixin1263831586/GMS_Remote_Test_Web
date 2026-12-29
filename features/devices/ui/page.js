@@ -48,9 +48,16 @@
     }
 
     function notice(message, type = '') {
+        const resolvedType = type || 'info';
+        try {
+            if (window.parent && window.parent !== window && typeof window.parent.showToast === 'function') {
+                window.parent.showToast(message, resolvedType);
+                return;
+            }
+        } catch (_) {}
         const node = $('page-notice');
         node.textContent = message;
-        node.className = `notice ${type}`;
+        node.className = `notice ${resolvedType}`;
         node.hidden = false;
         state.noticeTimer?.();
         state.noticeTimer = window.GmsResources.timeout(() => {

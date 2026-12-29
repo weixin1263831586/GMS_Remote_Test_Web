@@ -26,65 +26,24 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from .usb import configured_usbip_vid_pids
-
-
-def rockusb_loader_vid_pids(config: dict | None = None) -> set[str]:
-    """返回可判定为 Loader/MaskROM 的 ``pid`` 集合（4 位十六进制小写）。
-
-    ``usbip_vid_pids`` 是 USB/IP 设备过滤用途（含 ADB/Fastboot 模式
-    PID），不能整体推导 Loader PID——否则 2207:0006（ADB 模式）等
-    健康枚举也会被当成烧写目标。因此只取其中 VID 2207 且不属于已知
-    ADB/Fastboot 模式 PID 的条目；未配置时回退到内置 2207:351a。
-    判定只认 PID，不带 VID 前缀。
-    """
-    from .usb import (
-        DEFAULT_ANDROID_USBIP_VID_PID_ADB,
-        DEFAULT_ANDROID_USBIP_VID_PID_FASTBOOT,
-    )
-
-    non_loader = {
-        DEFAULT_ANDROID_USBIP_VID_PID_ADB,
-        DEFAULT_ANDROID_USBIP_VID_PID_FASTBOOT,
-    }
-    vid_pids = configured_usbip_vid_pids(config or {})
-    loader_pids: set[str] = set()
-    for vid_pid in vid_pids:
-        candidate = str(vid_pid).strip().lower()
-        if candidate in non_loader:
-            continue
-        vid, _, pid = candidate.partition(":")
-        if vid == "2207" and pid:
-            loader_pids.add(pid)
-    return loader_pids
-
-
-ROCKCHIP_USB_VENDOR_ID = "2207"
-
-# Rockchip BootROM 烧写模式的 USB 产品名标记（iProduct）。这些字符串
-# 属于 BootROM 本身，跨 SoC 世代稳定：RK3572 Loader 在 sysfs 中为
-# "Rockusb Device"，RK3576 为 "USB download gadget"，MaskROM 为
-# "MaskROM"（实机记录见 test_rockusb_enumeration 与
-# docs/usbip/firmware-flashing.md）。健康 Android 枚举（如
-# "SSI 17 on ARM64"）永远不会带这些标记。
-ROCKUSB_LOADER_PRODUCT_MARKERS = (
-    "usb download gadget",
-    "maskrom",
-    "rockusb device",
+from foundation.devices.usb_classification import (
+    ROCKCHIP_USB_VENDOR_ID as ROCKCHIP_USB_VENDOR_ID,
 )
-
-# Rockchip 健康运行态的 USB 功能 PID（VID 2207）。0006=ADB，0007=其他
-# 功能枚举（现场案例 c3d9b8674f4b94f6 以 0007 健康枚举且永不出现于
-# adb，见 test_rockusb_enumeration）。健康设备的 iProduct 由厂商客制，
-# 可能恰好包含标记子串；PID 是 USB 功能身份的硬约束，因此标记层
-# （以及任何显式误配置）都不得把这些 PID 判为烧写模式。
-ROCKUSB_HEALTHY_FUNCTION_PIDS = frozenset({"0006", "0007"})
-
-
-def is_rockusb_loader_product(product: str) -> bool:
-    """判断 sysfs ``product`` 是否为 BootROM 烧写模式标记。"""
-    normalized = str(product or "").strip().lower()
-    return any(marker in normalized for marker in ROCKUSB_LOADER_PRODUCT_MARKERS)
+from foundation.devices.usb_classification import (
+    ROCKUSB_HEALTHY_FUNCTION_PIDS as ROCKUSB_HEALTHY_FUNCTION_PIDS,
+)
+from foundation.devices.usb_classification import (
+    ROCKUSB_LOADER_PRODUCT_MARKERS as ROCKUSB_LOADER_PRODUCT_MARKERS,
+)
+from foundation.devices.usb_classification import (
+    is_rockusb_loader_product as is_rockusb_loader_product,
+)
+from foundation.devices.usb_classification import (
+    is_rockusb_loader_usb,
+)
+from foundation.devices.usb_classification import (
+    rockusb_loader_vid_pids as rockusb_loader_vid_pids,
+)
 
 
 ROCKUSB_SYSFS_PROBE_COMMAND = (
@@ -144,12 +103,12 @@ def rockusb_loader_serials(
     serials: list[str] = []
     for entry in parse_rockusb_probe_output(probe_output):
         serial = entry["serial"]
-        pid = entry["pid"].lower()
-        if pid in ROCKUSB_HEALTHY_FUNCTION_PIDS:
-            # 健康运行态功能枚举（ADB/其他功能）永远不是烧写目标，
-            # 即使产品名恰好命中标记或 PID 被误配置进 loader_pids。
-            continue
-        if pid not in pids and not is_rockusb_loader_product(entry["product"]):
+        if not is_rockusb_loader_usb(
+            ROCKCHIP_USB_VENDOR_ID,
+            entry["pid"],
+            entry["product"],
+            loader_pids=pids,
+        ):
             continue
         if serial in excluded or serial in serials:
             continue

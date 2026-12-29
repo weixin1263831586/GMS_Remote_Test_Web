@@ -30,7 +30,7 @@ from features.apk.service import (
     safe_join,
     schedule_jadx_analysis,
 )
-from features.auth import require_agent_scope, require_authenticated_user
+from features.auth import require_agent_scope, require_authenticated_user, transfer_owner_id
 from features.users import owner_id_from_request
 from foundation.storage.cache import TTLCache
 from foundation.storage.files import (
@@ -100,9 +100,7 @@ async def upload_apk(
         session = store.get_session(tid)
     except ValueError:
         return ApiResponse.error('Invalid transfer_id', status_code=400)
-    transfer_owner = (
-        f'user:{principal.username}' if getattr(principal, 'username', None) else ''
-    )
+    transfer_owner = transfer_owner_id(request)
     if (
         session is None
         or not transfer_owner
@@ -537,8 +535,8 @@ async def delete_apk_task(task_id: str, request: Request):
 
     task_dir = safe_join(runtime.apk_upload_dir, safe_task_id)
     await asyncio.to_thread(shutil.rmtree, task_dir, ignore_errors=True)
-    with runtime.global_state.apk_upload_locks_lock:
-        runtime.global_state.apk_upload_locks.pop(safe_task_id, None)
+    with runtime.apk_upload_locks_lock:
+        runtime.apk_upload_locks.pop(safe_task_id, None)
 
     return ApiResponse.success(message='Task deleted')
 

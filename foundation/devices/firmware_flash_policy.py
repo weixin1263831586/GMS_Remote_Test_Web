@@ -70,6 +70,30 @@ def resolve_rockusb_target_location(output: str, serial: str = "") -> tuple[bool
     target = (serial or "").strip()
     has_serial_column = bool(_ROCKUSB_SERIAL_FIELD_RE.search(clean))
 
+    # 无串号 MaskROM 合成 ID（maskrom:<location_id|usb_bus_path>）：
+    # 直接按 Mode=Maskrom + LocationID 精确定位，使 upgrade_tool -s <LocationID>
+    # 闭环可用，同时在多设备场景下保持 fail-closed。
+    if target.lower().startswith("maskrom:"):
+        target_loc = target[len("maskrom:"):].strip()
+        if not target_loc:
+            return False, None, True
+        loc_matches = [
+            row for row in devices
+            if row["mode"] == "maskrom" and row["location_id"] == target_loc
+        ]
+        if len(loc_matches) == 1:
+            return True, loc_matches[0]["location_id"], False
+        if len(loc_matches) > 1:
+            return False, None, True
+        if (
+            count == 1
+            and len(devices) == 1
+            and devices[0]["mode"] == "maskrom"
+            and "-" in target_loc
+        ):
+            return True, devices[0]["location_id"] or None, False
+        return False, None, count > 1
+
     if count == 1:
         if len(devices) == 1 and target:
             row_serial = devices[0]["serial"]

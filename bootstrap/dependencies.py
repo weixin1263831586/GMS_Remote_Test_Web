@@ -120,7 +120,6 @@ def _wire_sdk_source_rank_hints() -> None:
 class AppServices:
     config: ConfigManager
     settings: RuntimeSettings
-    redmine: RedmineService
 
 
 def register_local_worker_port() -> None:
@@ -270,19 +269,7 @@ def build_services(
 ) -> AppServices:
     selected = settings if runtime_settings is None else runtime_settings
     _wire_cross_feature_services(selected)
-    redmine_repository = RedmineAgentDB(
-        db_path=selected.data_root / "redmine/redmine.sqlite3",
-        docs_dir=selected.data_root / "redmine/docs",
-    )
     return AppServices(
         config=ConfigManager(project_root=selected.project_root),
         settings=selected,
-        redmine=RedmineService(
-            repository=redmine_repository,
-            agent=RedmineAgent(
-                redmine_repository,
-                report_analyzer_factory=ReportAnalyzer,
-                ai_analyzer_factory=_universal_analyzer_factory,
-            ),
-        ),
     )

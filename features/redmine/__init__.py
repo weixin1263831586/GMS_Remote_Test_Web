@@ -10,7 +10,6 @@ from .agent import RESOLVED_STATUSES
 from .api import (
     get_redmine_config_for_request,
     get_redmine_service_for_request,
-    redmine_service,
     resolve_owner_names,
 )
 from .cases.case_extractor import RedmineCaseExtractor
@@ -141,7 +140,6 @@ __all__ = [
     "name_keys",
     "norm_name",
     "redmine_index_jobs",
-    "redmine_service",
     "resolve_owner_names",
     "strip_redmine_report_prefix",
 ]

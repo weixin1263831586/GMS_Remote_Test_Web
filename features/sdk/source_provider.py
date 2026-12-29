@@ -8,9 +8,15 @@ provider 实现按模块拆分：``local_git`` 见 :mod:`source_local_git`、
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
+import threading
+from collections import OrderedDict
+from pathlib import Path
 from typing import Any
 
+from foundation.config.paths import require_owner_id
 from foundation.config.private import config_file_stamp
 
 from .source_codesearch import CodesearchProvider
@@ -130,14 +136,37 @@ class SourceRegistry:
         return provider.verify_workspace_manifest(manifest_id, revision)
 
 
+DEFAULT_SDK_OWNER_ID = "anonymous"
+_MAX_CACHED_OWNERS = 256
+
+_RUNTIME_LOCK = threading.RLock()
 _REGISTRY: SourceRegistry | None = None
 # reload 复用的密钥与静态配置快照（initialize 时缓存；未初始化时为 None）。
 _REGISTRY_SECRET: bytes | None = None
 _LAST_STATIC_CONFIG: dict[str, Any] | None = None
 _USER_STORE: UserSourceStore | None = None
+_USER_STORES: OrderedDict[tuple[str, str], UserSourceStore] = OrderedDict()
+_REGISTRIES: OrderedDict[str, SourceRegistry] = OrderedDict()
+_REGISTRY_BUILT_AT_BY_OWNER: dict[
+    str, tuple[int, int, int, int, int] | tuple[str] | None
+] = {}
 
 
-def registry_state() -> str:
+def _owner_registry_secret(secret: bytes, owner_id: str) -> bytes:
+    """按租户派生独立的 HMAC 签名子密钥，防止同名 source_id 跨用户重放令牌。"""
+    return hmac.new(
+        secret, f"owner:{owner_id}".encode(), hashlib.sha256
+    ).digest()
+
+
+def _normalize_owner_id(owner_id: str | None = None) -> str:
+    raw = str(owner_id or "").strip()
+    if not raw or raw.lower() == DEFAULT_SDK_OWNER_ID:
+        return DEFAULT_SDK_OWNER_ID
+    return require_owner_id(raw)
+
+
+def registry_state(owner_id: str | None = None) -> str:
     """注册表状态：UNINITIALIZED / AVAILABLE / UNAVAILABLE。
 
     进程内未初始化 ≠ 部署确认无 source。独立 Worker /
@@ -146,7 +175,20 @@ def registry_state() -> str:
     """
     if _REGISTRY is None:
         return "UNINITIALIZED"
-    return "AVAILABLE" if _REGISTRY.list_sources() else "UNAVAILABLE"
+    if _REGISTRY_SECRET is None or owner_id is None:
+        return "AVAILABLE" if _REGISTRY.list_sources() else "UNAVAILABLE"
+    owner = _normalize_owner_id(owner_id)
+    if owner not in _REGISTRIES:
+        try:
+            reg = source_registry(owner_id=owner)
+        except Exception:
+            logger.exception("SDK source registry 惰性加载失败（owner=%s）", owner)
+            return "UNAVAILABLE"
+    else:
+        reg = _REGISTRIES.get(owner)
+    if reg is None:
+        return "UNAVAILABLE"
+    return "AVAILABLE" if reg.list_sources() else "UNAVAILABLE"
 
 
 def initialize_source_runtime(config: dict[str, Any] | None = None) -> str:
@@ -163,8 +205,8 @@ def initialize_source_runtime(config: dict[str, Any] | None = None) -> str:
     UNAVAILABLE（部署明明配置了 source 却被降级）。
 
     配置来源 = 静态 ``configs/local/config.json`` 的
-    ``sdk_sources.providers`` **加上**用户经「添加SDK」面板注册的动态源
-    （:mod:`features.sdk.source_user_store`）；同 source_id 冲突时
+    ``sdk_sources.providers`` **加上**该账号在「用户管理 → SDK 配置」注册的
+    私有动态源（:mod:`features.sdk.source_user_store`）；同 source_id 冲突时
     静态配置优先，动态条目跳过并告警。
     """
     global _REGISTRY_SECRET, _LAST_STATIC_CONFIG
@@ -177,27 +219,41 @@ def initialize_source_runtime(config: dict[str, Any] | None = None) -> str:
     from foundation.security.secrets import derive_application_key
 
     secret = derive_application_key("gms-sdk-source-v1:")
-    _REGISTRY_SECRET = secret
-    _LAST_STATIC_CONFIG = dict(config or {})
-    _rebuild_source_registry(_LAST_STATIC_CONFIG, secret)
+    with _RUNTIME_LOCK:
+        _REGISTRY_SECRET = secret
+        _LAST_STATIC_CONFIG = dict(config or {})
+        _REGISTRIES.clear()
+        _REGISTRY_BUILT_AT_BY_OWNER.clear()
+    _rebuild_source_registry(_LAST_STATIC_CONFIG, secret, owner_id=DEFAULT_SDK_OWNER_ID)
     return registry_state()
 
 
-def user_source_store() -> UserSourceStore:
-    """用户注册 SDK 源的单例存储（进程内共享）。"""
-    global _USER_STORE
-    if _USER_STORE is None:
-        from foundation.config import settings
-        from foundation.config.paths import sdk_user_sources_path
+def user_source_store(owner_id: str | None = None) -> UserSourceStore:
+    """按账号隔离的用户 SDK 源存储（进程内按 (project_root, owner_id) 有界缓存）。"""
+    from foundation.config import settings
+    from foundation.config.paths import sdk_user_sources_path
 
-        _USER_STORE = UserSourceStore(
-            sdk_user_sources_path(settings.project_root)
+    owner = _normalize_owner_id(owner_id)
+    root_key = str(Path(settings.project_root).resolve())
+    cache_key = (root_key, owner)
+    with _RUNTIME_LOCK:
+        store = _USER_STORES.get(cache_key)
+        if store is not None:
+            _USER_STORES.move_to_end(cache_key)
+            return store
+        store = UserSourceStore(
+            sdk_user_sources_path(settings.project_root, owner)
         )
-    return _USER_STORE
+        _USER_STORES[cache_key] = store
+        while len(_USER_STORES) > _MAX_CACHED_OWNERS:
+            _USER_STORES.popitem(last=False)
+        return store
 
 
-def _build_registry_configs(config: dict[str, Any]) -> list[ProviderConfig]:
-    """静态 providers + 用户注册源合并。
+def _build_registry_configs(
+    config: dict[str, Any], *, owner_id: str | None = None
+) -> list[ProviderConfig]:
+    """静态 providers + 指定账号的私有注册源合并。
 
     单条记录解密/解析失败只跳过该条（不拖垮其他源与静态源）；但存储
     **文件损坏**（JSON 解析失败）必须向上抛——吞掉它会让热重载/初始化
@@ -206,9 +262,14 @@ def _build_registry_configs(config: dict[str, Any]) -> list[ProviderConfig]:
     providers = load_provider_configs(config)
     static_ids = {item.source_id for item in providers}
     try:
-        records = user_source_store().list_sources()
+        records = user_source_store(owner_id).list_sources()
     except UserSourceStoreError:
         raise  # 存储文件损坏/不可读：调用方决定保留旧 registry 或显式失败
+    except ValueError as exc:
+        if _normalize_owner_id(owner_id) == DEFAULT_SDK_OWNER_ID:
+            return providers
+        logger.warning("用户 SDK 源存储不可读，仅使用静态配置：%s", exc)
+        return providers
     except Exception as exc:
         logger.warning("用户 SDK 源存储不可读，仅使用静态配置：%s", exc)
         return providers
@@ -223,6 +284,7 @@ def _build_registry_configs(config: dict[str, Any]) -> list[ProviderConfig]:
         try:
             password = UserSourceStore.password_from_record(record)
             item = user_source_to_provider_config(record, password=password)
+            item["owner_id"] = _normalize_owner_id(owner_id)
             provider_config = load_provider_configs(
                 {"sdk_sources": {"providers": [item]}}
             )
@@ -235,33 +297,61 @@ def _build_registry_configs(config: dict[str, Any]) -> list[ProviderConfig]:
     return providers
 
 
-def reload_source_runtime() -> str:
-    """「添加SDK / 删除」后的进程内热重载（不重新派生密钥）。
+def reload_source_runtime(owner_id: str | None = None) -> str:
+    """「添加SDK / 编辑 / 删除」后的进程内按账号热重载（不重新派生密钥）。
 
     复用 initialize 时的静态配置快照（:data:`_LAST_STATIC_CONFIG`），否则
     空 config 会把静态 providers 全部清掉。进程尚未初始化时回退到完整
-    :func:`initialize_source_runtime`（独立 Worker 场景没有管理端点，
-    不会走到这里；Web 进程正常时一定已初始化）。
+    :func:`initialize_source_runtime` 并按需构建目标账号注册表。
     """
+    owner = _normalize_owner_id(owner_id)
     if _REGISTRY_SECRET is None:
-        return initialize_source_runtime()
-    _rebuild_source_registry(_LAST_STATIC_CONFIG or {}, _REGISTRY_SECRET)
-    return registry_state()
+        initialize_source_runtime()
+        if owner == DEFAULT_SDK_OWNER_ID:
+            return registry_state(owner_id=owner)
+    assert _REGISTRY_SECRET is not None
+    _rebuild_source_registry(_LAST_STATIC_CONFIG or {}, _REGISTRY_SECRET, owner_id=owner)
+    return registry_state(owner_id=owner)
 
 
-def _rebuild_source_registry(config: dict[str, Any], secret: bytes) -> None:
+def _rebuild_source_registry(
+    config: dict[str, Any], secret: bytes, *, owner_id: str | None = None
+) -> SourceRegistry:
     global _REGISTRY, _REGISTRY_BUILT_AT
+    owner = _normalize_owner_id(owner_id)
     # 在读取记录前取指纹：构建期间的并发写入必须由下一次读检测到。
-    fingerprint = _user_store_fingerprint()
-    registry = SourceRegistry(_build_registry_configs(config), secret)
-    _REGISTRY = registry
-    _REGISTRY_BUILT_AT = fingerprint
+    fingerprint = _user_store_fingerprint(owner)
+    owner_secret = _owner_registry_secret(secret, owner)
+    registry = SourceRegistry(_build_registry_configs(config, owner_id=owner), owner_secret)
+    with _RUNTIME_LOCK:
+        _REGISTRIES[owner] = registry
+        _REGISTRIES.move_to_end(owner)
+        _REGISTRY_BUILT_AT_BY_OWNER[owner] = fingerprint
+        while len(_REGISTRIES) > _MAX_CACHED_OWNERS:
+            evicted_owner, _ = _REGISTRIES.popitem(last=False)
+            if evicted_owner == DEFAULT_SDK_OWNER_ID and _REGISTRY is not None:
+                _REGISTRIES[DEFAULT_SDK_OWNER_ID] = _REGISTRY
+                _REGISTRIES.move_to_end(DEFAULT_SDK_OWNER_ID)
+            else:
+                _REGISTRY_BUILT_AT_BY_OWNER.pop(evicted_owner, None)
+        if owner == DEFAULT_SDK_OWNER_ID:
+            _REGISTRY = registry
+            _REGISTRY_BUILT_AT = fingerprint
+    return registry
 
 
 def configure_source_registry(configs: list[ProviderConfig], secret: bytes) -> None:
-    global _REGISTRY, _REGISTRY_BUILT_AT
-    _REGISTRY = SourceRegistry(configs, secret)
-    _REGISTRY_BUILT_AT = _user_store_fingerprint()
+    global _REGISTRY, _REGISTRY_SECRET, _REGISTRY_BUILT_AT
+    registry = SourceRegistry(configs, secret)
+    fingerprint = _user_store_fingerprint(DEFAULT_SDK_OWNER_ID)
+    with _RUNTIME_LOCK:
+        _REGISTRY = registry
+        _REGISTRY_SECRET = None
+        _REGISTRY_BUILT_AT = fingerprint
+        _REGISTRIES.clear()
+        _REGISTRY_BUILT_AT_BY_OWNER.clear()
+        _REGISTRIES[DEFAULT_SDK_OWNER_ID] = registry
+        _REGISTRY_BUILT_AT_BY_OWNER[DEFAULT_SDK_OWNER_ID] = fingerprint
 
 
 _REGISTRY_BUILT_AT: tuple[int, int, int, int, int] | tuple[str] | None = None
@@ -270,7 +360,9 @@ _REGISTRY_BUILT_AT: tuple[int, int, int, int, int] | tuple[str] | None = None
 _FINGERPRINT_MISSING: tuple[str] = ("missing",)
 
 
-def _user_store_fingerprint() -> tuple[int, int, int, int, int] | tuple[str] | None:
+def _user_store_fingerprint(
+    owner_id: str | None = None,
+) -> tuple[int, int, int, int, int] | tuple[str] | None:
     """用户存储文件指纹（三态）。
 
     - 文件标识：存储存在，包含 inode 以识别时间戳相同的原子替换；
@@ -281,48 +373,75 @@ def _user_store_fingerprint() -> tuple[int, int, int, int, int] | tuple[str] | N
       "可能已变化"处理（触发重建），不能当作无变化静默沿用旧 registry。
     """
     try:
-        stamp = config_file_stamp(user_source_store().path)
+        stamp = config_file_stamp(user_source_store(owner_id).path)
+    except ValueError:
+        if _normalize_owner_id(owner_id) == DEFAULT_SDK_OWNER_ID:
+            return _FINGERPRINT_MISSING
+        return None
     except OSError:
         return None
     return _FINGERPRINT_MISSING if stamp is None else stamp
 
 
-def _registry_is_stale() -> bool:
-    """构建后用户存储被其他进程改动（或文件消失/stat 失败）→ 需要重建。"""
+def _registry_is_stale(owner_id: str | None = None) -> bool:
+    """构建后该账号存储被其他进程改动（或尚未加载/文件消失/stat 失败）→ 需要重建。"""
     if _REGISTRY is None or _REGISTRY_SECRET is None:
-        return False  # 未初始化进程走显式 503，不做隐式初始化
-    current = _user_store_fingerprint()
+        return False  # 未初始化进程或显式注入的测试 registry 不做隐式重建
+    owner = _normalize_owner_id(owner_id)
+    if owner not in _REGISTRIES:
+        return True
+    current = _user_store_fingerprint(owner)
     if current is None:
         # stat 歧义态：保守判定为 stale。重建读失败时保留旧 registry 并
         # 记录错误（显式可见），绝不把"读不出状态"当成"没有变化"。
         return True
-    return current != _REGISTRY_BUILT_AT
+    return current != _REGISTRY_BUILT_AT_BY_OWNER.get(owner)
 
 
-def source_registry() -> SourceRegistry:
-    """当前进程的 SDK source registry。
+def source_registry(owner_id: str | None = None) -> SourceRegistry:
+    """按账号隔离的 SDK source registry。
 
     进程必须先通过 :func:`initialize_source_runtime` 初始化，未初始化返回
-    503，保留证据门禁所需的 UNINITIALIZED 状态。读路径检测其他进程对用户
-    源存储的更新，按需重建 registry。重建失败会留用旧 registry 并记录错误。
+    503，保留证据门禁所需的 UNINITIALIZED 状态。读路径检测其他进程对该账号
+    源存储的更新，按需重建该账号的 registry。重建失败会留用旧 registry 并记录错误。
     """
     if _REGISTRY is None:
         raise SourceProviderError(
             "SDK source 运行时未初始化；请先调用 initialize_source_runtime()",
             status_code=503,
         )
-    if _registry_is_stale():
+    if _REGISTRY_SECRET is None:
+        return _REGISTRY
+    owner = _normalize_owner_id(owner_id)
+    if _registry_is_stale(owner):
         try:
-            reload_source_runtime()
+            reload_source_runtime(owner_id=owner)
         except Exception:
-            logger.exception("SDK source registry 热更新失败；沿用旧 registry")
-    return _REGISTRY
+            if owner in _REGISTRIES:
+                logger.exception("SDK source registry 热更新失败；沿用旧 registry")
+            else:
+                raise
+    with _RUNTIME_LOCK:
+        reg = _REGISTRIES.get(owner)
+        if reg is not None:
+            _REGISTRIES.move_to_end(owner)
+            return reg
+    # 并发 initialize 清空后按需重建目标租户，严禁静默回退到 anonymous 注册表。
+    reload_source_runtime(owner_id=owner)
+    with _RUNTIME_LOCK:
+        reg = _REGISTRIES.get(owner)
+        if reg is not None:
+            return reg
+    raise SourceProviderError(
+        "SDK source 运行时尚未就绪，请稍后重试", status_code=503
+    )
 
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "CODESEARCH_TIMEOUT_SECONDS",
+    "DEFAULT_SDK_OWNER_ID",
     "CodesearchProvider",
     "LocalGitProvider",
     "ProviderConfig",
@@ -342,8 +461,8 @@ __all__ = [
 ]
 
 
-def sdk_sources_available() -> bool | None:
-    """Whether any SDK source provider is configured in this process.
+def sdk_sources_available(owner_id: str | None = None) -> bool | None:
+    """Whether any SDK source provider is configured for ``owner_id`` in this process.
 
     Public surface for other features (e.g. the daily brief's evidence gate):
     an empty *initialized* registry means source-level verification tools
@@ -351,9 +470,9 @@ def sdk_sources_available() -> bool | None:
     test-failure issues. ``None`` = 进程未初始化（fail-safe：调用方不得
     由此降级，evidence gate 按强制处理）。
     """
-    if registry_state() == "UNINITIALIZED":
+    if _REGISTRY is None:
         return None
-    # registry 已初始化（AVAILABLE/UNAVAILABLE）：空 registry = 部署确认
+    # registry 已初始化（AVAILABLE/UNAVAILABLE）：空 registry = 该账号确认
     # 无源（降级依据），有源 = 要求取证。读路径同样检查跨进程更新，
     # 避免初始为空的 Worker 永久绕过新注册源的取证要求。
-    return bool(source_registry().list_sources())
+    return bool(source_registry(owner_id=owner_id).list_sources())

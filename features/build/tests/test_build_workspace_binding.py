@@ -518,3 +518,70 @@ def test_published_binding_survives_repeated_decorations(tmp_path: Path, monkeyp
     assert service.get_job(job["id"])["manifest"]["workspace_binding"] == {
         "recorded": True, "kind": "local", "workspace_path_recorded": True,
     }
+
+
+def test_build_validates_and_pins_per_owner_sdk_source_via_runtime(
+    tmp_path: Path, monkeypatch,
+):
+    """Build 校验、建单与启动必须按 job owner 隔离读取真实 SDK 运行时。"""
+    from dataclasses import replace
+
+    from features.sdk import source_provider as sp
+    from foundation import config as foundation_config
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    _git(workspace, "init", "-q", "--initial-branch=main")
+    _commit(workspace, {"README": "alice-sdk"}, "init")
+
+    project_root = tmp_path / "proj"
+    project_root.mkdir()
+    monkeypatch.setattr(
+        foundation_config,
+        "settings",
+        replace(foundation_config.settings, project_root=project_root),
+    )
+    sp.initialize_source_runtime({})
+    try:
+        sp.user_source_store("alice").add(
+            source_id="alice_sdk",
+            provider="local_git",
+            repo_root=str(workspace),
+            default_revision="main",
+            android_version="Android16",
+        )
+        sp.reload_source_runtime(owner_id="alice")
+
+        service = _service(tmp_path, _config(tmp_path, workspace))
+
+        # Alice 可以通过 validate_definition、create_job、start_job 完整闭环
+        service.validate_definition(
+            "server", "demo", {},
+            sdk_source_id="alice_sdk",
+            owner_id="alice",
+        )
+        alice_job = _poll(service, service.create_job({
+            "server_id": "server", "template_id": "demo",
+            "owner": "alice", "actor_id": "alice",
+            "sdk_source_id": "alice_sdk", "sdk_revision": "main",
+        }))
+        assert alice_job["status"] == "completed"
+        assert alice_job["manifest"]["workspace_binding"] == {
+            "recorded": True, "kind": "local", "workspace_path_recorded": True,
+        }
+
+        # Bob 无法校验或复用 Alice 的私有 SDK 源
+        with pytest.raises(BuildExecutionError):
+            service.validate_definition(
+                "server", "demo", {},
+                sdk_source_id="alice_sdk",
+                owner_id="bob",
+            )
+        with pytest.raises(BuildExecutionError):
+            service.create_job({
+                "server_id": "server", "template_id": "demo",
+                "owner": "bob", "actor_id": "bob",
+                "sdk_source_id": "alice_sdk", "sdk_revision": "main",
+            }, start=False)
+    finally:
+        sp.initialize_source_runtime({})

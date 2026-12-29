@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
-from foundation.config.paths import owner_config_path, sanitize_owner_id
+from foundation.config.paths import owner_config_path, require_owner_id
 from foundation.observability.timestamps import instant_order_key, local_clock, try_parse_utc, utc_iso, utc_now
 from foundation.task_runtime.tasks import run_owned_thread
 
@@ -18,7 +18,7 @@ DOCS_DIR = settings.data_root / "redmine/docs"
 
 
 def owner_redmine_root(owner_id: str) -> Path:
-    return settings.data_root / "redmine/by_user" / sanitize_owner_id(owner_id)
+    return settings.data_root / "redmine/by_user" / require_owner_id(owner_id)
 
 
 def owner_db_path(owner_id: str) -> Path:

@@ -87,34 +87,19 @@
         <div class="modal-body agent-access-modal-body">
             <form id="agent-sdk-add-form" class="agent-access-create-card" data-submit="sdkConfigSubmitAdd" data-prevent>
                 <section class="tech-section sdk-source-section"><h3 class="tech-section-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#server"></use></svg>连接来源</h3><div class="tech-form-grid">
-                    <label class="agent-access-field">
-                        <span>源类型</span>
-                        <select id="agent-sdk-add-type" data-change="sdkConfigOnTypeChange">
-                            <option value="ssh_git">编译服务器（SSH 只读）</option>
-                            <option value="local_git">本机 Git 仓库</option>
-                        </select>
-                        <small>编译服务器：全量自动发现该目录下全部 git 子仓；本机：绑定 Web 主机上的仓库路径。</small>
-                    </label>
                     <label class="agent-access-field agent-sdk-ssh-only" id="agent-sdk-add-target-field">
-                        <span>编译服务器 <em>必填</em>（填完按回车自动发现目录）</span>
-                        <input id="agent-sdk-add-target" class="mono" maxlength="255" placeholder="hcq@10.10.10.206" autocomplete="off" data-change="sdkConfigOnTargetChange" data-keydown="sdkConfigOnTargetKeydown" data-key="Enter" data-prevent>
-                        <small>格式 user@host[:port]；口令优先取编译服务器配置，没有则用下方口令框。</small>
+                        <span>编译服务器 <em>必填</em><small class="agent-sdk-inline-hint">按回车自动发现目录</small></span>
+                        <input id="agent-sdk-add-target" class="mono" maxlength="255" placeholder="user@host[:port]，如 hcq@10.10.10.206" autocomplete="off" data-change="sdkConfigOnTargetChange" data-keydown="sdkConfigOnTargetKeydown" data-key="Enter" data-prevent>
                     </label>
                     <div class="agent-access-field agent-sdk-ssh-only" id="agent-sdk-add-password-field">
-                        <label for="agent-sdk-add-password">SSH 口令（可选）</label>
-                        <span class="password-input-wrap"><input id="agent-sdk-add-password" type="password" maxlength="128" placeholder="服务器未配置口令时填写" autocomplete="new-password"><button type="button" class="password-visibility-toggle" data-click="togglePasswordVisibility" data-r0="el" aria-controls="agent-sdk-add-password" aria-label="显示密码" title="显示密码"></button></span>
-                        <small>加密存储，仅用于只读检索。</small>
+                        <label for="agent-sdk-add-password">SSH 密码（可选）</label>
+                        <span class="password-input-wrap"><input id="agent-sdk-add-password" type="password" maxlength="128" placeholder="服务器未配置密码时填写" autocomplete="new-password"><button type="button" class="password-visibility-toggle" data-click="togglePasswordVisibility" data-r0="el" aria-controls="agent-sdk-add-password" aria-label="显示密码" title="显示密码"></button></span>
                     </div>
-                    <label class="agent-access-field">
-                        <span>默认 revision（可选）</span>
-                        <input id="agent-sdk-add-revision" class="mono" maxlength="128" placeholder="本机默认 main / 编译服务器默认 HEAD">
-                        <small>Agent 检索未指定 revision 时使用的默认值。</small>
-                    </label>
                 </div></section>
-                <section class="tech-section sdk-source-section"><h3 class="tech-section-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#folder"></use></svg>SDK 根目录</h3><div class="tech-form-grid">
+                <section class="tech-section sdk-source-section sdk-source-section--roots"><h3 class="tech-section-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#folder"></use></svg>SDK 根目录</h3><div class="tech-form-grid">
                     <div class="agent-access-field tech-grid-full">
                         <div class="agent-sdk-path-header">
-                            <span>SDK 根目录 <em>必选</em>（可多选批量添加）</span>
+                            <span>SDK 根目录 <em>必选</em><small id="agent-sdk-add-path-hint" class="agent-sdk-inline-hint">仅发现 repo 工作区与 Android 源码树</small></span>
                             <div class="ui-action-group">
                                 <div class="agent-sdk-path-actions ui-action-group" id="agent-sdk-add-path-actions" hidden>
                                     <button type="button" class="btn-xxs" data-click="sdkConfigSelectAllPaths" data-a0="true" data-busy-size="short">全选</button>
@@ -126,33 +111,29 @@
                         <div id="agent-sdk-add-path-list" class="agent-sdk-path-list" role="group" aria-label="候选 SDK 根目录">
                             <div class="agent-sdk-path-empty">请先填写服务器并按回车或点击「发现目录」</div>
                         </div>
-                        <small id="agent-sdk-add-path-hint">只列出 repo 工作区与 Android 源码树（含 build/envsetup.sh）；普通 git 仓（CI 工具、备份）不是 SDK 树，不再列为候选。</small>
                     </div>
                     <label class="agent-access-field tech-grid-full">
-                        <span>手动路径兜底（可选）</span>
-                        <input id="agent-sdk-add-path-manual" class="mono" maxlength="512" placeholder="列表没有时手动输入绝对路径" autocomplete="off" data-change="sdkConfigPrefillAndroidVersion">
-                        <small>填写后只添加这一条路径（优先于勾选列表）；用于发现不到的深层目录。</small>
+                        <span>手动路径（可选）<small class="agent-sdk-inline-hint">填写后仅添加此路径，优先于上方勾选</small></span>
+                        <input id="agent-sdk-add-path-manual" class="mono" maxlength="512" placeholder="列表没有时输入绝对路径" autocomplete="off" data-change="sdkConfigPrefillAndroidVersion">
                     </label>
                 </div></section>
                 <section class="tech-section sdk-source-section"><h3 class="tech-section-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#branch"></use></svg>索引元数据</h3><div class="tech-form-grid">
                     <label class="agent-access-field">
-                        <span>源 ID（可选）</span>
+                        <span>源 ID（可选）<small class="agent-sdk-inline-hint">仅单条添加时生效，批量添加自动按目录名识别</small></span>
                         <input id="agent-sdk-add-id" class="mono" maxlength="64" placeholder="留空按目录名自动生成" disabled>
-                        <small>批量添加时忽略此项，一律按目录名自动生成（重名自动加 -2/-3）。单条添加时保留目录名大小写。</small>
                     </label>
                     <label class="agent-access-field">
                         <span>Android 版本（可选）</span>
-                        <input id="agent-sdk-add-android-version" class="mono" maxlength="128" placeholder="留空按目录名自动识别（如 Android17）">
-                        <small>仅用于列表展示；批量添加时每条路径按各自目录名自动识别，此框只在单条添加时生效。</small>
+                        <input id="agent-sdk-add-android-version" class="mono" maxlength="128" placeholder="留空自动识别（如 Android17）">
                     </label>
                 </div></section>
-                <div id="agent-sdk-add-probe-result" class="agent-access-code-next" hidden>
+                <div id="agent-sdk-add-probe-result" class="ui-status sdk-probe-result" hidden>
                     <span id="agent-sdk-add-probe-text">—</span>
                 </div>
             </form>
         </div>
         <div class="modal-actions tech-dialog-actions agent-access-form-actions">
-            <span class="agent-access-form-hint">注册前会连接服务器校验路径与 git 仓库；只读检索，绝不写入远端。</span>
+            <span class="agent-access-form-hint">添加前自动校验路径；仅只读检索，不写入远端。</span>
             <div class="ui-action-group">
                 <button class="btn-xs" type="button" data-click="sdkConfigToggleAddSdk" data-a0="false" data-busy-size="short">取消</button>
                 <button id="agent-sdk-add-probe-btn" data-busy-size="plain" class="btn-xs" type="button" data-click="sdkConfigProbePath">校验路径</button>

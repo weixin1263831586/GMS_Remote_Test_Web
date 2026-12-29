@@ -1,5 +1,6 @@
 """Android SDK registration and reproducible source search public surface."""
 
+import inspect
 from pathlib import Path
 
 from . import source_api, source_manage_api
@@ -24,6 +25,7 @@ from .source_manifest import (
 )
 from .source_project_identity import project_probe_environment
 from .source_provider import (
+    DEFAULT_SDK_OWNER_ID,
     SourceProviderError,
     initialize_source_runtime,
     registry_state,
@@ -39,11 +41,25 @@ _SDK_SOURCE_FIELDS = frozenset({
 })
 
 
+def _registry_for(owner_id: str | None = None):
+    if owner_id is None:
+        return source_registry()
+    params = inspect.signature(source_registry).parameters
+    if "owner_id" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return source_registry(owner_id=owner_id)
+    return source_registry()
+
+
 def validate_workspace_source(
-    source_id: str, workspace: str, expected_binding: dict | None = None, *, require_registered_root: bool = False,
+    source_id: str,
+    workspace: str,
+    expected_binding: dict | None = None,
+    *,
+    require_registered_root: bool = False,
+    owner_id: str | None = None,
 ):
     """Verify the configured provider and workspace binding without connecting to the SDK."""
-    provider = source_registry().get(source_id)
+    provider = _registry_for(owner_id).get(source_id)
     root = workspace.strip()
     if provider.kind == "local_git":
         if Path(provider.config.repo_root).resolve() != Path(root).resolve():
@@ -90,7 +106,11 @@ def resolve_workspace_projects(
 ) -> dict:
     """Resolve repository identity only on the registered, bound SDK checkout."""
     provider, _ = validate_workspace_source(
-        source_id, workspace, expected_binding, require_registered_root=True,
+        source_id,
+        workspace,
+        expected_binding,
+        require_registered_root=True,
+        owner_id=owner_id or None,
     )
     if provider.kind != "ssh_git":
         raise SourceProviderError("补丁仓库解析需要已登记 SSH SDK", status_code=422)
@@ -100,16 +120,22 @@ def resolve_workspace_projects(
 
 
 def pin_workspace_manifest(
-    source_id: str, revision: str = "", *, workspace: str = "",
+    source_id: str,
+    revision: str = "",
+    *,
+    workspace: str = "",
     expected_binding: dict | None = None,
+    owner_id: str | None = None,
 ) -> dict:
     """Pin the manifest and confirm that the named checkout is at that revision."""
     root = workspace.strip()
     if not root:
         if expected_binding is not None:
             raise SourceProviderError("校验预期绑定需要指定工作区", status_code=422)
-        return source_registry().get(source_id).workspace_manifest(revision)
-    provider, binding = validate_workspace_source(source_id, root, expected_binding)
+        return _registry_for(owner_id).get(source_id).workspace_manifest(revision)
+    provider, binding = validate_workspace_source(
+        source_id, root, expected_binding, owner_id=owner_id
+    )
     head = provider.workspace_manifest("HEAD", workspace=root)
     pin = provider.workspace_manifest(revision, workspace=root)
     mismatch = manifest_conflict(pin, head)
@@ -119,20 +145,23 @@ def pin_workspace_manifest(
     return pin
 
 
-def verify_workspace_manifest(manifest_id: str, revision: str = "") -> dict:
+def verify_workspace_manifest(
+    manifest_id: str, revision: str = "", *, owner_id: str | None = None
+) -> dict:
     """Re-resolve a signed workspace pin; a moved workspace raises 409."""
-    return source_registry().verify_workspace_manifest(manifest_id, revision)
+    return _registry_for(owner_id).verify_workspace_manifest(manifest_id, revision)
 
 
 def list_sdk_sources(request) -> dict:
     """Read the authorized SDK inventory for Web and Assistant consumers."""
-    from features.auth import require_agent_scope
+    from features.auth import principal_owner_id_when_auth_required, require_agent_scope
 
     require_agent_scope("sdk.read")(request)
+    owner_id = principal_owner_id_when_auth_required(request) or DEFAULT_SDK_OWNER_ID
     try:
         sources = [
             {key: value for key, value in source.items() if key in _SDK_SOURCE_FIELDS}
-            for source in source_registry().list_sources()
+            for source in source_registry(owner_id=owner_id).list_sources()
         ]
     except SourceProviderError as exc:
         raise exc.as_api_error() from exc

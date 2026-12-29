@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import shutil
 import tempfile
 from pathlib import Path
 
 from foundation.config import settings
+from foundation.config.paths import ensure_owner_dir, require_owner_id
 from foundation.storage.files import sha256_file
 
 
 def _owner_key(owner_id: str) -> str:
     if not owner_id:
         raise ValueError("Firmware upload requires an authenticated owner")
-    return hashlib.sha256(owner_id.encode()).hexdigest()
+    return require_owner_id(owner_id)
 
 
 def browser_firmware_upload_root() -> Path:
@@ -51,8 +51,7 @@ def publish_browser_firmware(staged: dict, owner_id: str, kind: str = "firmware"
     if Path(staged_name).suffix.lower() != ".img" or source.stat().st_size <= 0:
         raise ValueError("ATS requires a complete .img firmware image")
     digest = str(staged.get("sha256") or "").strip().lower() or sha256_file(source)
-    directory = browser_firmware_upload_root() / _owner_key(owner_id) / digest
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    directory = ensure_owner_dir(browser_firmware_upload_root() / _owner_key(owner_id) / digest)
     destination = directory / BROWSER_IMAGE_NAMES[kind]
     if destination.is_symlink():
         raise ValueError("Invalid published firmware path")

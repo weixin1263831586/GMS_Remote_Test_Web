@@ -201,10 +201,29 @@ def _parse_management_device_props(props_output: str) -> dict[str, dict[str, str
 def _merge_device_protocols(
     adb_devices: list[str],
     fastboot_devices: list[str],
+    sysfs_devices: list[dict[str, Any]] | None = None,
 ) -> tuple[list[str], dict[str, str]]:
-    """Merge protocol probes, preferring Fastboot during an ADB transition."""
+    """Merge protocol probes: ADB -> Fastboot -> RockUSB Loader/MaskROM/USB-only."""
+    from foundation.devices.usb_classification import (
+        PROTOCOL_STATE_ROCKUSB_LOADER,
+        PROTOCOL_STATE_ROCKUSB_MASKROM,
+        PROTOCOL_STATE_USB_ONLY,
+        normalize_protocol_state,
+    )
+
     protocols = {device_id: "adb" for device_id in adb_devices}
     protocols.update({device_id: "fastboot" for device_id in fastboot_devices})
+    for entry in sysfs_devices or ():
+        serial = str(entry.get("serial") or "").strip()
+        state = normalize_protocol_state(entry.get("state"))
+        if not serial or serial in protocols:
+            continue
+        if state in {
+            PROTOCOL_STATE_ROCKUSB_MASKROM,
+            PROTOCOL_STATE_ROCKUSB_LOADER,
+            PROTOCOL_STATE_USB_ONLY,
+        }:
+            protocols[serial] = state
     return list(protocols), protocols
 
 
@@ -491,7 +510,7 @@ def _sanitize_management_payload(
 
 
 @router.get("/api/devices/management")
-async def devices_management(request: Request):
+async def devices_management(request: Request, force_refresh: bool = False):
     """Return detailed device management data without leaking cached ownership."""
     principal = require_authenticated_user_when_auth_required(request)
 
@@ -509,7 +528,11 @@ async def devices_management(request: Request):
         # locked_by_self 比较资源所有者，不比较 Agent 的 actor id。
         client_id = device_fencing_owner_id(request)
         if is_local_host(runtime.config_manager.get_ubuntu_host(config)):
-            inventory = await asyncio.to_thread(local_management_inventory)
+            inventory = (
+                None
+                if force_refresh
+                else await asyncio.to_thread(local_management_inventory)
+            )
             if inventory is not None:
                 device_ids, properties, protocols, observed_at = inventory
                 payload = await asyncio.to_thread(
@@ -528,9 +551,18 @@ async def devices_management(request: Request):
             fastboot_devices = await asyncio.to_thread(
                 device_manager.get_fastboot_devices,
             )
+            sysfs_devices: list[dict[str, Any]] = []
+            try:
+                sysfs_devices = await asyncio.to_thread(
+                    device_manager.get_local_usb_sysfs_devices,
+                    set(adb_devices) | set(fastboot_devices),
+                )
+            except Exception:
+                logger.warning("[Device Management] local sysfs fallback scan failed", exc_info=True)
             device_ids, device_protocols = _merge_device_protocols(
                 adb_devices,
                 fastboot_devices,
+                sysfs_devices,
             )
             if not device_ids:
                 cached = _cached_management_payload(client_id)

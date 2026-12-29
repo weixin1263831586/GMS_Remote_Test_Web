@@ -2,26 +2,34 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator
-from typing import Any
 
+from foundation.devices.usb_classification import (
+    DEFAULT_ANDROID_USBIP_VID_PID_ADB as DEFAULT_ANDROID_USBIP_VID_PID_ADB,
+)
+from foundation.devices.usb_classification import (
+    DEFAULT_ANDROID_USBIP_VID_PID_FASTBOOT as DEFAULT_ANDROID_USBIP_VID_PID_FASTBOOT,
+)
+from foundation.devices.usb_classification import (
+    DEFAULT_ANDROID_USBIP_VID_PID_LOADER as DEFAULT_ANDROID_USBIP_VID_PID_LOADER,
+)
+from foundation.devices.usb_classification import (
+    DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3576 as DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3576,
+)
+from foundation.devices.usb_classification import (
+    DEFAULT_ANDROID_USBIP_VID_PIDS as DEFAULT_ANDROID_USBIP_VID_PIDS,
+)
+from foundation.devices.usb_classification import (
+    VID_PID_RE as VID_PID_RE,
+)
+from foundation.devices.usb_classification import (
+    configured_usbip_vid_pids as configured_usbip_vid_pids,
+)
+from foundation.devices.usb_classification import (
+    normalize_usbip_vid_pids as normalize_usbip_vid_pids,
+)
 from foundation.tradefed.common_utils import strip_ansi_codes
 
 
-# Rockchip devices re-enumerate with different USB identities while crossing
-# ADB, bootloader Fastboot and Loader modes. Each mode has its own VID:PID:
-# Loader PID varies per SoC (see docs/architecture/adr/0005), so the default
-# list carries every known Loader PID — RK3576 enumerates as 2207:350e
-# ("USB download gadget"), RK3572 as 2207:351a.
-DEFAULT_ANDROID_USBIP_VID_PID_ADB = '2207:0006'        # ADB mode
-DEFAULT_ANDROID_USBIP_VID_PID_FASTBOOT = '18d1:4d00'   # Fastboot / download mode
-DEFAULT_ANDROID_USBIP_VID_PID_LOADER = '2207:351a'     # RockUSB Loader mode (RK3572)
-DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3576 = '2207:350e'  # RockUSB Loader mode (RK3576)
-DEFAULT_ANDROID_USBIP_VID_PIDS = (
-    DEFAULT_ANDROID_USBIP_VID_PID_ADB,
-    DEFAULT_ANDROID_USBIP_VID_PID_FASTBOOT,
-    DEFAULT_ANDROID_USBIP_VID_PID_LOADER,
-    DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3576,
-)
 ANDROID_USBIP_MARKERS = (
     'android',
     'adb',
@@ -32,27 +40,6 @@ ANDROID_USBIP_MARKERS = (
     'rockchip',
 )
 USBIPD_BUSID_RE = re.compile(r'^\d+(?:-\d+)+$')
-VID_PID_RE = re.compile(r'^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$')
-
-
-def normalize_usbip_vid_pids(value: str | Iterable[str] | None) -> tuple[str, ...]:
-    """Normalize one or more configured USB VID:PID values."""
-    if value is None:
-        return ()
-    raw_items = re.split(r'[,;\s]+', value) if isinstance(value, str) else value
-    normalized: list[str] = []
-    for item in raw_items:
-        candidate = str(item or '').strip().lower()
-        if VID_PID_RE.fullmatch(candidate) and candidate not in normalized:
-            normalized.append(candidate)
-    return tuple(normalized)
-
-
-def configured_usbip_vid_pids(config: dict[str, Any]) -> tuple[str, ...]:
-    """Resolve the configured Android USB modes or use the built-in defaults."""
-    if 'usbip_vid_pids' in config:
-        return normalize_usbip_vid_pids(config['usbip_vid_pids']) or DEFAULT_ANDROID_USBIP_VID_PIDS
-    return DEFAULT_ANDROID_USBIP_VID_PIDS
 
 
 def _iter_connected_lines(output: str) -> Iterator[str]:

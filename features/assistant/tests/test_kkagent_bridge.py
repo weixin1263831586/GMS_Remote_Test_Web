@@ -67,7 +67,7 @@ async def test_bridge_uses_isolated_config_plan_mode_and_an_empty_workspace(monk
     )()
     spawn = AsyncMock(return_value=process)
     monkeypatch.setattr(bridge, 'availability', lambda: {'available': True})
-    monkeypatch.setattr('features.kkagent.session.restricted_runtime', runtime)
+    monkeypatch.setattr('features.kkagent.runtime.restricted_runtime', runtime)
     monkeypatch.setattr(asyncio, 'create_subprocess_exec', spawn)
     result = await bridge.run_turn('测试', context='只查询')
     assert result.ok and result.text == 'ok'
@@ -102,9 +102,9 @@ async def test_timeout_retains_the_streamed_session_and_reaps_the_process(monkey
     process.wait = wait
     reap = AsyncMock()
     monkeypatch.setattr(bridge, 'availability', lambda: {'available': True})
-    monkeypatch.setattr('features.kkagent.session.restricted_runtime', runtime)
+    monkeypatch.setattr('features.kkagent.runtime.restricted_runtime', runtime)
     monkeypatch.setattr(asyncio, 'create_subprocess_exec', AsyncMock(return_value=process))
-    reap_target = 'features.kkagent.session.terminate_process_tree'
+    reap_target = 'foundation.agent_runtime.session.terminate_process_tree'
     monkeypatch.setattr(reap_target, reap)
     result = await bridge.run_turn('烧写固件', timeout_seconds=0.02)
     assert not result.ok and result.error_code == 'timeout'
@@ -121,7 +121,7 @@ async def test_bridge_deadline_also_bounds_policy_preparation(monkeypatch):
 
     spawn = AsyncMock()
     monkeypatch.setattr(bridge, 'availability', lambda: {'available': True})
-    monkeypatch.setattr('features.kkagent.session.restricted_runtime', runtime)
+    monkeypatch.setattr('features.kkagent.runtime.restricted_runtime', runtime)
     monkeypatch.setattr(asyncio, 'create_subprocess_exec', spawn)
     result = await bridge.run_turn('介绍下自己', timeout_seconds=0.01)
     assert not result.ok and result.error_code == 'timeout'
@@ -134,7 +134,7 @@ async def test_runtime_denies_native_tools_mcp_and_hooks_without_editing_host_co
     source.write_text('default_permission_mode = "yolo"\n')
     monkeypatch.setenv('GMS_ASSISTANT_KKAGENT_CONFIG', str(source))
     command = Mock(return_value=CommandResult(code=0))
-    monkeypatch.setattr('features.kkagent.sandbox.run_local_command', command)
+    monkeypatch.setattr('features.kkagent.runtime.run_local_command', command)
     async with restricted_runtime('kkagent', {}) as (config, directory):
         assert config.stat().st_mode & 0o777 == 0o600
         assert str(config.parent) != directory
@@ -173,8 +173,8 @@ async def test_headless_callback_preserves_session_and_reaps_before_runtime_clea
         finally:
             assert process.returncode == -15
 
-    monkeypatch.setattr('features.kkagent.session.restricted_runtime', runtime)
-    monkeypatch.setattr('features.kkagent.session.terminate_process_tree', reap)
+    monkeypatch.setattr('features.kkagent.runtime.restricted_runtime', runtime)
+    monkeypatch.setattr('foundation.agent_runtime.session.terminate_process_tree', reap)
     monkeypatch.setattr(asyncio, 'create_subprocess_exec', AsyncMock(return_value=process))
     lines = []
     result = await run_headless_turn('test', env={}, timeout_seconds=0.02, on_line=lines.append)
@@ -203,8 +203,8 @@ async def test_headless_stop_reaps_the_process_without_an_exit_code(monkeypatch,
         finally:
             assert process.returncode == -15
 
-    monkeypatch.setattr('features.kkagent.session.restricted_runtime', runtime)
-    monkeypatch.setattr('features.kkagent.session.terminate_process_tree', reap)
+    monkeypatch.setattr('features.kkagent.runtime.restricted_runtime', runtime)
+    monkeypatch.setattr('foundation.agent_runtime.session.terminate_process_tree', reap)
     monkeypatch.setattr(asyncio, 'create_subprocess_exec', AsyncMock(return_value=process))
     result = await run_headless_turn('test', env={}, timeout_seconds=5, stop=lambda: armed['stop'])
     assert result.error_code == 'interrupted'
@@ -239,8 +239,8 @@ async def test_headless_stop_with_unconfirmed_subprocess_exit_reports_stop_uncon
     async def runtime(*_args):
         yield tmp_path / 'config.toml', str(tmp_path)
 
-    monkeypatch.setattr('features.kkagent.session.restricted_runtime', runtime)
-    monkeypatch.setattr('features.kkagent.session.terminate_process_tree', reap_unconfirmed)
+    monkeypatch.setattr('features.kkagent.runtime.restricted_runtime', runtime)
+    monkeypatch.setattr('foundation.agent_runtime.session.terminate_process_tree', reap_unconfirmed)
     monkeypatch.setattr(asyncio, 'create_subprocess_exec', AsyncMock(return_value=process))
     trigger = asyncio.create_task(poll_trigger())
     try:
@@ -267,7 +267,7 @@ async def test_runtime_fails_closed_when_a_policy_setting_is_rejected(tmp_path, 
     source = tmp_path / 'operator.toml'
     source.write_text('default_permission_mode = "yolo"\n')
     monkeypatch.setenv('GMS_ASSISTANT_KKAGENT_CONFIG', str(source))
-    monkeypatch.setattr('features.kkagent.sandbox.run_local_command', Mock(return_value=CommandResult(code=1)))
+    monkeypatch.setattr('features.kkagent.runtime.run_local_command', Mock(return_value=CommandResult(code=1)))
     with pytest.raises(RuntimeError, match='隔离工具策略'):
         async with restricted_runtime('kkagent', {}):
             pytest.fail('must not run the model with an incomplete policy')
@@ -406,7 +406,7 @@ def _install_fake_cli(monkeypatch, tmp_path, body):
     cli = tmp_path / 'kkagent'
     cli.write_text(body)
     cli.chmod(0o755)
-    monkeypatch.setattr('features.kkagent.session.KKAGENT_BINARY', str(cli))
+    monkeypatch.setattr('features.kkagent.runtime.KKAGENT_BINARY', str(cli))
     monkeypatch.setattr(bridge, 'availability', lambda: {'available': True})
     # 隔离运行时需要一份操作者模型配置
     monkeypatch.setenv('GMS_ASSISTANT_KKAGENT_CONFIG', str(tmp_path / 'operator.toml'))

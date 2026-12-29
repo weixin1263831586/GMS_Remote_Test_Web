@@ -17,13 +17,13 @@ from urllib.parse import urljoin, urlparse
 
 import aiohttp
 
+from foundation.config.paths import sanitize_owner_id
 from foundation.config.private import write_atomic_bytes
 from foundation.net.outbound_aiohttp import create_async_http_session
 from foundation.observability.log_setup import call_in_context
 from foundation.observability.timestamps import utc_iso
 from foundation.task_runtime.tasks import start_background_task
 
-from ..users import sanitize_owner_id
 from . import refresh as _refresh
 from . import service as _evidence
 from .archives import extract_system_archive_text, extract_zip_derived_text

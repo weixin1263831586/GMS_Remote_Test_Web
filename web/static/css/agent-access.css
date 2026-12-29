@@ -130,8 +130,12 @@
 
 
 
-#agent-sdk-add-probe-result {
-    margin-top: 12px;
+.sdk-probe-result {
+    flex: 0 0 auto;
+    width: 100%;
+    min-height: var(--ui-control-height-dense);
+    padding: var(--ui-status-padding-block) var(--ui-spacing-sm);
+    white-space: normal;
 }
 
 #agent-sdk-add-probe-text {
@@ -153,6 +157,12 @@
     margin-inline-start: auto;
 }
 
+.agent-sdk-inline-hint {
+    margin-left: var(--ui-spacing-sm);
+    color: var(--text-secondary);
+    font-weight: 400;
+}
+
 .agent-sdk-path-list {
     display: flex;
     flex-direction: column;
@@ -168,7 +178,7 @@
 
 .agent-sdk-path-item {
     display: grid;
-    grid-template-columns: var(--ui-choice-size) auto minmax(0, 1fr);
+    grid-template-columns: var(--ui-choice-size) auto minmax(0, 1fr) auto;
     gap: var(--ui-control-icon-gap);
     align-items: center;
     min-width: 0;
@@ -184,11 +194,28 @@
     background: color-mix(in srgb, var(--primary-color) 6%, transparent);
 }
 
+.agent-sdk-path-item.is-configured {
+    opacity: .56;
+    cursor: not-allowed;
+}
+
+.agent-sdk-path-item.is-configured input {
+    cursor: not-allowed;
+}
+
 .agent-sdk-path-kind {
     padding: 1px 7px;
     border-radius: var(--ui-radius-pill);
     background: var(--lighter-bg);
     color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.agent-sdk-path-status {
+    padding: 1px 7px;
+    border-radius: var(--ui-radius-pill);
+    background: color-mix(in srgb, var(--success-color) 14%, transparent);
+    color: var(--success-color);
     white-space: nowrap;
 }
 

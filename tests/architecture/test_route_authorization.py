@@ -715,6 +715,90 @@ class OwnerIdentityTaintCheckTests(unittest.TestCase):
             f"principal_owner_id(request)/.resource_owner_id: {offenders}",
         )
 
+    def test_username_never_used_as_transfer_or_owner_partition_key(self):
+        """Display ``.username`` (e.g. ``agent:<name>``) must never key ownership or transfers.
+
+        Two accounts can create Agent Tokens with identical display names; using
+        ``f"user:{user.username}"`` or assigning ``owner_id=principal.username``
+        causes cross-account collisions. Always use ``transfer_owner_id(request)``
+        or ``principal.resource_owner_id`` (ADR 0010).
+        """
+        owner_targets = {"owner_id", "transfer_owner"}
+        offenders: list[tuple[str, int, str]] = []
+
+        def _is_principal_username(expr: ast.AST) -> bool:
+            return (
+                isinstance(expr, ast.Attribute)
+                and expr.attr == "username"
+                and isinstance(expr.value, ast.Name)
+                and expr.value.id in _PRINCIPAL_RECEIVERS
+            )
+
+        for base in ("features", "foundation", "bootstrap", "worker"):
+            for path in sorted((ROOT / base).rglob("*.py")):
+                relative = str(path.relative_to(ROOT))
+                if "/tests/" in relative or "__pycache__" in relative:
+                    continue
+                if any(relative.startswith(p) for p in self._PRINCIPAL_ID_PIPELINES):
+                    continue
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.JoinedStr):
+                        has_user_prefix = any(
+                            isinstance(v, ast.Constant)
+                            and isinstance(v.value, str)
+                            and "user:" in v.value
+                            for v in node.values
+                        )
+                        has_username = any(
+                            isinstance(v, ast.FormattedValue)
+                            and _is_principal_username(v.value)
+                            for v in node.values
+                        )
+                        if has_user_prefix and has_username:
+                            offenders.append((relative, node.lineno, "f'user:{principal.username}'"))
+                    elif isinstance(node, ast.Assign):
+                        if any(isinstance(t, ast.Name) and t.id in owner_targets for t in node.targets):
+                            if any(_is_principal_username(sub) for sub in ast.walk(node.value)):
+                                offenders.append((relative, node.lineno, "owner assignment from .username"))
+                    elif isinstance(node, ast.Call):
+                        for kw in node.keywords:
+                            if kw.arg in owner_targets and _is_principal_username(kw.value):
+                                offenders.append((relative, node.lineno, f"{kw.arg}=principal.username"))
+
+        self.assertEqual(
+            offenders,
+            [],
+            "principal.username must never be used as an owner or transfer partition key "
+            f"(use transfer_owner_id(request) or principal.resource_owner_id): {offenders}",
+        )
+
+    def test_private_owner_modules_use_require_owner_id_not_sanitize_owner_id(self):
+        """Account-private storage modules must use ``require_owner_id``, never ``sanitize_owner_id``."""
+        guarded_files = (
+            "features/redmine/users.py",
+            "features/users/storage_paths.py",
+            "features/assistant/owner_preferences.py",
+            "features/knowledge/api.py",
+        )
+        offenders: list[tuple[str, int]] = []
+        for relative in guarded_files:
+            path = ROOT / relative
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Name) and node.id == "sanitize_owner_id":
+                    offenders.append((relative, node.lineno))
+                elif isinstance(node, ast.ImportFrom) and any(
+                    alias.name == "sanitize_owner_id" for alias in node.names
+                ):
+                    offenders.append((relative, node.lineno))
+        self.assertEqual(
+            offenders,
+            [],
+            "account-private storage paths must use foundation.config.paths.require_owner_id "
+            f"instead of sanitize_owner_id: {offenders}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -165,9 +165,16 @@ async def test_sdk_sources_lists_registered_providers_without_paths(monkeypatch)
         "ssh_username": "hcq",
         "repo_root": "/srv/aosp",
     }])
-    monkeypatch.setattr(sdk, "source_registry", lambda: SimpleNamespace(list_sources=listed))
+    seen_owners = []
+
+    def fake_registry(owner_id=None):
+        seen_owners.append(owner_id)
+        return SimpleNamespace(list_sources=listed)
+
+    monkeypatch.setattr(sdk, "source_registry", fake_registry)
     result = await ActionExecutor().execute({}, request, "sdk_sources", {})
     assert result.success
+    assert seen_owners == ["owner"]
     assert result.data["sources"][0]["source_id"] == "7_Android17_1017"
     assert "repo_root" not in result.data["sources"][0]
     assert "7_Android17_1017" in result.formatted_text
@@ -185,7 +192,10 @@ async def test_sdk_sources_reports_an_empty_registry(monkeypatch):
         id="owner", username="owner", role="user", display_name="owner",
     )
     listed = Mock(return_value=[])
-    monkeypatch.setattr(sdk, "source_registry", lambda: SimpleNamespace(list_sources=listed))
+    monkeypatch.setattr(
+        sdk, "source_registry",
+        lambda owner_id=None: SimpleNamespace(list_sources=listed),
+    )
     result = await ActionExecutor().execute({}, request, "sdk_sources", {})
     assert result.success
     assert result.data["sources"] == []
@@ -202,7 +212,10 @@ async def test_sdk_sources_keeps_the_scope_gate(monkeypatch):
         extra_permissions=frozenset({"devices.read"}),
     )
     listed = Mock(side_effect=AssertionError("must not list sources before sdk.read"))
-    monkeypatch.setattr(sdk, "source_registry", lambda: SimpleNamespace(list_sources=listed))
+    monkeypatch.setattr(
+        sdk, "source_registry",
+        lambda owner_id=None: SimpleNamespace(list_sources=listed),
+    )
     result = await ActionExecutor().execute({}, request, "sdk_sources", {})
     assert result.success is False
     assert result.data["status_code"] == 403

@@ -397,6 +397,7 @@ const _testResultsView = {
     cached: false,
     pickerMode: false,
     cacheKey: '',
+    selectedCompareDirs: [],
 };
 let _testResultsMultiSelect = null;
 
@@ -421,11 +422,57 @@ function _ensureTestResultsMultiSelect() {
 // 选择器模式状态：由自动化向导等调用方打开「测试结果列表」弹框选择报告时启用。
 let _testResultsPicker = null;
 
+function _updateTestResultsCompareButton() {
+    const btn = $('test-results-compare-btn');
+    if (!btn) return;
+    const isPicker = Boolean(_testResultsPicker);
+    btn.hidden = isPicker;
+    if (isPicker) return;
+    const count = _testResultsView.selectedCompareDirs.length;
+    btn.disabled = count !== 2;
+    btn.classList.toggle('btn-primary', count === 2);
+    btn.textContent = count > 0 ? `对比报告 (${count}/2)` : '对比报告';
+}
+
+function _syncTestResultsCompareSelection() {
+    const selected = new Set(_testResultsView.selectedCompareDirs);
+    const tbody = $('test-results-tbody');
+    if (tbody) {
+        tbody.querySelectorAll('tr.test-results-row').forEach(row => {
+            const dir = row.dataset.resultDir || '';
+            const isChecked = Boolean(dir && selected.has(dir));
+            row.classList.toggle('is-compare-selected', isChecked);
+            row.setAttribute('aria-selected', isChecked ? 'true' : 'false');
+        });
+    }
+    _updateTestResultsCompareButton();
+}
+
+function _toggleTestResultCompareDir(dir) {
+    if (!dir) {
+        showToast('该结果没有结果目录信息', 'warning');
+        return;
+    }
+    const list = _testResultsView.selectedCompareDirs;
+    const idx = list.indexOf(dir);
+    if (idx >= 0) {
+        list.splice(idx, 1);
+    } else {
+        if (list.length >= 2) {
+            list.shift();
+        }
+        list.push(dir);
+    }
+    _syncTestResultsCompareSelection();
+}
+
 function _resetTestResultsFilters() {
     _testResultsView.plan = [];
     _testResultsView.project = [];
+    _testResultsView.selectedCompareDirs = [];
     _testResultsMultiSelect?.clear('test-results-filter-plan');
     _testResultsMultiSelect?.clear('test-results-filter-project');
+    _updateTestResultsCompareButton();
 }
 
 function _syncMultiSelectOptions(multiSelect, buttonId, defaultLabel, countsMap, emptyCount = 0) {
@@ -502,7 +549,7 @@ function _filterTestResults(results) {
 function _updateTestResultsStatus(totalCount, filteredCount) {
     const statusEl = $('test-results-modal-status');
     if (!statusEl) return;
-    const actionHint = _testResultsView.pickerMode ? '点击某一行选择该测试报告' : '点击行跳转目录';
+    const actionHint = _testResultsView.pickerMode ? '点击某一行选择该测试报告' : '单击选中对比 · 双击跳转目录';
     const cacheTag = _testResultsView.cached ? ' · 缓存' : '';
     const hasFilter = Boolean(
         (Array.isArray(_testResultsView.plan) && _testResultsView.plan.length > 0)
@@ -785,6 +832,13 @@ function renderTestResults(results, columns, options = {}) {
         }
     }
 
+    const pickerMode = Boolean(_testResultsPicker);
+    const validDirs = new Set(allResults.map(r => String(r?.result_directory || '')).filter(Boolean));
+    _testResultsView.selectedCompareDirs = pickerMode
+        ? []
+        : _testResultsView.selectedCompareDirs.filter(dir => validDirs.has(dir));
+    _updateTestResultsCompareButton();
+
     // 按实际返回的列分配宽度：目录、Test Plan、设备及产品标识优先，避免 gts-interactive 与 Warning 表头折行。
     const columnWeights = new Map([
         ['session', 72], ['pass', 72], ['fail', 72], ['warning', 90],
@@ -813,13 +867,19 @@ function renderTestResults(results, columns, options = {}) {
         </table>
     `;
 
-    const pickerMode = Boolean(_testResultsPicker);
+    const selectedSet = new Set(_testResultsView.selectedCompareDirs);
     const tbody = $('test-results-tbody');
     filteredResults.forEach(r => {
         const tr = document.createElement('tr');
-        tr.className = 'test-results-row';
-        tr.title = r.result_directory
-            ? (pickerMode ? `选择测试报告 ${r.result_directory}` : `跳转到目录 results/${r.result_directory}`)
+        const dir = String(r?.result_directory || '');
+        const isSelected = Boolean(!pickerMode && dir && selectedSet.has(dir));
+        tr.className = isSelected ? 'test-results-row is-compare-selected' : 'test-results-row';
+        tr.dataset.resultDir = dir;
+        if (!pickerMode) {
+            tr.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+        }
+        tr.title = dir
+            ? (pickerMode ? `选择测试报告 ${dir}` : `单击选中对比，双击跳转到 results/${dir}`)
             : '无结果目录';
 
         const cells = cols.map(name => {
@@ -833,20 +893,25 @@ function renderTestResults(results, columns, options = {}) {
 
         tr.addEventListener('click', () => {
             if (_testResultsPicker) {
-                const dir = r && r.result_directory;
-                if (!dir) {
+                const pickedDir = r && r.result_directory;
+                if (!pickedDir) {
                     showToast('该结果没有结果目录信息', 'warning');
                     return;
                 }
                 const activePicker = _testResultsPicker;
                 closeTestResultsModal();
                 if (!activePicker.signal?.aborted && (!activePicker.isCurrent || activePicker.isCurrent())) {
-                    activePicker.onSelect(dir, r);
+                    activePicker.onSelect(pickedDir, r);
                 }
                 return;
             }
-            runSuiteBrowserAction(() => jumpToResultDirectory(r));
+            _toggleTestResultCompareDir(dir);
         });
+        if (!pickerMode) {
+            tr.addEventListener('dblclick', () => {
+                runSuiteBrowserAction(() => jumpToResultDirectory(r));
+            });
+        }
         tbody.appendChild(tr);
     });
 }
@@ -921,3 +986,678 @@ async function jumpToResultDirectory(result) {
     setSuiteBrowserHighlightedPath(relPath);
     showToast(`已跳转到 ${relPath}`, 'success');
 }
+
+// ==================== 失败报告对比 (BCompare 风格 · test_result_failures_suite.html) ====================
+
+const _reportCompareState = {
+    suitePath: '',
+    workerId: '',
+    reports: [],
+    resultsMetaByDir: new Map(),
+    activeTab: 'diff',
+    activeDiffIndex: -1,
+    diff: null,
+    controller: null,
+    htmlCache: new Map(),
+};
+
+function setReportCompareStatus(message, kind = 'info') {
+    const status = $('report-compare-status');
+    if (!status) return;
+    if (!message) {
+        status.hidden = true;
+        status.textContent = '';
+        delete status.dataset.modalStatus;
+        return;
+    }
+    status.hidden = false;
+    status.dataset.modalStatus = ['error', 'success'].includes(kind) ? kind : 'info';
+    status.textContent = message;
+}
+
+function parseTradefedModuleHeader(rawText) {
+    const normalized = String(rawText || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!normalized) return { abi: '', module: '未分类模块' };
+    const match = normalized.match(/^(arm64-v8a|armeabi-v7a|x86_64|x86|riscv64)\s+(.+)$/i);
+    if (match) {
+        return { abi: match[1], module: match[2].trim() };
+    }
+    return { abi: '', module: normalized };
+}
+
+function parseFailuresSuiteHtml(htmlText) {
+    const doc = new DOMParser().parseFromString(String(htmlText || ''), 'text/html');
+    const entries = new Map();
+    const tables = Array.from(doc.querySelectorAll('table.testdetails'));
+    const containers = tables.length ? tables : [doc];
+
+    for (const container of containers) {
+        let currentAbi = '';
+        let currentModule = '未分类模块';
+        const rows = container.querySelectorAll('tr');
+        for (const row of rows) {
+            const moduleCell = row.querySelector('td.module, th.module');
+            if (moduleCell) {
+                const parsed = parseTradefedModuleHeader(moduleCell.textContent);
+                currentAbi = parsed.abi;
+                currentModule = parsed.module;
+                continue;
+            }
+            const nameCell = row.querySelector('td.testname');
+            if (!nameCell) continue;
+            const testName = String(nameCell.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!testName) continue;
+            const resultCell = row.querySelector('td.failed, td.fail, td.testresult');
+            const result = String(resultCell?.textContent || 'fail').replace(/\s+/g, ' ').trim() || 'fail';
+            const detailsEl = row.querySelector('td.failuredetails .details, .details, td.failuredetails');
+            const details = String(detailsEl?.textContent || '').replace(/\r\n/g, '\n').trim();
+            const key = `${currentAbi}|${currentModule}|${testName}`;
+            if (!entries.has(key)) {
+                entries.set(key, {
+                    key,
+                    abi: currentAbi,
+                    module: currentModule,
+                    testName,
+                    result,
+                    details,
+                });
+            }
+        }
+    }
+    return entries;
+}
+
+function normalizeFailureDetailsForDiff(text) {
+    return String(text || '').replace(/\s+/g, ' ').trim();
+}
+
+function diffFailureMaps(baseMap, targetMap, baseName, targetName) {
+    const fixed = [];
+    const added = [];
+    const persisted = [];
+
+    for (const [key, item] of baseMap.entries()) {
+        const next = targetMap.get(key);
+        if (!next) {
+            fixed.push({
+                ...item,
+                status: 'fixed',
+                diffKind: 'fixed',
+                isDiff: true,
+                baseDetails: item.details,
+                targetDetails: '',
+                detailsChanged: false,
+            });
+        } else {
+            const detailsChanged = normalizeFailureDetailsForDiff(item.details)
+                !== normalizeFailureDetailsForDiff(next.details);
+            persisted.push({
+                ...next,
+                status: 'persisted',
+                diffKind: detailsChanged ? 'changed' : 'same',
+                isDiff: detailsChanged,
+                baseDetails: item.details,
+                targetDetails: next.details,
+                detailsChanged,
+            });
+        }
+    }
+    for (const [key, item] of targetMap.entries()) {
+        if (!baseMap.has(key)) {
+            added.push({
+                ...item,
+                status: 'added',
+                diffKind: 'added',
+                isDiff: true,
+                baseDetails: '',
+                targetDetails: item.details,
+                detailsChanged: false,
+            });
+        }
+    }
+
+    const byOrder = (a, b) =>
+        a.module.localeCompare(b.module)
+        || a.abi.localeCompare(b.abi)
+        || a.testName.localeCompare(b.testName);
+    fixed.sort(byOrder);
+    added.sort(byOrder);
+    persisted.sort(byOrder);
+
+    const diffOnly = [...fixed, ...added, ...persisted.filter(item => item.detailsChanged)].sort(byOrder);
+    const all = [...fixed, ...added, ...persisted].sort(byOrder);
+
+    return {
+        baseName,
+        targetName,
+        baseCount: baseMap.size,
+        targetCount: targetMap.size,
+        fixed,
+        added,
+        persisted,
+        diff: diffOnly,
+        all,
+    };
+}
+
+function formatReportCompareMeta(dirName, parsedFailCount) {
+    const meta = _reportCompareState.resultsMetaByDir.get(dirName);
+    const parts = [];
+    if (meta) {
+        if (meta.project) parts.push(String(meta.project));
+        if (meta.build_id) parts.push(String(meta.build_id));
+        if (meta.test_plan) parts.push(String(meta.test_plan));
+    }
+    if (typeof parsedFailCount === 'number') {
+        parts.push(`失败 ${parsedFailCount} 项`);
+    } else if (meta && meta.fail !== undefined && meta.fail !== null) {
+        parts.push(`Fail ${meta.fail}`);
+    }
+    return parts.join(' · ');
+}
+
+function updateReportComparePaneMetas(baseName, targetName, diff) {
+    const baseMetaEl = $('report-compare-base-meta');
+    const targetMetaEl = $('report-compare-target-meta');
+    if (baseMetaEl) {
+        baseMetaEl.textContent = baseName
+            ? formatReportCompareMeta(baseName, diff ? diff.baseCount : undefined)
+            : '';
+    }
+    if (targetMetaEl) {
+        targetMetaEl.textContent = targetName
+            ? formatReportCompareMeta(targetName, diff ? diff.targetCount : undefined)
+            : '';
+    }
+}
+
+async function fetchSuiteReportFoldersForCompare(suitePath, workerId) {
+    const isRemote = Boolean(workerId && !isLocalWorkspaceWorker(workerId));
+    const params = new URLSearchParams({ suite_path: suitePath, path: 'results' });
+    if (isRemote) params.set('worker_id', workerId);
+    const endpoint = isRemote ? '/api/cluster/suites/files' : '/api/test/suites/files';
+    const payload = await apiCall(`${endpoint}?${params.toString()}`, 'GET', null, { silentToast: true });
+    return (payload.data?.items || [])
+        .filter(item => item.type === 'directory' && tradefedResultFolderName(item.name))
+        .map(item => item.name)
+        .sort((left, right) => right.localeCompare(left));
+}
+
+async function fetchReportFailuresHtml(suitePath, workerId, reportName, signal) {
+    const cacheKey = `${workerId || 'local'}::${suitePath}::${reportName}`;
+    if (_reportCompareState.htmlCache.has(cacheKey)) {
+        return _reportCompareState.htmlCache.get(cacheKey);
+    }
+    const isRemote = Boolean(workerId && !isLocalWorkspaceWorker(workerId));
+    const relPath = `results/${reportName}/test_result_failures_suite.html`;
+    const params = new URLSearchParams({
+        suite_path: suitePath,
+        path: relPath,
+        inline: 'true',
+    });
+    if (isRemote) params.set('worker_id', workerId);
+    const endpoint = isRemote ? '/api/cluster/suites/download' : '/api/test/suites/download';
+    const resp = await window.GmsApi.requestRaw(`${endpoint}?${buildReadablePathQuery(params)}`, { signal });
+    if (!resp.ok) {
+        if (resp.status === 404) {
+            throw new Error(`报告 ${reportName} 中未找到 test_result_failures_suite.html`);
+        }
+        throw new Error(`读取报告 ${reportName} 失败（HTTP ${resp.status}）`);
+    }
+    const html = await resp.text();
+    _reportCompareState.htmlCache.set(cacheKey, html);
+    return html;
+}
+
+function updateReportCompareTabCounters(diff) {
+    const counts = {
+        diff: diff ? diff.diff.length : 0,
+        fixed: diff ? diff.fixed.length : 0,
+        added: diff ? diff.added.length : 0,
+        persisted: diff ? diff.persisted.length : 0,
+        all: diff ? diff.all.length : 0,
+    };
+    for (const [key, value] of Object.entries(counts)) {
+        const el = $(`report-compare-count-${key}`);
+        if (el) el.textContent = String(value);
+    }
+    const stats = $('report-compare-stats');
+    if (stats) {
+        stats.textContent = diff ? `左 ${diff.baseCount} → 右 ${diff.targetCount}` : '';
+    }
+}
+
+function updateReportCompareNavState() {
+    const listEl = $('report-compare-list');
+    const diffRows = listEl ? Array.from(listEl.querySelectorAll('.bcompare-row[data-is-diff="true"]')) : [];
+    const total = diffRows.length;
+    const prevBtn = $('report-compare-prev');
+    const nextBtn = $('report-compare-next');
+    const posEl = $('report-compare-nav-pos');
+    if (prevBtn) prevBtn.disabled = total === 0;
+    if (nextBtn) nextBtn.disabled = total === 0;
+    if (posEl) {
+        if (total === 0) {
+            posEl.textContent = '';
+        } else if (_reportCompareState.activeDiffIndex >= 0 && _reportCompareState.activeDiffIndex < total) {
+            posEl.textContent = `${_reportCompareState.activeDiffIndex + 1} / ${total}`;
+        } else {
+            posEl.textContent = `共 ${total} 处差异`;
+        }
+    }
+}
+
+window.navigateReportCompareDiff = function navigateReportCompareDiff(delta) {
+    const listEl = $('report-compare-list');
+    if (!listEl) return;
+    const diffRows = Array.from(listEl.querySelectorAll('.bcompare-row[data-is-diff="true"]'));
+    if (!diffRows.length) return;
+
+    const step = Number(delta) < 0 ? -1 : 1;
+    let nextIdx = _reportCompareState.activeDiffIndex + step;
+    if (nextIdx < 0) nextIdx = diffRows.length - 1;
+    if (nextIdx >= diffRows.length) nextIdx = 0;
+
+    listEl.querySelectorAll('.bcompare-row.is-active-diff').forEach(el => el.classList.remove('is-active-diff'));
+    const targetRow = diffRows[nextIdx];
+    const parentDetails = targetRow.closest('details.bcompare-module');
+    if (parentDetails && !parentDetails.open) parentDetails.open = true;
+    targetRow.classList.add('is-active-diff');
+    targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    _reportCompareState.activeDiffIndex = nextIdx;
+    updateReportCompareNavState();
+};
+
+window.setReportCompareTab = function setReportCompareTab(tab) {
+    const valid = ['diff', 'fixed', 'added', 'persisted', 'all'].includes(tab) ? tab : 'diff';
+    _reportCompareState.activeTab = valid;
+    _reportCompareState.activeDiffIndex = -1;
+    const buttons = document.querySelectorAll('#report-compare-tabs [data-compare-tab]');
+    buttons.forEach(btn => {
+        const active = btn.dataset.compareTab === valid;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    window.renderReportCompareView();
+};
+
+function renderBCompareCellSide(side, item) {
+    const isLeft = side === 'left';
+    const hasContent = isLeft ? item.status !== 'added' : item.status !== 'fixed';
+    if (!hasContent) {
+        const label = isLeft ? '左侧无此失败' : '已解决（右侧无此失败）';
+        return `<div class="bcompare-cell bcompare-cell--empty"><span class="bcompare-empty-label" data-ui-type-size="compact">${label}</span></div>`;
+    }
+    const cellCls = item.diffKind === 'fixed'
+        ? 'bcompare-cell--fixed'
+        : (item.diffKind === 'added'
+            ? 'bcompare-cell--added'
+            : (item.diffKind === 'changed' ? 'bcompare-cell--changed' : ''));
+    const detailText = isLeft ? item.baseDetails : item.targetDetails;
+    const detailHtml = detailText
+        ? `<pre class="bcompare-detail" data-ui-type-size="compact">${escapeHtml(detailText)}</pre>`
+        : '';
+    return `
+        <div class="bcompare-cell ${cellCls}">
+            <div class="bcompare-test-head">
+                <code class="bcompare-test-name" data-ui-type-size="small">${escapeHtml(item.testName)}</code>
+            </div>
+            ${detailHtml}
+        </div>
+    `;
+}
+
+window.renderReportCompareView = function renderReportCompareView() {
+    const listEl = $('report-compare-list');
+    if (!listEl) return;
+    _reportCompareState.activeDiffIndex = -1;
+    const diff = _reportCompareState.diff;
+    if (!diff) {
+        listEl.innerHTML = '<div class="ui-empty-state">请选择两份报告开始对比</div>';
+        updateReportCompareNavState();
+        return;
+    }
+
+    const keyword = String($('report-compare-filter')?.value || '').trim().toLowerCase();
+    const sourceItems = diff[_reportCompareState.activeTab] || [];
+    const filtered = keyword
+        ? sourceItems.filter(item =>
+            item.module.toLowerCase().includes(keyword)
+            || item.abi.toLowerCase().includes(keyword)
+            || item.testName.toLowerCase().includes(keyword)
+            || item.baseDetails.toLowerCase().includes(keyword)
+            || item.targetDetails.toLowerCase().includes(keyword)
+        )
+        : sourceItems;
+
+    if (!filtered.length) {
+        const emptyMessages = {
+            diff: '两份报告的失败项完全一致（可切换到「全部」查看全部仍失败项）',
+            fixed: '相对左侧基准报告，暂无已解决的失败用例',
+            added: '相对左侧基准报告，暂无新增失败用例',
+            persisted: '两份报告之间没有持续失败的用例',
+            all: '两份报告均无失败用例',
+        };
+        listEl.innerHTML = `<div class="ui-empty-state">${
+            keyword ? '没有匹配筛选条件的用例' : (emptyMessages[_reportCompareState.activeTab] || '暂无数据')
+        }</div>`;
+        updateReportCompareNavState();
+        return;
+    }
+
+    const groups = new Map();
+    for (const item of filtered) {
+        const groupKey = `${item.abi}|${item.module}`;
+        if (!groups.has(groupKey)) {
+            groups.set(groupKey, { abi: item.abi, module: item.module, items: [] });
+        }
+        groups.get(groupKey).items.push(item);
+    }
+
+    const gutterMeta = {
+        fixed: { glyph: '✓', cls: 'bcompare-gutter--fixed', title: '已解决（左侧失败 → 右侧通过）' },
+        added: { glyph: '+', cls: 'bcompare-gutter--added', title: '新增失败（左侧无 → 右侧失败）' },
+        changed: { glyph: '≠', cls: 'bcompare-gutter--changed', title: '仍失败（错误信息有变化）' },
+        same: { glyph: '=', cls: '', title: '仍失败（报错相同）' },
+    };
+
+    const fragment = document.createDocumentFragment();
+    for (const group of groups.values()) {
+        const detailsEl = document.createElement('details');
+        detailsEl.className = 'bcompare-module';
+        detailsEl.open = true;
+
+        const leftCount = group.items.filter(i => i.status !== 'added').length;
+        const rightCount = group.items.filter(i => i.status !== 'fixed').length;
+        const fixedCnt = group.items.filter(i => i.status === 'fixed').length;
+        const addedCnt = group.items.filter(i => i.status === 'added').length;
+        const changedCnt = group.items.filter(i => i.diffKind === 'changed').length;
+
+        const modGutter = fixedCnt && !addedCnt && rightCount === 0
+            ? gutterMeta.fixed
+            : (addedCnt && !fixedCnt && leftCount === 0
+                ? gutterMeta.added
+                : ((fixedCnt || addedCnt || changedCnt) ? gutterMeta.changed : gutterMeta.same));
+
+        const abiTag = group.abi
+            ? `<span class="report-compare-badge report-compare-badge--abi" data-ui-type-size="compact">${escapeHtml(group.abi)}</span>`
+            : '';
+
+        const summary = document.createElement('summary');
+        summary.className = 'bcompare-module-head';
+        summary.innerHTML = `
+            <div class="bcompare-module-side${leftCount === 0 ? ' is-empty' : ''}">
+                <span class="bcompare-module-title" data-ui-type-weight="semibold">${leftCount > 0 ? `${abiTag}<span>${escapeHtml(group.module)}</span>` : '<span>—</span>'}</span>
+                ${leftCount > 0 ? `<span class="report-compare-badge report-compare-badge--abi" data-ui-type-size="compact">${leftCount} 项</span>` : ''}
+            </div>
+            <div class="bcompare-gutter ${modGutter.cls}" title="${escapeHtml(modGutter.title)}" data-ui-type-weight="semibold">${modGutter.glyph}</div>
+            <div class="bcompare-module-side${rightCount === 0 ? ' is-empty' : ''}">
+                <span class="bcompare-module-title" data-ui-type-weight="semibold">${rightCount > 0 ? `${abiTag}<span>${escapeHtml(group.module)}</span>` : '<span>已全部解决</span>'}</span>
+                ${rightCount > 0 ? `<span class="report-compare-badge report-compare-badge--abi" data-ui-type-size="compact">${rightCount} 项</span>` : ''}
+            </div>
+        `;
+        detailsEl.appendChild(summary);
+
+        const rowsWrap = document.createElement('div');
+        rowsWrap.className = 'bcompare-rows';
+        for (const item of group.items) {
+            const row = document.createElement('div');
+            row.className = 'bcompare-row';
+            row.dataset.diffKind = item.diffKind;
+            row.dataset.isDiff = item.isDiff ? 'true' : 'false';
+            const g = gutterMeta[item.diffKind] || gutterMeta.same;
+            row.innerHTML = `
+                ${renderBCompareCellSide('left', item)}
+                <div class="bcompare-gutter ${g.cls}" title="${escapeHtml(g.title)}" data-ui-type-weight="semibold">${g.glyph}</div>
+                ${renderBCompareCellSide('right', item)}
+            `;
+            row.addEventListener('click', () => {
+                listEl.querySelectorAll('.bcompare-row.is-active-diff').forEach(el => el.classList.remove('is-active-diff'));
+                row.classList.add('is-active-diff');
+                const diffRows = Array.from(listEl.querySelectorAll('.bcompare-row[data-is-diff="true"]'));
+                const idx = diffRows.indexOf(row);
+                if (idx >= 0) {
+                    _reportCompareState.activeDiffIndex = idx;
+                    updateReportCompareNavState();
+                }
+            });
+            rowsWrap.appendChild(row);
+        }
+        detailsEl.appendChild(rowsWrap);
+        fragment.appendChild(detailsEl);
+    }
+
+    listEl.replaceChildren(fragment);
+    updateReportCompareNavState();
+};
+
+window.runReportCompare = async function runReportCompare(options = {}) {
+    const baseName = $('report-compare-base')?.value || '';
+    const targetName = $('report-compare-target')?.value || '';
+    const listEl = $('report-compare-list');
+    updateReportComparePaneMetas(baseName, targetName, null);
+    if (!baseName || !targetName) {
+        setReportCompareStatus('请先选择两份报告', 'info');
+        return;
+    }
+    if (baseName === targetName) {
+        _reportCompareState.diff = null;
+        updateReportCompareTabCounters(null);
+        setReportCompareStatus('左侧基准报告与右侧目标报告相同，请选择不同的报告进行对比', 'error');
+        if (listEl) listEl.innerHTML = '<div class="ui-empty-state">请选择两份不同的报告</div>';
+        updateReportCompareNavState();
+        return;
+    }
+
+    _reportCompareState.controller?.abort();
+    const controller = new AbortController();
+    _reportCompareState.controller = controller;
+    setReportCompareStatus(`正在读取并对比 ${baseName} 与 ${targetName} 的 test_result_failures_suite.html...`, 'info');
+    if (listEl) listEl.innerHTML = '<div class="ui-empty-state">正在解析失败报告...</div>';
+
+    try {
+        const [baseHtml, targetHtml] = await Promise.all([
+            fetchReportFailuresHtml(_reportCompareState.suitePath, _reportCompareState.workerId, baseName, controller.signal),
+            fetchReportFailuresHtml(_reportCompareState.suitePath, _reportCompareState.workerId, targetName, controller.signal),
+        ]);
+        if (controller.signal.aborted) return;
+
+        const baseMap = parseFailuresSuiteHtml(baseHtml);
+        const targetMap = parseFailuresSuiteHtml(targetHtml);
+        const diff = diffFailureMaps(baseMap, targetMap, baseName, targetName);
+        _reportCompareState.diff = diff;
+        updateReportCompareTabCounters(diff);
+        updateReportComparePaneMetas(baseName, targetName, diff);
+        setReportCompareStatus('', 'info');
+        if (options.autoPickTab) {
+            window.setReportCompareTab(diff.diff.length > 0 ? 'diff' : 'all');
+        } else {
+            window.renderReportCompareView();
+        }
+    } catch (error) {
+        if (controller.signal.aborted || error?.name === 'AbortError') return;
+        _reportCompareState.diff = null;
+        updateReportCompareTabCounters(null);
+        setReportCompareStatus(error?.message || '读取或解析报告失败', 'error');
+        if (listEl) listEl.innerHTML = `<div class="ui-empty-state">${escapeHtml(error?.message || '对比失败')}</div>`;
+        updateReportCompareNavState();
+    } finally {
+        if (_reportCompareState.controller === controller) {
+            _reportCompareState.controller = null;
+        }
+    }
+};
+
+window.swapReportCompare = function swapReportCompare() {
+    const baseSelect = $('report-compare-base');
+    const targetSelect = $('report-compare-target');
+    if (!baseSelect || !targetSelect) return;
+    const prevBase = baseSelect.value;
+    baseSelect.value = targetSelect.value;
+    targetSelect.value = prevBase;
+    window.runReportCompare();
+};
+
+window.copyReportCompareSummary = async function copyReportCompareSummary() {
+    const diff = _reportCompareState.diff;
+    if (!diff) {
+        showToast('暂无可复制的对比结果', 'warning');
+        return;
+    }
+    const tabLabels = { diff: '仅差异', fixed: '已解决', added: '新增失败', persisted: '仍失败', all: '全部' };
+    const statusTags = { fixed: '[已解决]', added: '[新增失败]', changed: '[报错变化]', same: '[仍失败]' };
+    const tab = _reportCompareState.activeTab;
+    const items = diff[tab] || [];
+    const lines = [
+        `失败报告对比: ${diff.baseName} (左·基准) -> ${diff.targetName} (右·目标)`,
+        `汇总: 左 ${diff.baseCount} -> 右 ${diff.targetCount} | 已解决 ${diff.fixed.length} | 新增失败 ${diff.added.length} | 仍失败 ${diff.persisted.length}`,
+        `当前视图: ${tabLabels[tab] || tab} (${items.length})`,
+        '',
+    ];
+    for (const item of items) {
+        const tag = statusTags[item.diffKind] || '';
+        const prefix = item.abi ? `[${item.abi}] ` : '';
+        lines.push(`${tag} ${prefix}${item.module} :: ${item.testName}`);
+    }
+    try {
+        await navigator.clipboard.writeText(lines.join('\n'));
+        showToast(`已复制 ${items.length} 条${tabLabels[tab] || ''}用例`, 'success');
+    } catch (_error) {
+        showToast('复制失败，请检查浏览器剪贴板权限', 'error');
+    }
+};
+
+window.closeReportCompareModal = function closeReportCompareModal() {
+    _reportCompareState.controller?.abort();
+    _reportCompareState.controller = null;
+    ModalManager.close('report-compare-modal');
+};
+
+window.compareSelectedTestResults = function compareSelectedTestResults() {
+    const selected = [..._testResultsView.selectedCompareDirs];
+    if (selected.length !== 2) {
+        showToast('请先在测试结果列表中勾选 2 份报告', 'warning');
+        return;
+    }
+    const metaByDir = new Map();
+    for (const r of (_testResultsView.results || [])) {
+        if (r && r.result_directory) metaByDir.set(String(r.result_directory), r);
+    }
+    // 自动按时间/目录升序排好左右：较早的放左侧（基准），较新的放右侧（目标）。
+    selected.sort((left, right) => left.localeCompare(right));
+    const [baseDir, targetDir] = selected;
+    window.openReportCompareModal({
+        baseDir,
+        targetDir,
+        resultsMeta: _testResultsView.results || [],
+    });
+};
+
+window.openReportCompareModal = async function openReportCompareModal(options = {}) {
+    const suitePath = state.suiteBrowser.selectedSuitePath;
+    if (!suitePath) {
+        showToast('请先从左侧选择一个测试套件', 'warning');
+        return;
+    }
+    const opts = (options && typeof options === 'object') ? options : { targetDir: String(options || '') };
+    const suite = _browserSuitesCache.find(item => item.tools_path === suitePath);
+    const workerId = suite?.worker_id || $('suite-worker-select')?.value || workspaceLocalWorkerId();
+
+    _reportCompareState.suitePath = suitePath;
+    _reportCompareState.workerId = workerId;
+    _reportCompareState.diff = null;
+    _reportCompareState.activeTab = 'diff';
+    _reportCompareState.activeDiffIndex = -1;
+    _reportCompareState.htmlCache.clear();
+    _reportCompareState.resultsMetaByDir = new Map();
+
+    const metaList = Array.isArray(opts.resultsMeta) && opts.resultsMeta.length
+        ? opts.resultsMeta
+        : (_testResultsView.results || []);
+    for (const row of metaList) {
+        if (row && row.result_directory) {
+            _reportCompareState.resultsMetaByDir.set(String(row.result_directory), row);
+        }
+    }
+
+    const suiteLabel = $('report-compare-suite-label');
+    if (suiteLabel) {
+        suiteLabel.textContent = reportCopySuiteLabel(suite || { tools_path: suitePath });
+    }
+    const filterInput = $('report-compare-filter');
+    if (filterInput) filterInput.value = '';
+    updateReportCompareTabCounters(null);
+    updateReportComparePaneMetas('', '', null);
+    window.setReportCompareTab('diff');
+
+    ModalManager.open('report-compare-modal');
+    setReportCompareStatus('正在加载报告列表...', 'info');
+    const baseSelect = $('report-compare-base');
+    const targetSelect = $('report-compare-target');
+    if (baseSelect) {
+        baseSelect.innerHTML = '<option value="">正在加载...</option>';
+        baseSelect.disabled = true;
+    }
+    if (targetSelect) {
+        targetSelect.innerHTML = '<option value="">正在加载...</option>';
+        targetSelect.disabled = true;
+    }
+
+    try {
+        let reports = Array.from(_reportCompareState.resultsMetaByDir.keys())
+            .sort((left, right) => right.localeCompare(left));
+        if (reports.length < 2) {
+            reports = await fetchSuiteReportFoldersForCompare(suitePath, workerId);
+        }
+        _reportCompareState.reports = reports;
+        if (baseSelect) baseSelect.innerHTML = '';
+        if (targetSelect) targetSelect.innerHTML = '';
+
+        const optionLabel = name => {
+            const meta = _reportCompareState.resultsMetaByDir.get(name);
+            if (!meta) return name;
+            const prefix = (meta.session !== undefined && meta.session !== null && String(meta.session) !== '')
+                ? `#${meta.session} · `
+                : '';
+            const suffix = (meta.fail !== undefined && meta.fail !== null)
+                ? ` (Fail ${meta.fail})`
+                : '';
+            return `${prefix}${name}${suffix}`;
+        };
+
+        reports.forEach(name => {
+            const label = optionLabel(name);
+            baseSelect?.add(new Option(label, name));
+            targetSelect?.add(new Option(label, name));
+        });
+        if (baseSelect) baseSelect.disabled = reports.length < 2;
+        if (targetSelect) targetSelect.disabled = reports.length < 2;
+
+        if (reports.length < 2) {
+            setReportCompareStatus('当前套件 results 目录下不足 2 份报告，无法进行对比', 'error');
+            const listEl = $('report-compare-list');
+            if (listEl) listEl.innerHTML = '<div class="ui-empty-state">至少需要 2 份测试报告才能对比</div>';
+            return;
+        }
+
+        let resolvedBase = opts.baseDir && reports.includes(opts.baseDir) ? opts.baseDir : '';
+        let resolvedTarget = opts.targetDir && reports.includes(opts.targetDir) ? opts.targetDir : '';
+        if (!resolvedBase || !resolvedTarget) {
+            const targetIndex = resolvedTarget ? reports.indexOf(resolvedTarget) : 0;
+            const safeTargetIdx = targetIndex >= 0 ? targetIndex : 0;
+            const safeBaseIdx = safeTargetIdx + 1 < reports.length
+                ? safeTargetIdx + 1
+                : Math.max(0, safeTargetIdx - 1);
+            resolvedTarget = resolvedTarget || reports[safeTargetIdx];
+            resolvedBase = resolvedBase || reports[safeBaseIdx];
+        }
+
+        if (baseSelect) baseSelect.value = resolvedBase;
+        if (targetSelect) targetSelect.value = resolvedTarget;
+        await window.runReportCompare({ autoPickTab: true });
+    } catch (error) {
+        setReportCompareStatus(error?.message || '加载报告列表失败', 'error');
+        const listEl = $('report-compare-list');
+        if (listEl) listEl.innerHTML = `<div class="ui-empty-state">${escapeHtml(error?.message || '加载失败')}</div>`;
+    }
+};

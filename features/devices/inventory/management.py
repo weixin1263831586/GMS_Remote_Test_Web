@@ -145,8 +145,10 @@ def local_management_inventory() -> tuple[list[str], dict, dict, str] | None:
         if props.get('aoa_context'):
             properties[serial]['aoa_context'] = props['aoa_context']
         state = str(item.get('state') or '').lower()
-        # 保留 fastboot/loader/usb_only/unresponsive 状态，避免误报为 ADB 在线。
-        if state in {'loader', 'rockusb-loader', 'maskrom', 'rockusb'}:
+        # 保留 fastboot/loader/maskrom/usb_only/unresponsive 状态，避免误报为 ADB 在线。
+        if state in {'rockusb-maskrom', 'maskrom'}:
+            protocols[serial] = 'rockusb-maskrom'
+        elif state in {'loader', 'rockusb-loader', 'rockusb'}:
             protocols[serial] = 'rockusb-loader'
         elif state in {'fastboot', 'usb_only', 'unresponsive'}:
             protocols[serial] = state

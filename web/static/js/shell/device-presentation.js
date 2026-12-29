@@ -44,7 +44,8 @@ window.GmsDevicePresentation = (() => {
         const states = [device.protocol, device.cluster_state, device.status]
             .map(value => String(value || '').toLowerCase());
         if (states.includes('fastboot')) return 'fastboot';
-        if (states.some(value => ['rockusb-loader', 'loader', 'maskrom', 'rockusb'].includes(value))) return 'loader';
+        if (states.some(value => ['rockusb-maskrom', 'maskrom'].includes(value))) return 'maskrom';
+        if (states.some(value => ['rockusb-loader', 'loader', 'rockusb'].includes(value))) return 'loader';
         for (const value of ['usb_only', 'unresponsive', 'unauthorized', 'offline']) {
             if (states.includes(value)) return value;
         }
@@ -53,7 +54,9 @@ window.GmsDevicePresentation = (() => {
 
     function runtime(device) {
         const states = {
-            fastboot: ['info', 'bolt', 'Fastboot'], loader: ['info', 'chip', 'Loader'],
+            fastboot: ['info', 'bolt', 'Fastboot'],
+            maskrom: ['warning', 'chip', 'MaskROM'],
+            loader: ['info', 'chip', 'Loader'],
             usb_only: ['warning', 'plug', 'ADB 未连接'], unresponsive: ['danger', 'error', 'ADB 无响应'],
             unauthorized: ['warning', 'lock', 'ADB 未授权'], offline: ['neutral', 'close', '离线'],
             online: ['success', 'check', 'ADB 在线'], unknown: ['neutral', 'info', '连接未知'],

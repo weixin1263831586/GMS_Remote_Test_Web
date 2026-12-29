@@ -206,6 +206,17 @@ def principal_owner_id(request: Request) -> str:
     return require_identity_context(request).owner_id
 
 
+def is_cross_owner_admin(request: HTTPConnection | None, user: CurrentUser | None) -> bool:
+    """Return True when ``user`` is a permanent platform admin allowed to cross owner boundaries.
+
+    Temporary step-up elevation (``is_elevated``) unlocks privileged system
+    operations for a browser session without changing the account's role or
+    granting blanket cross-account data reads.
+    """
+    _ = request
+    return bool(user is not None and user.role == "admin")
+
+
 def request_owner_scope(
     request: Request,
     *,
@@ -217,7 +228,7 @@ def request_owner_scope(
         user = require_authenticated_user_when_auth_required(request)
     if user is None:
         return anonymous_owner_resolver(request), False
-    if user.role == "admin":
+    if is_cross_owner_admin(request, user):
         return "", True
     return user.resource_owner_id, False
 
@@ -237,6 +248,33 @@ def principal_owner_id_when_auth_required(request: Request) -> str | None:
     if not authentication_required() and not getattr(request.state, "credentials_rejected", False):
         return None
     raise HTTPException(status_code=401, detail="Authentication required")
+
+
+def transfer_owner_id(
+    request: Request,
+    *,
+    anonymous_owner_resolver: Callable[[Request], str] | None = None,
+) -> str:
+    """Return the canonical ``/api/transfers`` principal key for ``request``.
+
+    Authenticated principals (human session, Agent Service Token, or machine
+    capability token) always map to ``owner:<resource_owner_id>`` (ADR 0010),
+    preventing cross-account collisions when two accounts create Agent Tokens
+    with the same display name while letting an account's own human session and
+    Agent Tokens share transfer sessions. In dev-mode anonymous requests, falls
+    back to ``client:<client_id>`` when ``anonymous_owner_resolver`` is given.
+    """
+
+    user = get_authenticated_user(request)
+    if user is None:
+        user = require_authenticated_user_when_auth_required(request)
+    if user is not None:
+        return f"owner:{user.resource_owner_id}"
+    if anonymous_owner_resolver is not None:
+        client_id = str(anonymous_owner_resolver(request) or "").strip()
+        if client_id:
+            return f"client:{client_id}"
+    return ""
 
 
 def principal_actor_id(request: Request) -> str:
@@ -264,7 +302,7 @@ def require_resource_owner(
     """
 
     user = require_authenticated_user(request)
-    if user.role != "admin" and str(owner_id or "") != user.resource_owner_id:
+    if not is_cross_owner_admin(request, user) and str(owner_id or "") != user.resource_owner_id:
         raise HTTPException(status_code=404, detail=not_found_detail)
     return user
 
@@ -284,7 +322,7 @@ def require_resource_owner_when_auth_required(
 
     user = get_authenticated_user(request)
     if user:
-        if user.role != "admin" and str(owner_id or "") != user.resource_owner_id:
+        if not is_cross_owner_admin(request, user) and str(owner_id or "") != user.resource_owner_id:
             raise HTTPException(status_code=404, detail=not_found_detail)
         return user
     if not authentication_required() and not getattr(request.state, "credentials_rejected", False):

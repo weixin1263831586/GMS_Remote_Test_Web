@@ -532,12 +532,17 @@ class AutomationService:
             from features.build import BuildExecutionError, BuildNotFoundError, get_build_service
 
             try:
+                validate_kwargs = {
+                    'sdk_source_id': str(build.get('sdk_source_id') or '').strip(),
+                    'patch_requested': 'gerrit_patch' in build,
+                }
+                if owner_id:
+                    validate_kwargs['owner_id'] = owner_id
                 get_build_service().validate_definition(
                     str(build.get('server_id') or ''),
                     str(build.get('template_id') or 'rk-android-build'),
                     build_parameters(build),
-                    sdk_source_id=str(build.get('sdk_source_id') or '').strip(),
-                    patch_requested='gerrit_patch' in build,
+                    **validate_kwargs,
                 )
             except (BuildExecutionError, BuildNotFoundError) as exc:
                 raise ValueError(str(exc)) from exc

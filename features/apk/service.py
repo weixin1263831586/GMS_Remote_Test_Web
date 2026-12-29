@@ -142,8 +142,8 @@ def create_apk_task(task_id, apk_path, filename, owner_id: str, *, actor_id: str
         runtime.global_state.apk_analysis_tasks[task_id] = task
         if replace_task_id is not None:
             del runtime.global_state.apk_analysis_tasks[replace_task_id]
-            with runtime.global_state.apk_upload_locks_lock:
-                runtime.global_state.apk_upload_locks.pop(replace_task_id, None)
+            with runtime.apk_upload_locks_lock:
+                runtime.apk_upload_locks.pop(replace_task_id, None)
             shutil.rmtree(safe_join(runtime.apk_upload_dir, replace_task_id), ignore_errors=True)
 
 
@@ -237,8 +237,8 @@ def claim_apk_analysis_locked(
 
 
 def _get_apk_upload_lock(task_id: str) -> asyncio.Lock:
-    with runtime.global_state.apk_upload_locks_lock:
-        return runtime.global_state.apk_upload_locks.setdefault(task_id, asyncio.Lock())
+    with runtime.apk_upload_locks_lock:
+        return runtime.apk_upload_locks.setdefault(task_id, asyncio.Lock())
 
 
 def safe_join(base_dir: str, *parts: str) -> str:

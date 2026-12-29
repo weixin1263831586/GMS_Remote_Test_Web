@@ -43,8 +43,6 @@ class UserStateContract(Protocol):
 class ApkStateContract(Protocol):
     apk_analysis_tasks: dict[str, dict[str, Any]]
     apk_analysis_tasks_lock: AbstractContextManager[bool]
-    apk_upload_locks: dict[str, Lock]
-    apk_upload_locks_lock: AbstractContextManager[bool]
     background_tasks: set[Task[Any]]
 
 

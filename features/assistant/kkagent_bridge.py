@@ -25,6 +25,10 @@ from typing import Any
 
 from features.kkagent import KKAGENT_BINARY, TURN_TIMEOUT_SECONDS, run_headless_turn
 from features.kkagent import child_env as _engine_child_env
+from foundation.agent_runtime.turn_contract import (
+    AgentTurnResult as BridgeTurnResult,
+    ModelHealthTracker,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -38,37 +42,15 @@ _BRIDGE_PROMPT_PREFIX = (
 )
 
 
-@dataclass
-class BridgeTurnResult:
-    """一次桥接回合的结果（文本 + 轨迹摘要）。"""
-
-    ok: bool
-    text: str = ''
-    session_id: str = ''
-    error: str = ''
-    tools_used: list[str] = field(default_factory=list)
-    error_code: str = ''
-    exit_confirmed: bool = True
-    elapsed_ms: int = 0
-    first_text_event_ms: int | None = None
-
-
 # 最近一回合的模型可用性（installed ≠ 模型可用：配置损坏 / Provider
 # 不可用时仍会先进入 kkagent 路由再失败）。availability() 把它并入返回，
 # UI 可区分「已安装」「模型可用」「当前回合失败」三态。
-_last_turn_state: dict[str, str] = {'state': 'unknown', 'detail': '', 'at': ''}
+_health_tracker = ModelHealthTracker()
+_last_turn_state = _health_tracker._state
 
 
 def _record_turn_state(ok: bool, detail: str = '', error_code: str = '') -> None:
-    from foundation.observability.timestamps import utc_iso
-
-    _last_turn_state.update(
-        {
-            'state': 'ready' if ok else 'failed',
-            'detail': '' if ok else (detail or error_code or 'turn failed'),
-            'at': utc_iso(zulu=False),
-        }
-    )
+    _health_tracker.record(ok, detail=detail, error_code=error_code)
 
 
 def availability() -> dict[str, Any]:
@@ -83,9 +65,7 @@ def availability() -> dict[str, Any]:
         'installed': bool(path),
         'binary': path or '',
         'mode': 'headless_stream_json',
-        'model_state': _last_turn_state['state'],
-        'model_detail': _last_turn_state['detail'],
-        'model_checked_at': _last_turn_state['at'],
+        **_health_tracker.as_availability_fields(),
     }
 
 

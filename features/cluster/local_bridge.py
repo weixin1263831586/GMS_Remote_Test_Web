@@ -22,7 +22,7 @@ from foundation.ports.local_worker import (
 )
 from foundation.proc.host_metrics import collect_host_metrics
 from foundation.proc.inventory import discover_tradefed_processes
-from foundation.task_runtime.tasks import run_periodic_sync, start_daemon_thread
+from foundation.task_runtime.tasks import start_daemon_thread
 
 from .config import ClusterConfig, normalize_max_jobs
 from .repository import ClusterRepository
@@ -73,6 +73,7 @@ class LocalWorkerBridge:
         self.session_id = f"controller-bridge-session-{uuid.uuid4().hex}"
         self.connection_generation = 0
         self._stop = threading.Event()
+        self._wake = threading.Event()
         self._thread: threading.Thread | None = None
         self._lifecycle_lock = threading.Lock()
         self._start_pending = False
@@ -196,6 +197,10 @@ class LocalWorkerBridge:
         if result is None:
             self._registered = False
 
+    def wake(self) -> None:
+        """Wake the local bridge loop immediately (e.g. on USB hotplug/mode change)."""
+        self._wake.set()
+
     def _loop(self) -> None:
         def tick() -> None:
             if self._real_agent_active():
@@ -208,16 +213,21 @@ class LocalWorkerBridge:
                 logger.exception("local worker bridge iteration failed")
                 self._registered = False
 
-        run_periodic_sync(
-            tick, interval=self._heartbeat_interval, initial_delay=self._initial_heartbeat_delay,
-            stop_event=self._stop, logger=logger, name='Local worker bridge',
-        )
+        if self._initial_heartbeat_delay > 0 and self._stop.wait(self._initial_heartbeat_delay):
+            return
+        while not self._stop.is_set():
+            self._wake.clear()
+            tick()
+            if self._stop.is_set():
+                return
+            self._wake.wait(timeout=self._heartbeat_interval)
 
     def start(self) -> None:
         with self._lifecycle_lock:
             if self._thread is not None and self._thread.is_alive():
                 return
             self._stop.clear()
+            self._wake.clear()
             self._thread = start_daemon_thread(
                 self._loop,
                 name=f"LocalWorkerBridge:{self.worker_id}",
@@ -225,6 +235,7 @@ class LocalWorkerBridge:
 
     def stop(self, timeout: float = 20.0) -> bool:
         self._stop.set()
+        self._wake.set()
         with self._lifecycle_lock:
             thread = self._thread
         if thread is None:
@@ -294,6 +305,14 @@ def start_local_bridge(repository: ClusterRepository, config: ClusterConfig) -> 
             return current
         current.start()
         return current
+
+
+def wake_local_bridge() -> None:
+    """Trigger an immediate heartbeat on the active local worker bridge, if any."""
+    with _bridge_lock:
+        bridge = _bridge
+    if bridge is not None and not bridge._stop.is_set():
+        bridge.wake()
 
 
 def stop_local_bridge() -> None:

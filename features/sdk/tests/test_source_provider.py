@@ -481,7 +481,10 @@ class SdkApiTests(unittest.TestCase):
             scopes = request.headers.get("x-test-scopes", "sdk.read")
             extra = frozenset(scopes.split(",")) if role == "agent" else frozenset()
             request.state.current_user = CurrentUser(
-                id="owner", username="owner", role=role if role != "agent" else "agent_service",
+                id="agent:token-1" if role == "agent" else "owner",
+                username="owner",
+                role=role if role != "agent" else "agent_service",
+                resource_owner_id="owner",
                 extra_permissions=extra,
             )
             request.state.auth_method = "session"

@@ -8,6 +8,7 @@ from .access import (
     get_identity_context,
     has_permission,
     has_role,
+    is_cross_owner_admin,
     is_elevated,
     principal_actor_id,
     principal_display_name,
@@ -28,6 +29,7 @@ from .access import (
     require_resource_owner_when_auth_required,
     require_role,
     require_role_when_auth_required,
+    transfer_owner_id,
 )
 from .api import router
 from .authority import (
@@ -83,6 +85,7 @@ __all__ = [
     "get_identity_context",
     "has_permission",
     "has_role",
+    "is_cross_owner_admin",
     "is_elevated",
     "is_machine_principal",
     "machine_has_permission",
@@ -110,6 +113,7 @@ __all__ = [
     "router",
     "secure_cookies_enabled",
     "sign_scoped_payload",
+    "transfer_owner_id",
     "validate_websocket_request",
     "verify_scoped_payload",
     "websocket_origin_allowed",

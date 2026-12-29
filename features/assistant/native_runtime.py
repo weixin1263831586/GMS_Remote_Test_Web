@@ -14,7 +14,7 @@ import time
 import uuid
 from collections.abc import Callable
 
-from features.assistant.kkagent_bridge import BridgeTurnResult
+from foundation.agent_runtime.turn_contract import AgentTurnResult
 from foundation.ai import CompletionRequest, get_model_gateway, provider_catalog
 from foundation.config.runtime_env import env_get
 
@@ -41,7 +41,7 @@ async def run_native_turn(
     context: str = "",
     timeout_seconds: int = 120,
     stop: Callable[[], bool] | None = None,
-) -> BridgeTurnResult:
+) -> AgentTurnResult:
     """Execute one Personal Assistant planning turn via ``foundation.ai.ModelGateway``."""
     started = time.monotonic()
     user_content = f"上下文 JSON:\n{context}\n\n用户目标:\n{prompt}" if context else prompt
@@ -58,7 +58,7 @@ async def run_native_turn(
     resolved_sid = session_id or f"native-{uuid.uuid4().hex[:12]}"
 
     if response.status == "unconfigured":
-        return BridgeTurnResult(
+        return AgentTurnResult(
             ok=False,
             session_id=session_id,
             error="未配置可用的 AI Provider（ai_models.enabled/providers）",
@@ -66,7 +66,7 @@ async def run_native_turn(
             elapsed_ms=elapsed_ms,
         )
     if response.stopped:
-        return BridgeTurnResult(
+        return AgentTurnResult(
             ok=False,
             session_id=resolved_sid,
             error="已取消本轮推理",
@@ -75,7 +75,7 @@ async def run_native_turn(
             elapsed_ms=elapsed_ms,
         )
     if response.success and response.text.strip():
-        return BridgeTurnResult(
+        return AgentTurnResult(
             ok=True,
             text=response.text,
             session_id=resolved_sid,
@@ -85,7 +85,7 @@ async def run_native_turn(
     error_code = "empty_response" if response.success else (
         "timeout" if "超时" in error_text or "timeout" in error_text.lower() else "provider_error"
     )
-    return BridgeTurnResult(
+    return AgentTurnResult(
         ok=False,
         session_id=resolved_sid,
         error=error_text,

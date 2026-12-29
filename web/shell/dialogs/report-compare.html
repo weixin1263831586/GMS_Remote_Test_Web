@@ -1,0 +1,57 @@
+<div id="report-compare-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="report-compare-title">
+        <div class="modal-content modal-workspace tech-dialog tech-dialog--report-compare">{% include 'components/modal-perimeter.html' %}
+            <div class="modal-header tech-dialog-header">
+                <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#sort"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span id="report-compare-title" class="modal-title">失败报告对比 <span id="report-compare-suite-label" class="modal-muted" data-ui-type-size="small" data-ui-type-weight="regular"></span></span></div>
+                <div class="tech-header-actions modal-window-header-actions" role="group" aria-label="失败报告对比窗口操作">
+                    <button type="button" class="modal-close" aria-label="关闭失败报告对比" title="关闭" data-click="closeReportCompareModal">&times;</button>
+                </div>
+            {% include 'components/modal-header-rule-compact.html' %}</div>
+            <div class="modal-body modal-workarea modal-workarea--compact report-compare-body">
+                <div class="report-compare-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter">
+                    <div id="report-compare-tabs" class="report-compare-tabs" role="tablist" aria-label="对比视图筛选">
+                        <button type="button" class="btn-xxs ui-workspace-control is-active" role="tab" aria-selected="true" data-compare-tab="diff" data-click="setReportCompareTab" data-a0="diff">仅差异 <span id="report-compare-count-diff" class="report-compare-tab-num">0</span></button>
+                        <button type="button" class="btn-xxs ui-workspace-control" role="tab" aria-selected="false" data-compare-tab="fixed" data-click="setReportCompareTab" data-a0="fixed">已解决 <span id="report-compare-count-fixed" class="report-compare-tab-num">0</span></button>
+                        <button type="button" class="btn-xxs ui-workspace-control" role="tab" aria-selected="false" data-compare-tab="added" data-click="setReportCompareTab" data-a0="added">新增失败 <span id="report-compare-count-added" class="report-compare-tab-num">0</span></button>
+                        <button type="button" class="btn-xxs ui-workspace-control" role="tab" aria-selected="false" data-compare-tab="persisted" data-click="setReportCompareTab" data-a0="persisted">仍失败 <span id="report-compare-count-persisted" class="report-compare-tab-num">0</span></button>
+                        <button type="button" class="btn-xxs ui-workspace-control" role="tab" aria-selected="false" data-compare-tab="all" data-click="setReportCompareTab" data-a0="all">全部 <span id="report-compare-count-all" class="report-compare-tab-num">0</span></button>
+                    </div>
+                    <span class="report-compare-toolbar-sep" aria-hidden="true"></span>
+                    <div class="report-compare-nav ui-action-group" role="group" aria-label="差异定位">
+                        <button type="button" id="report-compare-prev" class="btn-xxs ui-workspace-control" data-click="navigateReportCompareDiff" data-a0="-1" title="上一处差异" aria-label="上一处差异">↑ 上一处</button>
+                        <button type="button" id="report-compare-next" class="btn-xxs ui-workspace-control" data-click="navigateReportCompareDiff" data-a0="1" title="下一处差异" aria-label="下一处差异">↓ 下一处</button>
+                        <span id="report-compare-nav-pos" class="modal-muted report-compare-nav-pos" data-ui-type-size="small"></span>
+                    </div>
+                    <span id="report-compare-stats" class="modal-muted report-compare-stats" data-ui-type-size="small"></span>
+                    <div class="report-compare-toolbar-right">
+                        <input type="text" id="report-compare-filter" class="entry-field ui-workspace-control report-compare-filter" placeholder="筛选模块、用例或错误信息..." aria-label="筛选对比结果" data-input="renderReportCompareView" autocomplete="off" />
+                        <button type="button" id="report-compare-copy" class="btn-xxs ui-workspace-control" data-click="copyReportCompareSummary" data-busy-size="short">复制差异</button>
+                    </div>
+                </div>
+                <div id="report-compare-status" class="modal-info-text report-compare-status" hidden></div>
+                <div class="report-compare-workspace ui-panel-frame">
+                    <div class="report-compare-pane-headers">
+                        <div class="report-compare-pane-head report-compare-pane-head--left">
+                            <div class="report-compare-pane-row">
+                                <span class="report-compare-pane-tag report-compare-pane-tag--left" data-ui-type-size="compact" data-ui-type-weight="semibold">左 · 基准</span>
+                                <select id="report-compare-base" class="entry-field ui-workspace-control report-compare-pane-select" aria-label="左侧基准报告" data-change="runReportCompare"></select>
+                            </div>
+                            <div id="report-compare-base-meta" class="report-compare-pane-meta modal-muted" data-ui-type-size="small"></div>
+                        </div>
+                        <div class="report-compare-pane-gutter">
+                            <button type="button" id="report-compare-swap" class="btn-xxs ui-workspace-control" data-click="swapReportCompare" title="互换左右报告" aria-label="互换左右报告">⇄</button>
+                        </div>
+                        <div class="report-compare-pane-head report-compare-pane-head--right">
+                            <div class="report-compare-pane-row">
+                                <span class="report-compare-pane-tag report-compare-pane-tag--right" data-ui-type-size="compact" data-ui-type-weight="semibold">右 · 目标</span>
+                                <select id="report-compare-target" class="entry-field ui-workspace-control report-compare-pane-select" aria-label="右侧目标报告" data-change="runReportCompare"></select>
+                            </div>
+                            <div id="report-compare-target-meta" class="report-compare-pane-meta modal-muted" data-ui-type-size="small"></div>
+                        </div>
+                    </div>
+                    <div id="report-compare-list" class="ui-workspace-content ui-workspace-panel--scroll report-compare-bcompare">
+                        <div class="ui-empty-state">请选择两份报告开始对比</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>

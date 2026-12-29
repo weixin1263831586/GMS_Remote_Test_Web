@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from asyncio import Lock
+from dataclasses import dataclass, field
 from pathlib import Path
+import threading
 from typing import TYPE_CHECKING, TypedDict
 
 from typing_extensions import Unpack
@@ -29,6 +31,8 @@ class ApkRuntime:
     jadx_path: str = "jadx"
     jadx_timeout: int = 300
     apk_task_store: ApkTaskStore | None = None
+    apk_upload_locks: dict[str, Lock] = field(default_factory=dict)
+    apk_upload_locks_lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 class ApkRuntimeBindings(TypedDict, total=False):
@@ -77,6 +81,9 @@ def configure_runtime(**values: Unpack[ApkRuntimeBindings]) -> None:
             Path(values["apk_upload_dir"]) / "tasks.sqlite3"
         )
     state = values.get("global_state")
+    if state is not None:
+        with _runtime.apk_upload_locks_lock:
+            _runtime.apk_upload_locks.clear()
     store = _runtime.apk_task_store
     if state is not None and store is not None:
         with state.apk_analysis_tasks_lock:

@@ -43,6 +43,11 @@ from foundation.devices.firmware_flash_policy import (
     parse_rockusb_ld_count,
     resolve_rockusb_target_location,
 )
+from foundation.devices.adb_probe import (
+    remember_adb_probes as _remember_adb_probes,
+    remembered_adb_probes as _remembered_adb_probes,
+)
+from foundation.devices.usb_classification import probe_sysfs_usb_devices
 from foundation.media.native_tools import resolve_native_tool
 from foundation.net.transport_contract import execute_external_transport
 from foundation.proc.command_result import CommandResult, remote_work_unconfirmed
@@ -276,135 +281,26 @@ def _cached_device_details(serial: str, adb_server_socket: str | None) -> dict[s
     return _DEVICE_DETAILS_CACHE.get(key, allow_expired=True) or {}
 
 
-# 已知 USB-UART 桥接芯片厂商（FTDI/Prolific/SiLabs/WCH）。它们的接口类
-# 也是 vendor-specific(ff)（如 FT232R 串口调试小板），会被 class-ff 兜底
-# 误收成 AOA 恢复候选；烧写/AOA 流程一旦选中它们还会 reset 正在使用的
-# 串口会话，必须在 usb_only 探测里显式排除。
-_USB_UART_BRIDGE_VENDORS = frozenset({
-    "0403",  # FTDI FT232R/FT2232 等
-    "067b",  # Prolific PL2303
-    "10c4",  # SiLabs CP210x
-    "1a86",  # WCH CH340/CH341
-})
-
-
-_ROCKUSB_VENDOR_ID = "2207"
-_ROCKUSB_HEALTHY_PIDS = frozenset({"0006", "0007"})
-_ROCKUSB_LOADER_PIDS = frozenset({"351a"})
-_ROCKUSB_LOADER_MARKERS = (
-    "usb download gadget",
-    "maskrom",
-    "rockusb device",
-)
-
-
-def _is_rockusb_loader_usb(vendor: str, product_id: str, product_name: str) -> bool:
-    """判定 sysfs USB 条目是否为 Rockchip Loader/MaskROM 烧写模式设备。"""
-    if vendor != _ROCKUSB_VENDOR_ID or product_id in _ROCKUSB_HEALTHY_PIDS:
-        return False
-    normalized = (product_name or "").strip().lower()
-    return (
-        product_id in _ROCKUSB_LOADER_PIDS
-        or any(marker in normalized for marker in _ROCKUSB_LOADER_MARKERS)
-    )
-
-
 def _probe_usb_only_devices(
     known_serials: set[str],
     sysfs_root: Path = Path("/sys/bus/usb/devices"),
 ) -> list[dict[str, Any]]:
-    """Discover Android-class USB devices that are not currently in ADB.
+    """Discover non-ADB/Fastboot Android & Rockchip USB devices via unified classifier.
 
-    AOA exists specifically for the USB-debugging-off state, so an ADB-only
-    inventory would make the target disappear before recovery can start.
-    Limit discovery to devices with a serial and a vendor-specific interface;
-    ordinary hubs, keyboards and storage devices are not exposed.  Known
-    USB-UART bridge vendors (FTDI, Prolific, SiLabs, WCH) are excluded: their
-    vendor-specific interfaces would otherwise pass the class-ff fallback
-    even though they are debug dongles rather than Android targets.
+    Delegates to ``foundation.devices.usb_classification.probe_sysfs_usb_devices``
+    so Controller and Worker share the exact same RockUSB Loader PIDs (including
+    351a + 350e), BootROM markers, healthy-PID exclusions, serial-less MaskROM
+    detection, and USB-UART bridge exclusions.
     """
-    discovered: list[dict[str, Any]] = []
-    try:
-        candidates = list(sysfs_root.iterdir())
-    except OSError:
-        return discovered
-    for device_path in candidates:
-        if ":" in device_path.name or "-" not in device_path.name:
-            continue
-        try:
-            serial = (device_path / "serial").read_text().strip()
-            vendor = (device_path / "idVendor").read_text().strip().lower()
-            product = (device_path / "idProduct").read_text().strip().lower()
-        except OSError:
-            continue
-        if not serial or serial in known_serials:
-            continue
-        if vendor in _USB_UART_BRIDGE_VENDORS:
-            continue
-        try:
-            vendor_specific = any(
-                (interface / "bInterfaceClass").read_text().strip().lower() == "ff"
-                for interface in sysfs_root.glob(f"{device_path.name}:*")
-                if (interface / "bInterfaceClass").is_file()
-            )
-        except OSError:
-            vendor_specific = False
-        try:
-            product_name = (device_path / "product").read_text().strip()
-        except OSError:
-            product_name = ""
-        is_loader = _is_rockusb_loader_usb(vendor, product, product_name)
-        if not is_loader and not vendor_specific and vendor not in {"18d1", "2207"}:
-            continue
-        properties: dict[str, Any] = {
-            "usb": device_path.name,
-            "usb_vendor_id": vendor,
-            "usb_product_id": product,
-        }
-        if is_loader:
-            properties["protocol"] = "rockusb-loader"
-            if product_name:
-                properties["usb_product"] = product_name
-            state = "rockusb-loader"
-        else:
-            properties["aoa_recovery_candidate"] = "true"
-            state = "usb_only"
-        discovered.append({
-            "serial": serial,
-            "transport": "local_usb",
-            "state": state,
-            "properties": properties,
-        })
-    return discovered
+    return probe_sysfs_usb_devices(
+        known_serials=known_serials,
+        sysfs_root=sysfs_root,
+        include_maskrom_without_serial=True,
+    )
 
 
-# 抑制窗口内的“上一次成功 ADB 枚举”快照。AOA 会话期间主机 adb daemon 被
-# 压制，枚举必然为空；若据此把整机清单当成 ADB 关闭（usb_only），Web 会把
-# 所有设备一起降级成「USB-HID / AOA（待验证）」并禁用选机——只有真正在
-# 回放的那台才该变状态。抑制窗口内沿用这份观测，回放目标由
-# ``active_replay_serials`` 显式排除（它确实已不在 ADB 上）。
-_LAST_ADB_PROBES: dict[str, dict[str, Any]] = {}
-_LAST_ADB_PROBES_LOCK = threading.Lock()
-
-
-def _remember_adb_probes(devices: list[dict[str, Any]]) -> None:
-    with _LAST_ADB_PROBES_LOCK:
-        _LAST_ADB_PROBES.clear()
-        for item in devices:
-            if item.get("transport") == "adb_proxy" or item.get("state") in {
-                "available", "offline", "unauthorized", "unresponsive",
-            }:
-                _LAST_ADB_PROBES[str(item["serial"])] = {
-                    "serial": item["serial"],
-                    "transport": item.get("transport") or "local_usb",
-                    "state": item.get("state") or "available",
-                    "properties": dict(item.get("properties") or {}),
-                }
-
-
-def _remembered_adb_probes() -> list[dict[str, Any]]:
-    with _LAST_ADB_PROBES_LOCK:
-        return [dict(item) for item in _LAST_ADB_PROBES.values()]
+# 抑制窗口内的“上一次成功 ADB 枚举”快照已统一收口至 foundation.devices.adb_probe
+# （Controller 与 Worker 共用同一状态源，避免 AOA 回放期间双份缓存漂移）。
 
 
 def _replay_serials() -> set[str]:
@@ -422,6 +318,8 @@ def _replay_serials() -> set[str]:
 def probe_devices(
     include_details: bool = False,
     adb_server_socket: str | None = None,
+    *,
+    check_liveness: bool = True,
 ) -> list[dict[str, Any]]:
     proxy_imports = {}
     if not adb_server_socket:
@@ -481,7 +379,12 @@ def probe_devices(
                 "adb_proxy_source_address": proxy_source["source_address"],
                 "adb_proxy_source_serial": proxy_source["source_serial"],
             })
-        if adb_state == "device" and not proxy_source and not _adb_transport_alive(serial, adb_env):
+        if (
+            check_liveness
+            and adb_state == "device"
+            and not proxy_source
+            and not _adb_transport_alive(serial, adb_env)
+        ):
             # adb server 缓存的幽灵传输（设备已重枚举进 loader 或 adbd
             # 已死）：不得标 available 进清单，否则 Web「ADB 已连接」徽标
             # 与选机、烧写前置检查全部被误导。serial 保留（仍占位 known，
@@ -1239,9 +1142,18 @@ def _wait_until_single_loader(tool: Path, serial: str = "") -> str | None:
 def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
                    on_output=None) -> dict[str, Any]:
     """Flash exactly one locally attached device using a Worker-local image."""
+    from foundation.devices.usb_classification import (
+        PROTOCOL_STATE_ROCKUSB_LOADER,
+        PROTOCOL_STATE_ROCKUSB_MASKROM,
+        is_maskrom_synthetic_id,
+        normalize_protocol_state,
+        rockusb_flash_guard,
+    )
+
     if len(device_ids) != 1:
         raise ValueError("firmware flashing requires exactly one device")
-    serial = str(device_ids[0]).split(":", 1)[-1]
+    raw_device_id = str(device_ids[0]).strip()
+    serial = raw_device_id if is_maskrom_synthetic_id(raw_device_id) else raw_device_id.split(":", 1)[-1]
     attached = {item["serial"]: item for item in probe_devices()}
     if serial not in attached:
         raise ValueError("device is not attached to this Worker")
@@ -1259,7 +1171,12 @@ def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
         if callable(on_output):
             on_output(message, False)
 
-    if attached[serial].get("state") not in {"rockusb-loader", "loader", "maskrom"}:
+    device_proto = normalize_protocol_state(attached[serial].get("state"))
+    already_in_rockusb = device_proto in {
+        PROTOCOL_STATE_ROCKUSB_LOADER,
+        PROTOCOL_STATE_ROCKUSB_MASKROM,
+    }
+    if not already_in_rockusb:
         _emit(f"[{serial}] 正在预检固件镜像...")
         sfi = run_local_command([str(tool), "SFI", str(firmware)], timeout=60)
         if not sfi.ok:
@@ -1269,7 +1186,7 @@ def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
             raise RuntimeError(
                 f"firmware validation failed before reboot: {detail}" if detail else "firmware validation failed before reboot"
             )
-    if attached[serial].get("state") == "fastboot":
+    if device_proto == "fastboot":
         _emit(f"[{serial}] 设备处于 Fastboot 模式，正在重启回到 ADB...")
         run_local_command(["fastboot", "-s", serial, "reboot"], timeout=30)
         deadline = time.monotonic() + 120
@@ -1287,24 +1204,25 @@ def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
                     "Fastboot device did not return to ADB; enter Loader/MaskROM manually"
                 )
             time.sleep(2)
-    if attached[serial].get("state") not in {"rockusb-loader", "loader", "maskrom"}:
+    if not already_in_rockusb:
         _emit(f"[{serial}] 正在执行 adb reboot loader，切换设备进入烧写模式...")
         reboot = run_local_command(["adb", "-s", serial, "reboot", "loader"], timeout=30)
         if not reboot.ok:
             raise RuntimeError((reboot.stderr or reboot.stdout or "failed to enter loader").strip())
-    # 固定 argv 调用 Worker 本机 rkdeveloptool，无 shell；tool 为服务端
-    # 解析的本地工具路径，非用户自由输入。
-    _emit(f"[{serial}] 正在等待 RockUSB Loader 设备就绪...")
-    location_id = _wait_until_single_loader(tool, serial=serial)
-    location_note = f" (LocationID={location_id})" if location_id else ""
-    _emit(f"[{serial}] Loader 设备已就绪{location_note}，开始调用 upgrade_tool 烧写固件: {firmware.name}")
-    burn_argv = (
-        [str(tool), "-s", location_id, "uf", str(firmware)]
-        if location_id
-        else [str(tool), "uf", str(firmware)]
-    )
-    completed = _run_with_output_stream(burn_argv, timeout=1800,
-                                        on_output=on_output, use_pty=True)
+    # 固定 argv 调用 Worker 本机 upgrade_tool，无 shell；同时持锁屏蔽后台
+    # MaskROM 周期性 upgrade_tool ld 探测，防止 libusb 并发抢占。
+    with rockusb_flash_guard():
+        _emit(f"[{serial}] 正在等待 RockUSB Loader/MaskROM 设备就绪...")
+        location_id = _wait_until_single_loader(tool, serial=serial)
+        location_note = f" (LocationID={location_id})" if location_id else ""
+        _emit(f"[{serial}] Loader 设备已就绪{location_note}，开始调用 upgrade_tool 烧写固件: {firmware.name}")
+        burn_argv = (
+            [str(tool), "-s", location_id, "uf", str(firmware)]
+            if location_id
+            else [str(tool), "uf", str(firmware)]
+        )
+        completed = _run_with_output_stream(burn_argv, timeout=1800,
+                                            on_output=on_output, use_pty=True)
     from foundation.tradefed.common_utils import strip_ansi_codes
 
     clean_output = strip_ansi_codes(completed.output or "")

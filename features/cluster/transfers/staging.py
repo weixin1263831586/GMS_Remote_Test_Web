@@ -33,6 +33,7 @@ from features.auth import (
     principal_owner_id,
     require_elevated_admin_when_auth_required,
     require_human_principal,
+    transfer_owner_id,
 )
 from foundation.aoa.recovery_policy import require_firmware_digest
 from foundation.devices.firmware_flash_policy import validate_staged_firmware_options
@@ -117,16 +118,10 @@ def _stage_local_firmware_source(
 
 
 def _resolve_stage_transfer_principal(request: Request) -> str:
-    caller = get_authenticated_user(request)
-    if caller is not None and getattr(caller, "username", None):
-        return f"user:{caller.username}"
-    owner = str(principal_owner_id(request) or "").strip()
-    if owner.startswith(("user:", "client:", "worker:")):
-        return owner
-    if owner:
-        return f"client:{owner}"
-    host = request.client.host if request.client else ""
-    return f"client:{host}"
+    return transfer_owner_id(
+        request,
+        anonymous_owner_resolver=lambda req: req.client.host if req.client else "",
+    )
 
 
 def _resolve_unified_stage_transfer(request: Request, transfer_id: str, limit: int):

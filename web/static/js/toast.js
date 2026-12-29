@@ -9,11 +9,18 @@
     timer = window.GmsResources ? window.GmsResources.timeout(done, duration) : (id => () => clearTimeout(id))(setTimeout(done, duration));
   }
   window.showToast = (message, type = 'info') => {
+    const resolvedType = type || 'info';
+    try {
+      if (window.parent !== window && typeof window.parent.showToast === 'function') {
+        window.parent.showToast(message, resolvedType);
+        return;
+      }
+    } catch (_) {}
     const toast = document.getElementById('toast');
     if (!toast) return;
-    present(() => toast.classList.remove('show'), Number(toast.dataset.durationMs) || durations[type] || 3000);
+    present(() => toast.classList.remove('show'), Number(toast.dataset.durationMs) || durations[resolvedType] || 3000);
     toast.textContent = message;
-    toast.className = `toast ${type} show`;
+    toast.className = `toast ${resolvedType} show`;
   };
   window.publishWorkspaceNotification = (type, title, message, level, data) => {
     try {
@@ -22,12 +29,20 @@
   };
   window.showDashboardToast = (title, message, level = 'info', {id, notificationType, data} = {}) => {
     window.publishWorkspaceNotification(notificationType, title, message, level, data);
+    const lvl = level || 'info';
+    const text = title + (message ? ': ' + message : '');
+    try {
+      if (window.parent !== window && typeof window.parent.showToast === 'function') {
+        window.parent.showToast(text, lvl);
+        return;
+      }
+    } catch (_) {}
     const toast = document.createElement('div');
     toast.id = id;
-    toast.className = 'ui-dashboard-local-toast';
+    toast.className = `ui-dashboard-local-toast ${lvl}`;
     toast.setAttribute('role', 'status');
-    toast.textContent = title + (message ? ': ' + message : '');
-    present(() => toast.remove(), 3600);
+    toast.textContent = text;
+    present(() => toast.remove(), durations[lvl] || 3600);
     document.body.appendChild(toast);
   };
   window.createWorkspaceNotifier = ({notificationType, id, usePageToast = false}) => (title, message, level = 'info', data) => {

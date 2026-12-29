@@ -68,8 +68,10 @@ def run_ticks(service, clocks: list[datetime]) -> list[dict]:
 @pytest.fixture(autouse=True)
 def fresh_trigger():
     scheduler._trigger = None
+    scheduler._owner_triggers.clear()
     yield
     scheduler._trigger = None
+    scheduler._owner_triggers.clear()
 
 
 def test_scan_starts_at_the_scheduled_time_and_only_once_per_day():
@@ -132,3 +134,28 @@ def test_scheduler_keeps_the_injected_service_contract():
     assert 'service' in inspect.signature(scheduler.start_redmine_agent_scheduler).parameters
     assert 'features.redmine.api' not in inspect.getsource(scheduler)
     assert '_last_run_day' not in inspect.getsource(scheduler)
+
+
+def test_multi_tenant_scheduler_dispatches_per_eligible_owner():
+    services = {
+        "alice": FakeService([]),
+        "bob": FakeService([]),
+    }
+
+    async def fake_periodic(tick, **kwargs):
+        with patch.object(scheduler, 'local_clock', return_value=at('2026-12-04T02:00:10')):
+            await tick()
+
+    async def scenario():
+        with (
+            patch.object(scheduler, 'run_periodic', side_effect=fake_periodic),
+            patch.object(scheduler, '_iter_scheduled_owners', return_value=["alice", "bob"]),
+            patch.object(scheduler, '_load_scheduler_config', return_value=dict(SETTINGS)),
+            patch.object(scheduler, 'local_zone', return_value=SHANGHAI),
+            patch('features.redmine.owner_services.get_redmine_service_for_owner', side_effect=services.__getitem__),
+        ):
+            await scheduler._loop(None)
+
+    asyncio.run(scenario())
+    assert services["alice"].calls == 1
+    assert services["bob"].calls == 1

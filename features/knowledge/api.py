@@ -23,6 +23,7 @@ from fastapi.responses import HTMLResponse, Response
 
 from features.auth import require_elevated_admin, require_human_principal, require_human_principal_when_auth_required
 from foundation.ai import model_catalog_fingerprint
+from foundation.config.paths import ensure_owner_dir, require_owner_id
 from foundation.documents import DocumentParseError, document_api_error
 from foundation.observability.evidence_delivery import (
     PinnedEvidence,
@@ -115,8 +116,7 @@ async def _json_object_body(request: Request) -> dict | None:
 @contextlib.asynccontextmanager
 async def _stage_upload(file: UploadFile, user_id: str, *, limit: int = MAX_UPLOAD_SIZE):
     """把上传文件落到一个临时路径，用完即删；供附件/文档入库两个端点复用。"""
-    tmp_dir = Path(ATTACHMENT_DIR) / "_tmp" / user_id
-    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tmp_dir = ensure_owner_dir(Path(ATTACHMENT_DIR) / "_tmp" / require_owner_id(user_id))
     safe_name = os.path.basename(file.filename or "")
     if safe_name in {"", ".", ".."}:
         safe_name = "upload"

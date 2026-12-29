@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from features.auth import CurrentUser, get_authenticated_user
+from features.auth import CurrentUser, get_authenticated_user, is_cross_owner_admin
 
 
 def report_request_user(request: Any) -> CurrentUser | None:
@@ -31,7 +31,7 @@ def can_access_report(request: Any, report: dict[str, Any] | None) -> bool:
     user = report_request_user(request)
     if not user:
         return False
-    if user.role == "admin":
+    if is_cross_owner_admin(request, user):
         return True
     # ADR 0010: report.owner_id stores the platform ACCOUNT id; compare it
     # with the principal's resource-owner id so an agent token can access
@@ -62,11 +62,12 @@ def get_accessible_report_by_timestamp(
     if not user:
         return None
     # ADR 0010: timestamp lookup stays inside the caller's ACCOUNT partition.
-    owner_id = None if user.role == "admin" else user.resource_owner_id
+    is_admin = is_cross_owner_admin(request, user)
+    owner_id = None if is_admin else user.resource_owner_id
     report = repository.get_report_by_timestamp(
         timestamp,
         owner_id=owner_id,
-        include_all=user.role == "admin",
+        include_all=is_admin,
     )
     return report if can_access_report(request, report) else None
 

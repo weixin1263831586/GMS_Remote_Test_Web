@@ -227,10 +227,16 @@ function initWebSocket() {
                         }
                         break;
 
-                    case 'devices_changed':
+                    case 'devices_changed': {
                         if (typeof scheduleDevicesManagementRefresh === 'function') scheduleDevicesManagementRefresh();
-                        if (!isLocalWorkspaceWorker(workspaceWorkerId())) break;
-                        // USB 设备插拔事件，自动刷新设备列表
+                        const activeWorkerId = String(workspaceWorkerId() || '');
+                        const eventWorkerId = String(data.worker_id || '');
+                        const matchesWorkspaceWorker = eventWorkerId
+                            ? (eventWorkerId === activeWorkerId
+                               || (isLocalWorkspaceWorker(activeWorkerId) && isLocalWorkspaceWorker(eventWorkerId)))
+                            : isLocalWorkspaceWorker(activeWorkerId);
+                        if (!matchesWorkspaceWorker) break;
+                        // USB 设备插拔或协议切换事件（覆盖本机与远端 Worker），自动刷新设备列表
                         debugLog('[WebSocket] devices_changed received:', data);
                         debugLog('[WebSocket] devices_changed:', data.devices);
                         if (data.notification) {
@@ -239,6 +245,9 @@ function initWebSocket() {
 
                         const connected = data.connected || [];
                         const disconnected = data.disconnected || [];
+                        const stateChanged = data.state_changed && typeof data.state_changed === 'object'
+                            ? Object.entries(data.state_changed)
+                            : [];
 
                         // 刷新设备列表（静默：避免再打印一条泛泛的"[自动刷新]"日志，
                         // 下方的"检测到 USB 设备变化"信息量更高，作为 USB 事件的唯一日志）
@@ -249,6 +258,12 @@ function initWebSocket() {
                             }
                             if (disconnected.length > 0) {
                                 changeMessage += `，断开：${disconnected.join(' ')}`;
+                            }
+                            if (stateChanged.length > 0) {
+                                const transitions = stateChanged.map(
+                                    ([id, info]) => `${id}(${info.from || '?'}→${info.to || '?'})`
+                                );
+                                changeMessage += `，协议切换：${transitions.join(' ')}`;
                             }
                             // 烧写会话期间等待门槛的迁移日志已逐事件叙述同一
                             // 物理事件，这里不再重复打印；列表刷新与 toast 保留。
@@ -264,17 +279,17 @@ function initWebSocket() {
                             if (disconnected.length > 0) {
                                 message += `，断开：${disconnected.join(' ')}`;
                             }
-                            // 含断开事件的变化不是成功状态：烧写进入
-                            // Loader 的预期断开也走这里，success toast
-                            // 会误导用户以为操作全部正常。
+                            if (stateChanged.length > 0) {
+                                message += `，状态切换：${stateChanged.map(([id, info]) => `${id}→${info.to || '?'}`).join(' ')}`;
+                            }
+                            // 含断开或协议切换的变化不是单纯连接成功状态
                             showToast(
                                 message,
-                                disconnected.length > 0 ? 'info' : 'success'
+                                (disconnected.length > 0 || stateChanged.length > 0) ? 'info' : 'success'
                             );
 
-                            // USB/IP 重枚举后 ADB 注册滞后：若"已连接"设备
-                            // 尚未出现在刷新结果中，做有界退避补刷。
-                            if (connected.length > 0) {
+                            // USB/IP 重枚举后 ADB 注册滞后：仅本机 Worker 做有界退避补刷
+                            if (connected.length > 0 && isLocalWorkspaceWorker(activeWorkerId)) {
                                 scheduleConnectedDeviceCatchup(connected.slice());
                             }
 
@@ -297,7 +312,8 @@ function initWebSocket() {
                                 usbipSerials.has(serial) || activeUsbipSerials.has(serial)
                             );
                             if (
-                                data.source !== 'usbip_disconnect'
+                                isLocalWorkspaceWorker(activeWorkerId)
+                                && data.source !== 'usbip_disconnect'
                                 && state.usbipConnected
                                 && disconnectedUsbip.length > 0
                                 && Date.now() > usbipManualDisconnectUntil
@@ -308,6 +324,7 @@ function initWebSocket() {
                             console.error('Failed to refresh devices:', err);
                         });
                         break;
+                    }
 
                     case 'notification':
                         handleRealtimeNotification(data.notification);

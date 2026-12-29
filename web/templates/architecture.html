@@ -11,68 +11,34 @@
   <link rel="stylesheet" href="/static/css/architecture-scenes.css">
   <script src="/static/js/embedded-ui/resource-registry.js" defer></script>
   <script src="/static/js/workspace-tabs.js" defer></script>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css">
-    <link rel="stylesheet" href="/static/css/typography.css">
+  <link rel="stylesheet" href="/static/css/ui-sizing.css">
+  <link rel="stylesheet" href="/static/css/typography.css">
 </head>
 <body class="architecture-v2">
 <header class="arch-header workspace-header">
   <nav class="arch-tabs workspace-tabs" role="tablist" aria-label="架构视图切换" data-tab-state-key="gms_architecture_view" data-tab-state-default="platform" data-tab-state-value="arch" data-tab-state-query="arch" data-tab-state-panel="hidden">
     <button type="button" role="tab" class="arch-tab active workspace-tab" id="arch-tab-platform" data-arch="platform" aria-selected="true" aria-controls="arch-pane-platform">平台总览</button>
-    <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-usbip" data-arch="usbip" aria-selected="false" aria-controls="arch-pane-usbip" tabindex="-1">USB/IP 接入</button>
-    <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-aoa" data-arch="aoa" aria-selected="false" aria-controls="arch-pane-aoa" tabindex="-1">AOA 恢复与回放</button>
-    <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-firmware" data-arch="firmware" aria-selected="false" aria-controls="arch-pane-firmware" tabindex="-1">固件烧写</button>
-    <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-test-flow" data-arch="test-flow" aria-selected="false" aria-controls="arch-pane-test-flow" tabindex="-1">测试执行闭环</button>
-    <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-agent-analysis" data-arch="agent-analysis" aria-selected="false" aria-controls="arch-pane-agent-analysis" tabindex="-1">Agent 诊断流程</button>
     <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-identity" data-arch="identity" aria-selected="false" aria-controls="arch-pane-identity" tabindex="-1">统一身份</button>
+    <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-usbip" data-arch="usbip" aria-selected="false" aria-controls="arch-pane-usbip" tabindex="-1">USB/IP 接入</button>
+    <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-cluster-lease" data-arch="cluster-lease" aria-label="集群调度与租约" aria-selected="false" aria-controls="arch-pane-cluster-lease" tabindex="-1">调度与租约</button>
+    <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-transfers" data-arch="transfers" aria-label="大文件传输与 CAS" aria-selected="false" aria-controls="arch-pane-transfers" tabindex="-1">大文件与 CAS</button>
+    <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-firmware" data-arch="firmware" aria-selected="false" aria-controls="arch-pane-firmware" tabindex="-1">固件烧写</button>
+    <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-aoa" data-arch="aoa" aria-selected="false" aria-controls="arch-pane-aoa" tabindex="-1">AOA 恢复与回放</button>
+    <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-radar-apk" data-arch="radar-apk" aria-label="更新雷达与 APK 部署" aria-selected="false" aria-controls="arch-pane-radar-apk" tabindex="-1">雷达与 APK</button>
+    <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-test-flow" data-arch="test-flow" aria-selected="false" aria-controls="arch-pane-test-flow" tabindex="-1">测试执行闭环</button>
+    <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-automation-ops" data-arch="automation-ops" aria-label="自动工坊与无人值守" aria-selected="false" aria-controls="arch-pane-automation-ops" tabindex="-1">自动工坊</button>
+    <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-report-defect" data-arch="report-defect" aria-label="报告对比与缺陷联动" aria-selected="false" aria-controls="arch-pane-report-defect" tabindex="-1">报告与缺陷</button>
+    <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-agent-analysis" data-arch="agent-analysis" aria-selected="false" aria-controls="arch-pane-agent-analysis" tabindex="-1">Agent 诊断流程</button>
     <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-knowledge-assistant" data-arch="knowledge-assistant" aria-label="知识空间与私人助理" aria-selected="false" aria-controls="arch-pane-knowledge-assistant" tabindex="-1">知识与助理</button>
+    <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-ai-gateway" data-arch="ai-gateway" aria-selected="false" aria-controls="arch-pane-ai-gateway" tabindex="-1">统一 AI 网关</button>
   </nav>
 </header>
 <main class="ui-page-edge">
-<div class="arch-pane" id="arch-pane-platform" role="tabpanel" data-arch-pane="platform" aria-labelledby="arch-tab-platform">
+  <div class="arch-pane" id="arch-pane-platform" role="tabpanel" data-arch-pane="platform" aria-labelledby="arch-tab-platform">
     <section class="arch-v2-panel arch-v2-flow" aria-label="GMS 远程测试 · 平台系统拓扑">
       <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载平台架构视图…</div>
     </section>
     <div class="arch-v2-bottom arch-v2-flow-bottom"></div>
-      </div>
-
-  <div class="arch-pane" id="arch-pane-usbip" role="tabpanel" data-arch-pane="usbip" aria-labelledby="arch-tab-usbip" hidden>
-    <section class="arch-v2-panel arch-v2-flow" aria-label="USB/IP · 物理设备远程接入">
-      <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载 USBIP 架构视图…</div>
-    </section>
-    <div class="arch-v2-bottom arch-v2-flow-bottom"><article class="arch-v2-info-panel arch-v2-mini arch-v2-mini--usb"><h2><span class="arch-v2-step">01</span>接入链路</h2><p>物理 Android 设备 → Windows/Linux USB Source → Worker 虚拟总线</p></article><article class="arch-v2-info-panel arch-v2-mini arch-v2-mini--worker"><h2><span class="arch-v2-step">02</span>职责与边界</h2><p>Source 负责导出，Worker attach 与测试，Controller 处理权限、租约和指令</p></article><article class="arch-v2-info-panel arch-v2-mini arch-v2-mini--risk"><h2><span class="arch-v2-step">03</span>故障与恢复</h2><p>USB 重枚举可能断开映射；完整烧写须依来源能力交还 Source 执行</p></article></div>
-
-  </div>
-
-  <div class="arch-pane" id="arch-pane-aoa" role="tabpanel" data-arch-pane="aoa" aria-labelledby="arch-tab-aoa" hidden>
-    <section class="arch-v2-panel arch-v2-flow" aria-label="AOA · 开机向导恢复与回放">
-      <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载 AOA 架构视图…</div>
-    </section>
-    <div class="arch-v2-bottom arch-v2-flow-bottom"><article class="arch-v2-info-panel arch-v2-mini arch-v2-mini--access"><h2><span class="arch-v2-step">01</span>Profile / 回放</h2><p>工作台录制与标定；Profile 按 owner 隔离，回放支持暂停、恢复与终止</p></article><article class="arch-v2-info-panel arch-v2-mini arch-v2-mini--worker"><h2><span class="arch-v2-step">02</span>执行链路</h2><p>Worker 绑定物理 USB 端口，以 AOAv2 注入 HID 触点与按键</p></article><article class="arch-v2-info-panel arch-v2-mini arch-v2-mini--risk"><h2><span class="arch-v2-step">03</span>ADB 就绪判定</h2><p>回放完成不等于 USB 调试就绪；必须执行 ADB 往返检查</p></article></div>
-
-  </div>
-
-  <div class="arch-pane" id="arch-pane-firmware" role="tabpanel" data-arch-pane="firmware" aria-labelledby="arch-tab-firmware" hidden>
-    <section class="arch-v2-panel arch-v2-flow" aria-label="固件烧写 · 模式切换与结果验证">
-      <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载 FIRMWARE 架构视图…</div>
-    </section>
-    <div class="arch-v2-bottom arch-v2-flow-bottom"><article class="arch-v2-info-panel arch-v2-mini arch-v2-mini--access"><h2><span class="arch-v2-step">01</span>烧写阶段</h2><p>固件校验 → 设备识别 → 进入支持的模式 → 烧写 → 结果校验</p></article><article class="arch-v2-info-panel arch-v2-mini arch-v2-mini--worker"><h2><span class="arch-v2-step">02</span>执行与所有权</h2><p>本地 Worker 可执行 upgrade_tool / fastboot；来源设备先交还 Source</p></article><article class="arch-v2-info-panel arch-v2-mini arch-v2-mini--risk"><h2><span class="arch-v2-step">03</span>失败保护</h2><p>Loader / MaskROM 重枚举不可假设持续在线；Linux Source 不支持的整包烧写拒绝执行</p></article></div>
-
-  </div>
-
-  <div class="arch-pane" id="arch-pane-test-flow" role="tabpanel" data-arch-pane="test-flow" aria-labelledby="arch-tab-test-flow" hidden>
-    <section class="arch-v2-panel arch-v2-flow" aria-label="GMS 测试 · 执行与结果闭环">
-      <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载 TEST / FLOW 架构视图…</div>
-    </section>
-    <div class="arch-v2-bottom arch-v2-flow-bottom"><article class="arch-v2-info-panel arch-v2-mini arch-v2-mini--access"><h2><span class="arch-v2-step">01</span>执行阶段</h2><p>权限预检 → 资源租约 → Worker Poll → Tradefed 运行 → 结果回报</p></article><article class="arch-v2-info-panel arch-v2-mini arch-v2-mini--worker"><h2><span class="arch-v2-step">02</span>职责边界</h2><p>Controller 分配任务；Worker 维护原生日志与结果，平台索引已登记报告</p></article><article class="arch-v2-info-panel arch-v2-mini arch-v2-mini--risk"><h2><span class="arch-v2-step">03</span>闭环与产物</h2><p>按证据分析问题，可关联 Redmine 与 Gerrit；失联不等于跨主机续跑</p></article></div>
-
-  </div>
-
-  <div class="arch-pane" id="arch-pane-agent-analysis" role="tabpanel" data-arch-pane="agent-analysis" aria-labelledby="arch-tab-agent-analysis" hidden>
-    <section class="arch-v2-panel arch-v2-flow" aria-label="Agent · 证据诊断与复核">
-      <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载 AGENT / ANALYSIS 架构视图…</div>
-    </section>
-    <div class="arch-v2-bottom arch-v2-flow-bottom"><article class="arch-v2-info-panel arch-v2-mini arch-v2-mini--access"><h2><span class="arch-v2-step">01</span>诊断路径</h2><p>工单证据快照 → 官方引用与背景知识 → 模型分析、证据门禁与结论复核</p></article><article class="arch-v2-info-panel arch-v2-mini arch-v2-mini--worker"><h2><span class="arch-v2-step">02</span>执行与追踪</h2><p>Controller 返回 run_id，后台分析状态独立跟踪并回送当前运行结果</p></article><article class="arch-v2-info-panel arch-v2-mini arch-v2-mini--risk"><h2><span class="arch-v2-step">03</span>安全与沉淀</h2><p>公共背景知识与 owner 授权资料隔离；修复建议不等于执行或工单回写</p></article></div>
-
   </div>
   <div class="arch-pane" id="arch-pane-identity" role="tabpanel" data-arch-pane="identity" aria-labelledby="arch-tab-identity" hidden>
     <section class="arch-v2-panel arch-v2-flow" aria-label="统一身份与资源归属">
@@ -80,9 +46,75 @@
     </section>
     <div class="arch-v2-bottom arch-v2-flow-bottom"></div>
   </div>
+  <div class="arch-pane" id="arch-pane-usbip" role="tabpanel" data-arch-pane="usbip" aria-labelledby="arch-tab-usbip" hidden>
+    <section class="arch-v2-panel arch-v2-flow" aria-label="USB/IP · 物理设备远程接入">
+      <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载 USB/IP 架构视图…</div>
+    </section>
+    <div class="arch-v2-bottom arch-v2-flow-bottom"></div>
+  </div>
+  <div class="arch-pane" id="arch-pane-cluster-lease" role="tabpanel" data-arch-pane="cluster-lease" aria-labelledby="arch-tab-cluster-lease" hidden>
+    <section class="arch-v2-panel arch-v2-flow" aria-label="集群调度与设备租约状态机">
+      <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载集群调度与租约架构视图…</div>
+    </section>
+    <div class="arch-v2-bottom arch-v2-flow-bottom"></div>
+  </div>
+  <div class="arch-pane" id="arch-pane-transfers" role="tabpanel" data-arch-pane="transfers" aria-labelledby="arch-tab-transfers" hidden>
+    <section class="arch-v2-panel arch-v2-flow" aria-label="大文件传输与 CAS 去重存储">
+      <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载大文件传输与 CAS 架构视图…</div>
+    </section>
+    <div class="arch-v2-bottom arch-v2-flow-bottom"></div>
+  </div>
+  <div class="arch-pane" id="arch-pane-firmware" role="tabpanel" data-arch-pane="firmware" aria-labelledby="arch-tab-firmware" hidden>
+    <section class="arch-v2-panel arch-v2-flow" aria-label="固件烧写 · 模式切换与结果验证">
+      <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载固件烧写架构视图…</div>
+    </section>
+    <div class="arch-v2-bottom arch-v2-flow-bottom"></div>
+  </div>
+  <div class="arch-pane" id="arch-pane-aoa" role="tabpanel" data-arch-pane="aoa" aria-labelledby="arch-tab-aoa" hidden>
+    <section class="arch-v2-panel arch-v2-flow" aria-label="AOA · 开机向导恢复与回放">
+      <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载 AOA 架构视图…</div>
+    </section>
+    <div class="arch-v2-bottom arch-v2-flow-bottom"></div>
+  </div>
+  <div class="arch-pane" id="arch-pane-radar-apk" role="tabpanel" data-arch-pane="radar-apk" aria-labelledby="arch-tab-radar-apk" hidden>
+    <section class="arch-v2-panel arch-v2-flow" aria-label="更新雷达与 APK 部署闭环">
+      <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载更新雷达与 APK 部署架构视图…</div>
+    </section>
+    <div class="arch-v2-bottom arch-v2-flow-bottom"></div>
+  </div>
+  <div class="arch-pane" id="arch-pane-test-flow" role="tabpanel" data-arch-pane="test-flow" aria-labelledby="arch-tab-test-flow" hidden>
+    <section class="arch-v2-panel arch-v2-flow" aria-label="GMS 测试 · 执行与结果闭环">
+      <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载测试执行闭环架构视图…</div>
+    </section>
+    <div class="arch-v2-bottom arch-v2-flow-bottom"></div>
+  </div>
+  <div class="arch-pane" id="arch-pane-automation-ops" role="tabpanel" data-arch-pane="automation-ops" aria-labelledby="arch-tab-automation-ops" hidden>
+    <section class="arch-v2-panel arch-v2-flow" aria-label="自动工坊与无人值守流水线">
+      <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载自动工坊与无人值守架构视图…</div>
+    </section>
+    <div class="arch-v2-bottom arch-v2-flow-bottom"></div>
+  </div>
+  <div class="arch-pane" id="arch-pane-report-defect" role="tabpanel" data-arch-pane="report-defect" aria-labelledby="arch-tab-report-defect" hidden>
+    <section class="arch-v2-panel arch-v2-flow" aria-label="报告对比与缺陷联动闭环">
+      <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载报告对比与缺陷联动架构视图…</div>
+    </section>
+    <div class="arch-v2-bottom arch-v2-flow-bottom"></div>
+  </div>
+  <div class="arch-pane" id="arch-pane-agent-analysis" role="tabpanel" data-arch-pane="agent-analysis" aria-labelledby="arch-tab-agent-analysis" hidden>
+    <section class="arch-v2-panel arch-v2-flow" aria-label="Agent · 证据诊断与复核">
+      <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载 Agent 诊断架构视图…</div>
+    </section>
+    <div class="arch-v2-bottom arch-v2-flow-bottom"></div>
+  </div>
   <div class="arch-pane" id="arch-pane-knowledge-assistant" role="tabpanel" data-arch-pane="knowledge-assistant" aria-labelledby="arch-tab-knowledge-assistant" hidden>
     <section class="arch-v2-panel arch-v2-flow" aria-label="知识空间与私人助理协同">
       <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载知识空间与私人助理协同…</div>
+    </section>
+    <div class="arch-v2-bottom arch-v2-flow-bottom"></div>
+  </div>
+  <div class="arch-pane" id="arch-pane-ai-gateway" role="tabpanel" data-arch-pane="ai-gateway" aria-labelledby="arch-tab-ai-gateway" hidden>
+    <section class="arch-v2-panel arch-v2-flow" aria-label="统一 AI 网关与模型路由">
+      <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载统一 AI 网关架构视图…</div>
     </section>
     <div class="arch-v2-bottom arch-v2-flow-bottom"></div>
   </div>

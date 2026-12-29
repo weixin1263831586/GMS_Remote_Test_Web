@@ -28,7 +28,7 @@ function updateNotificationBadge() {
     if (!badge) return;
     const count = state.unreadNotifications || 0;
     badge.textContent = count > 99 ? '99+' : String(count);
-    badge.style.display = count > 0 ? 'inline-block' : 'none';
+    badge.style.display = count > 0 ? 'inline-flex' : 'none';
 }
 
 function renderNotificationList() {

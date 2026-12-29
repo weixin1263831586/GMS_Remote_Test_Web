@@ -15,7 +15,7 @@ from foundation.adb.binary import adb_binary
 from foundation.config.runtime_env import env_get
 from foundation.devices.fastboot_workflow import factory_reset_with_runner
 from foundation.devices.firmware_flash_policy import parse_rockusb_ld_count
-from foundation.net.networking import is_local_host
+from foundation.devices.execution_channel import is_local_execution_channel
 from foundation.net.remote_execution import (
     begin_remote_execution,
     bound_remote_claim_verifier,
@@ -145,93 +145,19 @@ def _make_ssh_adb_runner_for_adb_ops(ssh_manager, ssh, device_id: str, on_result
     return run_adb
 
 
-# adb 常驻进程：server 守护进程与长连接客户端（设备监听 / logcat /
-# wait-for）。它们是健康状态，不能被当作"卡住的 adb devices"。
-_ADB_RESIDENT_TOKENS = frozenset({
-    "fork-server", "server", "start-server", "kill-server",
-    "track-devices", "logcat", "wait-for-device", "wait-for-any-device",
-})
-# 健康的一次性 ``adb devices`` 是毫秒级；超过该时长仍未返回才视为卡住。
-_STUCK_ADB_SECONDS = 10
-
-
-def _blocked_adb_from_ps(ps_output: str) -> bool:
-    """按 ``ps -eo stat,etimes,args`` 输出判定本地 adb 是否真的卡死。
-
-    只有两种情况算卡住：adb 进程处于 D（不可中断内核等待），或一次性
-    ``adb devices`` 长时间不返回。常驻 server/监听/logcat 一律忽略，
-    否则 ``adb track-devices`` 之类的正常客户端会把设备枚举整体短路。
-    """
-    slow_oneshot = 0
-    for line in ps_output.splitlines():
-        fields = line.strip().split(None, 2)
-        if len(fields) < 3:
-            continue
-        stat, elapsed_raw, args = fields
-        argv = args.split()
-        if not argv or (argv[0] != "adb" and not argv[0].endswith("/adb")):
-            continue
-        if stat.startswith("D"):
-            return True
-        tokens = set(argv[1:])
-        if tokens & _ADB_RESIDENT_TOKENS:
-            continue
-        # 只把裸 ``adb devices``（全局枚举）算作探测查询；带 -s 的是一次性
-        # 单设备查询，卡住不影响枚举。
-        if "devices" not in tokens or "-s" in tokens:
-            continue
-        try:
-            elapsed = int(elapsed_raw)
-        except ValueError:
-            continue
-        if elapsed >= _STUCK_ADB_SECONDS:
-            slow_oneshot += 1
-    return slow_oneshot >= 2
-
-
-# 卡死判定阈值为 10s；``ps -eo`` 全进程扫描约 35ms（是 ``adb devices`` 的
-# 10 倍以上），设备列表刷新/USB 监控会高频调用，结果短时复用。
-_BLOCKED_ADB_CACHE_SECONDS = 1.0
-_blocked_adb_cache: tuple[float, bool] = (0.0, False)
-
-
-# 本机最后一次成功 ``adb devices`` 的 serial 列表。AOA 回放期间 adb daemon
-# 被压制（见 foundation.adb.suppression），此时不能也不该再跑 adb；沿用
-# 这份观测，让回放目标之外的设备保持原有状态。
-_LAST_LOCAL_ADB_SERIALS: list[str] = []
-_last_local_adb_lock = threading.Lock()
-
-
-def remember_local_adb_serials(serials: list[str]) -> None:
-    with _last_local_adb_lock:
-        _LAST_LOCAL_ADB_SERIALS[:] = list(serials)
-
-
-def remembered_local_adb_serials() -> list[str]:
-    with _last_local_adb_lock:
-        return list(_LAST_LOCAL_ADB_SERIALS)
-
-
-def local_adb_suppressed() -> bool:
-    """True while an AOA session on this host holds the adb daemon."""
-    return adb_suppression.suppressed()
-
-
-def has_blocked_adb_process() -> bool:
-    global _blocked_adb_cache
-    now = time.monotonic()
-    checked_at, cached = _blocked_adb_cache
-    if now - checked_at < _BLOCKED_ADB_CACHE_SECONDS:
-        return cached
-    blocked = False
-    result = run_local_command(['ps', '-eo', 'stat,etimes,args'], timeout=1)
-    if result.ok and _blocked_adb_from_ps(result.stdout):
-        logger.warning(
-            "[Device] Detected hung local adb process; skipping local adb scan"
-        )
-        blocked = True
-    _blocked_adb_cache = (now, blocked)
-    return blocked
+# Local hung-ADB detection and AOA-suppressed ADB serial snapshots are
+# unified in ``foundation.devices.adb_probe`` so Controller and Worker share
+# the exact same single source of truth.
+from foundation.devices.adb_probe import (
+    ADB_RESIDENT_TOKENS as _ADB_RESIDENT_TOKENS,
+    BLOCKED_ADB_CACHE_SECONDS as _BLOCKED_ADB_CACHE_SECONDS,
+    STUCK_ADB_SECONDS as _STUCK_ADB_SECONDS,
+    blocked_adb_from_ps as _blocked_adb_from_ps,
+    has_blocked_adb_process,
+    local_adb_suppressed,
+    remember_local_adb_serials,
+    remembered_local_adb_serials,
+)
 
 
 class DeviceManager:
@@ -249,6 +175,27 @@ class DeviceManager:
         """初始化设备管理器"""
         self.ssh_manager = ssh_manager
         self.config_manager = config_manager
+        self._adb_raw_lock = threading.Lock()
+        self._adb_raw_ts: float = 0.0
+        self._adb_raw_stdout: str = ""
+        self._last_remote_snapshot: dict[str, str] = {}
+
+    def _record_local_adb_stdout(self, stdout: str) -> None:
+        lock = getattr(self, "_adb_raw_lock", None)
+        if lock is None:
+            return
+        with lock:
+            self._adb_raw_stdout = stdout or ""
+            self._adb_raw_ts = time.monotonic()
+
+    def _get_recent_local_adb_stdout(self, max_age: float = 1.0) -> str | None:
+        lock = getattr(self, "_adb_raw_lock", None)
+        if lock is None:
+            return None
+        with lock:
+            if self._adb_raw_ts > 0.0 and (time.monotonic() - self._adb_raw_ts) <= max_age:
+                return self._adb_raw_stdout
+        return None
 
     def get_connected_devices(
         self,
@@ -258,7 +205,7 @@ class DeviceManager:
         """返回已连接 Android 设备 ID 列表。"""
         config = self.config_manager.load_config()
 
-        if ssh is None and is_local_host(config.get('ubuntu_host', '')):
+        if is_local_execution_channel(config, ssh_override=ssh):
             acquired = False
             try:
                 if has_blocked_adb_process():
@@ -280,6 +227,7 @@ class DeviceManager:
                 if not result.ok:
                     logger.warning('[Device] Local adb devices failed: %s', result.stderr.strip())
                     return []
+                self._record_local_adb_stdout(result.stdout or "")
                 serials = DeviceUtils.parse_adb_devices(result.stdout)
                 remember_local_adb_serials(serials)
                 return serials
@@ -320,7 +268,7 @@ class DeviceManager:
         """返回当前主机上由 ``fastboot devices`` 枚举到的设备 ID。"""
         config = self.config_manager.load_config()
 
-        if ssh is None and is_local_host(config.get("ubuntu_host", "")):
+        if is_local_execution_channel(config, ssh_override=ssh):
             result = run_local_command(['fastboot', 'devices'], timeout=5)
             if not result.ok:
                 logger.warning('[Device] Local fastboot devices failed: %s', result.stderr.strip())
@@ -358,13 +306,19 @@ class DeviceManager:
             if created_ssh and ssh:
                 self.ssh_manager.return_connection(ssh)
 
-    def get_rockusb_loader_devices(self, exclude_serials=None, ssh=None) -> list[str]:
+    def get_rockusb_loader_devices(
+        self,
+        exclude_serials=None,
+        ssh=None,
+        *,
+        adb_already_probed: bool = False,
+    ) -> list[str]:
         """返回测试主机上处于 Loader/MaskROM 烧写模式的 Rockchip 设备序列号。
 
         通过 sysfs 枚举 VID 2207 设备；烧写模式身份为「PID 属于平台配置
         usbip_vid_pids 中 VID 2207 的条目，或产品名命中 BootROM 烧写标记
-        （见 features/devices/rockusb.py）」，且任何出现在 adb 输出（含
-        unauthorized/offline 等任意状态）或调用方给定排除集中的序列号都
+        （见 foundation/devices/usb_classification.py）」，且任何出现在 adb 输出
+        （含 unauthorized/offline 等任意状态）或调用方给定排除集中的序列号都
         视为非烧写模式，避免把健康设备暴露成可烧写目标。探测命令失败
         （adb/sshd 异常）时 fail-closed 返回空列表：空排除集会把健康的
         marker 命中设备暴露成 Loader，宁可不识别也不冒错烧风险。
@@ -377,7 +331,7 @@ class DeviceManager:
         config = self.config_manager.load_config()
         loader_pids = rockusb_loader_vid_pids(config)
 
-        if ssh is None and is_local_host(config.get("ubuntu_host", "")):
+        if is_local_execution_channel(config, ssh_override=ssh):
             if has_blocked_adb_process():
                 logger.warning(
                     '[Device] Local adb server is blocked in kernel state; skipping rockusb loader scan',
@@ -388,22 +342,29 @@ class DeviceManager:
                     '[Device] Local adb daemon is suppressed by AOA playback; skipping rockusb loader scan',
                 )
                 return []
-            try:
-                adb = adb_binary()
-            except RuntimeError as exc:
-                logger.warning('[Device] ADB unavailable; treating loader scan as indeterminate: %s', exc)
-                return []
-            adb_raw = run_local_command([adb, 'devices'], timeout=5)
-            if not adb_raw.ok:
-                logger.warning('[Device] ADB probe failed (rc=%s); treating loader scan as indeterminate', adb_raw.code)
-                return []
+            if not adb_already_probed:
+                cached_adb_stdout = self._get_recent_local_adb_stdout(max_age=1.0)
+                if cached_adb_stdout is not None:
+                    exclude |= set(parse_adb_device_states(cached_adb_stdout))
+                else:
+                    try:
+                        adb = adb_binary()
+                    except RuntimeError as exc:
+                        logger.warning('[Device] ADB unavailable; treating loader scan as indeterminate: %s', exc)
+                        return []
+                    adb_raw = run_local_command([adb, 'devices'], timeout=5)
+                    if not adb_raw.ok:
+                        logger.warning('[Device] ADB probe failed (rc=%s); treating loader scan as indeterminate', adb_raw.code)
+                        return []
+                    self._record_local_adb_stdout(adb_raw.stdout or "")
+                    exclude |= set(parse_adb_device_states(adb_raw.stdout or ""))
             probe = run_local_command(['bash', '-c', ROCKUSB_SYSFS_PROBE_COMMAND], timeout=5)
             if not probe.ok:
                 logger.warning('[Device] sysfs probe failed (rc=%s); treating loader scan as indeterminate', probe.code)
                 return []
             return rockusb_loader_serials(
                 probe.stdout,
-                exclude_serials=exclude | set(parse_adb_device_states(adb_raw.stdout or "")),
+                exclude_serials=exclude,
                 loader_pids=loader_pids,
             )
 
@@ -441,6 +402,104 @@ class DeviceManager:
         finally:
             if created_ssh and ssh:
                 self.ssh_manager.return_connection(ssh)
+
+    def get_local_usb_sysfs_devices(self, exclude_serials=None) -> list[dict]:
+        """Return non-ADB/Fastboot local sysfs devices (Loader, MaskROM, USB-only)."""
+        from foundation.devices.usb_classification import probe_sysfs_usb_devices
+
+        config = self.config_manager.load_config()
+        if not is_local_execution_channel(config):
+            return []
+        if has_blocked_adb_process() or local_adb_suppressed():
+            return []
+        return probe_sysfs_usb_devices(
+            known_serials=exclude_serials or (),
+            config=config,
+            include_maskrom_without_serial=True,
+        )
+
+    def _remote_protocol_snapshot(self, config: dict) -> dict[str, str]:
+        """Collect ADB + Fastboot + RockUSB Loader snapshot in a single SSH round-trip."""
+        last_snapshot = dict(getattr(self, "_last_remote_snapshot", None) or {})
+        ssh = self.ssh_manager.get_connection(config)
+        if not ssh:
+            logger.error("[Device] Failed to get SSH connection for remote protocol snapshot")
+            return last_snapshot
+        compound_cmd = (
+            "printf '__ADB__\\n'; adb devices 2>/dev/null; "
+            "adb_rc=$?; printf '\\n__ADB_RC__=%s\\n' \"$adb_rc\"; "
+            "printf '__FASTBOOT__\\n'; fastboot devices 2>/dev/null; "
+            "printf '\\n__ROCKUSB__\\n'; "
+            f"{ROCKUSB_SYSFS_PROBE_COMMAND}"
+        )
+        try:
+            result = self.ssh_manager.execute_command(ssh, compound_cmd, timeout=15)
+            output = result.stdout or ""
+            if "__ADB__" not in output:
+                return last_snapshot
+            adb_part, _, rest = output.partition("__FASTBOOT__")
+            adb_section = adb_part.split("__ADB__", 1)[1]
+            adb_rc = 0
+            if "__ADB_RC__=" in adb_section:
+                adb_stdout, _, rc_tail = adb_section.partition("__ADB_RC__=")
+                rc_token = rc_tail.strip().splitlines()[0].strip() if rc_tail.strip() else ""
+                try:
+                    adb_rc = int(rc_token)
+                except ValueError:
+                    adb_rc = 1
+            else:
+                adb_stdout = adb_section
+            if adb_rc != 0:
+                logger.warning(
+                    "[Device] Remote ADB probe failed in compound snapshot (rc=%s); keeping last snapshot",
+                    adb_rc,
+                )
+                return last_snapshot
+            fb_part, _, rk_part = rest.partition("__ROCKUSB__")
+
+            snapshot: dict[str, str] = {}
+            for serial in DeviceUtils.parse_adb_devices(adb_stdout):
+                snapshot[serial] = "adb"
+            for serial in DeviceUtils.parse_fastboot_devices(fb_part):
+                snapshot[serial] = "fastboot"
+            exclude = set(snapshot) | set(parse_adb_device_states(adb_stdout))
+            loader_pids = rockusb_loader_vid_pids(config)
+            for serial in rockusb_loader_serials(
+                rk_part,
+                exclude_serials=exclude,
+                loader_pids=loader_pids,
+            ):
+                if serial not in snapshot:
+                    snapshot[serial] = "rockusb-loader"
+            self._last_remote_snapshot = dict(snapshot)
+            return snapshot
+        except Exception as exc:
+            logger.error("[Device] Error getting remote protocol snapshot: %s", exc)
+            return last_snapshot
+        finally:
+            self.ssh_manager.return_connection(ssh)
+
+    def get_protocol_snapshot(self, force_refresh: bool = False) -> dict[str, str]:
+        """Return full-protocol ``{device_id: state}`` snapshot for unified USB monitoring.
+
+        Covers ADB, Fastboot, RockUSB Loader, serial-less MaskROM, and USB-only
+        in a single pass without redundant ADB probes.
+        """
+        config = self.config_manager.load_config()
+        if not is_local_execution_channel(config):
+            return self._remote_protocol_snapshot(config)
+
+        snapshot: dict[str, str] = {}
+        for serial in self.get_connected_devices(force_refresh=force_refresh):
+            snapshot[serial] = "adb"
+        for serial in self.get_fastboot_devices():
+            snapshot[serial] = "fastboot"
+        for entry in self.get_local_usb_sysfs_devices(exclude_serials=set(snapshot)):
+            serial = str(entry.get("serial") or "").strip()
+            state = str(entry.get("state") or "").strip().lower()
+            if serial and serial not in snapshot:
+                snapshot[serial] = state or "usb_only"
+        return snapshot
 
     def get_device_info(
         self,
@@ -535,7 +594,7 @@ class DeviceManager:
         ``upgrade_tool rd`` 不支持按串号定向，必须在执行前通过 ``upgrade_tool ld``
         校验当前主机恰好只有 1 台 Loader 设备，避免误重启其他设备。
         """
-        if is_local_host(config.get("ubuntu_host", "")):
+        if is_local_execution_channel(config):
             configured = env_get("GMS_WORKER_UPGRADE_TOOL", "").strip()
             tool = (
                 Path(configured).expanduser()

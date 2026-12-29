@@ -330,6 +330,7 @@ class SSHGitProvider(LocalGitProvider):
         from foundation.config import settings
 
         key = json.dumps([
+            self.config.owner_id,
             self.config.ssh_host, self.config.ssh_port, self.config.ssh_username,
             self.config.repo_root,
         ], ensure_ascii=False, sort_keys=True)

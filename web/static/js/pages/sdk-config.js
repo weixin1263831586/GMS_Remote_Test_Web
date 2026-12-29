@@ -130,14 +130,20 @@ function sdkConfigRenderSources(tbody, sources) {
     const count = document.getElementById('agent-sdk-sources-count');
     if (count) {
         count.textContent = sources.length
-            ? `分析 Redmine 问题时的只读源码取证来源，共 ${sources.length} 个（repo_root 不对外暴露）。`
-            : '尚未配置任何 SDK 源；点击「添加SDK」绑定编译服务器目录，或由管理员写入部署配置。';
+            ? `当前账号的只读源码取证来源，共 ${sources.length} 个（按账号隔离，repo_root 不对外暴露）。`
+            : 'SDK 配置已按登录账号隔离；当前账号尚未配置 SDK 源，请点击「添加SDK」绑定本人编译服务器目录。';
     }
     if (!sources.length) {
-        tbody.innerHTML = '<tr><td colspan="8" class="agent-access-empty">未配置 SDK 源。点击右上角「＋ 添加SDK」从编译服务器选择 SDK 根目录绑定。</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="agent-access-empty">当前账号未配置 SDK 源（SDK 配置按账号独立保存，不共享旧全局配置）。点击右上角「＋ 添加SDK」绑定本人源码目录。</td></tr>';
         return;
     }
-    tbody.innerHTML = sources.map(source => {
+    const sortedSources = [...sources].sort((a, b) => {
+        const idA = String(a?.source_id || '');
+        const idB = String(b?.source_id || '');
+        const cmp = idA.localeCompare(idB, undefined, {numeric: true, sensitivity: 'base'});
+        return cmp !== 0 ? cmp : idA.localeCompare(idB);
+    });
+    tbody.innerHTML = sortedSources.map(source => {
         const providerLabel = AGENT_SDK_PROVIDER_LABELS[source.provider] || agentAccessEscape(source.provider);
         let location = '—';
         if (source.provider === 'ssh_git') {
@@ -276,10 +282,7 @@ async function sdkConfigSubmitEdit(event) {
     }
     setActionButtonBusy(submit, true, '保存中…');
     try {
-        const granted = window.requestElevatedAccess
-            ? await window.requestElevatedAccess(`修改 SDK 源配置：${sourceId}`)
-            : true;
-        if (!granted || agentSdkEditingRecord !== record || !ModalManager.isOpen('agent-sdk-edit-modal')) return;
+        if (agentSdkEditingRecord !== record || !ModalManager.isOpen('agent-sdk-edit-modal')) return;
         const saved = await apiCall(`/api/sdk/manage/sources/${encodeURIComponent(sourceId)}`,
             'PUT', payload, {silentToast: true});
         if (agentSdkEditingRecord === record) sdkConfigCloseEditSource();
@@ -310,39 +313,89 @@ function sdkConfigOnTypeChange() {
     sdkConfigResetPathOptions();
 }
 
+function sdkConfigNormalizePath(path) {
+    const text = String(path || '').trim();
+    if (!text) return '';
+    return text.replace(/\/+$/, '') || '/';
+}
+
+function sdkConfigParseTargetKey(target) {
+    const text = String(target || '').trim().replace(/^ssh:\/\//, '');
+    const at = text.lastIndexOf('@');
+    if (at <= 0) return '';
+    const username = text.slice(0, at).trim();
+    const hostport = text.slice(at + 1).trim();
+    let host = hostport;
+    let port = 22;
+    const colon = hostport.lastIndexOf(':');
+    if (colon > 0) {
+        host = hostport.slice(0, colon).trim();
+        const parsed = Number(hostport.slice(colon + 1).trim());
+        if (Number.isInteger(parsed) && parsed > 0) port = parsed;
+    }
+    return username && host ? `${username}@${host}:${port}` : '';
+}
+
+function sdkConfigConfiguredSourceId(type, target, candidate) {
+    if (candidate?.already_configured) return String(candidate.source_id || '已配置');
+    const normPath = sdkConfigNormalizePath(candidate?.path);
+    if (!normPath) return '';
+    const targetKey = type === 'ssh_git' ? sdkConfigParseTargetKey(target) : '';
+    for (const record of Object.values(agentSdkUserLiveCache || {})) {
+        if (!record || record.provider !== type) continue;
+        if (sdkConfigNormalizePath(record.repo_root) !== normPath) continue;
+        if (type === 'ssh_git') {
+            const recKey = `${record.ssh_username || ''}@${record.ssh_host || ''}:${Number(record.ssh_port) || 22}`;
+            if (!targetKey || recKey !== targetKey) continue;
+        }
+        return String(record.source_id || '已配置');
+    }
+    return '';
+}
+
 function sdkConfigResetPathOptions() {
     const list = document.getElementById('agent-sdk-add-path-list');
     if (list) {
-        list.innerHTML = '<div class="agent-sdk-path-empty ui-empty-state ui-empty-state--compact">请先填写服务器并按回车「发现目录」</div>';
+        list.innerHTML = '<div class="agent-sdk-path-empty ui-empty-state ui-empty-state--compact">请先填写服务器并按回车或点击「发现目录」</div>';
         list.dataset.count = '0';
+        list.dataset.configured = '0';
     }
     const actions = document.getElementById('agent-sdk-add-path-actions');
     if (actions) actions.hidden = true;
+    const hint = document.getElementById('agent-sdk-add-path-hint');
+    if (hint) hint.textContent = '仅发现 repo 工作区与 Android 源码树';
 }
 
 function sdkConfigSelectAllPaths(all) {
     const list = document.getElementById('agent-sdk-add-path-list');
     if (!list) return;
     const checked = all === true || all === 'true';
-    list.querySelectorAll('input[type="checkbox"]').forEach(box => { box.checked = checked; });
+    list.querySelectorAll('input[type="checkbox"]:not(:disabled)').forEach(box => { box.checked = checked; });
     sdkConfigRefreshPathHint();
 }
 
 function sdkConfigSelectedPaths() {
     const list = document.getElementById('agent-sdk-add-path-list');
     if (!list) return [];
-    return Array.from(list.querySelectorAll('input[type="checkbox"]:checked'))
+    return Array.from(list.querySelectorAll('input[type="checkbox"]:checked:not(:disabled)'))
         .map(box => box.value);
 }
 
 function sdkConfigRefreshPathHint() {
     const hint = document.getElementById('agent-sdk-add-path-hint');
     if (!hint) return;
+    const list = document.getElementById('agent-sdk-add-path-list');
     const selected = sdkConfigSelectedPaths().length;
-    const total = document.getElementById('agent-sdk-add-path-list')?.dataset.count || '0';
+    const available = Number(list?.dataset.count || 0);
+    const configured = Number(list?.dataset.configured || 0);
+    if (available === 0 && configured > 0) {
+        hint.textContent = `发现的 ${configured} 条目录均已配置`;
+        return;
+    }
+    const suffix = configured > 0 ? `（另有 ${configured} 条已配置）` : '';
     hint.textContent = selected
-        ? `已选 ${selected} / ${total} 条；提交时将按目录名批量注册（重名自动加 -2/-3 后缀）。`
-        : '勾选要添加的 SDK 根目录（可多选批量添加）；只列出 repo 工作区与 Android 源码树。';
+        ? `已选 ${selected} / ${available} 条${suffix}`
+        : `请勾选要添加的目录${suffix}`;
 }
 
 function sdkConfigOnTargetChange() {
@@ -440,25 +493,43 @@ async function sdkConfigDiscoverRootsInner() {
             candidates = Array.isArray(resp?.data?.candidates) ? resp.data.candidates : [];
         }
         if (!candidates.length) {
-            if (list) list.innerHTML = '<div class="agent-sdk-path-empty ui-empty-state ui-empty-state--compact">未发现候选目录；可改用手动路径兜底</div>';
-            if (hint) hint.textContent = '列表为空时，在「手动路径兜底」输入完整绝对路径。';
+            if (list) list.innerHTML = '<div class="agent-sdk-path-empty ui-empty-state ui-empty-state--compact">未发现候选目录；可改用下方手动路径</div>';
+            if (hint) hint.textContent = '列表为空，可在下方「手动路径」输入绝对路径';
             return;
         }
         if (list) {
-            // 默认全选：用户通常想把发现的 SDK 树一次加完，取消勾选即可剔除。
-            list.innerHTML = candidates.map(c => `
+            // 默认全选未配置目录；已配置目录禁用并标注，避免重复添加。
+            let availableCount = 0;
+            let configuredCount = 0;
+            list.innerHTML = candidates.map(c => {
+                const configuredId = sdkConfigConfiguredSourceId(type, target, c);
+                if (configuredId) {
+                    configuredCount += 1;
+                    const tip = configuredId === '已配置' ? '该目录已配置' : `已配置为源「${configuredId}」`;
+                    return `
+                <label class="agent-sdk-path-item is-configured" title="${agentAccessEscape(tip)}">
+                    <input type="checkbox" value="${agentAccessEscape(c.path)}" disabled>
+                    <span class="agent-sdk-path-kind">${agentAccessEscape(c.kind_label || c.kind)}</span>
+                    <span class="agent-sdk-path-value mono">${agentAccessEscape(c.path)}</span>
+                    <span class="agent-sdk-path-status">已配置</span>
+                </label>`;
+                }
+                availableCount += 1;
+                return `
                 <label class="agent-sdk-path-item">
                     <input type="checkbox" value="${agentAccessEscape(c.path)}" checked data-change="sdkConfigRefreshPathHint">
                     <span class="agent-sdk-path-kind">${agentAccessEscape(c.kind_label || c.kind)}</span>
                     <span class="agent-sdk-path-value mono">${agentAccessEscape(c.path)}</span>
-                </label>`).join('');
-            list.dataset.count = String(candidates.length);
-            if (actions) actions.hidden = false;
+                </label>`;
+            }).join('');
+            list.dataset.count = String(availableCount);
+            list.dataset.configured = String(configuredCount);
+            if (actions) actions.hidden = availableCount === 0;
             if (hint) sdkConfigRefreshPathHint();
         }
     } catch (error) {
         if (list) list.innerHTML = `<div class="agent-sdk-path-empty ui-empty-state ui-empty-state--compact is-error">发现失败：${agentAccessEscape(error.message || '')}</div>`;
-        if (hint) hint.textContent = '发现失败时可直接在「手动路径兜底」输入完整路径。';
+        if (hint) hint.textContent = '发现失败，可在下方「手动路径」输入绝对路径';
     } finally {
         setActionButtonBusy(button, false);
     }
@@ -475,9 +546,27 @@ async function sdkConfigDiscoverLocalRoots() {
     }
 }
 
+function sdkConfigProbeIsValid(probe) {
+    return Boolean(
+        probe?.path_exists && (
+            probe.git_repo_count || probe.is_git_repo || probe.is_repo_workspace || probe.is_android_tree
+        )
+    );
+}
+
+function sdkConfigFormatProbeDetail(probe) {
+    if (!probe?.path_exists) return '路径不存在';
+    const summary = probe.summary || '目录存在';
+    const extras = [];
+    if (probe.is_git_repo && !summary.includes('git')) extras.push('单 git 仓');
+    if (probe.is_repo_workspace && !summary.includes('repo 工作区')) extras.push('repo 工作区');
+    return [summary, ...extras].join('；');
+}
+
 async function sdkConfigProbePath() {
     const type = document.getElementById('agent-sdk-add-type')?.value || 'ssh_git';
-    const repoRoot = sdkConfigResolvedPath();
+    const manual = document.getElementById('agent-sdk-add-path-manual')?.value?.trim() || '';
+    const paths = manual ? [manual] : sdkConfigSelectedPaths();
     const target = sdkConfigTarget();
     const button = document.getElementById('agent-sdk-add-probe-btn');
     const box = document.getElementById('agent-sdk-add-probe-result');
@@ -486,33 +575,65 @@ async function sdkConfigProbePath() {
         showToast('请先填写编译服务器地址（user@host）', 'warning');
         return;
     }
-    if (!repoRoot) {
+    if (!paths.length) {
         showToast('请先选择或填写 SDK 路径', 'warning');
         return;
     }
     setActionButtonBusy(button, true, '校验中…');
     if (box) box.hidden = true;
     try {
-        const resp = await apiCall('/api/sdk/manage/probe', 'POST', {
-            provider: type, target, repo_root: repoRoot,
+        const body = {
+            provider: type,
+            target,
             password: document.getElementById('agent-sdk-add-password')?.value || '',
-        }, {silentToast: true});
-        const probe = resp?.data?.probe || {};
-        if (text) {
-            const detail = probe.path_exists
-                ? `${probe.summary || '目录存在'}${probe.is_git_repo ? '；单 git 仓' : ''}${probe.is_repo_workspace ? '；repo 工作区' : ''}`
-                : '路径不存在';
-            text.textContent = `${repoRoot}：${detail}`;
-            text.style.color = probe.path_exists && (probe.git_repo_count || probe.is_git_repo || probe.is_repo_workspace)
-                ? 'var(--success-color)' : 'var(--danger-color)';
+        };
+        if (paths.length === 1) {
+            body.repo_root = paths[0];
+        } else {
+            body.repo_roots = paths;
         }
-        if (box) box.hidden = false;
+        const resp = await apiCall('/api/sdk/manage/probe', 'POST', body, {silentToast: true});
+        let ok = false;
+        if (paths.length === 1) {
+            const probe = resp?.data?.probe || {};
+            ok = sdkConfigProbeIsValid(probe);
+            if (text) {
+                text.textContent = `${paths[0]}：${sdkConfigFormatProbeDetail(probe)}`;
+                text.style.color = '';
+            }
+        } else {
+            const probes = Array.isArray(resp?.data?.probes) ? resp.data.probes : [];
+            const failed = [];
+            probes.forEach((probe, idx) => {
+                if (!sdkConfigProbeIsValid(probe)) {
+                    const p = probe?.repo_root || paths[idx] || '';
+                    failed.push(`${p}（${sdkConfigFormatProbeDetail(probe)}）`);
+                }
+            });
+            const okCount = probes.length - failed.length;
+            ok = probes.length === paths.length && failed.length === 0;
+            if (text) {
+                text.textContent = ok
+                    ? `已校验 ${okCount} / ${paths.length} 条目录，全部有效`
+                    : `已校验 ${paths.length} 条：${okCount} 条通过，${failed.length} 条失败（${failed[0] || '请检查路径'}）`;
+                text.style.color = '';
+            }
+        }
+        if (box) {
+            box.classList.toggle('is-success', ok);
+            box.classList.toggle('is-danger', !ok);
+            box.hidden = false;
+        }
     } catch (error) {
         if (text) {
             text.textContent = `校验失败：${error.message || '未知错误'}`;
-            text.style.color = 'var(--danger-color)';
+            text.style.color = '';
         }
-        if (box) box.hidden = false;
+        if (box) {
+            box.classList.remove('is-success');
+            box.classList.add('is-danger');
+            box.hidden = false;
+        }
     } finally {
         setActionButtonBusy(button, false);
     }
@@ -531,14 +652,11 @@ async function sdkConfigSubmitAdd(event) {
     const password = document.getElementById('agent-sdk-add-password')?.value || '';
     const revision = document.getElementById('agent-sdk-add-revision')?.value?.trim() || '';
     if (type === 'ssh_git' && !target) { showToast('请填写编译服务器地址（user@host）', 'warning'); return; }
-    if (!paths.length) { showToast('请先「发现目录」并勾选，或在手动路径兜底里填写', 'warning'); return; }
+    if (!paths.length) { showToast('请先「发现目录」并勾选，或在「手动路径」中填写', 'warning'); return; }
     setActionButtonBusy(submit, true, '添加中…');
     if (submit && paths.length > 1) submit.title = `正在添加 ${paths.length} 条 SDK 源`;
     try {
-        const granted = window.requestElevatedAccess
-            ? await window.requestElevatedAccess(`添加 SDK 源码源：${paths.join('、')}`)
-            : true;
-        if (!granted || !ModalManager.isOpen('agent-sdk-add-modal')) return;
+        if (!ModalManager.isOpen('agent-sdk-add-modal')) return;
         const payload = {
             provider: type,
             target,
@@ -569,6 +687,7 @@ async function sdkConfigSubmitAdd(event) {
             const failed = Array.isArray(resp?.data?.failed) ? resp.data.failed : [];
             summary = {
                 ok: created.length, bad: failed.length, first: created[0]?.source_id || '',
+                firstError: failed[0]?.error || '',
                 reloadOk: resp?.data?.runtime_reload_ok !== false,
                 warning: resp?.warning || '',
             };
@@ -576,8 +695,21 @@ async function sdkConfigSubmitAdd(event) {
         if (!summary.reloadOk) {
             showToast(summary.warning ||
                 `已保存 ${summary.ok} 条 SDK 源，但热重载失败，请检查服务日志`, 'warning');
+        } else if (summary.bad && !summary.ok) {
+            const reason = summary.firstError ? `：${summary.firstError}` : '';
+            showToast(`添加失败（${summary.bad} 条未通过）${reason}`, 'error');
+            const probeBox = document.getElementById('agent-sdk-add-probe-result');
+            const probeText = document.getElementById('agent-sdk-add-probe-text');
+            if (probeText) probeText.textContent = `添加失败（${summary.bad} 条）${reason}`;
+            if (probeBox) {
+                probeBox.classList.remove('is-success');
+                probeBox.classList.add('is-danger');
+                probeBox.hidden = false;
+            }
+            return;
         } else if (summary.bad) {
-            showToast(`已添加 ${summary.ok} 条，${summary.bad} 条失败（详情见列表校验列）`, 'warning');
+            const reason = summary.firstError ? `（如：${summary.firstError}）` : '';
+            showToast(`已添加 ${summary.ok} 条，${summary.bad} 条失败${reason}`, 'warning');
         } else if (summary.ok > 1) {
             showToast(`已批量添加 ${summary.ok} 个 SDK 源（如「${summary.first}」等），Agent 检索立即可用`, 'success');
         } else {
@@ -621,10 +753,6 @@ async function sdkConfigDeleteSource(sourceId) {
     );
     if (!confirmed) return;
     try {
-        const granted = window.requestElevatedAccess
-            ? await window.requestElevatedAccess(`删除 SDK 源码源：${sourceId}`)
-            : true;
-        if (!granted) return;
         const deleted = await apiCall(`/api/sdk/manage/sources/${encodeURIComponent(sourceId)}`,
             'DELETE', null, {silentToast: true});
         if (deleted?.data?.runtime_reload_ok === false) {

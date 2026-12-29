@@ -41,7 +41,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from features.auth import (
-    require_elevated_admin,
+    principal_owner_id_when_auth_required,
+    require_elevated_admin_when_auth_required,
     require_human_principal_when_auth_required,
 )
 from foundation.config import settings
@@ -51,7 +52,11 @@ from foundation.observability.timestamps import parse_utc
 from foundation.web.error_model import API_ERROR_CODES, ApiError
 from foundation.web.errors import handle_api_errors
 
-from .source_provider import reload_source_runtime, user_source_store
+from .source_provider import (
+    DEFAULT_SDK_OWNER_ID,
+    reload_source_runtime,
+    user_source_store,
+)
 from .source_user_store import (
     UserSourceStoreError,
     guess_android_version,
@@ -73,6 +78,7 @@ class SourceEditDependencies:
     public_record: Callable[[dict[str, Any]], dict[str, Any]]
     reload_runtime: Callable[[], Any]
     logger: Any
+    require_privileged: Callable[[], None] | None = None
 
 
 def _parse_target(target: str) -> dict[str, Any]:
@@ -221,6 +227,8 @@ def update_source_config(
                 raise UserSourceStoreError("SSH 口令过长", status_code=422)
             # 切换连接目标不可把旧服务器的口令带到新服务器。
             if target_changed:
+                if not supplied_password and services.require_privileged is not None:
+                    services.require_privileged()
                 password = services.password_resolver(
                     new_target[1], new_target[0], new_target[2], supplied_password,
                 )
@@ -230,12 +238,16 @@ def update_source_config(
                 fields["ssh_password"] = password
             else:
                 password = store.password_from_record(current)
+                if not password and (root != current["repo_root"]) and services.require_privileged is not None:
+                    services.require_privileged()
             if target_changed or root != current["repo_root"] or supplied_password:
                 target = f"{new_target[0]}@{new_target[1]}:{new_target[2]}"
                 probe = services.remote_probe(target, root, password)
             else:
                 probe = None
         elif provider == "local_git":
+            if services.require_privileged is not None:
+                services.require_privileged()
             if "target" in req or "password" in req:
                 raise UserSourceStoreError("本机 SDK 源不支持 SSH 连接参数", status_code=422)
             probe = services.local_probe(root) if root != current["repo_root"] else None
@@ -317,7 +329,7 @@ _VERIFY_FRESH_SECONDS = 300
 # 后台校验去重：同一进程内同一源已有校验在跑时不重复发（列表刷新可能
 # 被用户连续点）。持锁做记录/摘除，线程本身在全局池上执行。
 _VERIFY_BACKGROUND_LOCK = threading.Lock()
-_VERIFY_IN_FLIGHT: set[str] = set()
+_VERIFY_IN_FLIGHT: set[tuple[str, str]] = set()
 _VERIFY_EXECUTOR: ThreadPoolExecutor | None = None
 
 
@@ -778,11 +790,11 @@ def _batch_probe_command(repo_roots: list[str]) -> str:
     for idx, repo_root in enumerate(repo_roots):
         root = shlex.quote(repo_root)
         marks = (
-            f"test -d {root} && echo DIR; "
-            f"test -d {root}/.git && echo GIT; "
-            f"test -e {root}/.repo/manifest.xml && echo REPO; "
-            f"test -e {root}/build/envsetup.sh && echo ANDROID; "
-            f"test -e {root}/build/make/envsetup.sh && echo ANDROID"
+            f"test -d {root} && printf 'DIR '; "
+            f"test -d {root}/.git && printf 'GIT '; "
+            f"test -e {root}/.repo/manifest.xml && printf 'REPO '; "
+            f"test -e {root}/build/envsetup.sh && printf 'ANDROID '; "
+            f"test -e {root}/build/make/envsetup.sh && printf 'ANDROID '"
         )
         tests.append(f'marks="$( {marks} )"; echo "BPR|{idx}|$marks"')
     return " ; ".join(tests)
@@ -884,6 +896,10 @@ def list_manage_servers(request: Request):
     return {"success": True, "data": {"servers": servers}}
 
 
+def _manage_owner_id(request: Request) -> str:
+    return principal_owner_id_when_auth_required(request) or DEFAULT_SDK_OWNER_ID
+
+
 @router.get("/sources")
 @handle_api_errors
 def list_user_sdk_sources(request: Request, verify: str = "auto"):
@@ -905,7 +921,8 @@ def list_user_sdk_sources(request: Request, verify: str = "auto"):
     上次结果）/ pending（从未校验）；``live.verified`` 表达结果本身。
     """
     require_human_principal_when_auth_required(request)
-    store = user_source_store()
+    owner_id = _manage_owner_id(request)
+    store = user_source_store(owner_id)
     records = store.list_sources()
     servers_by_host: dict[tuple[str, int, str], dict[str, Any]] = {}
     for record in records:
@@ -995,6 +1012,7 @@ def list_user_sdk_sources(request: Request, verify: str = "auto"):
         _schedule_background_verify(
             [records[index] for index in background],
             servers_by_host,
+            owner_id=owner_id,
         )
     return {
         "success": True,
@@ -1005,23 +1023,26 @@ def list_user_sdk_sources(request: Request, verify: str = "auto"):
 def _schedule_background_verify(
     records: list[dict[str, Any]],
     servers_by_host: dict[tuple[str, int, str], dict[str, Any]],
+    *,
+    owner_id: str = DEFAULT_SDK_OWNER_ID,
 ) -> None:
     """把 pending/stale 源的校验投到后台线程，结果写回存储。
 
-    与请求生命周期解耦：列表响应不被 SSH 超时拖住；同一源已有校验在
+    与请求生命周期解耦：列表响应不被 SSH 超时拖住；同一账号同一源已有校验在
     跑时跳过（用户连续点刷新不会叠出并发 SSH）；线程内的异常只记日志
     ——下一次刷新会因 last_verified_at 未更新再次进入后台校验。
     """
     global _VERIFY_EXECUTOR
 
-    store = user_source_store()
+    store = user_source_store(owner_id)
     with _VERIFY_BACKGROUND_LOCK:
         todo: list[dict[str, Any]] = []
         for record in records:
             source_id = str(record.get("source_id") or "")
-            if not source_id or source_id in _VERIFY_IN_FLIGHT:
+            flight_key = (owner_id, source_id)
+            if not source_id or flight_key in _VERIFY_IN_FLIGHT:
                 continue
-            _VERIFY_IN_FLIGHT.add(source_id)
+            _VERIFY_IN_FLIGHT.add(flight_key)
             todo.append(record)
         if not todo:
             return
@@ -1032,6 +1053,7 @@ def _schedule_background_verify(
 
     def _run(record: dict[str, Any]) -> None:
         source_id = str(record.get("source_id") or "")
+        flight_key = (owner_id, source_id)
         repo_root = str(record.get("repo_root") or "/invalid")
         # 校验指纹快照（审核 P2）：校验结果只写回指纹未变的记录。
         fingerprint = str(record.get("config_fingerprint") or "")
@@ -1067,10 +1089,63 @@ def _schedule_background_verify(
             )
         finally:
             with _VERIFY_BACKGROUND_LOCK:
-                _VERIFY_IN_FLIGHT.discard(source_id)
+                _VERIFY_IN_FLIGHT.discard(flight_key)
 
     for record in todo:
         _VERIFY_EXECUTOR.submit(_run, record)
+
+
+def _normalize_candidate_root(path: Any) -> str:
+    text = str(path or "").strip()
+    if not text:
+        return ""
+    return text.rstrip("/") or "/"
+
+
+def _configured_roots_map(
+    owner_id: str, *, provider: str, target: str = "",
+) -> dict[str, str]:
+    """返回当前用户在该来源下已配置的 {repo_root: source_id}。"""
+    target_key: tuple[str, str, int] | None = None
+    if provider == "ssh_git":
+        try:
+            conn = _parse_target(target)
+        except UserSourceStoreError:
+            return {}
+        target_key = (conn["username"], conn["host"], int(conn["port"]))
+    configured: dict[str, str] = {}
+    for record in user_source_store(owner_id).list_sources():
+        if record.get("provider") != provider:
+            continue
+        if provider == "ssh_git":
+            rec_key = (
+                str(record.get("ssh_username") or ""),
+                str(record.get("ssh_host") or ""),
+                int(record.get("ssh_port") or 22),
+            )
+            if rec_key != target_key:
+                continue
+        root = _normalize_candidate_root(record.get("repo_root"))
+        source_id = str(record.get("source_id") or "")
+        if root and source_id:
+            configured[root] = source_id
+    return configured
+
+
+def _annotate_configured_candidates(
+    candidates: list[dict[str, Any]], configured: dict[str, str],
+) -> list[dict[str, Any]]:
+    if not configured:
+        return candidates
+    annotated: list[dict[str, Any]] = []
+    for item in candidates:
+        copy = dict(item)
+        source_id = configured.get(_normalize_candidate_root(copy.get("path")))
+        if source_id:
+            copy["already_configured"] = True
+            copy["source_id"] = source_id
+        annotated.append(copy)
+    return annotated
 
 
 @router.post("/discover")
@@ -1078,12 +1153,17 @@ def _schedule_background_verify(
 def discover_sdk_roots(request: Request, req: dict[str, Any]):
     """枚举远端 home 下的 SDK 根目录候选（下拉数据源）。"""
     require_human_principal_when_auth_required(request)
+    owner_id = _manage_owner_id(request)
+    target = str(req.get("target") or "")
+    password = str(req.get("password") or "")
+    if not password:
+        require_elevated_admin_when_auth_required(request)
     try:
-        candidates = _discover_via_target(
-            str(req.get("target") or ""), str(req.get("password") or "")
-        )
+        candidates = _discover_via_target(target, password)
     except UserSourceStoreError as exc:
         return _error_response(exc)
+    configured = _configured_roots_map(owner_id, provider="ssh_git", target=target)
+    candidates = _annotate_configured_candidates(candidates, configured)
     return {"success": True, "data": {"candidates": candidates}}
 
 
@@ -1091,7 +1171,8 @@ def discover_sdk_roots(request: Request, req: dict[str, Any]):
 @handle_api_errors
 def discover_local_sdk_roots(request: Request):
     """本机（local_git）候选：home 一级目录 + 项目根同级，含 git 证据。"""
-    require_human_principal_when_auth_required(request)
+    require_elevated_admin_when_auth_required(request)
+    owner_id = _manage_owner_id(request)
     candidates: list[dict[str, Any]] = []
     seen: set[str] = set()
     roots = [Path.home()]
@@ -1131,6 +1212,8 @@ def discover_local_sdk_roots(request: Request):
         if len(candidates) >= _DISCOVER_MAX_CANDIDATES:
             break
     candidates.sort(key=lambda item: (0 if item["kind"] == "REPO" else 1, item["path"]))
+    configured = _configured_roots_map(owner_id, provider="local_git")
+    candidates = _annotate_configured_candidates(candidates, configured)
     return {"success": True, "data": {"candidates": candidates}}
 
 
@@ -1140,19 +1223,41 @@ def probe_sdk_path(request: Request, req: dict[str, Any]):
     require_human_principal_when_auth_required(request)
     provider = str(req.get("provider") or "ssh_git").strip()
     repo_root = str(req.get("repo_root") or "").strip()
+    roots_raw = req.get("repo_roots")
+    repo_roots = (
+        [str(p or "").strip() for p in roots_raw if str(p or "").strip()]
+        if isinstance(roots_raw, list) else []
+    )
     target = str(req.get("target") or "").strip()
+    password = str(req.get("password") or "")
+    if provider == "local_git" or not password:
+        require_elevated_admin_when_auth_required(request)
     try:
+        if repo_roots:
+            if len(repo_roots) > _BATCH_MAX_PATHS:
+                raise UserSourceStoreError(
+                    f"单批最多 {_BATCH_MAX_PATHS} 条路径", status_code=422
+                )
+            for path in repo_roots:
+                validate_repo_root(path)
+            if provider == "local_git":
+                probes = [_probe_local_path(p) for p in repo_roots]
+            elif target:
+                probes = _batch_probe_via_target(target, repo_roots, password)
+            else:
+                server = _get_server(str(req.get("server_id") or "").strip())
+                probes = [_probe_via_server(server, p, password) for p in repo_roots]
+            for path, item in zip(repo_roots, probes):
+                item["repo_root"] = path
+                item["android_version"] = guess_android_version(path)
+            return {"success": True, "data": {"probes": probes, "probe": probes[0]}}
         if provider == "local_git":
             probe = _probe_local_path(repo_root)
         elif target:
-            probe = _probe_via_target(
-                target, repo_root, str(req.get("password") or "")
-            )
+            probe = _probe_via_target(target, repo_root, password)
         else:
             server = _get_server(str(req.get("server_id") or "").strip())
-            probe = _probe_via_server(
-                server, repo_root, str(req.get("password") or "")
-            )
+            probe = _probe_via_server(server, repo_root, password)
     except UserSourceStoreError as exc:
         return _error_response(exc)
     probe["android_version"] = guess_android_version(repo_root)
@@ -1162,21 +1267,33 @@ def probe_sdk_path(request: Request, req: dict[str, Any]):
 @router.post("/sources")
 @handle_api_errors
 def register_sdk_source(request: Request, req: dict[str, Any]):
-    require_elevated_admin(request)
+    require_human_principal_when_auth_required(request)
+    provider = str(req.get("provider") or "ssh_git").strip()
+    password = str(req.get("password") or "")
+    if provider == "local_git" or not password:
+        require_elevated_admin_when_auth_required(request)
+    owner_id = _manage_owner_id(request)
     try:
-        record, error = _register_single_source(request, req)
+        record, error = _register_single_source(request, req, owner_id=owner_id)
         if error is not None:
             return _error_response(error)
     except (RuntimeError, OSError) as exc:
         logger.exception("SDK 源注册保存失败")
         return _error_response(exc)
     return persisted_sdk_write_response(
-        reload_source_runtime, logger, "新增", {"source": _public_record(record)},
+        lambda: reload_source_runtime(owner_id),
+        logger,
+        "新增",
+        {"source": _public_record(record)},
     )
 
 
 def _register_single_source(
-    request: Request, req: dict[str, Any], *, probe_override: dict[str, Any] | None = None
+    request: Request,
+    req: dict[str, Any],
+    *,
+    owner_id: str = DEFAULT_SDK_OWNER_ID,
+    probe_override: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any] | None, UserSourceStoreError | None]:
     """校验 + 注册单条 SDK 源；返回 ``(record, None)`` 或 ``(None, error)``。
 
@@ -1230,7 +1347,8 @@ def _register_single_source(
             discover_ttl_hours = int(req.get("discover_ttl_hours") or 24)
         except (TypeError, ValueError) as exc:
             raise UserSourceStoreError("缓存时长必须为整数", status_code=422) from exc
-        record = user_source_store().add(
+        store = user_source_store(owner_id)
+        record = store.add(
             source_id=source_id,
             provider=provider,
             repo_root=repo_root,
@@ -1246,7 +1364,7 @@ def _register_single_source(
             label=str(req.get("label") or "").strip(),
             added_by=getattr(request.state, "username", "") or "",
         )
-        user_source_store().mark_verified(source_id, ok=True)
+        store.mark_verified(source_id, ok=True)
         record["probe"] = probe
         return record, None
     except UserSourceStoreError as exc:
@@ -1262,10 +1380,13 @@ def register_sdk_sources_batch(request: Request, req: dict[str, Any]):
     成本放大 N 倍；批量模式只付一次连接成本。单条失败（重名/非 SDK
     目录/路径不存在）不阻断其余条目，结果逐条回传供前端展示。
     """
-    require_elevated_admin(request)
+    require_human_principal_when_auth_required(request)
+    owner_id = _manage_owner_id(request)
     provider = str(req.get("provider") or "ssh_git").strip()
     target = str(req.get("target") or "").strip()
     password = str(req.get("password") or "")
+    if provider == "local_git" or not password:
+        require_elevated_admin_when_auth_required(request)
     paths_raw = req.get("repo_roots")
     repo_roots = (
         [str(p or "").strip() for p in paths_raw]
@@ -1305,17 +1426,23 @@ def register_sdk_sources_batch(request: Request, req: dict[str, Any]):
         one_req["repo_root"] = repo_root
         # 批量模式忽略共享 source_id，一律按目录名生成；重名自动加
         # -2/-3 后缀（同机多个同名分支目录并存）。
-        one_req["source_id"] = _unique_source_id(user_source_store(), repo_root)
+        one_req["source_id"] = _unique_source_id(user_source_store(owner_id), repo_root)
         record, error = _register_single_source(
-            request, one_req, probe_override=probe if provider != "local_git" else None
+            request,
+            one_req,
+            owner_id=owner_id,
+            probe_override=probe if provider != "local_git" else None,
         )
         if record is not None:
             created.append(_public_record(record))
         else:
             failed.append({"repo_root": repo_root, "error": str(error)})
     return persisted_sdk_write_response(
-        reload_source_runtime, logger, "批量新增",
-        {"created": created, "failed": failed}, changed=bool(created),
+        lambda: reload_source_runtime(owner_id),
+        logger,
+        "批量新增",
+        {"created": created, "failed": failed},
+        changed=bool(created),
     )
 
 
@@ -1325,16 +1452,18 @@ def register_sdk_sources_batch(request: Request, req: dict[str, Any]):
 )
 @handle_api_errors
 def update_sdk_source(request: Request, source_id: str, req: dict[str, Any]):
-    require_elevated_admin(request)
+    require_human_principal_when_auth_required(request)
+    owner_id = _manage_owner_id(request)
     services = SourceEditDependencies(
-        store_factory=user_source_store,
+        store_factory=lambda: user_source_store(owner_id),
         error_response=_error_response,
         password_resolver=_resolve_password_by_target,
         remote_probe=_probe_via_target,
         local_probe=_probe_local_path,
         public_record=_public_record,
-        reload_runtime=reload_source_runtime,
+        reload_runtime=lambda: reload_source_runtime(owner_id),
         logger=logger,
+        require_privileged=lambda: require_elevated_admin_when_auth_required(request),
     )
     return update_source_config(request, source_id, req, services=services)
 
@@ -1342,16 +1471,19 @@ def update_sdk_source(request: Request, source_id: str, req: dict[str, Any]):
 @router.delete("/sources/{source_id}")
 @handle_api_errors
 def delete_sdk_source(request: Request, source_id: str):
-    require_elevated_admin(request)
+    require_human_principal_when_auth_required(request)
+    owner_id = _manage_owner_id(request)
     try:
-        user_source_store().delete(source_id)
+        user_source_store(owner_id).delete(source_id)
     except UserSourceStoreError as exc:
         return _error_response(exc)
     except (RuntimeError, OSError) as exc:
         logger.exception("SDK 源删除保存失败")
         return _error_response(exc)
     return persisted_sdk_write_response(
-        reload_source_runtime, logger, f"删除 {source_id}",
+        lambda: reload_source_runtime(owner_id),
+        logger,
+        f"删除 {source_id}",
         {"deleted": True, "id": source_id},
     )
 

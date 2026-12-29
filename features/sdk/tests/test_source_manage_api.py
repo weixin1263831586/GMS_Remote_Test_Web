@@ -91,11 +91,13 @@ class _ManageApiHarness(unittest.TestCase):
             role = request.headers.get("x-test-role", "human")
             method = request.headers.get("x-test-method", "session")
             elevated = request.headers.get("x-test-elevated", "1") == "1"
+            owner = request.headers.get("x-test-owner", "owner-1")
             user = CurrentUser(
-                id="owner-1",
-                username="hcj",
+                id=owner if role != "agent" else f"agent:{owner}",
+                username=owner,
                 role=role if role != "agent" else "agent_service",
-                resource_owner_id="owner-1",
+                resource_owner_id=owner,
+                extra_permissions=frozenset({"sdk.read"}) if role == "agent" else frozenset(),
             )
             request.state.current_user = user
             request.state.auth_method = method
@@ -152,33 +154,208 @@ class ManageApiGuardTests(_ManageApiHarness):
         )
         self.assertEqual(response.status_code, 403)
 
-    def test_unelevated_human_cannot_register_or_delete(self):
-        headers = {"x-test-elevated": "0"}
-        response = self.client.post(
-            "/api/sdk/manage/sources",
-            json={"server_id": "build-206", "repo_root": "/sdk"},
-            headers=headers,
-        )
-        self.assertEqual(response.status_code, 403)
-        response = self.client.delete(
-            "/api/sdk/manage/sources/whatever", headers=headers
-        )
-        self.assertEqual(response.status_code, 403)
-
-    def test_update_requires_elevated_human(self):
-        self.store.add(source_id="a16", repo_root="/sdk",
-                       ssh_host="host", ssh_username="user")
-        for headers in (
-            {"x-test-elevated": "0"},
-            {"x-test-method": "agent_token"},
+    def test_regular_human_can_manage_own_ssh_sources_with_explicit_password(self):
+        headers = {"x-test-elevated": "0", "x-test-role": "user"}
+        ok_probe = {
+            "path_exists": True, "is_git_repo": True,
+            "is_repo_workspace": False, "is_android_tree": False,
+            "git_repo_count": 1, "summary": "Git 仓库",
+        }
+        with (
+            mock.patch.object(self.manage, "_probe_via_target", return_value=ok_probe),
+            mock.patch.object(self.manage, "reload_source_runtime", return_value="AVAILABLE"),
         ):
-            response = self.client.put(
-                "/api/sdk/manage/sources/a16",
-                json={"android_version": "Android16"},
+            created = self.client.post(
+                "/api/sdk/manage/sources",
+                json={
+                    "provider": "ssh_git",
+                    "source_id": "my-a17",
+                    "target": "alice@10.10.10.206:22",
+                    "password": "alice-own-password",
+                    "repo_root": "/home/alice/a17",
+                },
                 headers=headers,
             )
-            self.assertEqual(response.status_code, 403, response.text)
+            self.assertEqual(created.status_code, 200, created.text)
+            fingerprint = created.json()["data"]["source"]["config_fingerprint"]
+            updated = self.client.put(
+                "/api/sdk/manage/sources/my-a17",
+                json={
+                    "android_version": "Android17",
+                    "expected_config_fingerprint": fingerprint,
+                },
+                headers=headers,
+            )
+            self.assertEqual(updated.status_code, 200, updated.text)
+            deleted = self.client.delete(
+                "/api/sdk/manage/sources/my-a17", headers=headers
+            )
+            self.assertEqual(deleted.status_code, 200, deleted.text)
+
+    def test_regular_human_blocked_from_local_git_and_host_credentials(self):
+        repo = self._make_temp_git_repo("regular-blocked")
+        headers = {"x-test-elevated": "0", "x-test-role": "user"}
+        # 1. local_git 注册、探测与本机目录发现均需管理员提权
+        self.assertEqual(
+            self.client.post("/api/sdk/manage/discover-local", headers=headers).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/sdk/manage/probe",
+                json={"provider": "local_git", "repo_root": str(repo)},
+                headers=headers,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/sdk/manage/sources",
+                json={"provider": "local_git", "source_id": "host-repo", "repo_root": str(repo)},
+                headers=headers,
+            ).status_code,
+            403,
+        )
+        # 2. ssh_git 空密码（试图借用 auth_env 或宿主 ~/.ssh/id_rsa）均需管理员提权
+        self.assertEqual(
+            self.client.post(
+                "/api/sdk/manage/discover",
+                json={"target": "hcq@10.10.10.206:22", "password": ""},
+                headers=headers,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/sdk/manage/probe",
+                json={"provider": "ssh_git", "target": "hcq@10.10.10.206:22", "repo_root": "/sdk"},
+                headers=headers,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/sdk/manage/sources",
+                json={"provider": "ssh_git", "target": "hcq@10.10.10.206:22", "repo_root": "/sdk"},
+                headers=headers,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/sdk/manage/sources/batch",
+                json={"provider": "ssh_git", "target": "hcq@10.10.10.206:22", "repo_roots": ["/sdk"]},
+                headers=headers,
+            ).status_code,
+            403,
+        )
+
+    def test_agent_token_cannot_update_or_delete(self):
+        self.store.add(source_id="a16", repo_root="/sdk",
+                       ssh_host="host", ssh_username="user")
+        headers = {"x-test-method": "agent_token", "x-test-role": "agent"}
+        put_resp = self.client.put(
+            "/api/sdk/manage/sources/a16",
+            json={"android_version": "Android16"},
+            headers=headers,
+        )
+        self.assertEqual(put_resp.status_code, 403, put_resp.text)
+        del_resp = self.client.delete(
+            "/api/sdk/manage/sources/a16",
+            headers=headers,
+        )
+        self.assertEqual(del_resp.status_code, 403, del_resp.text)
         self.assertEqual(self.store.get("a16")["android_version"], "")
+
+    def test_per_user_isolation_across_manage_and_read_apis(self):
+        import features.sdk.source_api as source_api
+        import features.sdk.source_provider as sp
+        from foundation.config.paths import sdk_user_sources_path
+
+        repo_a = self._make_temp_git_repo("repo-a")
+        repo_b = self._make_temp_git_repo("repo-b")
+        stores: dict[str, UserSourceStore] = {}
+
+        def store_for_owner(owner_id=None):
+            key = str(owner_id or "anonymous")
+            if key not in stores:
+                stores[key] = UserSourceStore(sdk_user_sources_path(self.root, key))
+            return stores[key]
+
+        ok_probe = {
+            "path_exists": True, "is_git_repo": True,
+            "is_repo_workspace": False, "is_android_tree": False,
+            "git_repo_count": 1, "summary": "Git 仓库",
+        }
+        self.app.include_router(source_api.router)
+        with (
+            mock.patch.object(self.manage, "user_source_store", side_effect=store_for_owner),
+            mock.patch.object(self.manage, "_probe_via_target", return_value=ok_probe),
+            mock.patch.object(sp, "user_source_store", side_effect=store_for_owner),
+            mock.patch("foundation.security.secrets.derive_application_key", return_value=b"test-key"),
+        ):
+            sp.initialize_source_runtime({})
+            hdr_a = {"x-test-owner": "alice", "x-test-role": "user", "x-test-elevated": "0"}
+            hdr_b = {"x-test-owner": "bob", "x-test-role": "user", "x-test-elevated": "0"}
+            hdr_agent_a = {
+                "x-test-owner": "alice",
+                "x-test-role": "agent",
+                "x-test-method": "agent_token",
+            }
+
+            # Alice registers a personal ssh_git source with her own password
+            res_a = self.client.post(
+                "/api/sdk/manage/sources",
+                json={
+                    "provider": "ssh_git", "source_id": "shared-name",
+                    "target": "alice@10.10.10.206:22", "password": "alice-pw",
+                    "repo_root": str(repo_a),
+                },
+                headers=hdr_a,
+            )
+            self.assertEqual(res_a.status_code, 200, res_a.text)
+
+            # Bob sees empty manage list & empty read catalog, and cannot delete Alice's source
+            self.assertEqual(
+                self.client.get("/api/sdk/manage/sources", headers=hdr_b).json()["data"]["sources"],
+                [],
+            )
+            self.assertEqual(
+                self.client.get("/api/sdk/sources", headers=hdr_b).json()["data"]["sources"],
+                [],
+            )
+            self.assertEqual(
+                self.client.delete("/api/sdk/manage/sources/shared-name", headers=hdr_b).status_code,
+                404,
+            )
+
+            # Bob can register his own source with the same source_id
+            res_b = self.client.post(
+                "/api/sdk/manage/sources",
+                json={
+                    "provider": "ssh_git", "source_id": "shared-name",
+                    "target": "bob@10.10.10.206:22", "password": "bob-pw",
+                    "repo_root": str(repo_b),
+                },
+                headers=hdr_b,
+            )
+            self.assertEqual(res_b.status_code, 200, res_b.text)
+            self.assertNotEqual(
+                stores["alice"].get("shared-name")["repo_root"],
+                stores["bob"].get("shared-name")["repo_root"],
+            )
+
+            # Alice's agent token reads Alice's catalog (not Bob's), but gets 403 on manage API
+            agent_catalog = self.client.get("/api/sdk/sources", headers=hdr_agent_a)
+            self.assertEqual(agent_catalog.status_code, 200, agent_catalog.text)
+            self.assertEqual(
+                [item["source_id"] for item in agent_catalog.json()["data"]["sources"]],
+                ["shared-name"],
+            )
+            self.assertEqual(
+                self.client.get("/api/sdk/manage/sources", headers=hdr_agent_a).status_code,
+                403,
+            )
 
     def test_unknown_server_404(self):
         response = self.client.post(
@@ -1084,11 +1261,14 @@ class BatchRegisterTests(_ManageApiHarness):
         reload.assert_not_called()
 
     def test_batch_probe_command_and_parser(self):
-        """BPR 标记协议：路径含空格安全，缺行可由数量校验兜底。"""
+        """BPR 标记协议：路径含空格安全，多标记同行不丢行，缺行可由数量校验兜底。"""
         import subprocess
 
         existing = self.root / "real-sdk"
-        existing.mkdir()
+        (existing / ".repo").mkdir(parents=True)
+        (existing / ".repo" / "manifest.xml").write_text("<manifest/>", encoding="utf-8")
+        (existing / "build").mkdir()
+        (existing / "build" / "envsetup.sh").write_text("#!/bin/sh\n", encoding="utf-8")
         spaced = self.root / "my sdk"
         command = self.manage._batch_probe_command(
             [str(spaced), str(existing)]
@@ -1101,8 +1281,74 @@ class BatchRegisterTests(_ManageApiHarness):
         self.assertEqual(len(probes), 2)
         self.assertFalse(probes[0]["path_exists"])  # 不存在（含空格路径不炸）
         self.assertTrue(probes[1]["path_exists"])   # 存在
+        self.assertTrue(probes[1]["is_repo_workspace"])  # 多标记同行不丢失
+        self.assertTrue(probes[1]["is_android_tree"])
         # 缺行 → 数量不符 → _batch_probe_via_target 报 502（解析端兜底）。
         self.assertEqual(len(self.manage._parse_batch_probe("BPR|0|DIR REPO\n")), 1)
+
+    def test_probe_supports_multiple_repo_roots(self):
+        """POST /probe 传入 repo_roots 时批量探测全部选中路径并返回 probes 列表。"""
+        from features import system as ssh_module
+
+        result = mock.Mock(
+            stdout="BPR|0|DIR REPO ANDROID \nBPR|1|DIR \n",
+            stderr="", code=0, timed_out=False,
+        )
+        instance = mock.MagicMock()
+        instance.create_connection.return_value = mock.MagicMock()
+        instance.execute_command.return_value = result
+        with mock.patch.object(ssh_module, "SSHManager", return_value=instance):
+            response = self.client.post(
+                "/api/sdk/manage/probe",
+                json={
+                    "provider": "ssh_git",
+                    "target": "hcq@10.10.10.206",
+                    "repo_roots": ["/home/hcq/4_Android14_0302", "/home/hcq/empty"],
+                },
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        probes = response.json()["data"]["probes"]
+        self.assertEqual(len(probes), 2)
+        self.assertTrue(probes[0]["is_repo_workspace"])
+        self.assertEqual(probes[0]["repo_root"], "/home/hcq/4_Android14_0302")
+        self.assertEqual(probes[0]["android_version"], "Android14")
+        self.assertFalse(probes[1]["is_repo_workspace"])
+        self.assertEqual(instance.execute_command.call_count, 1)
+
+    def test_discover_marks_already_configured_candidates(self):
+        """已配置的远端/本机 SDK 路径在 discover 结果中标记 already_configured。"""
+        self.store.add(
+            source_id="7_Android17_1225",
+            repo_root="/home/hcq/7_Android17_1225",
+            ssh_host="10.10.10.206",
+            ssh_username="hcq",
+            ssh_port=22,
+        )
+        # 不同主机的同名路径不应误标。
+        self.store.add(
+            source_id="other-host-a16",
+            repo_root="/home/hcq/7_Android16_rkr2",
+            ssh_host="10.10.10.207",
+            ssh_username="hcq",
+            ssh_port=22,
+        )
+        fake_candidates = [
+            {"path": "/home/hcq/7_Android17_1225", "kind": "REPO", "kind_label": "repo 工作区"},
+            {"path": "/home/hcq/7_Android16_rkr2", "kind": "REPO", "kind_label": "repo 工作区"},
+        ]
+        with mock.patch.object(
+            self.manage, "_discover_via_target", return_value=fake_candidates,
+        ):
+            response = self.client.post(
+                "/api/sdk/manage/discover",
+                json={"target": "hcq@10.10.10.206"},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        items = response.json()["data"]["candidates"]
+        self.assertEqual(len(items), 2)
+        self.assertTrue(items[0].get("already_configured"))
+        self.assertEqual(items[0].get("source_id"), "7_Android17_1225")
+        self.assertFalse(items[1].get("already_configured", False))
 
 
 if __name__ == "__main__":

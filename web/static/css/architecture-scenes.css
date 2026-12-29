@@ -1,147 +1,158 @@
-/* Architecture scenes: high-fidelity node / connector visual language.
+/* Architecture scenes v5: compact 1200x520 dashed swimlane columns, tinted
+   icon badges, top semantic accent bars, rounded dot rows, soft depth shadows.
    Shared workspace-tabs.css owns all tab height/selected/hover states. */
 .architecture-v2 .arch-scene-panel{
-  border:1px solid color-mix(in srgb,var(--primary-color) 28%,var(--border-color));
-  background:radial-gradient(ellipse at 48% 0%,color-mix(in srgb,var(--primary-color) 12%,transparent),transparent 60%),
-             linear-gradient(160deg,var(--card-bg),var(--dark-bg));
+  border:1px solid color-mix(in srgb,var(--primary-color) 24%,var(--border-color));
+  background:linear-gradient(160deg,var(--card-bg),var(--dark-bg));
 }
 .architecture-v2 .arch-scene-layout{
-  display:grid;grid-template-columns:minmax(0,1fr) 206px;gap:var(--ui-spacing-md);
-  align-items:stretch;padding:12px;min-width:0;
+  display:grid;grid-template-columns:minmax(0,1fr) 206px;gap:var(--ui-spacing-sm);
+  align-items:stretch;padding:var(--ui-spacing-sm);min-width:0;
 }
 .architecture-v2 .arch-scene-scroll{
   --scene-content-inset:32px;
   display:flex;flex-direction:column;min-width:0;
   overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;
-  border-radius:11px;border:1px solid color-mix(in srgb,var(--primary-color) 22%,var(--border-color));
-  background:radial-gradient(ellipse at 50% 80%,color-mix(in srgb,var(--primary-color) 11%,transparent),transparent 64%),var(--darker-bg);
+  border-radius:11px;border:1px solid color-mix(in srgb,var(--primary-color) 20%,var(--border-color));
+  background:radial-gradient(ellipse at 50% 84%,color-mix(in srgb,var(--primary-color) 8%,transparent),transparent 66%),var(--darker-bg);
 }
 .architecture-v2 .arch-scene-scroll:focus-visible{outline:2px solid var(--primary-light);outline-offset:2px}
 .architecture-v2 .arch-scene-canvas{
-  position:relative;width:1120px;flex:none;margin:auto;isolation:isolate;overflow:clip;
-  background-image:linear-gradient(color-mix(in srgb,var(--primary-color) 5%,transparent) 1px,transparent 1px),
-                   linear-gradient(90deg,color-mix(in srgb,var(--primary-color) 5%,transparent) 1px,transparent 1px);
-  background-size:35px 35px;
+  position:relative;width:1200px;flex:none;margin:auto;isolation:isolate;overflow:clip;
+  background-image:
+    linear-gradient(color-mix(in srgb,var(--primary-color) 4%,transparent) 1px,transparent 1px),
+    linear-gradient(90deg,color-mix(in srgb,var(--primary-color) 4%,transparent) 1px,transparent 1px);
+  background-size:30px 30px;
+}
+.architecture-v2 .arch-scene-lane{
+  position:absolute;z-index:0;box-sizing:border-box;
+  translate:var(--scene-shift-x,0px) var(--scene-shift-y,0px);
+  border-radius:12px;
+  border:1px dashed color-mix(in srgb,var(--primary-color) 28%,var(--border-color));
+  background:color-mix(in srgb,var(--card-bg) 34%,transparent);
+  pointer-events:none;
+}
+.architecture-v2 .arch-scene-lane-header{
+  box-sizing:border-box;height:28px;
+  display:flex;align-items:center;justify-content:center;
+  padding:0 10px;
+  border-radius:11px 11px 0 0;
+  border-bottom:1px dashed color-mix(in srgb,var(--primary-color) 24%,var(--border-color));
+  background:color-mix(in srgb,var(--light-bg) 72%,var(--darker-bg));
+  color:var(--text-secondary);
+  line-height:1;letter-spacing:.35px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 .architecture-v2 .arch-scene-wires{position:absolute;inset:0;z-index:1;overflow:visible;pointer-events:none}
 .architecture-v2 .arch-scene-path{
-  fill:none;stroke-linejoin:round;stroke-linecap:round;stroke-width:2.3;
+  fill:none;stroke-linejoin:round;stroke-linecap:round;stroke-width:1.9;filter:none;
   vector-effect:non-scaling-stroke;
 }
-.architecture-v2 .arch-scene-path--data{stroke:var(--ui-chart-comms);filter:none}
-.architecture-v2 .arch-scene-path--command{stroke:var(--ui-chart-ai);stroke-dasharray:7 5;filter:none}
-.architecture-v2 .arch-scene-path--report{stroke:var(--ui-chart-infra);filter:none}
-.architecture-v2 .arch-scene-path--both{stroke:var(--ui-chart-capability);stroke-dasharray:4 3}
+.architecture-v2 .arch-scene-path--data{stroke:var(--ui-chart-comms)}
+.architecture-v2 .arch-scene-path--command{stroke:var(--ui-chart-ai);stroke-dasharray:7 5}
+.architecture-v2 .arch-scene-path--report{stroke:var(--ui-chart-infra)}
+.architecture-v2 .arch-scene-path--both{stroke:var(--ui-chart-capability);stroke-dasharray:none}
 .architecture-v2 .arch-scene-marker--data{fill:var(--ui-chart-comms)}
 .architecture-v2 .arch-scene-marker--command{fill:var(--ui-chart-ai)}
 .architecture-v2 .arch-scene-marker--report{fill:var(--ui-chart-infra)}
 .architecture-v2 .arch-scene-marker--both{fill:var(--ui-chart-capability)}
 .architecture-v2 .arch-scene-edge-pill{
-  fill:var(--dark-bg);stroke:var(--border-light);stroke-width:1;
-  filter:drop-shadow(0 0 4px color-mix(in srgb,var(--primary-color) 20%,transparent));
+  fill:var(--darker-bg);stroke:var(--border-light);stroke-width:1.15;filter:none;
 }
 .architecture-v2 .arch-scene-edge-pill--data{stroke:color-mix(in srgb,var(--ui-chart-comms) 65%,var(--border-color))}
 .architecture-v2 .arch-scene-edge-pill--command{stroke:color-mix(in srgb,var(--ui-chart-ai) 65%,var(--border-color))}
 .architecture-v2 .arch-scene-edge-pill--report{stroke:color-mix(in srgb,var(--ui-chart-infra) 65%,var(--border-color))}
+.architecture-v2 .arch-scene-edge-pill--both{stroke:color-mix(in srgb,var(--ui-chart-capability) 65%,var(--border-color))}
 .architecture-v2 .arch-scene-edge-label{
-  fill:var(--text-primary);
-  text-anchor:middle;letter-spacing:.05px;
+  fill:var(--text-primary);text-anchor:middle;letter-spacing:.05px;
 }
+
 .architecture-v2 .arch-scene-node{
   --node-color:var(--ui-chart-app);
-  --node-surface:color-mix(in srgb,var(--node-color) 16%,var(--card-bg));
+  --node-surface:color-mix(in srgb,var(--node-color) 11%,var(--card-bg));
   --node-border:var(--node-color);
-  position:absolute;z-index:2;box-sizing:border-box;
+  position:absolute;z-index:2;box-sizing:border-box;overflow:hidden;
   translate:var(--scene-shift-x,0px) var(--scene-shift-y,0px);
-  display:flex;flex-direction:column;padding:11px 11px 12px;
-  border:1.5px solid var(--node-border);border-radius:13px;
-  background:linear-gradient(152deg,var(--node-surface),var(--dark-bg) 88%);
-  box-shadow:0 0 0 1px color-mix(in srgb,var(--node-border) 13%,transparent),
-             0 0 16px color-mix(in srgb,var(--node-color) 27%,transparent),
-             var(--shadow-md),
-             inset 0 1px 0 color-mix(in srgb,var(--text-on-accent) 8%,transparent);
+  display:flex;flex-direction:column;padding:9px 10px 8px;
+  border:1px solid color-mix(in srgb,var(--node-border) 52%,var(--border-color));
+  border-radius:10px;
+  background:linear-gradient(162deg,var(--node-surface),var(--dark-bg) 92%);
+  box-shadow:
+    0 2px 5px color-mix(in srgb,var(--darker-bg) 55%,transparent),
+    0 6px 14px color-mix(in srgb,var(--node-color) 11%,transparent),
+    var(--shadow-md),
+    inset 0 1px 0 color-mix(in srgb,var(--text-on-accent) 8%,transparent);
   color:var(--text-primary);
 }
 .architecture-v2 .arch-scene-node::before{
-  content:"";position:absolute;inset:-1px -1px auto; height:22px;
-  border-radius:12px 12px 0 0;
-  background:linear-gradient(180deg,color-mix(in srgb,var(--node-color) 9%,transparent),transparent);
+  content:"";position:absolute;inset:0 0 auto 0;height:3px;
+  background:linear-gradient(90deg,var(--node-border),color-mix(in srgb,var(--node-color) 65%,transparent));
   pointer-events:none;
 }
-.architecture-v2 .arch-scene-node--access{--node-color:var(--ui-chart-app);--node-border:var(--primary-color);--node-surface:color-mix(in srgb,var(--primary-color) 18%,var(--card-bg))}
-.architecture-v2 .arch-scene-node--control{--node-color:var(--ui-chart-capability);--node-border:var(--info-color);--node-surface:color-mix(in srgb,var(--info-color) 18%,var(--card-bg))}
-.architecture-v2 .arch-scene-node--worker{--node-color:var(--ui-chart-quality);--node-border:var(--warning-color);--node-surface:color-mix(in srgb,var(--warning-color) 16%,var(--card-bg))}
-.architecture-v2 .arch-scene-node--resource{--node-color:var(--ui-chart-infra);--node-border:var(--success-color);--node-surface:color-mix(in srgb,var(--success-color) 16%,var(--card-bg))}
-.architecture-v2 .arch-scene-node--channel{--node-color:var(--ui-chart-comms);--node-border:var(--ui-icon-cyan);--node-surface:color-mix(in srgb,var(--ui-icon-cyan) 16%,var(--card-bg))}
-.architecture-v2 .arch-scene-node--teal{--node-color:var(--ui-chart-comms);--node-border:var(--ui-icon-cyan);--node-surface:color-mix(in srgb,var(--ui-icon-cyan) 16%,var(--card-bg))}
-.architecture-v2 .arch-scene-node--external{--node-color:var(--ui-chart-ai);--node-border:var(--primary-light);--node-surface:color-mix(in srgb,var(--primary-light) 14%,var(--card-bg))}
-.architecture-v2 .arch-scene-canvas--platform .arch-scene-node--worker,
-.architecture-v2 .arch-scene-canvas--agent-analysis .arch-scene-node--worker{
-  --node-color:var(--ui-chart-capability);--node-border:var(--info-color);--node-surface:color-mix(in srgb,var(--info-color) 16%,var(--card-bg));
-}
-.architecture-v2 .arch-scene-canvas--firmware .arch-scene-node--worker,
-.architecture-v2 .arch-scene-canvas--test-flow .arch-scene-node--worker{
-  --node-color:var(--ui-chart-capability);--node-border:var(--info-color);--node-surface:color-mix(in srgb,var(--info-color) 16%,var(--card-bg));
-}
-.architecture-v2 .arch-scene-node--control[data-scene-node="controller"],
-.architecture-v2 .arch-scene-node--control[data-scene-node="control"]{
-  box-shadow:0 0 0 1px color-mix(in srgb,var(--info-color) 30%,transparent),
-             0 0 24px color-mix(in srgb,var(--info-color) 36%,transparent),
-             0 0 42px color-mix(in srgb,var(--primary-color) 18%,transparent),
-             var(--shadow-lg),
-             inset 0 1px 0 color-mix(in srgb,var(--text-on-accent) 13%,transparent);
-}
+.architecture-v2 .arch-scene-node--access{--node-color:var(--ui-chart-app);--node-border:var(--primary-color);--node-surface:color-mix(in srgb,var(--primary-color) 12%,var(--card-bg))}
+.architecture-v2 .arch-scene-node--control{--node-color:var(--ui-chart-capability);--node-border:var(--info-color);--node-surface:color-mix(in srgb,var(--info-color) 13%,var(--card-bg))}
+.architecture-v2 .arch-scene-node--worker{--node-color:var(--ui-chart-quality);--node-border:var(--warning-color);--node-surface:color-mix(in srgb,var(--warning-color) 11%,var(--card-bg))}
+.architecture-v2 .arch-scene-node--resource{--node-color:var(--ui-chart-infra);--node-border:var(--success-color);--node-surface:color-mix(in srgb,var(--success-color) 11%,var(--card-bg))}
+.architecture-v2 .arch-scene-node--channel{--node-color:var(--ui-chart-comms);--node-border:var(--ui-icon-cyan);--node-surface:color-mix(in srgb,var(--ui-icon-cyan) 11%,var(--card-bg))}
+.architecture-v2 .arch-scene-node--teal{--node-color:var(--ui-chart-comms);--node-border:var(--ui-icon-cyan);--node-surface:color-mix(in srgb,var(--ui-icon-cyan) 11%,var(--card-bg))}
+.architecture-v2 .arch-scene-node--external{--node-color:var(--ui-chart-ai);--node-border:var(--primary-light);--node-surface:color-mix(in srgb,var(--primary-light) 11%,var(--card-bg))}
+
 .architecture-v2 .arch-scene-node header{
-  display:flex;align-items:center;justify-content:center;gap:var(--ui-spacing-sm);
-  flex:0 0 auto;margin:0 0 10px;padding:2px 0 4px;border:0;
-  line-height:1.15;text-align:center;
+  display:flex;align-items:center;justify-content:flex-start;gap:var(--ui-spacing-sm);
+  flex:0 0 auto;margin:0 0 6px;padding:1px 0 5px;
+  border-bottom:1px solid color-mix(in srgb,var(--node-border) 24%,var(--border-color));
+  line-height:1.18;text-align:left;
 }
 .architecture-v2 .arch-scene-node-icon{
   display:flex;align-items:center;justify-content:center;flex:0 0 auto;
-  width:27px;height:28px;color:var(--node-color);
-  filter:drop-shadow(0 0 6px color-mix(in srgb,var(--node-color) 43%,transparent));
+  width:26px;height:26px;border-radius:7px;
+  border:1px solid color-mix(in srgb,var(--node-border) 34%,transparent);
+  background:color-mix(in srgb,var(--node-color) 14%,var(--darker-bg));
+  color:var(--node-color);
 }
-.architecture-v2 .arch-scene-icon{display:inline-block;width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8}
-.architecture-v2 .arch-scene-node-icon .arch-scene-icon{width:26px;height:26px;stroke-width:2}
-.architecture-v2 .arch-scene-title{display:flex;flex-direction:column;align-items:center;min-width:0;gap:var(--ui-spacing-xs)}
-.architecture-v2 .arch-scene-title strong{color:var(--text-primary)}
-.architecture-v2 .arch-scene-title small{color:var(--text-secondary)}
-.architecture-v2 .arch-scene-node--control[data-scene-node="controller"] .arch-scene-title strong,
-.architecture-v2 .arch-scene-node--control[data-scene-node="control"] .arch-scene-title strong{
-  letter-spacing:.15px;
-}
+.architecture-v2 .arch-scene-icon{display:inline-block;width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8}
+.architecture-v2 .arch-scene-node-icon .arch-scene-icon{width:16px;height:16px;stroke-width:1.9}
+.architecture-v2 .arch-scene-title{display:flex;flex-direction:column;align-items:flex-start;min-width:0;gap:2px}
+.architecture-v2 .arch-scene-title strong{color:var(--text-primary);line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.architecture-v2 .arch-scene-title small{color:var(--text-secondary);line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+
 .architecture-v2 .arch-scene-chips{
-  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
-  align-content:start;gap:var(--ui-control-icon-gap);flex:1;min-height:0;
+  display:flex;flex-direction:column;justify-content:center;
+  gap:4px;flex:1;min-height:0;
 }
 .architecture-v2 .arch-scene-chip{
-  display:flex;align-items:center;justify-content:center;min-width:0;
-  padding:5px 3px;border-radius:6px;min-height:25px;
-  border:1px solid color-mix(in srgb,var(--node-border) 58%,var(--border-color));
-  background:linear-gradient(180deg,color-mix(in srgb,var(--lighter-bg) 70%,var(--card-bg)),var(--darker-bg));
-  color:var(--text-primary);
-  line-height:1.32;text-align:center;overflow-wrap:anywhere;
+  display:flex;align-items:center;justify-content:flex-start;gap:6px;min-width:0;
+  min-height:20px;padding:2px 7px;border-radius:6px;
+  border:1px solid color-mix(in srgb,var(--node-border) 22%,var(--border-color));
+  background:color-mix(in srgb,var(--darker-bg) 68%,var(--card-bg));
+  color:var(--text-secondary);
+  line-height:1.22;text-align:left;white-space:nowrap;overflow:hidden;
 }
-.architecture-v2 .arch-scene-chip:last-child:nth-child(odd){grid-column:1/-1}
-.architecture-v2 .arch-scene-node--control .arch-scene-chip{
-  background:linear-gradient(180deg,color-mix(in srgb,var(--info-color) 18%,var(--card-bg)),var(--darker-bg));
+.architecture-v2 .arch-scene-chip::before{
+  content:"";flex:0 0 5px;width:5px;height:5px;border-radius:999px;
+  background:var(--node-color);opacity:.85;
 }
+.architecture-v2 .arch-scene-chip > span{
+  min-width:0;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;overflow-wrap:normal;
+}
+
 .architecture-v2 .arch-scene-sidebar{
   display:flex;flex-direction:column;min-width:0;align-self:stretch;gap:var(--ui-spacing-sm);
 }
 .architecture-v2 .arch-scene-sidecard{
-  margin:0;flex:1;min-width:0;padding:11px 11px 12px;border-radius:9px;
-  border:1px solid var(--border-color);
+  margin:0;flex:1;min-width:0;min-height:0;padding:8px 9px;border-radius:9px;
+  border:1px solid var(--ui-modal-border);
   background:linear-gradient(155deg,var(--light-bg),var(--card-bg));
+  box-shadow:inset 0 1px 0 color-mix(in srgb,var(--text-on-accent) 4%,transparent);
 }
 .architecture-v2 .arch-scene-sidecard h3{
-  display:flex;align-items:center;gap:var(--ui-spacing-sm);margin:0 0 12px;
+  display:flex;align-items:center;gap:var(--ui-spacing-sm);margin:0 0 8px;
   color:var(--text-primary);
 }
 .architecture-v2 .arch-scene-sidecard h3 .arch-scene-icon{color:var(--primary-light)}
 .architecture-v2 .arch-scene-legend{
-  list-style:none;padding:0;margin:0 0 10px;
-  display:flex;flex-direction:column;gap:var(--ui-spacing-md);
+  list-style:none;padding:0;margin:0 0 7px;
+  display:flex;flex-direction:column;gap:var(--ui-spacing-sm);
 }
 .architecture-v2 .arch-scene-legend li{
   display:flex;align-items:center;gap:var(--ui-spacing-sm);
@@ -151,7 +162,6 @@
   --swatch:var(--ui-chart-app);
   width:24px;height:12px;flex:none;
   border:1px solid var(--swatch);border-radius:4px;
-  box-shadow:inset 0 0 7px color-mix(in srgb,var(--swatch) 20%,transparent),0 0 5px color-mix(in srgb,var(--swatch) 30%,transparent);
   background:color-mix(in srgb,var(--swatch) 16%,var(--card-bg));
 }
 .architecture-v2 .arch-scene-swatch--access{--swatch:var(--ui-chart-app)}
@@ -159,20 +169,25 @@
 .architecture-v2 .arch-scene-swatch--worker{--swatch:var(--ui-chart-quality)}
 .architecture-v2 .arch-scene-swatch--resource{--swatch:var(--ui-chart-infra)}
 .architecture-v2 .arch-scene-swatch--channel{--swatch:var(--ui-chart-comms)}
+.architecture-v2 .arch-scene-swatch--teal{--swatch:var(--ui-chart-comms)}
 .architecture-v2 .arch-scene-swatch--external{--swatch:var(--ui-chart-ai)}
 .architecture-v2 .arch-scene-edge-key{
-  display:flex;align-items:center;gap:var(--ui-spacing-sm);margin:11px 0 0;
+  display:flex;align-items:center;gap:var(--ui-spacing-sm);margin:7px 0 0;
   color:var(--text-secondary);
 }
 .architecture-v2 .arch-scene-line{width:27px;flex:none;border-top:2px solid var(--ui-chart-comms)}
+.architecture-v2 .arch-scene-line--report{border-top-color:var(--ui-chart-infra)}
 .architecture-v2 .arch-scene-line--command{border-color:var(--ui-chart-ai);border-top-style:dashed}
 .architecture-v2 .arch-scene-boundaries{
-  padding-left:16px;margin:0;display:grid;gap:var(--ui-spacing-md);
-  color:var(--text-secondary);line-height:1.65;
+  padding-left:16px;margin:0;display:grid;gap:var(--ui-control-icon-gap);
+  color:var(--text-secondary);line-height:1.45;
 }
 .architecture-v2 .arch-scene-boundaries li::marker{color:var(--primary-light)}
+
 .architecture-v2 .arch-scene-bottom-card{
   border-top:2px solid var(--card-accent);
+  border-left:1px solid color-mix(in srgb,var(--card-accent) 42%,var(--border-color));
+  border-right:1px solid color-mix(in srgb,var(--card-accent) 22%,var(--border-color));
   background:linear-gradient(150deg,var(--light-bg),var(--card-bg) 85%);
 }
 .architecture-v2 .arch-scene-bottom-card--access{--card-accent:var(--ui-chart-app)}
@@ -180,185 +195,46 @@
 .architecture-v2 .arch-scene-bottom-card--risk{--card-accent:var(--ui-chart-quality)}
 .architecture-v2 .arch-scene-bottom-card h2{
   display:flex;align-items:center;gap:var(--ui-spacing-sm);
-  min-height:42px;letter-spacing:.1px;
+  min-height:31px;padding:7px 10px;line-height:1.3;letter-spacing:.1px;
 }
 .architecture-v2 .arch-scene-bottom-card h2 .arch-scene-icon{
   color:var(--card-accent);width:17px;height:17px;
 }
 .architecture-v2 .arch-scene-tablewrap{
-  overflow:auto;max-height:295px;
+  max-height:none;overflow-x:hidden;overflow-y:visible;
 }
 .architecture-v2 .arch-scene-bottom-card table{
-  min-width:0;width:100%;table-layout:fixed;border-collapse:collapse;
-  line-height:1.48;
+  min-width:0;width:100%;table-layout:fixed;border-collapse:collapse;line-height:1.45;
 }
 .architecture-v2 .arch-scene-bottom-card td,
 .architecture-v2 .arch-scene-bottom-card th{
-  border-bottom:1px solid var(--border-color);
-  text-align:left;line-height:1.4;
+  border-bottom:1px solid var(--border-color);text-align:left;line-height:1.38;
 }
 .architecture-v2 .arch-scene-bottom-card th{
-  background:color-mix(in srgb,var(--primary-color) 10%,var(--card-bg));color:var(--primary-light);
-  width:35%;white-space:normal;
+  background:color-mix(in srgb,var(--primary-color) 10%,var(--card-bg));
+  color:var(--primary-light);width:32%;white-space:normal;
 }
 .architecture-v2 .arch-scene-bottom-card td{
   color:var(--text-secondary);overflow-wrap:anywhere;
 }
 .architecture-v2 .arch-scene-bottom-card tr:last-child :is(th,td){border-bottom:0}
-@media(max-width:1380px){
+
+@media(min-width:1191px){
+  .architecture-v2 .arch-scene-panel{display:grid;grid-template-columns:minmax(0,1fr);flex:1}
+  .architecture-v2 .arch-scene-layout{grid-template-columns:minmax(0,1fr) 252px}
+}
+@media(max-width:1190px){
+  .architecture-v2 .arch-scene-scroll{--scene-content-inset:24px}
   .architecture-v2 .arch-scene-layout{grid-template-columns:minmax(0,1fr)}
   .architecture-v2 .arch-scene-sidebar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:760px){
+  .architecture-v2 .arch-scene-scroll{--scene-content-inset:16px}
   .architecture-v2 .arch-scene-layout{padding:8px}
+  .architecture-v2 .arch-scene-sidebar{grid-template-columns:1fr}
   .architecture-v2 .arch-scene-legend{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--ui-spacing-sm)}
   .architecture-v2 .arch-scene-boundaries{gap:var(--ui-control-icon-gap)}
 }
 @media(prefers-reduced-motion:reduce){
   .architecture-v2 .arch-scene-node{transition:none;animation:none}
-}
-
-.architecture-v2 .arch-scene-node--control[data-scene-node="controller"],
-.architecture-v2 .arch-scene-node--control[data-scene-node="control"]{
-  background:
-    radial-gradient(ellipse at 50% 0%,color-mix(in srgb,var(--info-color) 24%,transparent),transparent 74%),
-    linear-gradient(150deg,color-mix(in srgb,var(--info-color) 20%,var(--card-bg)),var(--darker-bg) 90%);
-  border-color:var(--info-color);
-}
-.architecture-v2 .arch-scene-node--control[data-scene-node="controller"]::before,
-.architecture-v2 .arch-scene-node--control[data-scene-node="control"]::before{
-  height:42px;background:linear-gradient(180deg,color-mix(in srgb,var(--info-color) 13%,transparent),transparent);
-}
-.architecture-v2 .arch-scene-node--control[data-scene-node="controller"] .arch-scene-node-icon,
-.architecture-v2 .arch-scene-node--control[data-scene-node="control"] .arch-scene-node-icon{
-  color:var(--primary-light);
-}
-.architecture-v2 .arch-scene-node--resource{
-  background:radial-gradient(ellipse at top,color-mix(in srgb,var(--success-color) 13%,transparent),transparent 70%),linear-gradient(160deg,color-mix(in srgb,var(--success-color) 16%,var(--card-bg)),var(--darker-bg));
-}
-.architecture-v2 .arch-scene-node--worker{
-  background:radial-gradient(ellipse at top,color-mix(in srgb,var(--info-color) 10%,transparent),transparent 70%),linear-gradient(160deg,color-mix(in srgb,var(--info-color) 15%,var(--card-bg)),var(--darker-bg));
-}
-.architecture-v2 .arch-scene-node--access{
-  background:radial-gradient(ellipse at top,color-mix(in srgb,var(--primary-color) 15%,transparent),transparent 70%),linear-gradient(160deg,color-mix(in srgb,var(--primary-color) 16%,var(--card-bg)),var(--darker-bg));
-}
-.architecture-v2 .arch-scene-canvas::before{
-  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
-  background:
-    radial-gradient(ellipse 44% 35% at 55% 55%,color-mix(in srgb,var(--primary-color) 12%,transparent),transparent),
-    radial-gradient(ellipse 42% 23% at 47% 93%,color-mix(in srgb,var(--info-color) 12%,transparent),transparent);
-}
-.architecture-v2 .arch-scene-path--data{stroke:var(--ui-chart-comms);stroke-width:1.9;filter:none}
-.architecture-v2 .arch-scene-path--report{stroke:var(--ui-chart-infra);stroke-width:1.9;filter:none}
-.architecture-v2 .arch-scene-path--command{stroke:var(--ui-chart-ai);stroke-width:1.9;filter:none}
-.architecture-v2 .arch-scene-edge-pill{stroke-width:1.2;filter:none}
-.architecture-v2 .arch-scene-sidecard{
-  border-color:var(--ui-modal-border);background:linear-gradient(150deg,var(--light-bg),var(--card-bg));
-  box-shadow:inset 0 1px 0 color-mix(in srgb,var(--text-on-accent) 4%,transparent),0 0 12px color-mix(in srgb,var(--primary-color) 7%,transparent);
-}
-.architecture-v2 .arch-scene-bottom-card{
-  border-left:1px solid color-mix(in srgb,var(--card-accent) 45%,var(--border-color));
-  border-right:1px solid color-mix(in srgb,var(--card-accent) 25%,var(--border-color));
-  box-shadow:0 0 14px color-mix(in srgb,var(--card-accent) 8%,transparent);
-}
-
-
-/* Viewport-fit architecture scenes: no redundant title rows or page-level scroll
-   on sufficiently sized desktop viewports. Never alter shared workspace tabs. */
-.architecture-v2 .arch-scene-layout{padding:var(--ui-spacing-sm);gap:var(--ui-spacing-sm);grid-template-columns:minmax(0,1fr) 206px}
-.architecture-v2 .arch-scene-scroll{overflow-y:hidden}
-.architecture-v2 .arch-scene-bottom-card h2{
-  min-height:31px;padding:7px 10px;line-height:1.3
-}
-.architecture-v2 .arch-scene-bottom-card th{width:32%}
-.architecture-v2 .arch-scene-tablewrap{max-height:none;overflow-x:hidden;overflow-y:visible}
-.architecture-v2 .arch-scene-sidecard{padding:8px 9px;min-height:0}
-.architecture-v2 .arch-scene-sidecard h3{margin-bottom:8px}
-.architecture-v2 .arch-scene-legend{gap:var(--ui-spacing-sm);margin-bottom:7px}
-.architecture-v2 .arch-scene-edge-key{margin-top:7px}
-.architecture-v2 .arch-scene-boundaries{gap:var(--ui-control-icon-gap);line-height:1.45}
-@media(max-width:1190px){
-  .architecture-v2 .arch-scene-scroll{--scene-content-inset:24px}
-  .architecture-v2 .arch-scene-layout{grid-template-columns:minmax(0,1fr)}
-  .architecture-v2 .arch-scene-sidebar{grid-template-columns:repeat(2,minmax(0,1fr))}
-}
-@media(max-width:760px){
-  .architecture-v2 .arch-scene-scroll{--scene-content-inset:16px}
-  .architecture-v2 .arch-scene-sidebar{grid-template-columns:1fr}
-}
-
-/* Scene v3: improve hierarchy, legibility, physical channel distinctions. */
-.architecture-v2 .arch-scene-canvas{
-  background-image:
-    radial-gradient(ellipse 68% 45% at 54% 68%,color-mix(in srgb,var(--info-color) 10%,transparent),transparent 75%),
-    linear-gradient(color-mix(in srgb,var(--primary-color) 4%,transparent) 1px,transparent 1px),
-    linear-gradient(90deg,color-mix(in srgb,var(--primary-color) 4%,transparent) 1px,transparent 1px);
-  background-size:auto,35px 35px,35px 35px;
-}
-.architecture-v2 .arch-scene-node{
-  border-width:1.7px;
-  box-shadow:
-    0 0 0 1px color-mix(in srgb,var(--node-color) 13%,transparent),
-    0 0 24px color-mix(in srgb,var(--node-color) 32%,transparent),
-    var(--shadow-lg),
-    inset 0 1px 0 color-mix(in srgb,var(--text-on-accent) 11%,transparent),
-    inset 0 0 12px color-mix(in srgb,var(--node-color) 6%,transparent);
-}
-.architecture-v2 .arch-scene-node header{margin-bottom:5px;gap:var(--ui-spacing-sm);padding-block:1px 2px}
-.architecture-v2 .arch-scene-title strong{line-height:1.3}
-.architecture-v2 .arch-scene-title small{line-height:1.3}
-.architecture-v2 .arch-scene-chips{align-content:center;gap:var(--ui-spacing-xs)}
-.architecture-v2 .arch-scene-chip{
-  line-height:1.3;min-height:24px;padding:3px 4px;
-  background:linear-gradient(180deg,color-mix(in srgb,var(--lighter-bg) 80%,var(--card-bg)),var(--darker-bg));
-}
-.architecture-v2 .arch-scene-chip .arch-scene-icon{width:13px;height:13px}
-/* Worker boxes are blue in these three scenes: their legend must be blue too. */
-.architecture-v2 .arch-scene-layout:is(
- [data-scene-view="platform"],[data-scene-view="firmware"],
- [data-scene-view="test-flow"],[data-scene-view="agent-analysis"]
-) .arch-scene-swatch--worker{--swatch:var(--ui-chart-capability)}
-/* Do not let a gold execution legend identify a blue device-worker node. */
-.architecture-v2 .arch-scene-layout[data-scene-view="agent-analysis"] .arch-scene-swatch--resource{--swatch:var(--ui-chart-infra)}
-
-/* Allocate a more useful legend column on wide screens; the scene scales inside
-   its own scroll region and the shared Tab geometry remains untouched. */
-@media(min-width:1191px){
-  .architecture-v2 .arch-scene-panel{display:grid;grid-template-columns:minmax(0,1fr);flex:1}
-  .architecture-v2 .arch-scene-layout{grid-template-columns:minmax(0,1fr) 252px}
-}
-
-/* Keep visual legend semantics in sync with data / ACK / command line colors. */
-.architecture-v2 .arch-scene-line--report{border-top-color:var(--ui-chart-infra)}
-
-/* Crisp orthogonal routes without blurred underlays. */
-.architecture-v2 .arch-scene-path{
-  stroke-linecap:round;stroke-linejoin:round;filter:none;
-}
-.architecture-v2 .arch-scene-path--both{stroke-dasharray:none;stroke-width:1.9}
-.architecture-v2 .arch-scene-edge-pill{
-  fill:var(--darker-bg);stroke-width:1.15;
-}
-.architecture-v2 .arch-scene-wires{overflow:visible}
-
-/* Topology labels are short semantic names. Keep them on one line, and
-   preserve the full text in each chip's accessible title attribute. */
-.architecture-v2 .arch-scene-chip{
-  gap:var(--ui-control-icon-gap-compact);
-  white-space:nowrap;
-  overflow:hidden;
-  padding-inline:3px;
-
-}
-.architecture-v2 .arch-scene-chip > span{
-  min-width:0;
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-  overflow-wrap:normal;
-}
-.architecture-v2 .arch-scene-chip .arch-scene-icon{
-  width:11px;
-  height:11px;
-  flex-shrink:0;
 }

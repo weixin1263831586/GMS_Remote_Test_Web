@@ -539,8 +539,8 @@ class RegistryMergeTests(unittest.TestCase):
             store = UserSourceStore(Path(directory) / "sources.json")
             build = sp._build_registry_configs
 
-            def build_then_write(config):
-                configs = build(config)
+            def build_then_write(config, *, owner_id=None):
+                configs = build(config, owner_id=owner_id)
                 store.add(source_id="concurrent", provider="local_git", repo_root="/sdk/new")
                 return configs
 
@@ -550,6 +550,99 @@ class RegistryMergeTests(unittest.TestCase):
                     sp.initialize_source_runtime({})
                 ids = {source["source_id"] for source in sp.source_registry().list_sources()}
                 self.assertIn("concurrent", ids)
+
+    def test_per_owner_isolation_in_registry_and_sdk_sources_available(self):
+        from foundation.config.paths import sdk_user_sources_path
+
+        sp = self._sp
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            stores: dict[str, UserSourceStore] = {}
+
+            def get_store(owner_id=None):
+                key = str(owner_id or "anonymous")
+                if key not in stores:
+                    stores[key] = UserSourceStore(sdk_user_sources_path(root, key))
+                return stores[key]
+
+            with (
+                mock.patch.object(sp, "user_source_store", side_effect=get_store),
+                mock.patch("foundation.security.secrets.derive_application_key", return_value=b"test"),
+            ):
+                sp.initialize_source_runtime({})
+                self.assertFalse(sp.sdk_sources_available(owner_id="alice"))
+                self.assertFalse(sp.sdk_sources_available(owner_id="bob"))
+
+                get_store("alice").add(
+                    source_id="a17", provider="local_git", repo_root="/sdk/alice-a17"
+                )
+                self.assertTrue(sp.sdk_sources_available(owner_id="alice"))
+                self.assertFalse(sp.sdk_sources_available(owner_id="bob"))
+                self.assertEqual(
+                    [s["source_id"] for s in sp.source_registry(owner_id="alice").list_sources()],
+                    ["a17"],
+                )
+                self.assertEqual(
+                    sp.source_registry(owner_id="bob").list_sources(),
+                    [],
+                )
+                self.assertIn(
+                    "by_user/alice/user_sources.json",
+                    get_store("alice").path.as_posix(),
+                )
+
+    def test_per_owner_signed_tokens_registry_state_and_ssh_cache_isolation(self):
+        from features.sdk.source_provider_contract import SourceProviderError, _make_signed_id
+        from foundation.config.paths import sdk_user_sources_path
+
+        sp = self._sp
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            stores: dict[str, UserSourceStore] = {}
+
+            def get_store(owner_id=None):
+                key = str(owner_id or "anonymous")
+                if key not in stores:
+                    stores[key] = UserSourceStore(sdk_user_sources_path(root, key))
+                return stores[key]
+
+            with (
+                mock.patch.object(sp, "user_source_store", side_effect=get_store),
+                mock.patch("foundation.security.secrets.derive_application_key", return_value=b"test"),
+            ):
+                # 预置磁盘数据后再初始化，验证 registry_state(owner_id) 会惰性加载而不是误报 UNAVAILABLE
+                get_store("alice").add(
+                    source_id="shared-id", provider="ssh_git",
+                    repo_root="/srv/aosp", ssh_host="10.0.0.9", ssh_username="dev",
+                    ssh_password="pw-a",
+                )
+                get_store("bob").add(
+                    source_id="shared-id", provider="ssh_git",
+                    repo_root="/srv/aosp", ssh_host="10.0.0.9", ssh_username="dev",
+                    ssh_password="pw-b",
+                )
+                sp.initialize_source_runtime({})
+                self.assertEqual(sp.registry_state(owner_id="alice"), "AVAILABLE")
+                self.assertEqual(sp.registry_state(owner_id="charlie"), "UNAVAILABLE")
+
+                reg_a = sp.source_registry(owner_id="alice")
+                reg_b = sp.source_registry(owner_id="bob")
+                prov_a = reg_a.get("shared-id")
+                prov_b = reg_b.get("shared-id")
+
+                # P1-2: 同名 source_id 下，Alice 签发的 result_id 在 Bob 注册表验签必须失败
+                token_a = _make_signed_id(
+                    {"source_id": "shared-id", "commit": "a" * 40, "path": "README.md"},
+                    prov_a._secret,
+                )
+                with self.assertRaises(SourceProviderError) as ctx:
+                    reg_b.read_signed(token_a)
+                self.assertEqual(ctx.exception.status_code, 422)
+
+                # P2-1: SSH 仓库发现磁盘缓存路径必须按 owner_id 隔离
+                self.assertEqual(prov_a.config.owner_id, "alice")
+                self.assertEqual(prov_b.config.owner_id, "bob")
+                self.assertNotEqual(prov_a._cache_path(), prov_b._cache_path())
 
 
 if __name__ == "__main__":

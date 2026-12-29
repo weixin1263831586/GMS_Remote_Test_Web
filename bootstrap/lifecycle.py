@@ -41,8 +41,13 @@ from foundation.net.remote_execution import (
 from foundation.observability.timestamps import utc_iso
 from foundation.proc.loop_watchdog import start_loop_watchdog, stop_loop_watchdog
 from foundation.proc.sync import controller_process_lock
+from foundation.task_runtime.background_supervisor import (
+    BackgroundSupervisor,
+    startup_reconciler_registry,
+)
 from foundation.task_runtime.mirror import flush_registered_task_outboxes
 from foundation.task_runtime.tasks import run_owned_thread, run_periodic
+from foundation.transfer.staging_registry import staging_namespace_registry
 
 
 logger = logging.getLogger(__name__)
@@ -64,9 +69,8 @@ def initialize_runtime_data(services: AppServices) -> None:
     ):
         (data_root / sub).mkdir(parents=True, exist_ok=True)
 
-    # Redmine 仓库管理自身结构、文档和附件目录。
-    services.redmine.repository.init_db()
-    (data_root / 'redmine/attachments').mkdir(parents=True, exist_ok=True)
+    # Redmine 仓库按用户隔离在 data/redmine/by_user/<owner>/ 下按需建库。
+    (data_root / 'redmine/by_user').mkdir(parents=True, exist_ok=True)
 
     from features.automation import get_automation_service
     from features.gms import initialize_gms_update
@@ -97,6 +101,83 @@ def initialize_runtime_data(services: AppServices) -> None:
     initialize_gms_update(data_root / 'gms_update.sqlite3')
 
 
+def _register_default_staging_namespaces() -> None:
+    """Register managed upload/staging namespaces for unified startup & periodic reconciliation."""
+    def _reconcile_apk_uploads():
+        from features.apk import runtime as apk_runtime
+
+        store = apk_runtime.apk_task_store
+        return store.reconcile_orphan_uploads() if store is not None else None
+
+    def _reconcile_knowledge_uploads():
+        from features.knowledge.api import purge_staged_uploads
+
+        return purge_staged_uploads()
+
+    def _reconcile_build_log_archives():
+        from features.build import get_build_service
+
+        report = get_build_service().sweep_log_archive_storage()
+        if report["removed_parts"] or report["orphan_attempts"]:
+            logger.info("Build archive storage reconciliation: %s", report)
+        return report
+
+    staging_namespace_registry.register(
+        "apk_uploads",
+        relative_dir="apk_uploads",
+        reconciler=_reconcile_apk_uploads,
+        run_on_startup=True,
+        run_periodically=True,
+    )
+    staging_namespace_registry.register(
+        "knowledge_uploads",
+        relative_dir="knowledge/attachments",
+        reconciler=_reconcile_knowledge_uploads,
+        run_on_startup=True,
+        run_periodically=True,
+    )
+    staging_namespace_registry.register(
+        "build_log_archives",
+        relative_dir="build",
+        reconciler=_reconcile_build_log_archives,
+        run_on_startup=False,
+        run_periodically=True,
+    )
+
+
+def _register_default_startup_reconcilers(diagnosis_repository: DiagnosisRepository) -> None:
+    """Register domain startup interrupted-task reconcilers under one uniform loop."""
+    def _reconcile_cluster_local_actions():
+        return get_cluster_service().repository.fail_stale_local_device_actions(max_age_seconds=0)
+
+    def _reconcile_redmine_evidence():
+        from features.redmine.evidence.fetch import reconcile_interrupted_fetches
+
+        return reconcile_interrupted_fetches()
+
+    def _reconcile_knowledge_registry():
+        from features.knowledge.api import reconcile_registry_tasks
+
+        return reconcile_registry_tasks()
+
+    def _recover_apk_tasks():
+        from features.apk.service import recover_apk_analysis_tasks
+
+        return recover_apk_analysis_tasks()
+
+    def _recover_suite_tasks():
+        from features.test_execution.transfers_api import recover_suite_tasks
+
+        return recover_suite_tasks()
+
+    startup_reconciler_registry.register("cluster_local_device_actions", _reconcile_cluster_local_actions)
+    startup_reconciler_registry.register("diagnosis_runs", diagnosis_repository.reconcile_interrupted)
+    startup_reconciler_registry.register("redmine_evidence_fetches", _reconcile_redmine_evidence)
+    startup_reconciler_registry.register("knowledge_registry_tasks", _reconcile_knowledge_registry)
+    startup_reconciler_registry.register("apk_analysis_tasks", _recover_apk_tasks)
+    startup_reconciler_registry.register("suite_transfer_tasks", _recover_suite_tasks)
+
+
 async def _periodic_cleanup() -> None:
     def cleanup() -> None:
         global_state.cleanup_old_user_states()
@@ -111,32 +192,8 @@ async def _periodic_cleanup() -> None:
             get_cluster_service().repository.prune_terminal_command_events()
         except Exception:
             logger.debug('command event prune skipped', exc_info=True)
-        # APK 上传孤儿目录对账：无任务行且无活跃上传会话的目录
-        # 超过冷却期即清理（失败只记日志，不影响其余清理项）。
-        try:
-            from features.apk import runtime as apk_runtime
-
-            store = apk_runtime.apk_task_store
-            if store is not None:
-                store.reconcile_orphan_uploads()
-        except Exception:
-            logger.debug('APK orphan upload reconcile skipped', exc_info=True)
-        # 知识导入暂存文件对账：进程在请求清理前退出留下的遗留文件
-        # 超过冷却期即删除（失败只记日志）。
-        try:
-            from features.knowledge.api import purge_staged_uploads
-
-            purge_staged_uploads()
-        except Exception:
-            logger.debug('Knowledge staged upload purge skipped', exc_info=True)
-        try:
-            from features.build import get_build_service
-
-            report = get_build_service().sweep_log_archive_storage()
-            if report["removed_parts"] or report["orphan_attempts"]:
-                logger.info("Build archive storage reconciliation: %s", report)
-        except Exception:
-            logger.exception("Build archive storage reconciliation failed")
+        # 统一对账所有已注册的上传/暂存命名空间（APK / Knowledge / Build 日志归档等）
+        staging_namespace_registry.reconcile_all(phase="periodic")
 
     async def tick() -> None:
         await run_owned_thread(cleanup)
@@ -251,20 +308,28 @@ def _scoped_usb_event_for_owner(event: dict, owner_id: str, lock_owners: dict[st
     if not lock_owners or event.get("type") != "devices_changed":
         return event
 
-    def _transform(items):
-        return [
-            _mask_usb_serial(serial)
-            if (holder := lock_owners.get(str(serial))) and holder != owner_id
-            else serial
-            for serial in (items or ())
-        ]
+    def _mask_key(serial: str) -> str:
+        holder = lock_owners.get(str(serial))
+        return _mask_usb_serial(serial) if holder and holder != owner_id else serial
 
-    return {
+    def _transform(items):
+        return [_mask_key(serial) for serial in (items or ())]
+
+    scoped = {
         **event,
         "devices": _transform(event.get("devices")),
         "connected": _transform(event.get("connected")),
         "disconnected": _transform(event.get("disconnected")),
     }
+    if isinstance(event.get("device_states"), dict):
+        scoped["device_states"] = {
+            _mask_key(k): v for k, v in event["device_states"].items()
+        }
+    if isinstance(event.get("state_changed"), dict):
+        scoped["state_changed"] = {
+            _mask_key(k): v for k, v in event["state_changed"].items()
+        }
+    return scoped
 
 
 async def _dispatch_usb_events(app) -> None:
@@ -285,6 +350,10 @@ async def _dispatch_usb_events(app) -> None:
                     for s in (event.get(key) or ())
                     if s
                 }
+                for key in ("device_states", "state_changed"):
+                    mapping = event.get(key)
+                    if isinstance(mapping, dict):
+                        all_serials.update(str(s) for s in mapping if s)
                 for serial in all_serials:
                     claim = device_lock_manager.get_lock_status(serial)
                     if claim and claim.get("client_id"):
@@ -327,9 +396,38 @@ def _start_local_vnc():
 
 
 def _start_usb_monitor(app):
+    from foundation.devices.usb_classification import normalize_protocol_state
+    from foundation.devices.usb_monitor import diff_device_snapshots
+    from foundation.observability.events import EVENT_WORKER_DEVICES_CHANGED, event_bus
+
     loop = asyncio.get_running_loop()
     app.state.usb_event_queue = asyncio.Queue(maxsize=256)
-    state = {'previous_devices': set()}
+    emit_state_lock = threading.Lock()
+    last_emitted_by_worker: dict[str, dict[str, str]] = {}
+
+    def _local_worker_id() -> str:
+        try:
+            from foundation.ports.cluster import get_local_worker_id
+
+            return str(get_local_worker_id() or "")
+        except Exception:
+            return ""
+
+    def _invalidate_host_inventory() -> None:
+        try:
+            from features.devices.inventory.host import invalidate_host_inventory_cache
+
+            invalidate_host_inventory_cache()
+        except Exception:
+            logger.debug('Host inventory cache invalidation skipped', exc_info=True)
+
+    def _wake_local_bridge() -> None:
+        try:
+            from features.cluster.local_bridge import wake_local_bridge
+
+            wake_local_bridge()
+        except Exception:
+            logger.debug('Local worker bridge wake skipped', exc_info=True)
 
     def enqueue_usb_event(event):
         queue_ref = app.state.usb_event_queue
@@ -346,35 +444,127 @@ def _start_usb_monitor(app):
         except RuntimeError:
             logger.debug('USB event dropped because the application loop is closed')
 
-    def on_usb_devices_changed(devices):
-        reconcile_observed_usbip_devices(devices)
-        visible_devices = filter_suppressed_usbip_devices(devices)
-        current_devices = set(visible_devices)
-        connected = list(current_devices - state['previous_devices'])
-        disconnected = list(state['previous_devices'] - current_devices)
-        state['previous_devices'] = current_devices
+    def _emit_deduped_devices_changed(
+        worker_id: str,
+        device_states: dict[str, str],
+        *,
+        connected: list[str] | None = None,
+        disconnected: list[str] | None = None,
+        state_changed: dict[str, dict[str, str]] | None = None,
+        authoritative_liveness: bool = False,
+    ) -> None:
+        normalized_states = {
+            str(serial): normalize_protocol_state(state)
+            for serial, state in (device_states or {}).items()
+            if str(serial).strip()
+        }
+        key = str(worker_id or "")
+        with emit_state_lock:
+            previous = last_emitted_by_worker.get(key)
+            if not authoritative_liveness and previous is not None:
+                for serial, state in list(normalized_states.items()):
+                    if state == 'adb' and previous.get(serial) == 'unresponsive':
+                        normalized_states[serial] = 'unresponsive'
+            if previous is not None and previous == normalized_states:
+                return
+            computed = (
+                diff_device_snapshots(previous, normalized_states)
+                if previous is not None
+                else None
+            )
+            last_emitted_by_worker[key] = dict(normalized_states)
+
+        if computed is not None:
+            out_connected = computed['connected']
+            out_disconnected = computed['disconnected']
+            out_state_changed = computed['state_changed']
+        else:
+            out_connected = list(connected or ())
+            out_disconnected = list(disconnected or ())
+            out_state_changed = {
+                str(k): {
+                    'from': normalize_protocol_state(v.get('from')),
+                    'to': normalize_protocol_state(v.get('to')),
+                }
+                for k, v in (state_changed or {}).items()
+                if isinstance(v, dict)
+            }
+        submit_usb_event(
+            {
+                'type': 'devices_changed',
+                'worker_id': key,
+                'devices': sorted(normalized_states),
+                'device_states': normalized_states,
+                'connected': out_connected,
+                'disconnected': out_disconnected,
+                'state_changed': out_state_changed,
+                'timestamp': utc_iso(timespec='auto'),
+            }
+        )
+
+    def on_usb_snapshot_changed(snapshot: dict[str, str], diff: dict):
+        adb_devices = [
+            serial for serial, state in snapshot.items()
+            if normalize_protocol_state(state) == 'adb'
+        ]
+        reconcile_observed_usbip_devices(adb_devices)
+        visible_devices = filter_suppressed_usbip_devices(sorted(snapshot))
+        visible_set = set(visible_devices)
+        visible_states = {k: v for k, v in snapshot.items() if k in visible_set}
+        connected = [s for s in diff.get('connected') or () if s in visible_set]
+        disconnected = list(diff.get('disconnected') or ())
+        state_changed = {
+            k: v for k, v in (diff.get('state_changed') or {}).items() if k in visible_set
+        }
         if disconnected:
             schedule_usbip_reconnect_for_removed_devices(
                 disconnected,
                 reason='USB monitor detected disconnect',
             )
         invalidate_device_cache(global_state)
-        submit_usb_event(
-            {
-                'type': 'devices_changed',
-                'devices': visible_devices,
-                'connected': connected,
-                'disconnected': disconnected,
-                'timestamp': utc_iso(timespec='auto'),
-            }
+        _invalidate_host_inventory()
+        _wake_local_bridge()
+        _emit_deduped_devices_changed(
+            _local_worker_id(),
+            visible_states,
+            connected=connected,
+            disconnected=disconnected,
+            state_changed=state_changed,
         )
+
+    def on_worker_devices_changed(_event_type: str, payload: dict):
+        worker_id = str(payload.get('worker_id') or '')
+        device_states = dict(payload.get('device_states') or {})
+        connected = list(payload.get('connected') or ())
+        disconnected = list(payload.get('disconnected') or ())
+        state_changed = dict(payload.get('state_changed') or {})
+        if worker_id and worker_id == _local_worker_id():
+            visible_set = set(filter_suppressed_usbip_devices(sorted(device_states)))
+            device_states = {k: v for k, v in device_states.items() if k in visible_set}
+            connected = [s for s in connected if s in visible_set]
+            state_changed = {k: v for k, v in state_changed.items() if k in visible_set}
+            invalidate_device_cache(global_state)
+        _invalidate_host_inventory()
+        _emit_deduped_devices_changed(
+            worker_id,
+            device_states,
+            connected=connected,
+            disconnected=disconnected,
+            state_changed=state_changed,
+            authoritative_liveness=True,
+        )
+
+    unsubscribe_worker_events = event_bus.subscribe(
+        EVENT_WORKER_DEVICES_CHANGED,
+        on_worker_devices_changed,
+    )
 
     def start_monitor_in_background():
         try:
-            previous_devices = set(device_manager.get_connected_devices())
-            state['previous_devices'] = previous_devices
+            initial_snapshot = device_manager.get_protocol_snapshot()
+            initial_adb = {s for s, st in initial_snapshot.items() if st == 'adb'}
             schedule_usbip_reconnect_for_missing_devices(
-                previous_devices,
+                initial_adb,
                 reason='startup persisted USB/IP source check',
             )
         except Exception:
@@ -382,8 +572,8 @@ def _start_usb_monitor(app):
 
         try:
             init_usb_monitor(
-                device_getter=device_manager.get_connected_devices,
-                on_devices_changed=on_usb_devices_changed,
+                device_getter=device_manager.get_protocol_snapshot,
+                on_snapshot_changed=on_usb_snapshot_changed,
                 check_interval=2.0,
                 use_udev=True,
             )
@@ -396,7 +586,14 @@ def _start_usb_monitor(app):
         name='USBMonitor-Startup',
         daemon=True,
     ).start()
-    return asyncio.create_task(_dispatch_usb_events(app))
+
+    async def _dispatch_with_cleanup() -> None:
+        try:
+            await _dispatch_usb_events(app)
+        finally:
+            unsubscribe_worker_events()
+
+    return asyncio.create_task(_dispatch_with_cleanup())
 
 
 def create_lifespan(services: AppServices):
@@ -417,20 +614,6 @@ def create_lifespan(services: AppServices):
                     logger.info("Remote execution restart left %s execution(s) unconfirmed", open_remote)
             except Exception:
                 logger.exception("Remote execution restart reconciliation failed")
-            try:
-                # 本地 device_action 跑在 Controller 进程线程内：启动时仍未
-                # 收敛的行必然属于上一个进程，立即置 failed 并释放其设备
-                # claim，而不是让设备锁等到完整 AOA 预算 + 120 秒才回收。
-                orphaned = get_cluster_service().repository.fail_stale_local_device_actions(
-                    max_age_seconds=0
-                )
-                if orphaned:
-                    logger.info(
-                        "Reconciled %s interrupted local device action(s) from the previous process",
-                        len(orphaned),
-                    )
-            except Exception:
-                logger.exception("Local device action startup reconciliation failed")
             await run_owned_thread(_replay_task_outboxes, services.settings.data_root)
             try:
                 # Recoverable kinds declare startup recovery in their own task
@@ -454,71 +637,31 @@ def create_lifespan(services: AppServices):
                 services.settings.data_root / 'diagnosis' / 'runs.sqlite3'
             )
             bind_diagnosis_repository(diagnosis_repository)
-            interrupted = diagnosis_repository.reconcile_interrupted()
-            if interrupted:
-                logger.info('Diagnosis startup reconciliation closed %s interrupted run(s)', interrupted)
-            # 证据抓取中断对账：重启后无执行者的 queued/fetching/
-            # downloading 快照推进到 interrupted 终态，避免 wait_for_snapshot
-            # 与状态轮询永久等待；失败绝不阻断启动。
-            try:
-                from features.redmine.evidence.fetch import reconcile_interrupted_fetches
-
-                reconciled = reconcile_interrupted_fetches()
-                if reconciled:
-                    logger.info(
-                        "Evidence startup reconciliation marked %s snapshot(s) interrupted",
-                        len(reconciled),
-                    )
-            except Exception:
-                logger.exception("Evidence startup reconciliation failed")
             serial_console_service.configure_data_root(services.settings.data_root)
-            # APK 上传孤儿目录对账（与每小时周期清理同一套安全规则）：
-            # 上传中断留下的无任务行目录在启动时即回收，冷却期内的跳过。
-            try:
-                from features.apk import runtime as apk_runtime
-
-                store = apk_runtime.apk_task_store
-                if store is not None:
-                    store.reconcile_orphan_uploads()
-            except Exception:
-                logger.debug("APK orphan upload reconcile skipped", exc_info=True)
-            # 知识导入暂存文件对账（与周期清理同一套安全规则）。
-            try:
-                from features.knowledge.api import purge_staged_uploads
-
-                purge_staged_uploads()
-            except Exception:
-                logger.debug("Knowledge staged upload purge skipped", exc_info=True)
-            # 持久任务登记对账：重启后仍非终态的任务按契约标记为
-            # failed(interrupted)，不再永久停留 running。
-            try:
-                from features.knowledge.api import reconcile_registry_tasks
-
-                reconciled = reconcile_registry_tasks()
-                if reconciled:
-                    logger.info(
-                        "Task registry startup reconciliation marked %s task(s) interrupted",
-                        len(reconciled),
-                    )
-            except Exception:
-                logger.exception("Task registry startup reconciliation failed")
+            _register_default_staging_namespaces()
+            staging_namespace_registry.reconcile_all(phase="startup")
+            _register_default_startup_reconcilers(diagnosis_repository)
+            startup_reconciler_registry.run_all()
             cluster = get_cluster_service()
             start_local_bridge(cluster.repository, cluster.config)
             event_loop = bind_event_bus_loop()
             from features.system.host.ssh import ssh_manager
 
             ssh_manager.start_pool()
-            cleanup_task = asyncio.create_task(_periodic_cleanup())
-            knowledge_sync_task = asyncio.create_task(_periodic_knowledge_sync())
-            build_log_archive_task = asyncio.create_task(_periodic_build_log_archives())
-            build_evidence_task = asyncio.create_task(_periodic_build_evidence())
-            task_recovery_task = asyncio.create_task(
-                _periodic_task_recovery(diagnosis_repository, services.settings.data_root)
+            bg_supervisor = BackgroundSupervisor()
+            bg_supervisor.spawn("periodic_cleanup", _periodic_cleanup())
+            bg_supervisor.spawn("periodic_knowledge_sync", _periodic_knowledge_sync())
+            bg_supervisor.spawn("periodic_build_log_archives", _periodic_build_log_archives())
+            bg_supervisor.spawn("periodic_build_evidence", _periodic_build_evidence())
+            bg_supervisor.spawn(
+                "periodic_task_recovery",
+                _periodic_task_recovery(diagnosis_repository, services.settings.data_root),
             )
+            app.state.background_supervisor = bg_supervisor
             # 事件循环卡死观测：卡死 >30s 时由 C 级定时器 dump 全部线程栈
             # （见 foundation/proc/loop_watchdog.py 的模块注释）。
             loop_watchdog_task = await start_loop_watchdog()
-            redmine_task = start_redmine_agent_scheduler(services.redmine)
+            redmine_task = start_redmine_agent_scheduler()
             from features.system.host.desktop import create_novnc_client_session
 
             novnc_session = create_novnc_client_session()
@@ -564,12 +707,6 @@ def create_lifespan(services: AppServices):
                 radar_task = start_radar()
             except Exception:
                 logger.exception('Failed to start update radar')
-            from features.apk.service import recover_apk_analysis_tasks
-
-            recover_apk_analysis_tasks()
-            from features.test_execution.transfers_api import recover_suite_tasks
-
-            recover_suite_tasks()
             try:
                 yield
             finally:
@@ -601,14 +738,7 @@ def create_lifespan(services: AppServices):
                         'background_tasks',
                         asyncio.gather(*background_tasks, return_exceptions=True),
                     )
-                periodic_tasks = (cleanup_task, knowledge_sync_task, task_recovery_task,
-                                  build_log_archive_task, build_evidence_task)
-                for task in periodic_tasks:
-                    task.cancel()
-                await _run_async_cleanup(
-                    'periodic_tasks',
-                    asyncio.gather(*periodic_tasks, return_exceptions=True),
-                )
+                await _run_async_cleanup('periodic_tasks', bg_supervisor.shutdown())
                 if usb_dispatch_task:
                     usb_dispatch_task.cancel()
                     await _run_async_cleanup('usb_dispatch_task', usb_dispatch_task)

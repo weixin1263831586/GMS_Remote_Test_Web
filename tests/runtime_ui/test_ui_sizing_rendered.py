@@ -714,6 +714,7 @@ class UiSizingRenderedTests(ButtonGeometryMixin, ChoiceGeometryMixin, WorkspaceI
                             const toggle = rect(bell);
                             return {
                                 count, text: badge.textContent,
+                                display: getComputedStyle(badge).display,
                                 hidden: getComputedStyle(badge).display === 'none',
                                 footerInside: contains(rect(footer), box),
                                 sidebarInside: contains(rect(sidebar), box),
@@ -733,6 +734,7 @@ class UiSizingRenderedTests(ButtonGeometryMixin, ChoiceGeometryMixin, WorkspaceI
                         self.assertEqual(sample["bellHeight"], 24)
                         self.assertEqual(sample["hidden"], sample["count"] == 0)
                         if sample["count"]:
+                            self.assertEqual(sample["display"], "inline-flex", sample)
                             self.assertEqual(sample["text"], "99+" if sample["count"] > 99 else str(sample["count"]))
                             self.assertTrue(sample["footerInside"], sample)
                             self.assertTrue(sample["sidebarInside"], sample)

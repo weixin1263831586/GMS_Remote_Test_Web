@@ -2,15 +2,7 @@
 (function () {
     'use strict';
 
-    const FOCUSABLE_SELECTOR = [
-        'input:not([type="hidden"])',
-        'select',
-        'textarea',
-        'button',
-        '[href]',
-        '[contenteditable="true"]',
-        '[tabindex]:not([tabindex="-1"])'
-    ].join(', ');
+    const FOCUSABLE_SELECTOR = ModalLifecycle.FOCUSABLE_SELECTOR;
     const stack = [];
     const focusOrigins = new Map();
 

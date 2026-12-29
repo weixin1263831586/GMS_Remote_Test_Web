@@ -510,10 +510,10 @@ def extra_tool_specs(category_keywords: Mapping[str, list[str]]) -> list[dict[st
             response_type="list",
         ),
         # ---- SDK 源码源管理（Redmine 分析只读源码取证的数据源，用户
-        # 管理页「SDK 配置」页签同款后端 /api/sdk/manage/*）。守卫在
-        # 路由内：读需登录人类，写需管理员提权；提权不足时按 403
-        # elevation_required 走既有暂停-提权流程。SSH 口令不在参数里
-        # 出现——只允许复用已保存凭据或免密公钥。----
+        # 管理页「SDK 配置」页签同款后端 /api/sdk/manage/*）。按登录账号
+        # 隔离：普通用户可管理个人 ssh_git 源（须提供本人凭据）；涉及
+        # 宿主机 local_git 或部署级托管凭据（env_password/宿主公钥）时
+        # 仍需管理员提权，提权不足时按 403 elevation_required 走既有流程。----
         build_tool_spec(
             name="sdk_sources_list",
             category="sdk",
@@ -572,7 +572,7 @@ def extra_tool_specs(category_keywords: Mapping[str, list[str]]) -> list[dict[st
         build_tool_spec(
             name="sdk_sources_add",
             category="sdk",
-            description="注册 SDK 源码源（绑定编译服务器路径或本机 git 仓库，需管理员提权）",
+            description="注册当前账号的 SDK 源码源（local_git 或复用宿主凭据需管理员提权）",
             api_path="/api/sdk/manage/sources",
             method="POST",
             params=[
@@ -593,7 +593,7 @@ def extra_tool_specs(category_keywords: Mapping[str, list[str]]) -> list[dict[st
         build_tool_spec(
             name="sdk_sources_delete",
             category="sdk",
-            description="删除已注册的 SDK 源码源（需管理员提权）",
+            description="删除当前账号已注册的 SDK 源码源",
             api_path="/api/sdk/manage/sources/{source_id}",
             method="DELETE",
             params=[

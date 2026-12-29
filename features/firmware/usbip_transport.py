@@ -352,6 +352,12 @@ async def release_usbip_devices_to_source(
 
 
 def device_flash_protocols(ssh, devices: list[str]) -> dict[str, str]:
+    from foundation.devices.usb_classification import (
+        PROTOCOL_STATE_ROCKUSB_MASKROM,
+        is_maskrom_synthetic_id,
+        probe_sysfs_usb_devices,
+    )
+
     adb_result = runtime.ssh_manager.execute_command(ssh, "adb devices", timeout=8)
     fastboot_result = runtime.ssh_manager.execute_command(
         ssh, "fastboot devices", timeout=8
@@ -382,11 +388,29 @@ def device_flash_protocols(ssh, devices: list[str]) -> dict[str, str]:
     except Exception:
         logger.warning("rockusb loader probe failed", exc_info=True)
         loader_devices = set()
+
+    maskrom_devices: set[str] = set()
+    requested_maskrom = [s for s in devices if is_maskrom_synthetic_id(s)]
+    if requested_maskrom:
+        try:
+            sysfs_entries = probe_sysfs_usb_devices(
+                known_serials=set(adb_states) | fastboot_devices | loader_devices,
+                include_maskrom_without_serial=True,
+            )
+            maskrom_devices = {
+                str(entry.get("serial") or "").strip()
+                for entry in sysfs_entries
+                if entry.get("state") == PROTOCOL_STATE_ROCKUSB_MASKROM
+            }
+        except Exception:
+            logger.warning("rockusb maskrom probe failed", exc_info=True)
+
     return {
         serial: (
             "adb" if adb_states.get(serial) == "device"
             else "fastboot" if serial in fastboot_devices
             else "rockusb-loader" if serial in loader_devices
+            else PROTOCOL_STATE_ROCKUSB_MASKROM if serial in maskrom_devices
             else ""
         )
         for serial in devices

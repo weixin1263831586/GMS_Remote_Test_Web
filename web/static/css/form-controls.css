@@ -466,6 +466,7 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
 .ui-dashboard .tech-field-stack .select-with-add > select { width: 100%; min-width: 0; }
 .ui-dashboard .select-add-btn {
     position: absolute; inset-inline-end: 2px; top: 50%; transform: translateY(-50%);
+    display: inline-flex; align-items: center; justify-content: center;
     background: none; border: 0; color: var(--text-secondary);
     padding: 0 var(--ui-button-inset-compact); line-height: 1; cursor: pointer;
     height: var(--ui-control-height-icon); min-width: 22px;

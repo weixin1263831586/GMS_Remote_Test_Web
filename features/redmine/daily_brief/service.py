@@ -1001,7 +1001,9 @@ class DailyBriefService:
                 return EvidenceBatch(traces, 'partial' if traces else 'empty_or_unavailable')
 
             async def synthesize(_batches):
-                analyze_entry['sdk_sources_available'] = _sdk_sources_available()
+                analyze_entry['sdk_sources_available'] = _sdk_sources_available(
+                    owner_id=self.owner_id,
+                )
                 return await cancellation.analyze_with_persisted_cancel(
                     self.repository,
                     run.run_id,
