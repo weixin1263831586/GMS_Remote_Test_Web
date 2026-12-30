@@ -205,12 +205,9 @@ class EvidencePipelineFixture:
         self.users_patch.start()
         import features.redmine.evidence.store as evidence_store
         evidence_store._STORE_CACHE.clear()
-        self.store_cache_patch = patch.object(evidence_store, "_STORE_CACHE", {})
-        self.store_cache_patch.start()
 
     def tearDown(self):
         self.users_patch.stop()
-        self.store_cache_patch.stop()
         evidence_store = __import__(
             "features.redmine.evidence.store", fromlist=["_STORE_CACHE"]
         )

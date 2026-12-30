@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import threading
 from asyncio import Lock
 from dataclasses import dataclass, field
 from pathlib import Path
-import threading
 from typing import TYPE_CHECKING, TypedDict
 
 from typing_extensions import Unpack

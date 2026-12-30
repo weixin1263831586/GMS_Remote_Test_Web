@@ -35,7 +35,6 @@ class GlobalState:
     """全局状态管理"""
 
     def __init__(self, registry=None):
-        self.test_logs = {}      # {client_id: log_entries}
         self.device_cache = TTLCache(DEVICE_CACHE_TTL, max_entries=1, retain_expired=True)
         self.websocket_registry = registry if registry is not None else WebSocketRegistry()
         self.websocket_connections = self.websocket_registry.subscribers
@@ -50,8 +49,6 @@ class GlobalState:
         self.user_states_lock = threading.Lock()
         self.usbip_states_lock = threading.Lock()
         self.usbip_devices_source_lock = threading.Lock()
-        self.test_logs_lock = threading.Lock()
-        self.last_saved_log_file = {}  # {client_id: log_file_path}
         # APK 分析任务表：{task_id: {status, progress, apk_path, output_dir,
         # filename, timestamp, error}}
         self.apk_analysis_tasks = {}
@@ -99,13 +96,6 @@ class GlobalState:
 
                 for client_id in to_remove:
                     del self.user_states[client_id]
-
-            # 清理相关的测试日志（在user_states_lock外执行，避免嵌套锁）
-            if to_remove:
-                with self.test_logs_lock:
-                    for client_id in to_remove:
-                        self.test_logs.pop(client_id, None)
-                        self.last_saved_log_file.pop(client_id, None)
 
             # 以下清理逻辑独立于用户状态清理，每次都执行
 

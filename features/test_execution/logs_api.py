@@ -59,12 +59,8 @@ async def get_test_logs(request: Request):
     """Get test logs (view or download)."""
     client_id, is_admin = _request_log_scope(request)
     try:
-        with runtime.global_state.test_logs_lock:
-            log_file = runtime.global_state.last_saved_log_file.get(client_id)
-
-        if not log_file:
-            user_state = get_or_create_user_state(client_id)
-            log_file = user_state.get("log_file")
+        user_state = get_or_create_user_state(client_id)
+        log_file = user_state.get("log_file")
 
         if not log_file:
             return error_response("No log file available", status_code=404)
@@ -152,8 +148,6 @@ async def save_current_log(req: dict, request: Request):
         log_path = result["file_path"]
         log_filename = result["filename"]
         log_id = test_logs_manager.log_id_for_path(log_path)
-        with runtime.global_state.test_logs_lock:
-            runtime.global_state.last_saved_log_file[client_id] = log_path
         update_user_state_field(client_id, {"log_file": log_path})
 
         return JSONResponse(

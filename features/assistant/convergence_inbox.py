@@ -9,29 +9,42 @@ from typing import Any
 
 from foundation.config import settings
 from foundation.observability.timestamps import utc_iso
-from foundation.storage.database import connect_sqlite
+from foundation.storage.sqlite_store import SqliteStore
+from foundation.storage.store_registry import process_store_registry
 
 
 logger = logging.getLogger(__name__)
 
 
-def _inbox_db_path(db_path: Path | str | None = None) -> Path:
-    if db_path is not None:
-        return Path(db_path)
-    return settings.data_root / "automation" / "assistant_convergence_inbox.sqlite3"
+class _ConvergenceInboxStore(SqliteStore):
+    _REQUIRED_TABLES = frozenset({"assistant_convergence_wakes"})
+
+    def _apply_schema(self, conn) -> None:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS assistant_convergence_wakes (
+                session_id TEXT PRIMARY KEY,
+                event TEXT NOT NULL,
+                status TEXT NOT NULL,
+                iteration_count INTEGER NOT NULL DEFAULT 0,
+                payload_json TEXT NOT NULL,
+                received_at TEXT NOT NULL,
+                acknowledged INTEGER NOT NULL DEFAULT 0
+            )"""
+        )
 
 
-def _ensure_table(conn) -> None:
-    conn.execute(
-        """CREATE TABLE IF NOT EXISTS assistant_convergence_wakes (
-            session_id TEXT PRIMARY KEY,
-            event TEXT NOT NULL,
-            status TEXT NOT NULL,
-            iteration_count INTEGER NOT NULL DEFAULT 0,
-            payload_json TEXT NOT NULL,
-            received_at TEXT NOT NULL,
-            acknowledged INTEGER NOT NULL DEFAULT 0
-        )"""
+_INBOX_STORES = process_store_registry.register_keyed("features.assistant.convergence_inbox")
+
+
+def _inbox_store(db_path: Path | str | None = None) -> _ConvergenceInboxStore:
+    path = (
+        Path(db_path)
+        if db_path is not None
+        else settings.data_root / "automation" / "assistant_convergence_inbox.sqlite3"
+    )
+    return _INBOX_STORES.get_or_create(
+        str(path.resolve()),
+        lambda: _ConvergenceInboxStore(path),
     )
 
 
@@ -45,9 +58,8 @@ def record_convergence_wake(
     if not session_id:
         return {"ok": False, "error": "missing session_id"}
     now = utc_iso()
-    path = _inbox_db_path(db_path)
-    with connect_sqlite(path, immediate=True) as conn:
-        _ensure_table(conn)
+    store = _inbox_store(db_path)
+    with store.write_transaction() as conn:
         conn.execute(
             """INSERT OR REPLACE INTO assistant_convergence_wakes
                (session_id, event, status, iteration_count, payload_json, received_at, acknowledged)
@@ -71,12 +83,15 @@ def list_pending_convergence_wakes(
     db_path: Path | str | None = None,
 ) -> list[dict[str, Any]]:
     """Return unacknowledged convergence wake events ordered by most recent first."""
-    path = _inbox_db_path(db_path)
+    path = (
+        Path(db_path)
+        if db_path is not None
+        else settings.data_root / "automation" / "assistant_convergence_inbox.sqlite3"
+    )
     if not path.exists():
         return []
     bounded = max(1, min(int(limit), 100))
-    with connect_sqlite(path) as conn:
-        _ensure_table(conn)
+    with _inbox_store(path).transaction() as conn:
         rows = conn.execute(
             """SELECT session_id, event, status, iteration_count, payload_json, received_at
                FROM assistant_convergence_wakes
@@ -111,11 +126,14 @@ def acknowledge_convergence_wake(
     sid = str(session_id or "").strip()
     if not sid:
         return False
-    path = _inbox_db_path(db_path)
+    path = (
+        Path(db_path)
+        if db_path is not None
+        else settings.data_root / "automation" / "assistant_convergence_inbox.sqlite3"
+    )
     if not path.exists():
         return False
-    with connect_sqlite(path, immediate=True) as conn:
-        _ensure_table(conn)
+    with _inbox_store(path).write_transaction() as conn:
         cur = conn.execute(
             "UPDATE assistant_convergence_wakes SET acknowledged = 1 WHERE session_id = ?",
             (sid,),

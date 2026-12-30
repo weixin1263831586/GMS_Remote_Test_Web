@@ -18,7 +18,8 @@ import logging
 import threading
 from typing import Any
 
-from foundation.net.networking import is_local_host, split_host_port
+from foundation.devices.execution_channel import is_local_execution_channel
+from foundation.net.networking import split_host_port
 from foundation.ports import devices as devices_port
 from foundation.proc.command_result import CommandResult
 from foundation.storage.cache import TTLCache
@@ -67,7 +68,7 @@ def run_on_test_host_command(
     config: dict, command: str, timeout: int = 10,
 ) -> CommandResult:
     """Execute one command on the local or remote SSH test host."""
-    if is_local_host(runtime.config_manager.get_ubuntu_host(config)):
+    if is_local_execution_channel(host=runtime.config_manager.get_ubuntu_host(config)):
         return runtime.run_local_shell_command(command, timeout)
     with SSHConnection(config) as ssh:
         return runtime.ssh_manager.execute_command(

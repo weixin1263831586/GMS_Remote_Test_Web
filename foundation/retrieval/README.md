@@ -463,13 +463,13 @@ image requests retain the existing L3 task planner.
   recall, existing offline understanding aliases and grounded relation hints.
   It preserves original coordinates and revision. A bounded overview is not
   proof of complete document or procedure coverage.
-- `features/retrieval/structure.py` defines section and atomic command, table,
+- `foundation/retrieval/structure.py` defines section and atomic command, table,
   code and step spans. The knowledge provider stores revision/layout-bound
   derived coordinates in its existing SQLite store and rebuilds them during
   normal indexing or on an authorized first lookup. Document edits/deletes
   invalidate derived coordinates. No second authoritative document store is
   introduced.
-- `features/retrieval/grounded_answer.py` defines bounded evidence and exact
+- `foundation/retrieval/grounded_answer.py` defines bounded evidence and exact
   quote validation. Explicit Android commands in Markdown code must occur in
   cited excerpts. Exact values, units, dates and explicit numeric bounds use
   shared checks with IntelligentRAG. Policy evidence carries the indexed

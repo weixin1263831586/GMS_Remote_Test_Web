@@ -37,6 +37,7 @@ from typing import Any
 
 from foundation.observability.timestamps import parse_utc, register_sqlite_time_functions, utc_iso
 from foundation.storage.sqlite_store import SqliteStore
+from foundation.storage.store_registry import process_store_registry
 
 
 logger = logging.getLogger(__name__)
@@ -383,19 +384,15 @@ def _cutoff_iso(now_iso: str, *, days: int) -> str:
 # repository 不持有事件存储（该文件体积已顶架构预算）：按 db_path 缓存
 # store 实例，Web/Worker/CLI 进程内复用同一连接对象。store 的 schema
 # 自举幂等且跨进程安全（见模块 docstring 的迁移约束）。
-_EVENT_STORES: dict[str, DailyBriefAnalysisEventStore] = {}
-_EVENT_STORES_LOCK = threading.Lock()
+_EVENT_STORES = process_store_registry.register_keyed(
+    "features.redmine.daily_brief.analysis_events"
+)
 
 
 def event_store_for_repository(repository: Any) -> DailyBriefAnalysisEventStore:
     """返回该 repository（per-owner SQLite）对应的分析事件存储。"""
     key = str(getattr(repository, "db_path", "") or "")
-    with _EVENT_STORES_LOCK:
-        store = _EVENT_STORES.get(key)
-        if store is None:
-            store = DailyBriefAnalysisEventStore(Path(key))
-            _EVENT_STORES[key] = store
-        return store
+    return _EVENT_STORES.get_or_create(key, lambda: DailyBriefAnalysisEventStore(Path(key)))
 
 
 class AnalysisProgressRecorder:

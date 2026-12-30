@@ -26,7 +26,7 @@ from urllib.parse import urljoin, urlparse
 import aiohttp
 from aiohttp.abc import AbstractResolver, ResolveResult
 
-from foundation.config import PROJECT_ROOT
+from foundation.config import PROJECT_ROOT, settings
 from foundation.config.private import atomic_write_json
 from foundation.config.runtime_env import env_get
 from foundation.net.outbound import (
@@ -135,7 +135,7 @@ class IconFetcher:
         'digitalocean.com': {'icon': '🌊', 'type': 'emoji'},
     }
 
-    CACHE_FILE = os.path.join(str(PROJECT_ROOT), "data", "icon_cache.json")
+    CACHE_FILE: str | None = None
     LOCAL_ICON_DIR = os.path.join(WEB_STATIC_DIR, "icons", "favicons")
     LOCAL_ICON_URL_PREFIX = "/static/icons/favicons"
     DEFAULT_ICON_URL = "/static/icons/site-default.svg"
@@ -145,6 +145,8 @@ class IconFetcher:
     def __init__(self, timeout: int = 10, use_cache: bool = False):
         self.timeout = timeout
         self.use_cache = use_cache
+        if self.CACHE_FILE is None:
+            self.CACHE_FILE = str(settings.data_root / "icon_cache.json")
         self.session = None
         self.cache = self._load_cache()
 
@@ -563,7 +565,7 @@ class IconFetcher:
 
                     if self.is_local_static_url(cached_icon_url):
                         cached_path = self.static_url_to_path(cached_icon_url)
-                        if cached_path and not os.path.exists(cached_path):
+                        if cached_path and not await asyncio.to_thread(os.path.exists, cached_path):
                             original_url = cached_data.get('original_icon_url', '')
                             if self.is_remote_url(original_url):
                                 localized = await self.localize_icon_url(original_url)

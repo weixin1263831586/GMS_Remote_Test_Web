@@ -461,6 +461,20 @@ def require_elevated_admin(request: Request) -> CurrentUser:
     return user
 
 
+def require_account_admin(request: Request) -> CurrentUser:
+    """Require an account whose own role is admin; temporary grants do not qualify.
+
+    Guards durable credential and account changes (users, Agent tokens).
+    """
+    user = require_elevated_admin(request)
+    if user.role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail={"message": "Account administrator required"},
+        )
+    return user
+
+
 def require_elevated_admin_when_auth_required(request: Request) -> CurrentUser | None:
     """Require admin verification in production while preserving dev mode."""
 

@@ -370,9 +370,9 @@ class EvidenceFetcher:
         数核对；其余情况一律重新下载，绝不拿旧字节顶替。
         """
         artifact_id = str(artifact["artifact_id"])
-        evidence_root = self.store.evidence_dir.resolve()
-        # snapshot_dir = evidence/<issue>/<snapshot>；转换成 evidence 根相对路径
-        snapshot_rel = snapshot_dir.resolve().relative_to(evidence_root).as_posix()
+        snapshot_rel = await _disk_operation(
+            lambda: snapshot_dir.resolve().relative_to(self.store.evidence_dir.resolve()).as_posix()
+        )
         raw_url = str(attachment.get("content_url") or "")
         if not raw_url:
             raw_url = f"{base_url}/attachments/download/{attachment.get('id')}"
@@ -923,7 +923,7 @@ class EvidenceFetcher:
         async def _drain() -> None:
             # The drain owns the file. Each disk operation, including close
             # (which may flush buffered bytes), finishes before releasing it.
-            sink = open(temporary, "wb")  # noqa: SIM115 -- close must await the executor
+            sink = await _disk_operation(open, temporary, "wb")
             try:
                 while True:
                     chunk = await queue.get()

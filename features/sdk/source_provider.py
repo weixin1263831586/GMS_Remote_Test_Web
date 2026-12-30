@@ -152,6 +152,31 @@ _REGISTRY_BUILT_AT_BY_OWNER: dict[
 ] = {}
 
 
+def _reset_source_runtime_state() -> None:
+    global _REGISTRY, _REGISTRY_SECRET, _LAST_STATIC_CONFIG, _USER_STORE, _REGISTRY_BUILT_AT
+    with _RUNTIME_LOCK:
+        _REGISTRY = None
+        _REGISTRY_SECRET = None
+        _LAST_STATIC_CONFIG = None
+        _USER_STORE = None
+        _USER_STORES.clear()
+        _REGISTRIES.clear()
+        _REGISTRY_BUILT_AT_BY_OWNER.clear()
+        _REGISTRY_BUILT_AT = None
+
+
+def _register_sdk_source_provider_reset() -> None:
+    from foundation.storage.store_registry import process_store_registry
+
+    process_store_registry.register_reset_hook(
+        "features.sdk.source_provider",
+        _reset_source_runtime_state,
+    )
+
+
+_register_sdk_source_provider_reset()
+
+
 def _owner_registry_secret(secret: bytes, owner_id: str) -> bytes:
     """按租户派生独立的 HMAC 签名子密钥，防止同名 source_id 跨用户重放令牌。"""
     return hmac.new(

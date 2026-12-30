@@ -18,7 +18,7 @@ from foundation.web.responses import error_response, success_response
 from .access import (
     get_authenticated_user,
     is_elevated,
-    require_elevated_admin,
+    require_account_admin,
     require_role,
 )
 from .agent_api import router as agent_api_router
@@ -558,7 +558,7 @@ async def auth_users(
 @router.post("/users")
 async def auth_create_user(
     req: dict,
-    _admin: CurrentUser = Depends(require_elevated_admin),
+    _admin: CurrentUser = Depends(require_account_admin),
 ):
     try:
         user = auth_service.create_user(
@@ -576,7 +576,7 @@ async def auth_create_user(
 async def auth_update_user(
     user_id: str,
     req: dict,
-    _admin: CurrentUser = Depends(require_elevated_admin),
+    _admin: CurrentUser = Depends(require_account_admin),
 ):
     if "disabled" in req and not isinstance(req["disabled"], bool):
         return error_response("disabled 必须是布尔值", status_code=400)
@@ -600,7 +600,7 @@ async def auth_update_user(
 async def auth_reset_user_password(
     user_id: str,
     req: dict,
-    _admin: CurrentUser = Depends(require_elevated_admin),
+    _admin: CurrentUser = Depends(require_account_admin),
 ):
     try:
         auth_service.set_user_password(user_id, str(req.get("password") or ""))
@@ -612,7 +612,7 @@ async def auth_reset_user_password(
 @router.post("/users/{user_id}/revoke-sessions")
 async def auth_revoke_user_sessions(
     user_id: str,
-    _admin: CurrentUser = Depends(require_elevated_admin),
+    _admin: CurrentUser = Depends(require_account_admin),
 ):
     revoked = auth_service.revoke_user_sessions(user_id)
     return {"success": True, "revoked_sessions": revoked}

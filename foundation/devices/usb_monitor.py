@@ -145,6 +145,10 @@ class USBMonitor:
         return self._running
 
     @property
+    def pyudev_available(self) -> bool:
+        return HAS_PYUDEV
+
+    @property
     def current_snapshot(self) -> DeviceSnapshot:
         return dict(self._current_snapshot)
 

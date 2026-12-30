@@ -80,8 +80,8 @@ Developer/maintenance Python/Shell scripts live under `tools/scripts/`
 |---|---|
 | `scripts/agent/` | Agent package toolchain: `audit_contract.py` → `sync_package.py` → `build_package.py` → `release.py` → `dev.py` |
 | `scripts/docs/` | Documentation generators (`generate_cli_docs.py`, `generate_guide_screenshots.py`) |
-| `scripts/maintenance/` | Repo maintenance (`audit_repository_inventory.py`, `update_size_baseline.py`, `update_android_internals_wiki.sh`) |
-| `scripts/testing/` | Manual test harnesses (`transport_soak.py`) and visual regression (`capture_modal_gallery.py`, `refactor_visual_parity.py`) |
+| `scripts/maintenance/` | Repo maintenance (`audit_repository_inventory.py`, `generate_tool_provenance_sha256.py`, `gms_bulletin_diagnostics.py`, `prepare_markdown_vendor.py`, `redmine_seed_ime_cases.py`, `update_size_baseline.py`, `update_android_internals_wiki.sh`) |
+| `scripts/testing/` | Manual test & live audit harnesses (`transport_soak.py`, `audit_*_live.py`, `audit_personal_rag.py`, `audit_unified_gms_scan.py`, `audit_update_center_sources.py`) and visual regression (`capture_modal_gallery.py`, `refactor_visual_parity.py`) |
 | `scripts/utilities/` | User-downloadable utilities (served via stable tool IDs) |
 | `scripts/_common.py` | Shared helpers (`find_repo_root`) — never run directly |
 

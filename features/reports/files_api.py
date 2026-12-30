@@ -211,10 +211,11 @@ async def _report_evidence_response(
     over the opened descriptor (``_report_member_byte_page``) is the lower-cost
     shape for very large logs.
     """
+    resolved_name = filename or await asyncio.to_thread(lambda: os.path.basename(os.path.realpath(path)))
     pinned = await _serve_report_member(
         pinned_evidence_handoff(
             lambda: _open_report_member(path, root=root),
-            name=filename or os.path.basename(os.path.realpath(path)),
+            name=resolved_name,
         )
     )
     return pinned_evidence_response(
@@ -861,10 +862,10 @@ async def report_failure_summary(
             return error_response("Report not found", 404)
 
         result_dir = str(report.get("result_dir") or "").strip()
-        if not result_dir or not os.path.isdir(result_dir):
+        if not result_dir or not await asyncio.to_thread(os.path.isdir, result_dir):
             return error_response("Report result directory is unavailable", 404)
         xml_path = os.path.join(result_dir, "test_result.xml")
-        if not os.path.isfile(xml_path) or not _is_path_under(xml_path, result_dir):
+        if not await asyncio.to_thread(os.path.isfile, xml_path) or not _is_path_under(xml_path, result_dir):
             return error_response(
                 "test_result.xml not found in the report result directory", 404
             )

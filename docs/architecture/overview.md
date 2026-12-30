@@ -38,7 +38,7 @@ flowchart TB
 
 ## 业务流程与双平面说明
 
-Web「系统架构」除平台总览外提供七个专项拓扑。设备连接、烧写及 AOA 回放分别展示各自的执行所有权；以下为测试和诊断闭环：
+Web「系统架构」按端到端流程提供 14 个视图（含平台总览与 7 个有规范 `.mmd` 源的核心专项拓扑，以及集群调度与租约、大文件与 CAS、雷达与 APK、自动工坊、报告与缺陷、统一 AI 网关 6 个扩展子系统视图）。设备连接、烧写及 AOA 回放分别展示各自的执行所有权；以下为测试和诊断闭环：
 
 - [测试执行闭环](test-flow-topology.mmd)：Web / Agent 意图 → Controller 鉴权、设备 Claim 与套件预检 → ATS / Cluster Job → Worker Poll、Tradefed / ADB → 原生日志 / 登记报告 → 可选 AI 诊断。**原生套件目录与已登记报告不是同一个存储**。
 - [Agent 工单诊断](agent-analysis-topology.mmd)：Agent 工具规划 → Controller 校验入队 → 分析 Worker 取证预检（工单证据、版本匹配、Mainline / Critical Fix / 安全补丁正文及规范召回）→ 模型分析、Evidence Gate 与 Claim Review → 状态和报告落库。Agent 按 run_id 查询并回送原会话；后台任务与 Agent 跟踪生命周期分开。此分析 Worker 是 Redmine 后台服务，不是设备执行 Worker。
@@ -54,7 +54,7 @@ USB/IP 数据面中设备**物理连接在 Source 主机**，Worker 使用 `vhci
 
 USB/IP 的 Source 端 bind 经受审计 SSH（ADR 0004）；远端 Worker 的 attach 经认证命令队列（ADR 0001），命令随 Poll 响应返回。测试与烧写图同时展示下发和 ACK / 状态回报，原生测试结果仍保留来源边界。
 
-Web「系统架构」的八个默认视图由 `web/static/js/pages/architecture-scene-data.js` 提供静态场景节点与连线，`web/static/js/pages/architecture-scenes.js` 负责绘制；`web/static/css/architecture-scenes.css` 统一视觉样式。页面仅解释逻辑关系，不提供实时服务健康或成功率数据。`docs/architecture/*.mmd` 仍是协议角色与消息方向的规范源；`features/system/topology_layouts.py` 与 `features/system/topology_view.py` 负责由规范 Mermaid 生成独立 SVG，供架构契约与文本路由验证。场景变更应同时校对对应的 Mermaid 节点、箭头方向和设备资源归属。桌面按可用宽度和高度等比缩放，宽屏可有限横向扩展；窄屏保留最小可读比例和图内滚动。 **独立规范 SVG 渲染器**仍使用统一 14px 节点字体、12px 箭头标签；这些尺寸是 `features/system/topology_view.py` 的渲染常量，不代表 Web 默认交互视图的 CSS 字号。
+Web「系统架构」的 14 个视图由 `web/static/js/pages/architecture-scene-data.js` 提供静态场景节点与连线，`web/static/js/pages/architecture-scenes.js` 负责绘制；`web/static/css/architecture-scenes.css` 统一视觉样式。页面仅解释逻辑关系，不提供实时服务健康或成功率数据。`docs/architecture/*.mmd` 仍是 8 个核心拓扑协议角色与消息方向的规范源；`features/system/topology_layouts.py` 与 `features/system/topology_view.py` 负责由规范 Mermaid 生成独立 SVG，供架构契约与文本路由验证。场景变更应同时校对对应的 Mermaid 节点、箭头方向和设备资源归属。桌面按可用宽度和高度等比缩放，宽屏可有限横向扩展；窄屏保留最小可读比例和图内滚动。 **独立规范 SVG 渲染器**仍使用统一 14px 节点字体、12px 箭头标签；这些尺寸是 `features/system/topology_view.py` 的渲染常量，不代表 Web 默认交互视图的 CSS 字号。
 
 ## 四个主要角色
 
@@ -105,8 +105,8 @@ Foundation / Port
 Infrastructure
 ```
 
-- `features/`：业务 Feature（auth、cluster、devices、firmware、build、test_execution、gms、sdk 等），Feature 之间不互相 import 内部模块，共享逻辑下沉 `foundation/`（见 [ADR-0002](adr/0002-feature-foundation-boundary.md)）。其中 `features/build/` 拆分为编排服务（`service.py`）、工作区发现（`discovery.py`）与读模型投影（`projection.py`）；观察类诊断收据统一经 `features.diagnosis.record_diagnosis_observation` 落库。
-- `foundation/`：公共基础设施与跨 Feature Port（配置、响应、安全、SSH 执行器、进程边界、`foundation/ai/` 统一本地大模型内核、`foundation/cache/` 统一本地缓存底座、`files.sha256_file` 单源摘要、`system_event_port` 运行级系统事件端口、`outbound.open_pinned_outbound_url` 与 `pinned_runtime` / `scrcpy_runtime` 懒加载运行时等）；`foundation/runtime_contracts.py` 定义运行时类型契约，详见 [统一 AI 与本地缓存底座](foundation-ai-and-cache.md)。
+- `features/`：业务 Feature（auth、cluster、devices、firmware、build、test_execution、gms、sdk 等），Feature 之间不互相 import 内部模块，共享逻辑下沉 `foundation/`（见 [ADR-0002](adr/0002-feature-foundation-boundary.md)）。其中 `features/build/` 拆分为编排服务（`service.py`）、工作区发现（`discovery.py`）与读模型投影（`projection.py`）；观察类诊断收据统一经 `foundation.diagnosis.record_diagnosis_observation` 落库。
+- `foundation/`：公共基础设施与跨 Feature Port（配置、响应、安全、SSH 执行器、进程边界、`foundation/ai/` 统一本地大模型内核、`foundation/storage/` 统一本地缓存与 SQLite 底座、`foundation/storage/files.py::sha256_file` 单源摘要、`foundation/ports/system_event.py` 运行级系统事件端口、`foundation/net/outbound.py::open_pinned_outbound_url` 与 `foundation/media/` 懒加载运行时等）；`foundation/config/runtime_contracts.py` 定义运行时类型契约，详见 [统一 AI 与本地缓存底座](foundation-ai-and-cache.md)。
 - `bootstrap/`：组合根、服务组装与运行时依赖注入；Port 是调用契约，不是另一个独立部署服务。
 - `agent/gms-remote-test/`：Agent Package 唯一手工维护源码树；`plugins/gms-remote-test/` 是生成结果。
 - `worker/`：Worker 侧执行与 Controller 通信（流式镜像下载单趟校验 SHA-256）。
@@ -115,7 +115,7 @@ Infrastructure
 ## 时间契约
 
 - 新的跨主机事件和任务时间采用带偏移量的 ISO 8601 UTC；公共生成、
-  解析和比较能力由 `foundation/timestamps.py` 提供。存储精度及原有
+  解析和比较能力由 `foundation/observability/timestamps.py` 提供。存储精度及原有
   UTC 序列化形式保持兼容，禁止通过简单字符串截取转换时区。
 - 普通页面使用 `web/static/js/utils.js` 中的 `formatLocalTimestamp`
   按浏览器时区展示；用户配置的调度时区只用于业务计划及其执行时刻。
@@ -125,7 +125,7 @@ Infrastructure
   纯日期和业务调度时间保留日历语义。
 - 时长、有效期和跨主机先后关系按绝对时间或单调时钟计算；不得使用
   格式化后的展示字符串参与计算。
-- GMS 雷达与 ATS 使用 `foundation.timestamps.next_wall_occurrence` 计算日历调度，
+- GMS 雷达与 ATS 使用 `foundation.observability.timestamps.next_wall_occurrence` 计算日历调度，
   重复小时只选择第一次；DST 缺失时间由业务显式指定顺延（雷达）或跳过（ATS）。
   ATS 间隔计划按绝对时间累加。Redmine 扫描和晨报通过公共 local_clock 保留原有 Controller 本地时钟调度策略。
 - 知识空间、晨报、证据库及 Redmine 工单列表使用公共 SQLite `instant_key`

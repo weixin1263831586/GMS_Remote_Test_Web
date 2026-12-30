@@ -58,8 +58,14 @@ async def redmine_agent_page(request: Request):
                 head = re.sub(r"<html\b", '<html class="redmine-analysis-view"', head, count=1)
         html = head + '<div id="redmine-analysis-loading" role="status">正在加载分析…</div>\n' + scripts + "</body></html>"
     if "{{WORKSPACE_RESIZER}}" in html:
-        component = Path(__file__).resolve().parents[2] / "web/shell/components/workspace-resizer.html"
-        html = html.replace("{{WORKSPACE_RESIZER}}", component.read_text(encoding="utf-8").strip())
+        import asyncio
+
+        def _load_resizer() -> str:
+            component = Path(__file__).resolve().parents[2] / "web/shell/components/workspace-resizer.html"
+            return component.read_text(encoding="utf-8").strip()
+
+        resizer_html = await asyncio.to_thread(_load_resizer)
+        html = html.replace("{{WORKSPACE_RESIZER}}", resizer_html)
     return browser_session_page(request, html)
 
 

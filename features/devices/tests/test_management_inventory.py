@@ -119,7 +119,7 @@ def test_workspace_does_not_mix_controller_usb_with_remote_legacy_adb_host(clust
 
     monkeypatch.setattr(runtime.get_runtime(), 'config_manager', SimpleNamespace(
         load_config=lambda: {'ubuntu_host': '192.0.2.10'}))
-    monkeypatch.setattr(management_inventory, 'is_local_host', lambda _: False)
+    monkeypatch.setattr(management_inventory, 'is_local_execution_channel', lambda _: False)
     assert management_inventory.local_usb_only_inventory() == {}
     cluster.repository.list_devices.assert_not_called()
 
@@ -217,7 +217,7 @@ def test_no_device_probe_marks_fallback_inventory_stale(monkeypatch):
     })
     request.state.current_user = principal
     monkeypatch.setattr(management_api, "require_authenticated_user_when_auth_required", lambda _: principal)
-    monkeypatch.setattr(management_api, "is_local_host", lambda _: True)
+    monkeypatch.setattr(management_api, "is_local_execution_channel", lambda _: True)
     monkeypatch.setattr(management_api, "local_management_inventory", lambda: None)
     monkeypatch.setattr(management_api, "has_blocked_adb_process", lambda: False)
     monkeypatch.setattr(management_api.device_manager, "get_fastboot_devices", lambda: [])

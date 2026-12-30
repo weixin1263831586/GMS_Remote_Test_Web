@@ -16,7 +16,9 @@ from foundation.transfer import TransferStore, configure_transfer_protocol
 
 def _make_request(username: str = "alice", client_id: str = "client-1"):
     return SimpleNamespace(
-        state=SimpleNamespace(current_user=SimpleNamespace(username=username) if username else None),
+        state=SimpleNamespace(
+            current_user=SimpleNamespace(username=username, resource_owner_id=username) if username else None
+        ),
         headers={},
         cookies={},
         query_params={},
@@ -30,10 +32,12 @@ def test_retired_chunk_uploads_module_raises_import_error():
 
 
 def test_resolve_unified_firmware_transfer_enforces_owner_and_completion():
+    from features.auth import access as auth_access
+
     with (
         TemporaryDirectory() as tmp,
         patch.object(
-            firmware_api,
+            auth_access,
             "get_authenticated_user",
             side_effect=lambda req: req.state.current_user,
         ),
@@ -44,7 +48,7 @@ def test_resolve_unified_firmware_transfer_enforces_owner_and_completion():
         sha = hashlib.sha256(payload).hexdigest()
 
         session = store.create_or_resume(
-            owner_id="user:alice",
+            owner_id="owner:alice",
             filename="update.img",
             size_bytes=len(payload),
             chunk_size=16,
@@ -56,8 +60,8 @@ def test_resolve_unified_firmware_transfer_enforces_owner_and_completion():
         assert staged is None
         assert err == "Firmware transfer is not complete"
 
-        store.write_part(session.transfer_id, 0, payload, owner_id="user:alice")
-        store.complete(session.transfer_id, owner_id="user:alice", expected_sha256=sha)
+        store.write_part(session.transfer_id, 0, payload, owner_id="owner:alice")
+        store.complete(session.transfer_id, owner_id="owner:alice", expected_sha256=sha)
 
         # Other user cannot read alice's transfer
         other_staged, other_err = firmware_api._resolve_unified_firmware_transfer(
@@ -86,7 +90,7 @@ def test_publish_browser_firmware_links_from_cas_blob_without_img_suffix():
         sha = hashlib.sha256(payload).hexdigest()
         session = store.ingest_bytes_stream(
             iter([payload]),
-            owner_id="user:alice",
+            owner_id="owner:alice",
             filename="update.img",
             size_bytes=len(payload),
             expected_sha256=sha,

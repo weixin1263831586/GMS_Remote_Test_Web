@@ -49,6 +49,7 @@ from foundation.observability.timestamps import (
 )
 from foundation.storage.files import sha256_file
 from foundation.storage.sqlite_store import SqliteStore
+from foundation.storage.store_registry import process_store_registry
 from foundation.task_runtime.lifecycle import (
     TaskKindContract,
     TaskPhase,
@@ -864,8 +865,7 @@ class EvidenceStore(SqliteStore):
         return candidate
 
 
-_STORE_CACHE: dict[str, EvidenceStore] = {}
-_STORE_LOCK = threading.Lock()
+_STORE_CACHE = process_store_registry.register_keyed("features.redmine.evidence")
 
 RETENTION_SWEEP_MIN_INTERVAL_SECONDS = 6 * 60 * 60
 _retention_sweep_lock = threading.Lock()
@@ -901,12 +901,10 @@ def maybe_apply_retention(
 def owner_evidence_store(owner_id: str) -> EvidenceStore:
     """Return (and cache) the evidence store for one platform owner."""
     key = str(owner_id or "anonymous")
-    with _STORE_LOCK:
-        store = _STORE_CACHE.get(key)
-        if store is None:
-            # 动态经 users 模块解析 owner 根：测试通过 patch
-            # users.owner_redmine_root 隔离数据目录，直接绑定会让
-            # patch 失效、测试写进真实 data/（评审确认的泄漏路径）。
-            store = EvidenceStore(_users.owner_redmine_root(key))
-            _STORE_CACHE[key] = store
-        return store
+    # 动态经 users 模块解析 owner 根：测试通过 patch
+    # users.owner_redmine_root 隔离数据目录，直接绑定会让
+    # patch 失效、测试写进真实 data/（评审确认的泄漏路径）。
+    return _STORE_CACHE.get_or_create(
+        key,
+        lambda: EvidenceStore(_users.owner_redmine_root(key)),
+    )

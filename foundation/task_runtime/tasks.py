@@ -109,6 +109,7 @@ def run_periodic_sync(
     logger: logging.Logger,
     name: str,
     stop_event: threading.Event,
+    wake_event: threading.Event | None = None,
     initial_delay: float = 0,
     error_delay: float | None = None,
 ) -> None:
@@ -117,17 +118,32 @@ def run_periodic_sync(
     One tick at a time, stop-aware pacing between ticks and the same error
     isolation: a failing tick is logged and rescheduled after ``error_delay``
     instead of silently ending the thread. A tick may return its own next
-    interval (``None`` keeps ``interval``).
+    interval (``None`` keeps ``interval``). When ``wake_event`` is provided,
+    a caller can interrupt the inter-tick wait early without stopping the loop.
     """
     if stop_event.wait(initial_delay):
         return
     while not stop_event.is_set():
+        if wake_event is not None:
+            wake_event.clear()
         try:
             next_interval = tick()
         except Exception:
             logger.exception('%s failed', name)
             next_interval = error_delay
-        if stop_event.wait(max(0.0, float(interval if next_interval is None else next_interval))):
+        wait_seconds = max(0.0, float(interval if next_interval is None else next_interval))
+        if wake_event is not None:
+            deadline = _time.monotonic() + wait_seconds
+            while not stop_event.is_set():
+                remaining = deadline - _time.monotonic()
+                if remaining <= 0:
+                    break
+                if wake_event.wait(min(remaining, 0.1)):
+                    wake_event.clear()
+                    break
+            if stop_event.is_set():
+                return
+        elif stop_event.wait(wait_seconds):
             return
 
 

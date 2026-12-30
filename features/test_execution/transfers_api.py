@@ -5,7 +5,6 @@ import logging
 import os
 import shlex
 import shutil
-import tempfile
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -21,6 +20,10 @@ from foundation.storage.archives import (
     is_complete_archive_file,
     sanitize_suite_dir_name,
     sanitize_suite_filename_from_url,
+)
+from foundation.transfer.staging_registry import (
+    SUITE_STAGE_PREFIX,
+    create_staging_subdir,
 )
 from foundation.web.error_model import ApiError, record_internal_error
 from foundation.web.errors import handle_api_errors
@@ -373,16 +376,20 @@ async def list_test_suite_archives():
     archive_exts = (".zip", ".tar.gz", ".tgz", ".tar.bz2", ".tar")
 
     if is_config_host_local(config):
-        archives = []
-        if os.path.isdir(base_path):
-            for name in sorted(os.listdir(base_path), reverse=True):
-                path = os.path.join(base_path, name)
-                if os.path.isfile(path) and name.endswith(archive_exts):
-                    try:
-                        stat = os.stat(path)
-                    except OSError:
-                        continue
-                    archives.append({"name": name, "path": path, "size": stat.st_size, "mtime": stat.st_mtime, "default_dir_name": derive_suite_dir_name_from_archive(path)})
+        def _list_local_archives() -> list[dict]:
+            result = []
+            if os.path.isdir(base_path):
+                for name in sorted(os.listdir(base_path), reverse=True):
+                    path = os.path.join(base_path, name)
+                    if os.path.isfile(path) and name.endswith(archive_exts):
+                        try:
+                            stat = os.stat(path)
+                        except OSError:
+                            continue
+                        result.append({"name": name, "path": path, "size": stat.st_size, "mtime": stat.st_mtime, "default_dir_name": derive_suite_dir_name_from_archive(path)})
+            return result
+
+        archives = await asyncio.to_thread(_list_local_archives)
         return success_response(message=None, archives=archives, base_path=base_path)
 
     async with runtime.ssh_manager.async_optional_connection(config) as ssh:
@@ -572,7 +579,7 @@ async def extract_test_suite_archive(request: Request, req: TestSuiteExtractRequ
     except ValueError as exc:
         return error_response(str(exc), 400)
 
-    if is_config_host_local(config) and not os.path.exists(archive_path):
+    if is_config_host_local(config) and not await asyncio.to_thread(os.path.exists, archive_path):
         return error_response(f"Archive not found: {req.archive_path}", 404)
 
     if is_config_host_local(config):
@@ -600,8 +607,11 @@ async def extract_test_suite_archive(request: Request, req: TestSuiteExtractRequ
                 target_dir_name=resolved_name,
                 message=f"Preparing extraction: {os.path.basename(archive_path)}",
             )
-            os.makedirs(extract_dir, exist_ok=True)
-            staged_parent = tempfile.mkdtemp(prefix=".suite-stage-", dir=extract_dir)
+            staged_parent = create_staging_subdir(
+                extract_dir,
+                prefix=SUITE_STAGE_PREFIX,
+                ensure_root=True,
+            )
             try:
                 recorded = runtime.suite_task_store.update(
                     task_id,
@@ -640,7 +650,9 @@ async def extract_test_suite_archive(request: Request, req: TestSuiteExtractRequ
                 result = {**result, "extracted_path": target}
             finally:
                 shutil.rmtree(staged_parent, ignore_errors=True)
-            return success_response(message=None, **result)
+            payload = dict(result)
+            message = payload.pop("message", None)
+            return success_response(message=message, **payload)
         except HTTPException:
             raise
         except ApiError:

@@ -1,6 +1,6 @@
 """Unified HTTP transport, connection pooling, thinking negotiation, and JSON extraction.
 
-Upgrades the low-level transport formerly in ``foundation/ai_runtime.py`` with:
+Provides low-level AI HTTP transport capabilities:
 - Origin-scoped pooled ``requests.Session`` instances for genuine TCP keep-alive;
 - Bounded ``ThreadPoolExecutor`` for stop-aware cancellation;
 - ``TTLCache``-backed thinking-parameter negotiation to eliminate 2x round-trips

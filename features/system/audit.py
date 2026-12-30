@@ -97,9 +97,8 @@ def get_related_logs_for_audit(record: dict[str, Any], limit: int = 80) -> dict[
     if not client_id:
         return related
 
-    with global_state.test_logs_lock:
-        related['recent_client_logs'] = list(global_state.test_logs.get(client_id, []))[-limit:]
-        saved_log_file = global_state.last_saved_log_file.get(client_id, '')
+    with global_state.user_states_lock:
+        saved_log_file = str((global_state.user_states.get(client_id) or {}).get('log_file') or '')
 
     if saved_log_file and os.path.exists(saved_log_file):
         related['saved_log_file'] = saved_log_file
@@ -136,7 +135,7 @@ async def export_security_audit_logs(
     _admin: CurrentUser | None = Depends(require_elevated_admin_when_auth_required),
 ):
     """导出安全审计 JSONL 文件。"""
-    if not os.path.exists(security_audit_logger.log_path):
+    if not await asyncio.to_thread(os.path.exists, security_audit_logger.log_path):
         return ApiResponse.error("暂无审计记录", status_code=404)
     return FileResponse(
         security_audit_logger.log_path,

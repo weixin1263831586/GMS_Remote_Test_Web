@@ -54,6 +54,7 @@ API_ERROR_CODES: dict[str, int] = {
     'UPSTREAM_FAILURE': 502,
     'DEPENDENCY_UNAVAILABLE': 503,
     'DEPENDENCY_TIMEOUT': 504,
+    'INSUFFICIENT_STORAGE': 507,
 }
 
 
@@ -182,6 +183,10 @@ class ApiError(Exception):
     @classmethod
     def dependency_timeout(cls, message: str, **kwargs: Any) -> ApiError:
         return cls(code='DEPENDENCY_TIMEOUT', message=message, **kwargs)
+
+    @classmethod
+    def insufficient_storage(cls, message: str, **kwargs: Any) -> ApiError:
+        return cls(code='INSUFFICIENT_STORAGE', message=message, **kwargs)
 
 
 def format_validation_errors(errors: list[dict[str, Any]]) -> str:

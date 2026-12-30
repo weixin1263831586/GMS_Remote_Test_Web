@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from features.devices import device_lock_manager
@@ -259,27 +261,29 @@ class RunSourceFlashTests(unittest.TestCase):
         ]
 
         claim_id, claim_generation = self._live_lease()
-        with (
-            patch.object(source_flash, "open_windows_ssh", return_value=ssh),
-            patch.object(source_flash.time, "sleep", new=lambda _s: None),
-        ):
-            logs: list[str] = []
-            async def collect(msg):
-                logs.append(msg)
-            report = asyncio.run(run_source_flash(
-                device="D1",
-                device_host="hcq@172.16.14.66",
-                firmware_path="/suite/update.img",
-                authorize=lambda: None,
-                on_log=collect,
-                claim_id=claim_id,
-                claim_generation=claim_generation,
-            ))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fw_path = Path(tmpdir) / "update.img"
+            fw_path.write_bytes(b"rk-update-img")
+            with (
+                patch.object(source_flash, "open_windows_ssh", return_value=ssh),
+                patch.object(source_flash.time, "sleep", new=lambda _s: None),
+            ):
+                logs: list[str] = []
+                async def collect(msg):
+                    logs.append(msg)
+                report = asyncio.run(run_source_flash(
+                    device="D1",
+                    device_host="hcq@172.16.14.66",
+                    firmware_path=str(fw_path),
+                    authorize=lambda: None,
+                    on_log=collect,
+                    claim_id=claim_id,
+                    claim_generation=claim_generation,
+                ))
 
         self.assertTrue(report.success)
         self.assertEqual(report.stage, "SUCCEEDED")
-        # sftp.put called once (firmware upload)
-        self.assertTrue(sftp.put.called)
+        self.assertTrue(sftp.open.called)
 
     def test_failure_raises_source_flash_error(self) -> None:
         ssh = MagicMock()
@@ -302,17 +306,20 @@ class RunSourceFlashTests(unittest.TestCase):
         ]
 
         claim_id, claim_generation = self._live_lease()
-        with (
-            patch.object(source_flash, "open_windows_ssh", return_value=ssh),
-            patch.object(source_flash.time, "sleep", new=lambda _s: None),self.assertRaises(SourceFlashError) as ctx
-        ):
-            asyncio.run(run_source_flash(
-                device="D1",
-                device_host="hcq@172.16.14.66",
-                firmware_path="/suite/update.img",
-                authorize=lambda: None,
-                on_log=None,
-                claim_id=claim_id,
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fw_path = Path(tmpdir) / "update.img"
+            fw_path.write_bytes(b"rk-update-img")
+            with (
+                patch.object(source_flash, "open_windows_ssh", return_value=ssh),
+                patch.object(source_flash.time, "sleep", new=lambda _s: None),self.assertRaises(SourceFlashError) as ctx
+            ):
+                asyncio.run(run_source_flash(
+                    device="D1",
+                    device_host="hcq@172.16.14.66",
+                    firmware_path=str(fw_path),
+                    authorize=lambda: None,
+                    on_log=None,
+                    claim_id=claim_id,
                 claim_generation=claim_generation,
             ))
         self.assertEqual(ctx.exception.stage, "FLASHING")

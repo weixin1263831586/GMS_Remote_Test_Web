@@ -94,7 +94,13 @@ async def upload_file(
             session = store.get_session(tid)
         except ValueError:
             return error_response("Invalid transfer_id", 400)
-        principal = f"user:{_admin.username}" if getattr(_admin, "username", None) else ""
+        from features.auth import transfer_owner_id
+
+        principal = transfer_owner_id(request) or (
+            f"owner:{_admin.resource_owner_id}"
+            if getattr(_admin, "resource_owner_id", None)
+            else ""
+        )
         if (
             session is None
             or not principal
@@ -166,15 +172,16 @@ async def upload_file(
                     push_terminal_upload, ssh, temp_path, path, config["username"],
                 )
 
-                os.remove(temp_path)
+                await asyncio.to_thread(os.remove, temp_path)
 
                 return success_response(
                     message=f"File uploaded to {remote_path}",
                     remote_path=remote_path,
                 )
         except Exception as e:
-            if os.path.exists(temp_path):
-                os.remove(temp_path)
+            await asyncio.to_thread(
+                lambda: os.path.exists(temp_path) and os.remove(temp_path)
+            )
             raise e
 
     except OSError:

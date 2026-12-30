@@ -100,7 +100,7 @@ Agent Token 和机器身份仍按原有账号范围读取。取消、重跑和�
 临时提权或请管理员授权；`POST /api/automation/gerrit/patchset/resolve` 和
 `POST /api/automation/gerrit/poll` 仅限管理员。
 
-`GET /api/automation/runs/{run_id}/system-events` 返回单次运行作用域内的有界系统诊断事件流（最多保留 500 条，经 `foundation.system_event_port` 汇总 Controller、Orchestrator、Cluster、Build 与 Worker 关键故障/恢复/清理事实）：
+`GET /api/automation/runs/{run_id}/system-events` 返回单次运行作用域内的有界系统诊断事件流（最多保留 500 条，经 `foundation.ports.system_event` 汇总 Controller、Orchestrator、Cluster、Build 与 Worker 关键故障/恢复/清理事实）：
 
 | 参数 | 用途 |
 | --- | --- |
@@ -108,7 +108,7 @@ Agent Token 和机器身份仍按原有账号范围读取。取消、重跑和�
 | `query` | 关键字过滤（消息、组件、阶段与来源） |
 | `limit` / `offset` | 服务端分页读取，返回 `items`、`total`、`has_more` 与 `max_events` |
 
-系统事件在持久化前与读取响应时均经 `foundation.redaction` 脱敏凭据，并遮蔽本机路径与设备序列号；烧写前固件暂存支持按内容指纹断点续传校验（`test_flash_staging_resume.py`）。
+系统事件在持久化前与读取响应时均经 `foundation.security.redaction` 脱敏凭据，并遮蔽本机路径与设备序列号；烧写前固件暂存支持按内容指纹断点续传校验（`test_flash_staging_resume.py`）。
 
 ## 测试计划与自动失败重试
 

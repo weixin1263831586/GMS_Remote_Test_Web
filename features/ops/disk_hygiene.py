@@ -123,16 +123,17 @@ def _dir_fresh_mtime(directory: Path, *, cutoff: float) -> bool:
 
 
 def _rmtree_stale_dirs(directory: Path, *, max_age_seconds: float) -> tuple[int, int]:
-    """Remove stale session dirs under ``<root>/.../<session>``.
+    """Remove stale legacy upload session dirs under ``<root>/.../<session>``.
 
-    Real layouts are ``<root>/<client>/<upload_id>`` (firmware chunks) and
-    ``<root>/<namespace>/<owner_key>/<upload_id>`` (terminal uploads), so
-    session dirs may sit at depth two or three — walk the tree instead of
-    guessing the depth. A session is only removed when neither the session
-    directory nor any nested file was modified within the cutoff window;
-    fresh uploads keep writing chunks and stay untouched. Grouping directories are never rmtree'd by
-    mtime: only verified-empty ones are pruned with rmdir(), so a
-    stale-looking owner dir cannot take active sessions with it.
+    Active uploads use unified ``data/transfers/`` (swept by ``TransferStore``);
+    this helper reclaims legacy staging trees (``<root>/<client>/<upload_id>`` or
+    ``<root>/<namespace>/<owner_key>/<upload_id>``) at depth two or three by
+    walking the tree instead of guessing depth. A session is only removed when
+    neither the session directory nor any nested file was modified within the
+    cutoff window; fresh uploads keep writing chunks and stay untouched.
+    Grouping directories are never rmtree'd by mtime: only verified-empty ones
+    are pruned with rmdir(), so a stale-looking owner dir cannot take active
+    sessions with it.
     """
     if not directory.is_dir() or directory.is_symlink():
         return 0, 0

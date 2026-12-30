@@ -115,16 +115,20 @@ class SqliteStore:
             raise
 
     @contextmanager
-    def _transaction(self, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
+    def transaction(self, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
         """Open a self-healing write connection wrapped in a transaction."""
         with sqlite_transaction(self._connect(), immediate=immediate) as conn:
             yield conn
 
     @contextmanager
-    def _write_transaction(self) -> Iterator[sqlite3.Connection]:
+    def write_transaction(self) -> Iterator[sqlite3.Connection]:
         """Open a self-healing write connection with an explicit ``BEGIN IMMEDIATE``."""
         with sqlite_transaction(self._connect(), immediate=True) as conn:
             yield conn
+
+    # Compatibility aliases for subclasses calling the protected names.
+    _transaction = transaction
+    _write_transaction = write_transaction
 
     @contextmanager
     def _readonly(self, *, timeout: float = 5.0) -> Iterator[sqlite3.Connection]:

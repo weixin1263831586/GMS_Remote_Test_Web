@@ -120,7 +120,7 @@ async def list_files(
         path = _expand_user_path(path, username)
 
         if config_manager.is_config_host_local(config):
-            path = os.path.abspath(path)
+            path = await asyncio.to_thread(os.path.abspath, path)
             try:
                 files = await asyncio.to_thread(_list_local_files, path)
             except FileNotFoundError:

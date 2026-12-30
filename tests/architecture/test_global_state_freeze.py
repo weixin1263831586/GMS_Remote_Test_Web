@@ -16,7 +16,6 @@ STATE_FILE = REPO_ROOT / "features/system/state.py"
 
 # Ratchet ceiling: only shrink this set as legacy fields migrate to durable stores.
 ALLOWED_GLOBAL_STATE_ATTRS = frozenset({
-    "test_logs",
     "device_cache",
     "websocket_registry",
     "websocket_connections",
@@ -31,8 +30,6 @@ ALLOWED_GLOBAL_STATE_ATTRS = frozenset({
     "user_states_lock",
     "usbip_states_lock",
     "usbip_devices_source_lock",
-    "test_logs_lock",
-    "last_saved_log_file",
     "apk_analysis_tasks",
     "apk_analysis_tasks_lock",
     "background_tasks",

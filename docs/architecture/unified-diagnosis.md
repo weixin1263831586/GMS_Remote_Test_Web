@@ -1,6 +1,6 @@
 # 统一故障诊断服务
 
-报告诊断 HTTP 路由与私人助理共享 `features.reports.diagnose_report`。报告和 Redmine 晨报经 `features.diagnosis.run_diagnosis` 并行收集已授权证据，再调用综合分析。必需证据声明允许进入分析的状态，提供方异常或返回失败时终止该次分析。报告可接收 suite target 的部分结果，Redmine 预采集允许没有新增工具轨迹并继续原有分析流程。各领域仍按自己的证据完整性规则判断结论。
+报告诊断 HTTP 路由与私人助理共享 `features.reports.diagnose_report`。报告和 Redmine 晨报经 `foundation.diagnosis.run_diagnosis` 并行收集已授权证据，再调用综合分析。必需证据声明允许进入分析的状态，提供方异常或返回失败时终止该次分析。报告可接收 suite target 的部分结果，Redmine 预采集允许没有新增工具轨迹并继续原有分析流程。各领域仍按自己的证据完整性规则判断结论。
 
 ## 证据与版本
 

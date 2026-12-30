@@ -636,7 +636,7 @@ td.num {
         </tbody>
       </table>
     </div>
-    <div class="note-bar"><strong>设计边界：</strong>所有业务域禁止相互导入内部模块，仅通过 <code>features/&lt;domain&gt;/__init__.py</code> 公开导出协作；<code>features/retrieval/</code> 完全独立于其他业务域和 <code>bootstrap/</code>，确保检索层可复用与可独立测试<sup class="cite-ref" title="AGENTS.md (L27-L36)">[5]</sup>。</div>
+    <div class="note-bar"><strong>设计边界：</strong>所有业务域禁止相互导入内部模块，仅通过 <code>features/&lt;domain&gt;/__init__.py</code> 公开导出协作；<code>foundation/retrieval/</code> 完全独立于其他业务域和 <code>bootstrap/</code>，确保检索层可复用与可独立测试<sup class="cite-ref" title="AGENTS.md (L27-L36)">[5]</sup>。</div>
   </div>
   <div class="slide-foot">
     <span>22 个业务域对称映射至 22 个 Web 工作区页面</span>
@@ -915,7 +915,7 @@ td.num {
     <div class="note-bar"><strong>人工可控原则：</strong>诊断报告与修复建议仅作为决策支持，不会自动执行设备烧写/命令、提交 Gerrit 或回写 Redmine 工单；私有知识严格按 <code>owner_id</code> 隔离，文档编辑后旧版本引用自动失效<sup class="cite-ref" title="docs/architecture/overview.md (L95-L97)">[2]</sup>。</div>
   </div>
   <div class="slide-foot">
-    <span>核心实现：foundation/ai/ · features/kkagent/ · features/diagnosis/ · features/retrieval/</span>
+    <span>核心实现：foundation/ai/ · features/kkagent/ · foundation/diagnosis/ · foundation/retrieval/</span>
     <span>Slide 09 · AI &amp; Knowledge</span>
   </div>
 </section>

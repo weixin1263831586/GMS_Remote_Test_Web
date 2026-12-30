@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from foundation.config import settings
-from foundation.config.paths import ensure_owner_dir, require_owner_id
+from foundation.config.paths import ensure_owner_dir, legacy_owner_sha256, require_owner_id
 from foundation.storage.files import sha256_file
 
 
@@ -31,7 +31,8 @@ def assert_uploaded_firmware_owner(path: Path, owner_id: str, kind: str = "firmw
     if not resolved.is_relative_to(root):
         return
     relative = resolved.relative_to(root)
-    if len(relative.parts) != 3 or relative.parts[0] != _owner_key(owner_id):
+    allowed_keys = {_owner_key(owner_id), legacy_owner_sha256(owner_id)}
+    if len(relative.parts) != 3 or relative.parts[0] not in allowed_keys:
         raise ValueError("Uploaded firmware belongs to another account")
     digest = relative.parts[1]
     if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest) or relative.name != BROWSER_IMAGE_NAMES.get(kind):

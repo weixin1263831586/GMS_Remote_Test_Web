@@ -117,7 +117,7 @@ def test_duplicate_task_id_returns_409_not_429(tmp_path, monkeypatch):
     task_id = str(uuid.uuid4())
     transfer = apk_api.get_active_transfer_store().ingest_bytes_stream(
         iter([b'apk-bytes']),
-        owner_id='user:alice',
+        owner_id='owner:alice',
         filename='app.apk',
         size_bytes=len(b'apk-bytes'),
     )

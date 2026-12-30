@@ -22,7 +22,7 @@ from foundation.ports.local_worker import (
 )
 from foundation.proc.host_metrics import collect_host_metrics
 from foundation.proc.inventory import discover_tradefed_processes
-from foundation.task_runtime.tasks import start_daemon_thread
+from foundation.task_runtime.tasks import run_periodic_sync, start_daemon_thread
 
 from .config import ClusterConfig, normalize_max_jobs
 from .repository import ClusterRepository
@@ -213,14 +213,15 @@ class LocalWorkerBridge:
                 logger.exception("local worker bridge iteration failed")
                 self._registered = False
 
-        if self._initial_heartbeat_delay > 0 and self._stop.wait(self._initial_heartbeat_delay):
-            return
-        while not self._stop.is_set():
-            self._wake.clear()
-            tick()
-            if self._stop.is_set():
-                return
-            self._wake.wait(timeout=self._heartbeat_interval)
+        run_periodic_sync(
+            tick,
+            interval=self._heartbeat_interval,
+            initial_delay=self._initial_heartbeat_delay,
+            stop_event=self._stop,
+            wake_event=self._wake,
+            logger=logger,
+            name='Local worker bridge',
+        )
 
     def start(self) -> None:
         with self._lifecycle_lock:

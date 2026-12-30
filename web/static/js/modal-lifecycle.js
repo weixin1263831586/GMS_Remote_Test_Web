@@ -88,16 +88,7 @@
         }
     }
 
-    const FOCUSABLE_SELECTOR = [
-        '[autofocus]',
-        'input:not([disabled]):not([type="hidden"])',
-        'select:not([disabled])',
-        'textarea:not([disabled])',
-        'button:not([disabled])',
-        '[href]',
-        '[contenteditable="true"]',
-        '[tabindex]:not([tabindex="-1"])'
-    ].join(', ');
+    const FOCUSABLE_SELECTOR = '[autofocus],input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),button:not([disabled]),[href],[contenteditable="true"],[tabindex]:not([tabindex="-1"])';
 
     function isVisibleFocusTarget(element) {
         if (!element || element.disabled || element.hidden
@@ -351,26 +342,12 @@
         return false;
     }
 
-    function openNative(dialog) {
-        if (!dialog.open) dialog.showModal();
-    }
-
-    function closeNative(dialog) {
-        if (dialog.open) dialog.close();
-    }
-
-    // Duplicate requests cancel rather than sharing one answer or credential.
-    // Independent requests are presented in order.
+    function openNative(dialog) { if (!dialog.open) dialog.showModal(); }
+    function closeNative(dialog) { if (dialog.open) dialog.close(); }
     function serialize(channel, key, start, duplicateValue, onDuplicate) {
         let state = queues.get(channel);
-        if (!state) {
-            state = {active: false, keys: new Set(), pending: []};
-            queues.set(channel, state);
-        }
-        if (state.keys.has(key)) {
-            if (onDuplicate) onDuplicate();
-            return Promise.resolve(duplicateValue);
-        }
+        if (!state) { state = {active: false, keys: new Set(), pending: []}; queues.set(channel, state); }
+        if (state.keys.has(key)) { if (onDuplicate) onDuplicate(); return Promise.resolve(duplicateValue); }
         state.keys.add(key);
         return new Promise((resolve, reject) => {
             state.pending.push({key, start, resolve, reject});
@@ -379,10 +356,7 @@
                 const item = state.pending.shift();
                 if (!item) { queues.delete(channel); return; }
                 state.active = true;
-                Promise.resolve().then(item.start).then(
-                    value => settle(true, value),
-                    error => settle(false, error)
-                );
+                Promise.resolve().then(item.start).then(v => settle(true, v), e => settle(false, e));
                 function settle(ok, value) {
                     state.keys.delete(item.key);
                     state.active = false;

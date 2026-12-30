@@ -10,12 +10,18 @@ import time
 from pathlib import Path
 from typing import Any
 
-from foundation.adb import suppression as adb_suppression
 from foundation.adb.binary import adb_binary
 from foundation.config.runtime_env import env_get
+from foundation.devices.adb_probe import (
+    blocked_adb_from_ps,
+    has_blocked_adb_process,
+    local_adb_suppressed,
+    remember_local_adb_serials,
+    remembered_local_adb_serials,
+)
+from foundation.devices.execution_channel import is_local_execution_channel
 from foundation.devices.fastboot_workflow import factory_reset_with_runner
 from foundation.devices.firmware_flash_policy import parse_rockusb_ld_count
-from foundation.devices.execution_channel import is_local_execution_channel
 from foundation.net.remote_execution import (
     begin_remote_execution,
     bound_remote_claim_verifier,
@@ -148,16 +154,7 @@ def _make_ssh_adb_runner_for_adb_ops(ssh_manager, ssh, device_id: str, on_result
 # Local hung-ADB detection and AOA-suppressed ADB serial snapshots are
 # unified in ``foundation.devices.adb_probe`` so Controller and Worker share
 # the exact same single source of truth.
-from foundation.devices.adb_probe import (
-    ADB_RESIDENT_TOKENS as _ADB_RESIDENT_TOKENS,
-    BLOCKED_ADB_CACHE_SECONDS as _BLOCKED_ADB_CACHE_SECONDS,
-    STUCK_ADB_SECONDS as _STUCK_ADB_SECONDS,
-    blocked_adb_from_ps as _blocked_adb_from_ps,
-    has_blocked_adb_process,
-    local_adb_suppressed,
-    remember_local_adb_serials,
-    remembered_local_adb_serials,
-)
+_blocked_adb_from_ps = blocked_adb_from_ps
 
 
 class DeviceManager:

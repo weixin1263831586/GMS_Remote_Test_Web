@@ -14,12 +14,12 @@ from foundation.aoa.recovery_policy import (
     format_aoa_recovery_log_line,
     format_post_burn_aoa_failure,
 )
+from foundation.devices.execution_channel import is_local_execution_channel
 from foundation.devices.firmware_flash_policy import (
     confirm_upgrade_tool_stage_output,
     is_rockusb_ld_empty,
     parse_single_rockusb_location,
 )
-from foundation.devices.execution_channel import is_local_execution_channel
 from foundation.net.remote_execution import (
     begin_remote_execution,
     observe_remote_execution,

@@ -22,6 +22,7 @@ from starlette.concurrency import run_in_threadpool
 
 from features.auth import require_elevated_admin_when_auth_required
 from features.users import get_client_username_from_request
+from foundation.config import settings
 from foundation.config.private import atomic_write_json
 from foundation.config.runtime_env import env_get
 from foundation.security.secrets import decrypt_secret, encrypt_secret
@@ -87,7 +88,6 @@ def _remote_access_response(exc: _RemoteAccessError):
     return ApiError.upstream_failure(str(exc), service="ssh").to_response()
 
 
-_DEFAULT_STORE = Path(__file__).resolve().parents[2] / "data" / "firmware_shares.json"
 _REMOTE_SPEC_RE = re.compile(r"^(?:(?P<user>[^@:/]+)@)?(?P<host>[^:]+):(?P<path>/.*)$")
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 _DEFAULT_ALLOWED_PREFIXES = ("/home/", "/data/", "/mnt/")
@@ -99,7 +99,7 @@ _records_lock = threading.RLock()
 
 def _store_path() -> Path:
     configured = getattr(runtime, "firmware_share_store", None)
-    return Path(configured) if configured else _DEFAULT_STORE
+    return Path(configured) if configured else (settings.data_root / "firmware_shares.json")
 
 
 def _load_records() -> list[dict[str, Any]]:

@@ -53,6 +53,7 @@ _AUTH_DEPEND_MARKERS = (
     "require_permission",
     "require_role",
     "require_elevated_admin",
+    "require_account_admin",
     "require_authenticated_user",
     "require_resource_owner",
     "require_human_principal",
@@ -64,6 +65,7 @@ _AUTH_CALL_MARKERS = (
     "require_agent_scope",
     "require_role",
     "require_elevated_admin",
+    "require_account_admin",
     "require_authenticated_user",
     "require_resource_owner",
     "require_human_principal",
@@ -786,10 +788,12 @@ class OwnerIdentityTaintCheckTests(unittest.TestCase):
             path = ROOT / relative
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
-                if isinstance(node, ast.Name) and node.id == "sanitize_owner_id":
-                    offenders.append((relative, node.lineno))
-                elif isinstance(node, ast.ImportFrom) and any(
-                    alias.name == "sanitize_owner_id" for alias in node.names
+                if (
+                    (isinstance(node, ast.Name) and node.id == "sanitize_owner_id")
+                    or (
+                        isinstance(node, ast.ImportFrom)
+                        and any(alias.name == "sanitize_owner_id" for alias in node.names)
+                    )
                 ):
                     offenders.append((relative, node.lineno))
         self.assertEqual(

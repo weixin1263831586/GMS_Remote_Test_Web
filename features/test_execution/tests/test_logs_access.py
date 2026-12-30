@@ -25,7 +25,7 @@ class TestLogAccessTests(unittest.TestCase):
         self.manager.downloads_dir = root / "downloads"
         self.manager.log_dirs = [root]
         self.user_states: dict[str, dict] = {}
-        self.global_state = SimpleNamespace(last_saved_log_file={})
+        self.global_state = SimpleNamespace()
 
         app = FastAPI()
 

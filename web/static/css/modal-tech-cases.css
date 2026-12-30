@@ -134,9 +134,6 @@
   overflow-wrap: anywhere;
   word-break: normal;
 }
-.test-results-row {
-  user-select: none;
-}
 .test-results-row.is-compare-selected td {
   background: color-mix(in srgb, var(--primary-color) 18%, transparent);
 }
@@ -171,7 +168,7 @@
 .tech-dialog--report-compare .report-compare-tabs .is-active {
   background: var(--primary-color);
   border-color: var(--primary-color);
-  color: #ffffff;
+  color: var(--text-on-accent);
 }
 .tech-dialog--report-compare .report-compare-tab-num {
   opacity: 0.85;
@@ -223,7 +220,6 @@
   align-items: stretch;
   border-bottom: 1px solid var(--border-color);
   background: var(--lighter-bg);
-  scrollbar-gutter: stable;
   overflow-y: hidden;
 }
 .tech-dialog--report-compare .report-compare-pane-head {
@@ -289,7 +285,6 @@
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-gutter: stable;
   border: none;
   border-radius: 0;
   background: var(--tech-input);
@@ -329,11 +324,7 @@
 }
 .bcompare-module-side.is-empty {
   color: var(--text-muted);
-  background: repeating-linear-gradient(
-    -45deg,
-    transparent 0 6px,
-    color-mix(in srgb, var(--border-color) 28%, transparent) 6px 12px
-  );
+  background: color-mix(in srgb, var(--border-color) 10%, var(--tech-input));
 }
 .bcompare-module-title {
   display: inline-flex;
@@ -375,11 +366,7 @@
   justify-content: center;
   align-items: center;
   color: var(--text-muted);
-  background: repeating-linear-gradient(
-    -45deg,
-    transparent 0 6px,
-    color-mix(in srgb, var(--border-color) 32%, transparent) 6px 12px
-  );
+  background: color-mix(in srgb, var(--border-color) 12%, var(--tech-input));
 }
 .bcompare-cell--fixed {
   background: color-mix(in srgb, var(--success-color) 12%, transparent);
@@ -401,7 +388,6 @@
   border-right: 1px solid var(--border-color);
   background: var(--lighter-bg);
   color: var(--text-muted);
-  user-select: none;
 }
 .bcompare-gutter--fixed {
   color: var(--success-color);

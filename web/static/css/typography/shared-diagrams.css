@@ -135,7 +135,6 @@ html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-info-panel h2 {
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-info-panel table { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-info-panel td:first-child { font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-mini p { font-size: var(--ui-type-size-body); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-step { font-size: var(--ui-type-size-compact); }
 
 /* web/static/css/architecture-scenes.css */
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-lane-header { font-size: calc(var(--ui-type-size-small) * var(--scene-text-ratio, 1)); font-weight: var(--ui-type-weight-bold); }

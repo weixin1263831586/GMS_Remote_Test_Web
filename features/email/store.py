@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import sqlite3
-import threading
 import uuid
 from typing import Any
 
@@ -21,6 +20,7 @@ from foundation.config import settings
 from foundation.observability.timestamps import utc_iso as utc_now_iso
 from foundation.storage.database import sqlite_transaction
 from foundation.storage.sqlite_store import SqliteStore
+from foundation.storage.store_registry import process_store_registry
 
 
 # 正文预览长度：足够辨认是哪封邮件，不足以成为第二个正文存储。
@@ -236,20 +236,16 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-_STORE: EmailOutboxStore | None = None
-_STORE_LOCK = threading.Lock()
+_STORE_HOLDER = process_store_registry.register(
+    "email.outbox",
+    lambda: EmailOutboxStore(settings.data_root / "email" / "outbox.sqlite3"),
+)
 
 
 def get_email_outbox_store() -> EmailOutboxStore:
-    global _STORE
-    with _STORE_LOCK:
-        if _STORE is None:
-            _STORE = EmailOutboxStore(settings.data_root / "email" / "outbox.sqlite3")
-        return _STORE
+    return _STORE_HOLDER.get()
 
 
 def reset_email_outbox_store() -> None:
     """Test seam: drop the process singleton so tests can isolate storage."""
-    global _STORE
-    with _STORE_LOCK:
-        _STORE = None
+    _STORE_HOLDER.reset()

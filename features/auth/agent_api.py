@@ -18,8 +18,8 @@ from foundation.web.responses import error_response
 from .access import (
     get_authenticated_user,
     is_elevated,
+    require_account_admin,
     require_authenticated_user_when_auth_required,
-    require_elevated_admin,
     require_role,
 )
 from .service import auth_service
@@ -63,7 +63,7 @@ async def auth_agent_tokens(
 @router.post("/agent-tokens")
 async def auth_create_agent_token(
     req: dict,
-    admin: CurrentUser = Depends(require_elevated_admin),
+    admin: CurrentUser = Depends(require_account_admin),
 ):
     """Create one agent service token.
 
@@ -88,7 +88,7 @@ async def auth_create_agent_token(
 @router.delete("/agent-tokens/{token_id}")
 async def auth_revoke_agent_token(
     token_id: str,
-    _admin: CurrentUser = Depends(require_elevated_admin),
+    _admin: CurrentUser = Depends(require_account_admin),
 ):
     if not auth_service.revoke_agent_token(token_id):
         return error_response("token 不存在或已吊销", status_code=404)
@@ -98,7 +98,7 @@ async def auth_revoke_agent_token(
 @router.post("/agent-enrollment-codes")
 async def auth_create_agent_enrollment(
     req: dict,
-    admin: CurrentUser = Depends(require_elevated_admin),
+    admin: CurrentUser = Depends(require_account_admin),
 ):
     """Mint a one-shot enrollment code (5-minute TTL).
 

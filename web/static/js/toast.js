@@ -8,37 +8,28 @@
     const done = () => { timer = undefined; clearVisible = undefined; hide(); };
     timer = window.GmsResources ? window.GmsResources.timeout(done, duration) : (id => () => clearTimeout(id))(setTimeout(done, duration));
   }
+  const delegateParent = (msg, lvl) => {
+    try { if (window.parent !== window && typeof window.parent.showToast === 'function') { window.parent.showToast(msg, lvl); return true; } } catch (_) {}
+    return false;
+  };
   window.showToast = (message, type = 'info') => {
-    const resolvedType = type || 'info';
-    try {
-      if (window.parent !== window && typeof window.parent.showToast === 'function') {
-        window.parent.showToast(message, resolvedType);
-        return;
-      }
-    } catch (_) {}
+    const lvl = type || 'info';
+    if (delegateParent(message, lvl)) return;
     const toast = document.getElementById('toast');
     if (!toast) return;
-    present(() => toast.classList.remove('show'), Number(toast.dataset.durationMs) || durations[resolvedType] || 3000);
+    present(() => toast.classList.remove('show'), Number(toast.dataset.durationMs) || durations[lvl] || 3000);
     toast.textContent = message;
-    toast.className = `toast ${resolvedType} show`;
+    toast.className = `toast ${lvl} show`;
   };
   window.publishWorkspaceNotification = (type, title, message, level, data) => {
-    try {
-      if (window.parent !== window) window.parent.postMessage({type, title, message, level, ...(data === undefined ? {} : {data})}, location.origin);
-    } catch (_) {}
+    try { if (window.parent !== window) window.parent.postMessage({type, title, message, level, ...(data === undefined ? {} : {data})}, location.origin); } catch (_) {}
   };
   window.showDashboardToast = (title, message, level = 'info', {id, notificationType, data} = {}) => {
     window.publishWorkspaceNotification(notificationType, title, message, level, data);
-    const lvl = level || 'info';
-    const text = title + (message ? ': ' + message : '');
-    try {
-      if (window.parent !== window && typeof window.parent.showToast === 'function') {
-        window.parent.showToast(text, lvl);
-        return;
-      }
-    } catch (_) {}
+    const lvl = level || 'info', text = title + (message ? ': ' + message : '');
+    if (delegateParent(text, lvl)) return;
     const toast = document.createElement('div');
-    toast.id = id;
+    if (id) toast.id = id;
     toast.className = `ui-dashboard-local-toast ${lvl}`;
     toast.setAttribute('role', 'status');
     toast.textContent = text;

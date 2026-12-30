@@ -24,7 +24,7 @@ class DeviceExecutionChannel(str, Enum):
 
 
 def resolve_device_execution_channel(
-    config: Mapping[str, Any] | None = None,
+    config: Mapping[str, Any] | str | None = None,
     *,
     host: str | None = None,
     worker_id: str | None = None,
@@ -36,15 +36,18 @@ def resolve_device_execution_channel(
     if ssh_override is not None:
         return DeviceExecutionChannel.LEGACY_SSH_FALLBACK
     effective_host = host
-    if effective_host is None and isinstance(config, Mapping):
-        effective_host = str(config.get("ubuntu_host") or "")
+    if effective_host is None:
+        if isinstance(config, Mapping):
+            effective_host = str(config.get("ubuntu_host") or "")
+        elif isinstance(config, str):
+            effective_host = config
     if is_local_host(str(effective_host or "")):
         return DeviceExecutionChannel.LOCAL_SUBPROCESS
     return DeviceExecutionChannel.LEGACY_SSH_FALLBACK
 
 
 def is_local_execution_channel(
-    config: Mapping[str, Any] | None = None,
+    config: Mapping[str, Any] | str | None = None,
     *,
     host: str | None = None,
     worker_id: str | None = None,

@@ -306,6 +306,14 @@ async def worker_report_members(report, *, owner_id, actor_id, selected):
                 ) from exc
             yield None, files, all(path in archives for path in paths)
     finally:
-        for archive in archives.values():
-            with contextlib.suppress(OSError):
-                Path(archive).unlink(missing_ok=True)
+        def _cleanup_archives() -> None:
+            for archive in archives.values():
+                with contextlib.suppress(OSError):
+                    Path(archive).unlink(missing_ok=True)
+
+        if archives:
+            try:
+                await asyncio.shield(run_owned_thread(_cleanup_archives))
+            except asyncio.CancelledError:
+                _cleanup_archives()
+                raise

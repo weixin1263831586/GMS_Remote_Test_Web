@@ -33,8 +33,12 @@
 ## 4. 架构、安全与开发（`architecture/`、根目录）
 
 - [架构总览](architecture/overview.md)：四角色拓扑、八视图 Mermaid 图源与核心子系统职责。
-- [统一 AI 与本地缓存底座](architecture/foundation-ai-and-cache.md)：`foundation/ai/` 大模型内核、`foundation/cache/` 统一缓存层及架构边界守卫。
+- [统一 AI 与本地缓存底座](architecture/foundation-ai-and-cache.md)：`foundation/ai/` 大模型内核、`foundation/storage/` 统一缓存层及架构边界守卫。
 - [AI 治理与诊断质量](architecture/ai-governance.md)：执行账本、证据门禁、失败身份与质量门禁。
+- [统一故障诊断服务](architecture/unified-diagnosis.md)：报告与 Redmine 晨报共享诊断编排、证据门禁与收据复用。
+- [PDF 文档解析器](architecture/pdf-document-parser.md)：原生/扫描 PDF 解析流水线、保真校验与进度契约。
+- [页面加载生命周期](architecture/page-load-lifecycle.md)：Shell 与独立页资源加载顺序、定时器托管与销毁契约。
+- [发布版本所有权](architecture/release-version-ownership.md)：平台与 Agent 版本号单一真源及同步校验。
 - [ADR 索引](architecture/adr/README.md)：不可变历史架构决策账本（0001–0041）。
 - [平台安全模型](security.md)与[开发指南](development.md)。
 

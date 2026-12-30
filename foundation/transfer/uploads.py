@@ -82,9 +82,9 @@ def upload_temp_root(namespace: str = "gms_uploads") -> str:
         base = Path(override)
     else:
         try:
-            from foundation.config import settings
+            from foundation.config.paths import runtime_data_root
 
-            base = settings.data_root / "uploads"
+            base = runtime_data_root() / "uploads"
         except Exception:
             # 无法解析运行根时仍留在 data 树内，避免把上传写到系统临时区。
             base = Path(__file__).resolve().parents[2] / "data" / "uploads"

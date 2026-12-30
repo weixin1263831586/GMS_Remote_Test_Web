@@ -45,6 +45,55 @@ def _artifact_upload_root() -> Path:
     return service().repository.db_path.parent / "artifact-uploads"
 
 
+def purge_orphan_artifact_uploads(max_age_seconds: int = 24 * 3600) -> dict[str, int]:
+    """Remove stale cluster artifact upload directories and their DB rows."""
+    import time
+    from datetime import datetime, timezone
+
+    root = _artifact_upload_root()
+    cutoff = time.time() - max(0, int(max_age_seconds))
+    cutoff_iso = datetime.fromtimestamp(cutoff, tz=timezone.utc).isoformat()
+    removed_ids: list[str] = []
+    if root.is_dir():
+        for entry in list(root.iterdir()):
+            if not entry.is_dir() or entry.is_symlink():
+                continue
+            try:
+                newest = entry.stat().st_mtime
+                for child in entry.rglob("*"):
+                    try:
+                        newest = max(newest, child.stat().st_mtime)
+                    except OSError:
+                        continue
+            except OSError:
+                continue
+            if newest < cutoff:
+                shutil.rmtree(entry, ignore_errors=True)
+                if not entry.exists():
+                    removed_ids.append(entry.name)
+    removed_rows = 0
+    with service().repository.connect() as conn:
+        for upload_id in removed_ids:
+            cur = conn.execute(
+                "DELETE FROM cluster_artifact_uploads WHERE id=?",
+                (upload_id,),
+            )
+            removed_rows += int(cur.rowcount or 0)
+        stale_rows = conn.execute(
+            "SELECT id FROM cluster_artifact_uploads WHERE updated_at < ?",
+            (cutoff_iso,),
+        ).fetchall()
+        for row in stale_rows:
+            upload_id = str(row["id"])
+            if not (root / upload_id).exists():
+                cur = conn.execute(
+                    "DELETE FROM cluster_artifact_uploads WHERE id=?",
+                    (upload_id,),
+                )
+                removed_rows += int(cur.rowcount or 0)
+    return {"removed_dirs": len(removed_ids), "removed_rows": removed_rows}
+
+
 def _artifact_job(job_id: str, attempt_id: str, worker_id: str) -> dict:
     job = service().repository.get_job(job_id)
     if (not job or job["assigned_worker_id"] != worker_id

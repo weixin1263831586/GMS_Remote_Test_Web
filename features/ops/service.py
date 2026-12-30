@@ -10,28 +10,30 @@ the next successful pass.
 from __future__ import annotations
 
 import logging
-import threading
 from typing import Any
 
 from foundation.config import settings
 from foundation.ports.ops import IncidentResult
+from foundation.storage.store_registry import process_store_registry
 
 from .store import OPS_FLAG_PAUSED, OpsStore
 
 
 logger = logging.getLogger(__name__)
 
-_store: OpsStore | None = None
-_store_lock = threading.Lock()
+_STORE_HOLDER = process_store_registry.register(
+    "ops.store",
+    lambda: OpsStore(settings.data_root / "ops/ops.sqlite3"),
+)
 
 
 def get_ops_store() -> OpsStore:
-    global _store
-    if _store is None:
-        with _store_lock:
-            if _store is None:
-                _store = OpsStore(settings.data_root / "ops/ops.sqlite3")
-    return _store
+    return _STORE_HOLDER.get()
+
+
+def reset_ops_store() -> None:
+    """Test seam: drop the process singleton so tests can isolate storage."""
+    _STORE_HOLDER.reset()
 
 
 def advancement_paused() -> bool:

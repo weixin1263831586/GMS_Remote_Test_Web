@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from asyncio import Lock, Task
+from asyncio import Task
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, AbstractContextManager
 from typing import Any, Protocol
@@ -49,9 +49,6 @@ class ApkStateContract(Protocol):
 class ControllerStateContract(UserStateContract, ApkStateContract, Protocol):
     """Mutable Controller process state shared by configured features."""
 
-    test_logs: dict[str, list[Any]]
-    test_logs_lock: AbstractContextManager[bool]
-    last_saved_log_file: dict[str, str]
     device_cache: TTLCache[None, list[dict[str, Any]]]
     websocket_connections: dict[str, WebSocket | set[WebSocket]]
     websocket_connections_lock: AbstractContextManager[bool]

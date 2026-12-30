@@ -10,6 +10,8 @@ error handling and structured summaries.
 from __future__ import annotations
 
 import logging
+import os
+import tempfile
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -17,6 +19,44 @@ from typing import Any
 
 
 logger = logging.getLogger(__name__)
+SUITE_STAGE_PREFIX = ".suite-stage-"
+
+
+def create_staging_subdir(
+    root_dir: str,
+    *,
+    prefix: str = SUITE_STAGE_PREFIX,
+    ensure_root: bool = False,
+) -> str:
+    """Create a managed temporary staging subdirectory inside ``root_dir``."""
+    if ensure_root:
+        os.makedirs(root_dir, exist_ok=True)
+    return tempfile.mkdtemp(prefix=prefix, dir=root_dir)
+
+
+def is_managed_staging_subdir(
+    stage_dir: str,
+    root_dir: str,
+    *,
+    prefix: str = SUITE_STAGE_PREFIX,
+) -> bool:
+    """Return True iff ``stage_dir`` is a non-symlink staging child of ``root_dir``."""
+    if (
+        not stage_dir
+        or not root_dir
+        or os.path.islink(stage_dir)
+        or os.path.islink(root_dir)
+    ):
+        return False
+    stage_name = os.path.basename(os.path.normpath(stage_dir))
+    if not stage_name.startswith(prefix):
+        return False
+    try:
+        root = os.path.realpath(root_dir)
+        parent = os.path.realpath(os.path.dirname(os.path.normpath(stage_dir)))
+    except OSError:
+        return False
+    return os.path.isdir(root) and parent == root
 
 
 @dataclass(frozen=True)

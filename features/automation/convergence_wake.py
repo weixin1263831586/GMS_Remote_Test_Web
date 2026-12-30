@@ -306,8 +306,11 @@ class ConvergenceWakeDispatcher:
             target = _resolve_webhook_target(url)
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             headers = {"Content-Type": "application/json"}
+            configured_url = str(env_get("GMS_CONVERGENCE_WAKE_WEBHOOK_URL", "") or "").strip()
             token = str(env_get("GMS_CONVERGENCE_WAKE_TOKEN", "") or "").strip()
-            if token:
+            # Only attach the server-wide wake token when posting to the
+            # server-configured webhook URL, never to user-supplied overrides.
+            if token and configured_url and str(url or "").strip() == configured_url:
                 headers["Authorization"] = f"Bearer {token}"
             req = urllib.request.Request(target.url, data=body, headers=headers, method="POST")
             with open_outbound(req, target, timeout=self._http_timeout_seconds) as resp:

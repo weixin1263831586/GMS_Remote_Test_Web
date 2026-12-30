@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import threading
 import uuid
 from pathlib import Path
 from typing import Any
@@ -10,7 +9,8 @@ from typing import Any
 from features.build.models import JOB_COMPLETED, JOB_RUNNING, BuildServerConfig, BuildTemplateConfig
 from foundation.observability.timestamps import utc_iso as utc_now_iso
 from foundation.ports.system_event import record_run_system_event
-from foundation.storage.database import open_write_sqlite, sqlite_transaction
+from foundation.storage.database import sqlite_transaction
+from foundation.storage.sqlite_store import SqliteStore
 from foundation.task_runtime.lifecycle import idempotency_key, validate_transition
 from foundation.task_runtime.mirror import (
     bound_task_registry,
@@ -72,81 +72,56 @@ JOB_COLUMNS = [
 ]
 
 
-class BuildStore:
-    def __init__(self, db_path: str | Path):
-        self.db_path = Path(db_path)
-        self._schema_lock = threading.RLock()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._init_schema()
+class BuildStore(SqliteStore):
+    _REQUIRED_TABLES = frozenset({'build_jobs'})
 
-    def _open_connection(self) -> sqlite3.Connection:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        return open_write_sqlite(self.db_path)
-
-    def _connect(self) -> sqlite3.Connection:
-        conn = self._open_connection()
-        schema_exists = (
-            conn.execute(
-                """SELECT 1 FROM sqlite_master
-               WHERE type='table' AND name='build_jobs'"""
-            ).fetchone()
-            is not None
-        )
-        if not schema_exists:
-            conn.close()
-            self._init_schema()
-            conn = self._open_connection()
-        return conn
-
-    def _init_schema(self) -> None:
-        with self._schema_lock, sqlite_transaction(self._open_connection()) as conn:
-            conn.execute('BEGIN IMMEDIATE')
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS build_jobs (
-                    id TEXT PRIMARY KEY,
-                    server_id TEXT NOT NULL,
-                    template_id TEXT NOT NULL,
-                    source_type TEXT NOT NULL,
-                    source_key TEXT NOT NULL,
-                    owner TEXT NOT NULL,
-                    actor_id TEXT NOT NULL DEFAULT '',
-                    automation_run_id TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    remote_session TEXT NOT NULL,
-                    remote_workspace TEXT NOT NULL,
-                    remote_log_path TEXT NOT NULL,
-                    command TEXT NOT NULL,
-                    parameters_json TEXT NOT NULL,
-                    artifact_json TEXT NOT NULL,
-                    error TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    started_at TEXT NOT NULL,
-                    finished_at TEXT NOT NULL,
-                    attempt_generation INTEGER NOT NULL DEFAULT 0,
-                    execution_token TEXT NOT NULL DEFAULT ''
-                )
-            """)
-            existing_cols = {row['name'] for row in conn.execute('PRAGMA table_info(build_jobs)')}
-            for col_name, col_def in (
-                ('actor_id', "TEXT NOT NULL DEFAULT ''"),
-                ('attempt_generation', 'INTEGER NOT NULL DEFAULT 0'),
-                ('execution_token', "TEXT NOT NULL DEFAULT ''"),
-                ('cancel_requested', 'INTEGER NOT NULL DEFAULT 0'),
-                ('sdk_source_id', "TEXT NOT NULL DEFAULT ''"),
-                ('sdk_revision', "TEXT NOT NULL DEFAULT ''"),
-                ('manifest_json', "TEXT NOT NULL DEFAULT ''"),
-                ('patch_receipt_json', "TEXT NOT NULL DEFAULT ''"),
-                ('log_seal_json', "TEXT NOT NULL DEFAULT ''"),
-                ('log_archive_json', "TEXT NOT NULL DEFAULT ''"),
-                ('remote_log_binding_json', "TEXT NOT NULL DEFAULT ''"),
-                ('evidence_seal_json', "TEXT NOT NULL DEFAULT ''"),
-            ):
-                if col_name not in existing_cols:
-                    conn.execute(f'ALTER TABLE build_jobs ADD COLUMN {col_name} {col_def}')
-            conn.execute('CREATE INDEX IF NOT EXISTS idx_build_jobs_status ON build_jobs(status, updated_at)')
-            conn.execute('CREATE INDEX IF NOT EXISTS idx_build_jobs_source ON build_jobs(source_key)')
-            ensure_task_outbox(conn)
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS build_jobs (
+                id TEXT PRIMARY KEY,
+                server_id TEXT NOT NULL,
+                template_id TEXT NOT NULL,
+                source_type TEXT NOT NULL,
+                source_key TEXT NOT NULL,
+                owner TEXT NOT NULL,
+                actor_id TEXT NOT NULL DEFAULT '',
+                automation_run_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                remote_session TEXT NOT NULL,
+                remote_workspace TEXT NOT NULL,
+                remote_log_path TEXT NOT NULL,
+                command TEXT NOT NULL,
+                parameters_json TEXT NOT NULL,
+                artifact_json TEXT NOT NULL,
+                error TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                finished_at TEXT NOT NULL,
+                attempt_generation INTEGER NOT NULL DEFAULT 0,
+                execution_token TEXT NOT NULL DEFAULT ''
+            )
+        """)
+        existing_cols = {row['name'] for row in conn.execute('PRAGMA table_info(build_jobs)')}
+        for col_name, col_def in (
+            ('actor_id', "TEXT NOT NULL DEFAULT ''"),
+            ('attempt_generation', 'INTEGER NOT NULL DEFAULT 0'),
+            ('execution_token', "TEXT NOT NULL DEFAULT ''"),
+            ('cancel_requested', 'INTEGER NOT NULL DEFAULT 0'),
+            ('sdk_source_id', "TEXT NOT NULL DEFAULT ''"),
+            ('sdk_revision', "TEXT NOT NULL DEFAULT ''"),
+            ('manifest_json', "TEXT NOT NULL DEFAULT ''"),
+            ('patch_receipt_json', "TEXT NOT NULL DEFAULT ''"),
+            ('log_seal_json', "TEXT NOT NULL DEFAULT ''"),
+            ('log_archive_json', "TEXT NOT NULL DEFAULT ''"),
+            ('remote_log_binding_json', "TEXT NOT NULL DEFAULT ''"),
+            ('evidence_seal_json', "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if col_name not in existing_cols:
+                conn.execute(f'ALTER TABLE build_jobs ADD COLUMN {col_name} {col_def}')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_build_jobs_status ON build_jobs(status, updated_at)')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_build_jobs_source ON build_jobs(source_key)')
+        ensure_task_outbox(conn)
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:

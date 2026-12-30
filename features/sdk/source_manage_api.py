@@ -119,6 +119,34 @@ def _parse_target(target: str) -> dict[str, Any]:
     return {"host": host, "port": port, "username": username}
 
 
+def _require_safe_ssh_target(request: Request, target: str) -> None:
+    """Require elevated admin for loopback/link-local or non-registered SSH targets."""
+    import ipaddress
+
+    from foundation.net.networking import is_local_host
+
+    if not target:
+        return
+    parsed = _parse_target(target)
+    host = parsed["host"]
+    port = int(parsed["port"])
+    blocked = is_local_host(host)
+    if not blocked:
+        try:
+            addr = ipaddress.ip_address(host)
+            blocked = addr.is_loopback or addr.is_link_local or addr.is_unspecified
+        except ValueError:
+            blocked = host.lower().endswith(".local")
+    if not blocked:
+        registered_endpoints = {
+            (str(item.get("host") or "").strip().lower(), int(item.get("port") or 22))
+            for item in _load_build_servers()
+        }
+        blocked = (host.lower(), port) not in registered_endpoints
+    if blocked:
+        require_elevated_admin_when_auth_required(request)
+
+
 def reload_persisted_source_runtime(
     reload_runtime: Callable[[], Any], logger: Any, operation: str,
 ) -> tuple[str, bool]:
@@ -1159,6 +1187,7 @@ def discover_sdk_roots(request: Request, req: dict[str, Any]):
     if not password:
         require_elevated_admin_when_auth_required(request)
     try:
+        _require_safe_ssh_target(request, target)
         candidates = _discover_via_target(target, password)
     except UserSourceStoreError as exc:
         return _error_response(exc)
@@ -1233,6 +1262,8 @@ def probe_sdk_path(request: Request, req: dict[str, Any]):
     if provider == "local_git" or not password:
         require_elevated_admin_when_auth_required(request)
     try:
+        if provider == "ssh_git" and target:
+            _require_safe_ssh_target(request, target)
         if repo_roots:
             if len(repo_roots) > _BATCH_MAX_PATHS:
                 raise UserSourceStoreError(
@@ -1274,6 +1305,8 @@ def register_sdk_source(request: Request, req: dict[str, Any]):
         require_elevated_admin_when_auth_required(request)
     owner_id = _manage_owner_id(request)
     try:
+        if provider == "ssh_git":
+            _require_safe_ssh_target(request, str(req.get("target") or ""))
         record, error = _register_single_source(request, req, owner_id=owner_id)
         if error is not None:
             return _error_response(error)
@@ -1387,6 +1420,8 @@ def register_sdk_sources_batch(request: Request, req: dict[str, Any]):
     password = str(req.get("password") or "")
     if provider == "local_git" or not password:
         require_elevated_admin_when_auth_required(request)
+    if provider == "ssh_git":
+        _require_safe_ssh_target(request, target)
     paths_raw = req.get("repo_roots")
     repo_roots = (
         [str(p or "").strip() for p in paths_raw]
@@ -1453,6 +1488,8 @@ def register_sdk_sources_batch(request: Request, req: dict[str, Any]):
 @handle_api_errors
 def update_sdk_source(request: Request, source_id: str, req: dict[str, Any]):
     require_human_principal_when_auth_required(request)
+    if req.get("target"):
+        _require_safe_ssh_target(request, str(req.get("target") or ""))
     owner_id = _manage_owner_id(request)
     services = SourceEditDependencies(
         store_factory=lambda: user_source_store(owner_id),

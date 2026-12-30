@@ -195,7 +195,7 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                 expect(pane.locator('.arch-scene-controller-emblem')).to_have_count(0)
                 if name == 'platform':
                     expect(cards.nth(1)).to_contain_text('Bootstrap')
-                    expect(cards.nth(2)).to_contain_text('证据检索、诊断复核与缺陷追踪')
+                    expect(cards.nth(2)).to_contain_text('受控取证、证据门禁复核与只读诊断输出')
                     self.assertTrue(pane.evaluate('''el => {
                         if (innerWidth < 1400 || innerHeight < 780) return true;
                         const graph = el.querySelector('.arch-scene-panel').getBoundingClientRect();

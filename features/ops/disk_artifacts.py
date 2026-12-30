@@ -23,6 +23,7 @@ from foundation.config.paths import runtime_tmp_root
 from foundation.config.runtime_env import env_get
 from foundation.observability.timestamps import utc_iso
 from foundation.ports.ops import ArtifactBreakdown, ArtifactCounters, ArtifactItem, DiskInventoryResult, FilesystemUsage
+from foundation.storage.cache import TTLCache
 from foundation.transfer.uploads import upload_temp_root
 
 
@@ -32,22 +33,24 @@ MAX_OWNER_ENTRIES = 1000
 MAX_TEMP_DISCOVERY_ENTRIES = 20000
 MAX_TREE_DEPTH = 96
 CACHE_SECONDS = 60.0
-_CACHE_LOCK = threading.Lock()
-_CACHE: tuple[float, str, DiskInventoryResult] | None = None
+_INVENTORY_CACHE: TTLCache[str, DiskInventoryResult] = TTLCache(CACHE_SECONDS, max_entries=4)
+_INVENTORY_SCAN_LOCK = threading.Lock()
 
 # Stable category IDs are also used by UI filters and regression tests.
 # id, label, group, cleanup policy, attention, reference mtime age, explanation
 ARTIFACT_KINDS = (
+    ("transfers", "统一传输与 CAS 暂存池", "固件", "自动清扫", "高", 1,
+     "全平台大文件分片上传会话与只读 CAS Blob 池，每小时按 TTL 自动回收过期项"),
     ("firmware_chunks", "固件分片暂存", "固件", "条件清理", "高", 1,
-     "成功烧写后清理，失败分片依赖后续上传触发过期回收"),
+     "旧版固件分片残留暂存，依赖后台定期清扫"),
     ("firmware_stage", "ATS 固件共享暂存", "固件", "人工确认", "高", 7,
      "完整镜像需要引用校验；常规后台只清理过期 .part"),
     ("cluster_firmware", "集群固件烧写暂存", "固件", "任务结束", "高", 1,
      "依赖 Worker 终态 ACK；失败或失联可能留下镜像"),
     ("apk", "APK 原包与反编译", "APK", "任务配额", "高", 30,
      "包含 APK 原包、JADX Java/Class 代码及资源；按任务数淘汰而非年龄"),
-    ("cluster_artifacts", "集群测试产物", "测试", "策略可选", "高", 30,
-     "日志归档策略默认关闭，测试报告归档有独立生命周期"),
+    ("cluster_artifacts", "集群测试产物", "测试", "手动清理", "高", 30,
+     "无自动保留策略；产物随作业删除，需按作业手动清理"),
     ("cluster_uploads", "集群产物上传分片", "测试", "条件清理", "高", 1,
      "中断或无终态回执的上传分片可能残留"),
     ("cluster_transfers", "集群跨主机传输", "测试", "条件清理", "高", 7,
@@ -89,6 +92,7 @@ ARTIFACT_KINDS = (
 # Names are intentionally static: never send user/issue/job identifiers or
 # arbitrary server file paths to the browser.
 DISPLAY_PATHS = {
+    "transfers": "data/transfers/{sessions,blobs}",
     "firmware_chunks": "uploads/gms_firmware_uploads",
     "firmware_stage": "data/automation/artifact-stage",
     "cluster_firmware": "data/cluster/firmware",
@@ -125,6 +129,8 @@ def _kind(path: tuple[str, ...]) -> str | None:
     if not path:
         return None
     first = path[0]
+    if first == "transfers":
+        return "transfers"
     if first == "apk_uploads":
         return "apk"
     if first == "uploads":
@@ -566,13 +572,16 @@ def collect_disk_artifacts(
 
 def cached_disk_artifacts(refresh: bool = False) -> DiskInventoryResult:
     """A manual refresh always resamples the disk, even inside the cache TTL."""
-    global _CACHE
     key = str(Path(settings.data_root).absolute())
-    with _CACHE_LOCK:
-        if not refresh and _CACHE and _CACHE[1] == key and (
-            time.monotonic() - _CACHE[0] < CACHE_SECONDS
-        ):
-            return {**_CACHE[2], "cache_hit": True}
+    if not refresh:
+        cached = _INVENTORY_CACHE.get(key)
+        if cached is not None:
+            return {**cached, "cache_hit": True}
+    with _INVENTORY_SCAN_LOCK:
+        if not refresh:
+            cached = _INVENTORY_CACHE.get(key)
+            if cached is not None:
+                return {**cached, "cache_hit": True}
         result = collect_disk_artifacts()
-        _CACHE = (time.monotonic(), key, result)
+        _INVENTORY_CACHE.set(key, result)
         return result

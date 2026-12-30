@@ -346,8 +346,11 @@ async def decompile_device_apk(req: DecompileRequest, request: Request):
     registered = False
     try:
         try:
-            await asyncio.to_thread(pull_device_file, device_id, on_device_path, apk_path)
-            size = os.path.getsize(apk_path)
+            def _pull_and_size() -> int:
+                pull_device_file(device_id, on_device_path, apk_path)
+                return os.path.getsize(apk_path)
+
+            size = await asyncio.to_thread(_pull_and_size)
         except (RuntimeError, FileNotFoundError) as exc:
             record_internal_error(logger, "拉取 APK", "decompile pull failed")
             if "timed out" in str(exc).lower():

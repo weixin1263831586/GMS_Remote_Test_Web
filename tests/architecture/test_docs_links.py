@@ -161,3 +161,80 @@ def test_production_package_guide_distinguishes_compiled_and_source_distribution
     assert "GMS_ALLOW_SOURCE_PACKAGE" in install and "GMS_ALLOW_SOURCE_PACKAGE=true" in guide
     assert '--) shift; installer_args=("$@"); break' in launcher
     assert "bash gms-install.sh -- --no-admin-prompt" in compiled_guide
+
+
+_WORKFLOW_FIRST_PARTY_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9_./-])("
+    r"(?:features|foundation|bootstrap|tests|scripts|tools|worker|agent)/"
+    r"[A-Za-z0-9_./-]+\.(?:py|sh)"
+    r")(?![A-Za-z0-9_./-])"
+)
+
+
+def test_github_workflows_reference_existing_first_party_paths() -> None:
+    workflows_dir = REPO_ROOT / ".github" / "workflows"
+    if not workflows_dir.is_dir():
+        return
+    missing: list[str] = []
+    for wf in sorted(workflows_dir.glob("*.yml")):
+        rel = wf.relative_to(REPO_ROOT).as_posix()
+        for lineno, line in enumerate(wf.read_text(encoding="utf-8").splitlines(), start=1):
+            stripped = line.lstrip()
+            if stripped.startswith("#"):
+                continue
+            for match in _WORKFLOW_FIRST_PARTY_PATH_RE.finditer(line):
+                target = match.group(1)
+                if not (REPO_ROOT / target).exists():
+                    missing.append(f"{rel}:{lineno} -> {target}")
+    assert not missing, "GitHub workflows reference missing first-party paths:\n" + "\n".join(missing)
+
+
+_RETIRED_MODULE_PATHS: tuple[str, ...] = (
+    "foundation.config_paths",
+    "foundation.runtime_env",
+    "foundation.timestamps",
+    "foundation.error_model",
+    "foundation.cache",
+    "foundation.database",
+    "foundation.outbound",
+    "foundation.processes",
+    "foundation.ssh_connection",
+    "foundation.ssh_executor",
+    "foundation.task_registry",
+    "foundation.task_execution",
+    "foundation.task_mirror",
+    "foundation.artifact_commit",
+    "foundation.device_claims",
+    "foundation.remote_execution",
+    "foundation.redaction",
+    "foundation.system_event_port",
+    "foundation.document_progress",
+    "foundation.uploads",
+    "features.diagnosis",
+    "features/retrieval",
+    "features/diagnosis",
+)
+
+_ACTIVE_GUIDANCE_DOCS: tuple[str, ...] = (
+    "AGENTS.md",
+    "docs/architecture/overview.md",
+    "docs/deployment/runtime-data-layout.md",
+    "docs/architecture/unified-diagnosis.md",
+    "docs/architecture/pdf-document-parser.md",
+    "docs/features/automation.md",
+    "docs/reference/project-manual.md",
+    "foundation/retrieval/README.md",
+)
+
+
+def test_active_docs_avoid_retired_module_paths() -> None:
+    stale: list[str] = []
+    for rel in _ACTIVE_GUIDANCE_DOCS:
+        path = REPO_ROOT / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        for retired in _RETIRED_MODULE_PATHS:
+            if retired in text:
+                stale.append(f"{rel}: still references retired module path '{retired}'")
+    assert not stale, "Active guidance docs reference retired module paths:\n" + "\n".join(stale)

@@ -223,7 +223,7 @@ class FirmwareApiTests(unittest.TestCase):
             store = TransferStore(Path(tmp))
             session = store.ingest_bytes_stream(
                 iter([b"firmware"]),
-                owner_id="user:codex",
+                owner_id="owner:id-codex",
                 filename="update.img",
                 size_bytes=8,
             )

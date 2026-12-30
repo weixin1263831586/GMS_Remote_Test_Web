@@ -19,26 +19,49 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
 from foundation.transfer.store import (
     MAX_TRANSFER_BYTES,
     MAX_TRANSFER_PART_BYTES,
+    TransferInsufficientStorageError,
+    TransferQuotaExceededError,
     TransferStore,
     get_transfer_store,
 )
 from foundation.transfer.uploads import DEFAULT_FIRMWARE_CHUNK_BYTES
+from foundation.web.error_model import ApiError
 
 
-router = APIRouter(prefix="/api/transfers", tags=["transfers"])
+class _ApiErrorRoute(APIRoute):
+    """Ensure ApiError exceptions serialize cleanly even on standalone FastAPI mounts."""
+
+    def get_route_handler(self):
+        original_route_handler = super().get_route_handler()
+
+        async def custom_route_handler(request: Request) -> Response:
+            try:
+                return await original_route_handler(request)
+            except ApiError as exc:
+                return exc.to_response()
+
+        return custom_route_handler
+
+
+router = APIRouter(
+    prefix="/api/transfers",
+    tags=["transfers"],
+    route_class=_ApiErrorRoute,
+)
 
 _RANGE_HEADER_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
 # Auth resolver injected at bootstrap so `foundation/` stays decoupled from
 # `features/auth/` and `features/cluster/`. Returns an owner_id string or
-# raises HTTPException(401/403).
+# raises ApiError / HTTPException(401/403).
 _auth_resolver: Callable[[Request], str] | None = None
 _store_override: TransferStore | None = None
 
@@ -66,7 +89,7 @@ def _store() -> TransferStore:
 
 def _require_owner(request: Request) -> str:
     if _auth_resolver is None:
-        raise HTTPException(status_code=503, detail="Transfer authentication is not configured")
+        raise ApiError.dependency_unavailable("Transfer authentication is not configured")
     return _auth_resolver(request)
 
 
@@ -90,24 +113,24 @@ class GrantTransferRequest(BaseModel):
 def _parse_single_range(range_header: str, total_size: int) -> tuple[int, int]:
     match = _RANGE_HEADER_RE.fullmatch(range_header.strip())
     if not match:
-        raise HTTPException(status_code=416, detail="Invalid Range header")
+        raise ApiError(code="RANGE_NOT_SATISFIABLE", message="Invalid Range header")
     start_raw, end_raw = match.groups()
     if not start_raw and not end_raw:
-        raise HTTPException(status_code=416, detail="Empty Range header")
+        raise ApiError(code="RANGE_NOT_SATISFIABLE", message="Empty Range header")
     if start_raw:
         start = int(start_raw)
         end = int(end_raw) if end_raw else total_size - 1
     else:
         suffix = int(end_raw)
         if suffix <= 0:
-            raise HTTPException(status_code=416, detail="Invalid suffix range")
+            raise ApiError(code="RANGE_NOT_SATISFIABLE", message="Invalid suffix range")
         start = max(0, total_size - suffix)
         end = total_size - 1
     if start < 0 or start >= total_size or end < start:
-        raise HTTPException(
-            status_code=416,
-            detail="Range Not Satisfiable",
-            headers={"Content-Range": f"bytes */{total_size}"},
+        raise ApiError(
+            code="RANGE_NOT_SATISFIABLE",
+            message="Range Not Satisfiable",
+            details={"content_range": f"bytes */{total_size}"},
         )
     end = min(end, total_size - 1)
     return start, end
@@ -126,8 +149,12 @@ async def create_or_resume_transfer(request: Request, body: CreateTransferReques
             fingerprint=body.fingerprint,
             transfer_id=body.transfer_id,
         )
+    except TransferQuotaExceededError as exc:
+        raise ApiError.rate_limited(str(exc)) from exc
+    except TransferInsufficientStorageError as exc:
+        raise ApiError.insufficient_storage(str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise ApiError.malformed_request(str(exc)) from exc
     return JSONResponse(session.to_dict())
 
 
@@ -137,9 +164,9 @@ async def get_transfer_status(transfer_id: str, request: Request):
     try:
         session = _store().get_session(transfer_id)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise ApiError.malformed_request(str(exc)) from exc
     if session is None or not session.can_read(owner_id):
-        raise HTTPException(status_code=404, detail="Transfer session not found")
+        raise ApiError.not_found("Transfer session not found")
     return JSONResponse(session.to_dict())
 
 
@@ -153,11 +180,11 @@ async def grant_transfer_read(
     try:
         session = _store().grant_read(transfer_id, body.grantee_id, owner_id=owner_id)
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise ApiError.not_found(str(exc)) from exc
     except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
+        raise ApiError.forbidden(str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise ApiError.malformed_request(str(exc)) from exc
     return JSONResponse(session.to_dict())
 
 
@@ -191,11 +218,11 @@ async def upload_transfer_part(
             owner_id=owner_id,
         )
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise ApiError.not_found(str(exc)) from exc
     except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
+        raise ApiError.forbidden(str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise ApiError.malformed_request(str(exc)) from exc
 
     digest = hashlib.sha256() if x_part_sha256 else None
     written = 0
@@ -204,7 +231,7 @@ async def upload_transfer_part(
             if not chunk:
                 continue
             if written + len(chunk) > max_allowed:
-                raise HTTPException(status_code=413, detail="Transfer part exceeds size limit")
+                raise ApiError.payload_too_large("Transfer part exceeds size limit")
             written += await asyncio.to_thread(
                 _pwrite_all, fd, chunk, offset + written, digest
             )
@@ -212,18 +239,18 @@ async def upload_transfer_part(
         await asyncio.to_thread(os.close, fd)
 
     if written <= 0:
-        raise HTTPException(status_code=400, detail="Empty transfer part")
+        raise ApiError.malformed_request("Empty transfer part")
     if digest is not None and digest.hexdigest() != x_part_sha256.strip().lower():
-        raise HTTPException(status_code=400, detail="Part SHA-256 mismatch")
+        raise ApiError.malformed_request("Part SHA-256 mismatch")
 
     try:
         session = await asyncio.to_thread(
             store.record_part_written, transfer_id, offset, written
         )
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise ApiError.not_found(str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise ApiError.malformed_request(str(exc)) from exc
     return JSONResponse(session.to_dict())
 
 
@@ -245,11 +272,11 @@ async def complete_transfer_session(
             expected_sha256=expected_sha,
         )
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise ApiError.not_found(str(exc)) from exc
     except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
+        raise ApiError.forbidden(str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise ApiError.malformed_request(str(exc)) from exc
     return JSONResponse(session.to_dict())
 
 
@@ -263,9 +290,9 @@ async def download_transfer_blob(
     try:
         session = _store().get_session(transfer_id)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise ApiError.malformed_request(str(exc)) from exc
     if session is None or not session.can_read(owner_id) or session.status != "completed":
-        raise HTTPException(status_code=404, detail="Completed transfer not found")
+        raise ApiError.not_found("Completed transfer not found")
 
     total = session.size_bytes
     encoded_name = quote(session.filename)
@@ -276,7 +303,16 @@ async def download_transfer_blob(
     }
 
     if range_header:
-        start, end = _parse_single_range(range_header, total)
+        try:
+            start, end = _parse_single_range(range_header, total)
+        except ApiError as exc:
+            if exc.code == "RANGE_NOT_SATISFIABLE":
+                return JSONResponse(
+                    content=exc.envelope(),
+                    status_code=exc.status_code,
+                    headers={"Content-Range": f"bytes */{total}"},
+                )
+            raise
         content_length = end - start + 1
         headers = {
             **base_headers,

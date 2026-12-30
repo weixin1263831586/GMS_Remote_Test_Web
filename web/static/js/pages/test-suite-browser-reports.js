@@ -1520,7 +1520,8 @@ window.copyReportCompareSummary = async function copyReportCompareSummary() {
         lines.push(`${tag} ${prefix}${item.module} :: ${item.testName}`);
     }
     try {
-        await navigator.clipboard.writeText(lines.join('\n'));
+        const copied = await copyTextToClipboard(lines.join('\n'));
+        if (!copied) throw new Error('clipboard unavailable');
         showToast(`已复制 ${items.length} 条${tabLabels[tab] || ''}用例`, 'success');
     } catch (_error) {
         showToast('复制失败，请检查浏览器剪贴板权限', 'error');

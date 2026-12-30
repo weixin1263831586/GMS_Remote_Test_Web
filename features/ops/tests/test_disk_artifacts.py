@@ -202,7 +202,7 @@ def test_forced_refresh_bypasses_cache_and_cached_reads_are_labeled(monkeypatch,
     calls = []
     monkeypatch.setattr(disk_artifacts, "settings",
                         type("Settings", (), {"data_root": tmp_path})())
-    monkeypatch.setattr(disk_artifacts, "_CACHE", None)
+    disk_artifacts._INVENTORY_CACHE.clear()
     monkeypatch.setattr(disk_artifacts, "collect_disk_artifacts",
                         lambda: calls.append(True) or {"generated_at": str(len(calls))})
     first = disk_artifacts.cached_disk_artifacts()
@@ -314,3 +314,17 @@ def test_temp_report_directory_limit_marks_partial(tmp_path, monkeypatch):
     assert row["complete"] is False
     assert "200" in row["note"]
     assert result["summary"]["incomplete_categories"] >= 1
+
+
+def test_unified_transfers_directory_is_classified_under_transfers(tmp_path, monkeypatch):
+    sessions = tmp_path / "transfers" / "sessions" / "tr-1"
+    sessions.mkdir(parents=True)
+    (sessions / "data.part").write_bytes(b"s" * 29)
+    blobs = tmp_path / "transfers" / "blobs" / "ab"
+    blobs.mkdir(parents=True)
+    (blobs / "abcdef").write_bytes(b"b" * 53)
+    result = _inventory(tmp_path, monkeypatch)
+    rows = _rows(result)
+    assert rows["transfers"]["bytes"] == 82
+    assert rows["runtime_other"]["bytes"] == 0
+    assert result["summary"]["controller_data_bytes"] == 82

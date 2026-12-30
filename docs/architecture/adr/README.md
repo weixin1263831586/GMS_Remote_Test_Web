@@ -47,3 +47,4 @@
 | 0039 | [编译发行版的 Agent 分发与持久化备份](0039-compiled-runtime-distribution.md) | Accepted | — | — |
 | 0040 | [统一本地大模型底层内核下沉至 foundation/ai/](0040-foundation-ai-unified-kernel.md) | Accepted | 0034（部分） | — |
 | 0041 | [统一邮件系统网关与全局 SMTP 配置收口](0041-email-system-unified-gateway.md) | Accepted | — | — |
+| 0042 | [双 MCP 服务长期定位与 Schema 单源策略](0042-dual-mcp-positioning-and-schema-strategy.md) | Accepted | — | — |

@@ -129,13 +129,16 @@ _FASTBOOT_OKAY_RE = re.compile(r"\s+OKAY\s+\[\s*[\d.]+s\]$")
 
 
 def _transfer_principal_id(request: Request, client_id: str = "") -> str:
-    caller = get_authenticated_user(request)
-    if caller is not None and getattr(caller, "username", None):
-        return f"user:{caller.username}"
-    resolved_client = client_id
-    if not resolved_client and callable(runtime.get_client_id_from_request):
-        resolved_client = runtime.get_client_id_from_request(request)
-    return f"client:{resolved_client}"
+    from features.auth import transfer_owner_id
+
+    def _anonymous_client(req: Request) -> str:
+        if client_id:
+            return client_id
+        if callable(runtime.get_client_id_from_request):
+            return str(runtime.get_client_id_from_request(req) or "")
+        return ""
+
+    return transfer_owner_id(request, anonymous_owner_resolver=_anonymous_client)
 
 
 def _resolve_unified_firmware_transfer(
@@ -546,7 +549,7 @@ async def _burn_firmware(
             ).to_response()
 
         local_tool = os.path.join(runtime.project_root, "tools", "upgrade_tool")
-        if not os.path.exists(local_tool):
+        if not await run_owned_thread(os.path.exists, local_tool):
             return ApiError.dependency_unavailable(
                 f"upgrade_tool not found: {local_tool}"
             ).to_response()

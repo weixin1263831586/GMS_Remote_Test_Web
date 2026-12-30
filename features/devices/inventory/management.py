@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from foundation.net.networking import is_local_host
+from foundation.devices.execution_channel import is_local_execution_channel
 from foundation.observability.timestamps import elapsed_seconds
 from foundation.ports import cluster as cluster_port
 from foundation.ports.cluster import worker_devices, worker_record
@@ -179,7 +179,7 @@ def local_usb_only_inventory() -> dict[str, dict]:
             ubuntu_host = str((config_manager.load_config() or {}).get("ubuntu_host", "") or "")
         else:
             ubuntu_host = str((config_manager.get_runtime_config() or {}).get("ubuntu_host", "") or "")
-        if not is_local_host(ubuntu_host):
+        if not is_local_execution_channel(host=ubuntu_host):
             return {}
     except Exception:
         return {}

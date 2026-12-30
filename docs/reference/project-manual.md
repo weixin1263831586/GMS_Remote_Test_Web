@@ -160,7 +160,7 @@ flowchart LR
 
 ### 关键工程保障机制
 
-- **先暂存、后锁机与防孤儿占用**：SSH 编译产物进入烧写前，先经由 `artifact_ready → artifact_fetching → waiting_device` 在 Controller 侧完成断点续传暂存与单趟流式 SHA-256 校验，确认固件就绪后才申请物理设备锁。执行期间编排器每 20 秒续租并监控心跳，模块进度超过 600 秒未刷新即触发陈旧告警；流水线收敛或异常退出时仅在确认命令与任务均处于安全终态后释放自身匹配的 `generation` 租约，无法证明安全结束的不可逆动作保留为 `review_required` 状态，防止误释放。全程有界诊断事件流（最多 500 条，经 `foundation.redaction` 脱敏凭据、本机路径与序列号）可通过 `GET /api/automation/runs/{run_id}/system-events` 查询。
+- **先暂存、后锁机与防孤儿占用**：SSH 编译产物进入烧写前，先经由 `artifact_ready → artifact_fetching → waiting_device` 在 Controller 侧完成断点续传暂存与单趟流式 SHA-256 校验，确认固件就绪后才申请物理设备锁。执行期间编排器每 20 秒续租并监控心跳，模块进度超过 600 秒未刷新即触发陈旧告警；流水线收敛或异常退出时仅在确认命令与任务均处于安全终态后释放自身匹配的 `generation` 租约，无法证明安全结束的不可逆动作保留为 `review_required` 状态，防止误释放。全程有界诊断事件流（最多 500 条，经 `foundation.security.redaction` 脱敏凭据、本机路径与序列号）可通过 `GET /api/automation/runs/{run_id}/system-events` 查询。
 - **隔离 Gerrit 补丁构建**：绑定已登记 `ssh_git` SDK 来源后，管理员可附加 1–10 个有序 Gerrit 补丁；系统先在独立临时 checkout 中执行轻量兼容性检查（校验 SHA、分支祖先、父提交依赖与 cherry-pick 冲突），正式编译在 `workspace_root/.gms_ats_builds/<job_id>/sdk` 副本中进行，绝不污染原始源码树。
 - **三类重跑语义**：严格区分全量**重跑流水线**（按当前主体重新鉴权并执行全部阶段）、**指定历史报告 Retry**（按「主机 + 套件 + 相对目录」固化，仅重跑失败用例）以及**失败用例自动重试**（0–5 次上限、10–3600 秒间隔，跳过编译烧写并在同一 Worker 原目录重跑）。
 

@@ -135,3 +135,20 @@ def test_version_guard_ships_without_heavy_imports():
     )
     assert proc.returncode == 0, proc.stderr
     assert json.loads(proc.stdout) == []
+
+
+def test_pending_buffered_request_blocks_follow(monkeypatch):
+    import os
+
+    import mcp_server as server
+
+    r, w = os.pipe()
+    os.write(w, b'{"jsonrpc":"2.0","method":"x"}\n{"jsonrpc":"2.0","method":"y"}\n')
+    os.close(w)
+    monkeypatch.setattr(server.sys, "stdin", os.fdopen(r))
+    reader = server._LineReader()
+    assert reader.idle
+    assert reader.readline().strip().endswith('"x"}')
+    assert not reader.idle
+    assert reader.readline().strip().endswith('"y"}')
+    assert reader.idle

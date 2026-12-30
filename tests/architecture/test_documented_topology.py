@@ -505,9 +505,17 @@ def test_fourteen_views_enforce_code_truth_and_safety_invariants():
         'artifact-stage',
         'JADX',
         'DiagnosisReadModel',
+        'serve-time',
         'suggested_reply',
         'Version Match',
         'AI Execution Ledger',
+        'GatewayResponse',
+        'status_snapshot',
+        'adb-hub',
+        'PlanSchedule',
+        'RetryPolicy',
+        'test_result_failures_suite.html',
+        'fuse_rankings',
     )
     for term in required_terms:
         assert term in data, f'missing architectural invariant: {term}'
@@ -519,6 +527,8 @@ def test_fourteen_views_enforce_code_truth_and_safety_invariants():
         '一键关联或草拟 Redmine 缺陷单',
         '首台验证失败时暂停扩散',
         '对称加密落库存储',
+        'Cron 夜间',
+        '写入 DiagnosisReadModel',
     )
     for claim in forbidden_claims:
         assert claim not in data, f'forbidden fabricated claim present: {claim}'

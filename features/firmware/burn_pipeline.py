@@ -153,7 +153,7 @@ async def stage_firmware_source(
             )
 
     if local_firmware_path:
-        file_size = os.path.getsize(local_firmware_path)
+        file_size = await api.run_owned_thread(os.path.getsize, local_firmware_path)
         if file_size <= 0:
             return (
                 firmware_name,

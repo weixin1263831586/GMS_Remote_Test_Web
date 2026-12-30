@@ -27,6 +27,12 @@ from foundation.devices.action_spec import (
     wifi_connect_shell_command,
     wifi_connection_verified,
 )
+from foundation.devices.adb_probe import (
+    remember_adb_probes as _remember_adb_probes,
+)
+from foundation.devices.adb_probe import (
+    remembered_adb_probes as _remembered_adb_probes,
+)
 from foundation.devices.fastboot_workflow import (
     FastbootPreparationError,
     FastbootPreparer,
@@ -42,10 +48,6 @@ from foundation.devices.firmware_flash_policy import (
     format_rockusb_loader_listing_error,
     parse_rockusb_ld_count,
     resolve_rockusb_target_location,
-)
-from foundation.devices.adb_probe import (
-    remember_adb_probes as _remember_adb_probes,
-    remembered_adb_probes as _remembered_adb_probes,
 )
 from foundation.devices.usb_classification import probe_sysfs_usb_devices
 from foundation.media.native_tools import resolve_native_tool

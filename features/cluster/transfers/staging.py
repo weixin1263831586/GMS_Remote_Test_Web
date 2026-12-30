@@ -27,7 +27,6 @@ from fastapi.responses import FileResponse
 
 from features.auth import (
     CurrentUser,
-    get_authenticated_user,
     machine_has_permission,
     principal_actor_id,
     principal_owner_id,
@@ -691,10 +690,13 @@ async def _stage_gsi_from_controller_files(
                 continue
             if any(item["kind"] == kind for item in files):
                 raise ApiError.conflict(f"duplicate {kind} image source")
-            source = Path(path_text).expanduser().resolve()
-            if not source.is_file():
-                raise ApiError.malformed_request(f"file not found on Controller: {path_text}")
-            files.append(_copy_controller_file_into(source, directory / f"{kind}.img", limit))
+            def _stage_controller_path(src_text: str, dst_path: Path) -> dict:
+                source = Path(src_text).expanduser().resolve()
+                if not source.is_file():
+                    raise ApiError.malformed_request(f"file not found on Controller: {src_text}")
+                return _copy_controller_file_into(source, dst_path, limit)
+
+            files.append(await asyncio.to_thread(_stage_controller_path, path_text, directory / f"{kind}.img"))
         command = service().repository.create_command({
             "worker_id": worker_id,
             "command_type": "flash_gsi",

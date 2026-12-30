@@ -34,7 +34,7 @@ _STUB_ADB = '/under-test/platform-tools/adb'
 
 
 def _patch_local_host(monkeypatch, *, suppressed: bool):
-    monkeypatch.setattr(manager_module, "is_local_host", lambda _host: True)
+    monkeypatch.setattr(manager_module, "is_local_execution_channel", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(manager_module, "has_blocked_adb_process", lambda: False)
     monkeypatch.setattr(manager_module, "local_adb_suppressed", lambda: suppressed)
     # 本机扫描在执行命令前先解析 adb 路径；CI 主机可能没有 adb，解析失败会被

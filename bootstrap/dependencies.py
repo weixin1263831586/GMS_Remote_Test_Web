@@ -14,9 +14,6 @@ from features.redmine import (
     configure_agent_factories,
     get_redmine_config_for_request,
 )
-from features.redmine.agent import RedmineAgent
-from features.redmine.repository import RedmineAgentDB
-from features.redmine.service import RedmineService
 from features.reports import ReportAnalyzer, ReportFailureAnalyzer
 from features.sdk import search_indexed_source
 from foundation.ai import ModelGateway, get_model_gateway
@@ -228,12 +225,11 @@ def _wire_cross_feature_services(runtime_settings: RuntimeSettings = settings) -
     from features.ops import register_ops_ports
 
     register_ops_ports()
-    # 固件暂存（gms_firmware_uploads）不在通用上传临时根内，其回收策略
-    # （重试窗口、进行中的烧写/merge 锁）属于 firmware 自身；无人值守清扫
-    # 通过 port 触发，避免 ops 直接遍历另一个 feature 的暂存布局。
-    from features.firmware import register_firmware_ports
+    # 全平台统一传输库（data/transfers/）由 bootstrap/lifecycle.py 接入 ops 清扫，
+    # 不再挂在单个 firmware 业务域下。
+    from bootstrap.lifecycle import register_transfer_store_janitor
 
-    register_firmware_ports()
+    register_transfer_store_janitor()
     # 依赖倒置：磁盘卫生需要"非终态 run 集合"保护暂存固件（fail-closed），
     # automation 经 foundation.ports.automation 反向提供，避免 ops→automation
     # 内部模块直连闭合跨 feature 依赖。

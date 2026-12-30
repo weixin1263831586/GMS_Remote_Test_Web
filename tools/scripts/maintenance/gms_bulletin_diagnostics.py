@@ -7,16 +7,21 @@ document headings or other restricted source material to public CI artifacts.
 import argparse
 import json
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from lxml import html
 
-from foundation.storage.database import connect_readonly
 
-from .fetching import build_session, fetch_html
-from .parsers.critical import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _common import find_repo_root
+
+
+sys.path.insert(0, str(find_repo_root()))
+from features.gms.fetching import build_session, fetch_html
+from features.gms.parsers.critical import (
     _cf_category,
     _cf_category_blocks,
     _cf_content_root,
@@ -29,9 +34,10 @@ from .parsers.critical import (
     _cf_toc_headings,
     _cf_toc_patch_ids,
 )
-from .parsing import text_content
-from .repository import DB_PATH
-from .sources import SOURCES
+from features.gms.parsing import text_content
+from features.gms.repository import DB_PATH
+from features.gms.sources import SOURCES
+from foundation.storage.database import connect_readonly
 
 
 def describe(doc, url, *, show_labels=False):

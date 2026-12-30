@@ -92,8 +92,10 @@ function transferHttpError(status, result) {
     }
     const error = new Error(message);
     error.status = status;
+    const details = result && result.details;
     error.elevationRequired = Boolean(
-        detail && typeof detail === 'object' && detail.elevation_required
+        (detail && typeof detail === 'object' && detail.elevation_required)
+        || (details && typeof details === 'object' && details.elevation_required)
     );
     return error;
 }
@@ -108,7 +110,7 @@ async function parseErrorResponse(resp) {
     return transferHttpError(resp.status, payload);
 }
 
-// 与后端 foundation/uploads.py 保持一致的统一分片策略（32 MiB / 4 并发）。
+// 与后端 foundation/transfer/uploads.py 保持一致的统一分片策略（32 MiB / 4 并发）。
 export const DEFAULT_CHUNK_SIZE_BYTES = 32 * 1024 * 1024;
 export const DEFAULT_CHUNK_CONCURRENCY = 4;
 

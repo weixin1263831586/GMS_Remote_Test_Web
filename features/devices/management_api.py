@@ -10,7 +10,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from features.auth import CurrentUser, require_authenticated_user_when_auth_required
-from foundation.net.networking import is_local_host
+from foundation.devices.execution_channel import is_local_execution_channel
 from foundation.proc.command_result import CommandResult
 from foundation.ssh_runtime.connection import acquire_ssh_async
 from foundation.web.error_model import ApiError, record_internal_error
@@ -69,7 +69,7 @@ def _source_host_token(source: str) -> str:
 def _active_usbip_source_hosts(config: dict[str, Any]) -> set[str] | None:
     command = USBIP_PORT_COMMAND
     try:
-        if is_local_host(runtime.config_manager.get_ubuntu_host(config)):
+        if is_local_execution_channel(runtime.config_manager.get_ubuntu_host(config)):
             result = runtime.run_local_shell_command(command, 10)
         else:
             with SSHConnection(config) as ssh:
@@ -527,7 +527,7 @@ async def devices_management(request: Request, force_refresh: bool = False):
         config = runtime.config_manager.load_config()
         # locked_by_self 比较资源所有者，不比较 Agent 的 actor id。
         client_id = device_fencing_owner_id(request)
-        if is_local_host(runtime.config_manager.get_ubuntu_host(config)):
+        if is_local_execution_channel(runtime.config_manager.get_ubuntu_host(config)):
             inventory = (
                 None
                 if force_refresh

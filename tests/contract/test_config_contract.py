@@ -114,7 +114,7 @@ class ConfigPathContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             path = owner_config_path(root, "gerrit", "../../etc")
-            self.assertEqual(path.parent.name, "______etc")
+            self.assertRegex(path.parent.name, r"^etc_[0-9a-f]{12}$")
             self.assertEqual(path.parent.parent.name, "by_user")
 
 

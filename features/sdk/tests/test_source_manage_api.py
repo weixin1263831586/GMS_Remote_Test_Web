@@ -249,6 +249,42 @@ class ManageApiGuardTests(_ManageApiHarness):
             ).status_code,
             403,
         )
+        # 3. 即使提供显式口令，非 build_servers.json 白名单主机也需管理员提权（防内网 SSH SSRF）
+        self.assertEqual(
+            self.client.post(
+                "/api/sdk/manage/discover",
+                json={"target": "alice@10.99.99.99:22", "password": "alice-own-password"},
+                headers=headers,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/sdk/manage/probe",
+                json={
+                    "provider": "ssh_git",
+                    "target": "alice@10.99.99.99:22",
+                    "password": "alice-own-password",
+                    "repo_root": "/sdk",
+                },
+                headers=headers,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/sdk/manage/sources",
+                json={
+                    "provider": "ssh_git",
+                    "source_id": "unlisted-host",
+                    "target": "alice@10.99.99.99:22",
+                    "password": "alice-own-password",
+                    "repo_root": "/sdk",
+                },
+                headers=headers,
+            ).status_code,
+            403,
+        )
 
     def test_agent_token_cannot_update_or_delete(self):
         self.store.add(source_id="a16", repo_root="/sdk",

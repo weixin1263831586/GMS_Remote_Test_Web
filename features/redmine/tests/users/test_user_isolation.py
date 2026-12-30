@@ -117,7 +117,6 @@ class RedmineUserIsolationTests(unittest.TestCase):
             import features.redmine.users as redmine_users
             fake_settings = type("S", (), {"project_root": root, "data_root": root})()
             with (
-                patch.object(redmine_api, "settings", fake_settings),
                 patch.object(redmine_users, "settings", fake_settings),
                 patch.object(owner_services, "config_manager", ConfigFactory()),
                 patch.object(owner_services, "owner_db_path", lambda owner: root / owner / "redmine.sqlite3"),

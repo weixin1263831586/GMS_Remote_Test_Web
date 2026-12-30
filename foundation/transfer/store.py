@@ -11,6 +11,7 @@ Worker cluster transfers, and external SSH/HTTP artifact ingestion:
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -26,14 +27,25 @@ from typing import Any
 
 from foundation.config.private import atomic_write_json
 from foundation.storage.files import sha256_file
+from foundation.storage.store_registry import process_store_registry
 from foundation.transfer.uploads import DEFAULT_FIRMWARE_CHUNK_BYTES, upload_temp_root
 
 
 MAX_TRANSFER_BYTES = 32 * 1024 * 1024 * 1024  # 32 GiB
 MAX_TRANSFER_PART_BYTES = 128 * 1024 * 1024  # 128 MiB
 DEFAULT_TRANSFER_TTL_SECONDS = 24 * 3600
+DEFAULT_MIN_FREE_DISK_BYTES = 64 * 1024 * 1024  # 64 MiB safety headroom
+DEFAULT_MAX_ACTIVE_SESSIONS_PER_OWNER = 32
 _TRANSFER_ID_RE = re.compile(r"^tr-[a-f0-9]{32}$")
 _SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
+
+
+class TransferInsufficientStorageError(OSError):
+    """Raised when disk free space is below the required transfer watermark."""
+
+
+class TransferQuotaExceededError(RuntimeError):
+    """Raised when an owner exceeds the concurrent uploading session quota."""
 
 
 @dataclass(frozen=True)
@@ -117,13 +129,21 @@ def _validate_sha256(value: str) -> str:
 class TransferStore:
     """Single bottom-layer transfer session store and CAS blob pool."""
 
-    def __init__(self, root: Path | None = None) -> None:
+    def __init__(
+        self,
+        root: Path | None = None,
+        *,
+        min_free_bytes: int = DEFAULT_MIN_FREE_DISK_BYTES,
+        max_active_sessions_per_owner: int = DEFAULT_MAX_ACTIVE_SESSIONS_PER_OWNER,
+    ) -> None:
         base = Path(root) if root is not None else Path(upload_temp_root("gms_transfers"))
         self.root = base.resolve()
         self.sessions_dir = self.root / "sessions"
         self.blobs_dir = self.root / "blobs"
         self.sessions_dir.mkdir(parents=True, exist_ok=True)
         self.blobs_dir.mkdir(parents=True, exist_ok=True)
+        self._min_free_bytes = max(0, int(min_free_bytes))
+        self._max_active_sessions_per_owner = max(1, int(max_active_sessions_per_owner))
         self._locks_guard = threading.Lock()
         self._session_locks: dict[str, threading.Lock] = {}
 
@@ -219,6 +239,42 @@ class TransferStore:
                 return True
         return False
 
+    def _count_active_uploading_sessions(
+        self,
+        owner_id: str,
+        *,
+        max_age_seconds: int = DEFAULT_TRANSFER_TTL_SECONDS,
+    ) -> int:
+        """Count non-expired uploading sessions currently held by ``owner_id``."""
+        if not owner_id or not self.sessions_dir.is_dir():
+            return 0
+        cutoff = time.time() - max(60, int(max_age_seconds))
+        active = 0
+        for entry in self.sessions_dir.iterdir():
+            if not entry.is_dir():
+                continue
+            meta = self._read_meta(entry.name)
+            if meta is None or meta.get("status") != "uploading":
+                continue
+            if meta.get("owner_id") != owner_id:
+                continue
+            if float(meta.get("updated_at") or 0.0) < cutoff:
+                continue
+            active += 1
+        return active
+
+    def _check_disk_watermark(self, required_bytes: int) -> None:
+        """Reject new upload allocations when available disk space is below watermark."""
+        needed = max(0, int(required_bytes)) + self._min_free_bytes
+        if needed <= 0:
+            return
+        free = shutil.disk_usage(self.root).free
+        if free < needed:
+            raise TransferInsufficientStorageError(
+                errno.ENOSPC,
+                f"Insufficient disk space for transfer ({free} bytes free, need {needed} bytes)",
+            )
+
     def create_or_resume(
         self,
         *,
@@ -292,6 +348,20 @@ class TransferStore:
                     }
                     self._write_meta(tid, meta)
                     return self._to_session(meta)
+
+            active = self._count_active_uploading_sessions(owner_id)
+            if active >= self._max_active_sessions_per_owner:
+                with contextlib.suppress(OSError):
+                    session_dir.rmdir()
+                raise TransferQuotaExceededError(
+                    f"Too many concurrent upload sessions for owner (limit={self._max_active_sessions_per_owner})"
+                )
+            try:
+                self._check_disk_watermark(total)
+            except TransferInsufficientStorageError:
+                with contextlib.suppress(OSError):
+                    session_dir.rmdir()
+                raise
 
             part_path = self._part_path(tid)
             fd = os.open(part_path, os.O_RDWR | os.O_CREAT, 0o600)
@@ -504,8 +574,10 @@ class TransferStore:
             target_blob = self.blob_path(actual_sha)
             target_blob.parent.mkdir(parents=True, exist_ok=True)
             if target_blob.is_file():
-                # Identical blob already present — drop duplicate part file.
+                # Identical blob already present — refresh mtime so concurrent GC
+                # does not sweep it, then drop duplicate part file.
                 with contextlib.suppress(OSError):
+                    os.utime(target_blob, None)
                     part_path.unlink(missing_ok=True)
             else:
                 os.replace(part_path, target_blob)
@@ -746,16 +818,14 @@ class TransferStore:
         return self.sweep_stale_detailed(max_age_seconds, dry_run=False)["removed"]
 
 
-_DEFAULT_STORE_LOCK = threading.Lock()
-_DEFAULT_STORE: TransferStore | None = None
+_DEFAULT_STORE_HOLDER = process_store_registry.register(
+    "foundation.transfer.store",
+    TransferStore,
+)
 
 
 def get_transfer_store(root: Path | None = None) -> TransferStore:
     """Return the process-wide unified TransferStore singleton."""
-    global _DEFAULT_STORE
     if root is not None:
         return TransferStore(root)
-    with _DEFAULT_STORE_LOCK:
-        if _DEFAULT_STORE is None:
-            _DEFAULT_STORE = TransferStore()
-        return _DEFAULT_STORE
+    return _DEFAULT_STORE_HOLDER.get()

@@ -18,12 +18,13 @@ from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
 
 from features.auth import CurrentUser, require_role
 from foundation.auth import AGENT_ROLE, same_origin
 from foundation.media.product import APPLICATION_VERSION
+from foundation.web.error_model import ApiError
 
 from .catalog import (
     DEFAULT_PROTOCOL_VERSION,
@@ -575,7 +576,7 @@ async def get_mcp_client_config(
 ) -> dict[str, Any]:
     """Return ready-to-paste Streamable HTTP MCP configs for supported Agents."""
     if principal.role == "worker_service":
-        raise HTTPException(status_code=403, detail="Worker service accounts cannot query MCP client config")
+        return ApiError.forbidden("Worker service accounts cannot query MCP client config").to_response()
     try:
         config = build_client_config(
             str(request.base_url).rstrip("/"),
@@ -585,5 +586,5 @@ async def get_mcp_client_config(
             token_env=token_env,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return ApiError.malformed_request(str(exc)).to_response()
     return {"success": True, "data": config}

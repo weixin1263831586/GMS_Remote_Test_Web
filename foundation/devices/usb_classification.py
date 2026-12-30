@@ -13,15 +13,15 @@ from __future__ import annotations
 import logging
 import re
 import shutil
-import subprocess
 import threading
-import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from foundation.devices.firmware_flash_policy import parse_rockusb_ld_devices
+from foundation.proc.processes import run_local_command
+from foundation.storage.cache import TTLCache
 
 
 logger = logging.getLogger(__name__)
@@ -102,10 +102,11 @@ _PROTOCOL_STATE_ALIASES: dict[str, str] = {
     "disconnected": PROTOCOL_STATE_DISCONNECTED,
 }
 
-_MASKROM_CACHE_LOCK = threading.Lock()
-_MASKROM_CACHE_TS = 0.0
-_MASKROM_CACHE_ENTRIES: list[dict[str, str]] = []
 _MASKROM_CACHE_TTL_SECONDS = 10.0
+_MASKROM_CACHE: TTLCache[str, list[dict[str, str]]] = TTLCache(
+    3600.0, max_entries=1, retain_expired=True
+)
+_ROCKUSB_FLASH_LOCK = threading.Lock()
 _ACTIVE_ROCKUSB_FLASH_COUNT = 0
 
 
@@ -124,7 +125,7 @@ def normalize_protocol_state(state: str | None) -> str:
 
 def is_rockusb_flash_active() -> bool:
     """Return True while any in-process RockUSB ``upgrade_tool`` flash is active."""
-    with _MASKROM_CACHE_LOCK:
+    with _ROCKUSB_FLASH_LOCK:
         return _ACTIVE_ROCKUSB_FLASH_COUNT > 0
 
 
@@ -132,12 +133,12 @@ def is_rockusb_flash_active() -> bool:
 def rockusb_flash_guard() -> Iterator[None]:
     """Suppress periodic ``upgrade_tool ld`` MaskROM probing while flashing."""
     global _ACTIVE_ROCKUSB_FLASH_COUNT
-    with _MASKROM_CACHE_LOCK:
+    with _ROCKUSB_FLASH_LOCK:
         _ACTIVE_ROCKUSB_FLASH_COUNT += 1
     try:
         yield
     finally:
-        with _MASKROM_CACHE_LOCK:
+        with _ROCKUSB_FLASH_LOCK:
             _ACTIVE_ROCKUSB_FLASH_COUNT = max(0, _ACTIVE_ROCKUSB_FLASH_COUNT - 1)
 
 
@@ -229,42 +230,29 @@ def probe_maskrom_upgrade_tool(
     device so normal hosts pay zero subprocess overhead. Skips spawning
     ``upgrade_tool ld`` while a RockUSB flash session holds ``rockusb_flash_guard()``.
     """
-    global _MASKROM_CACHE_TS, _MASKROM_CACHE_ENTRIES
-    now = time.monotonic()
-    with _MASKROM_CACHE_LOCK:
-        if _ACTIVE_ROCKUSB_FLASH_COUNT > 0:
-            return list(_MASKROM_CACHE_ENTRIES)
-        if now - _MASKROM_CACHE_TS < cache_ttl:
-            return list(_MASKROM_CACHE_ENTRIES)
+    if is_rockusb_flash_active():
+        return list(_MASKROM_CACHE.get("maskrom", [], allow_expired=True) or [])
+    cached = _MASKROM_CACHE.get("maskrom", max_age_seconds=max(0.0, cache_ttl))
+    if cached is not None:
+        return list(cached)
 
     binary = shutil.which("upgrade_tool")
     if not binary:
-        with _MASKROM_CACHE_LOCK:
-            _MASKROM_CACHE_TS = now
-            _MASKROM_CACHE_ENTRIES = []
+        _MASKROM_CACHE.set("maskrom", [])
         return []
 
     entries: list[dict[str, str]] = []
-    try:
-        completed = subprocess.run(
-            [binary, "ld"],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-        if completed.returncode == 0:
-            entries = [
-                item
-                for item in parse_rockusb_ld_devices(completed.stdout or "")
-                if item.get("mode") == "maskrom" and not item.get("serial")
-            ]
-    except (OSError, subprocess.SubprocessError):
-        logger.debug("upgrade_tool ld probe failed during MaskROM scan", exc_info=True)
+    completed = run_local_command([binary, "ld"], timeout=timeout)
+    if completed.ok:
+        entries = [
+            item
+            for item in parse_rockusb_ld_devices(completed.stdout or "")
+            if item.get("mode") == "maskrom" and not item.get("serial")
+        ]
+    elif completed.error:
+        logger.debug("upgrade_tool ld probe failed during MaskROM scan: %s", completed.error)
 
-    with _MASKROM_CACHE_LOCK:
-        _MASKROM_CACHE_TS = now
-        _MASKROM_CACHE_ENTRIES = list(entries)
+    _MASKROM_CACHE.set("maskrom", list(entries))
     return entries
 
 

@@ -9,6 +9,7 @@ from features.auth import CurrentUser
 from features.cluster import state_machine
 from features.cluster.repository import ClusterRepository
 from features.test_execution import status_api
+from foundation.devices.usb_monitor import HAS_PYUDEV, USBMonitor
 from tests.support.cluster_doubles import service_double
 
 
@@ -79,6 +80,29 @@ class TestStatusApiPolling(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(completed["logs"][0]["source"], "system")
 
         self.assertEqual(repository.owner_filters, ["alice"] * 5)
+
+    async def test_status_serializes_real_usb_monitor_fields(self):
+        monitor = USBMonitor(device_getter=lambda: {}, use_udev=False)
+        request = SimpleNamespace(
+            query_params={"logs": "false"},
+            state=SimpleNamespace(current_user=_agent_principal("alice")),
+        )
+        with (
+            patch.object(status_api.runtime.get_runtime(), "generate_help_or_continue", return_value=None),
+            patch.object(status_api, "get_usb_monitor", return_value=monitor),
+            patch("foundation.ports.cluster.get_cluster_service", return_value=service_double(repository=_FakeDurableRepository([]))),
+        ):
+            response = await status_api.get_status(request)
+            self.assertEqual(response.status_code, 200)
+            payload = json.loads(response.body)
+            self.assertEqual(
+                payload["usb_monitor"],
+                {
+                    "mode": monitor.mode,
+                    "running": monitor.is_running,
+                    "pyudev_available": HAS_PYUDEV,
+                },
+            )
 
 
 class _FakeDurableRepository:

@@ -23,6 +23,7 @@ from foundation.observability.timestamps import try_parse_utc, utc_iso, utc_now
 from foundation.proc.sync import hold_sync_lock, sync_lock_busy
 from foundation.storage.database import sqlite_transaction
 from foundation.storage.sqlite_store import SqliteStore
+from foundation.storage.store_registry import process_store_registry
 
 
 _METRICS_LOCK = threading.Lock()
@@ -168,18 +169,12 @@ class _PreflightIndexStore(SqliteStore):
         conn.executescript(_SCHEMA)
 
 
-_INDEX_STORE_LOCK = threading.Lock()
-_INDEX_STORES: dict[str, _PreflightIndexStore] = {}
+_INDEX_STORES = process_store_registry.register_keyed("features.sdk.preflight_index")
 
 
 def _get_index_store(path: Path) -> _PreflightIndexStore:
     key = str(path.resolve())
-    with _INDEX_STORE_LOCK:
-        store = _INDEX_STORES.get(key)
-        if store is None:
-            store = _PreflightIndexStore(path)
-            _INDEX_STORES[key] = store
-        return store
+    return _INDEX_STORES.get_or_create(key, lambda: _PreflightIndexStore(path))
 
 
 @contextmanager

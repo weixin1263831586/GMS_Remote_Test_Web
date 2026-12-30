@@ -23,6 +23,7 @@ from typing import Any
 from foundation.config.paths import sanitize_owner_id
 from foundation.observability.timestamps import register_sqlite_time_functions, utc_iso, utc_now
 from foundation.storage.sqlite_store import SqliteStore
+from foundation.storage.store_registry import process_store_registry
 from foundation.task_runtime.lifecycle import (
     TaskKindContract,
     TaskPhase,
@@ -1435,16 +1436,12 @@ class DailyBriefRepository(SqliteStore):
         return reconcile_task_outbox_conflict(self.db_path, seq=int(seq), expected_reason=reason)
 
 
-_REPO_LOCK = threading.Lock()
-_REPO_CACHE: dict[str, DailyBriefRepository] = {}
+_REPO_CACHE = process_store_registry.register_keyed(
+    "features.redmine.daily_brief.repository"
+)
 
 
 def owner_daily_brief_repository(owner_id: str) -> DailyBriefRepository:
     """按 owner 缓存 repository（数据落在 owner 隔离目录下）。"""
     key = canonical_owner_id(str(owner_id or "anonymous"))
-    with _REPO_LOCK:
-        repo = _REPO_CACHE.get(key)
-        if repo is None:
-            repo = DailyBriefRepository(owner_redmine_root(key))
-            _REPO_CACHE[key] = repo
-        return repo
+    return _REPO_CACHE.get_or_create(key, lambda: DailyBriefRepository(owner_redmine_root(key)))

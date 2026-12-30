@@ -280,7 +280,7 @@ def create_app(services: AppServices | None = None) -> FastAPI:
             allow_headers=['*'],
             expose_headers=['X-Request-ID', 'X-Trace-ID'],
         )
-    # 环境判断走 foundation.runtime_environment() 单一真值，与
+    # 环境判断走 foundation.config.runtime_env.runtime_environment() 单一真值，与
     # production_security 校验保持一致，杜绝“校验按生产、HTTP 层按开发”
     # 的 TrustedHosts 漂移。
     environment = runtime_environment()

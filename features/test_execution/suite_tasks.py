@@ -9,7 +9,6 @@ import logging
 import os
 import shutil
 import sqlite3
-import tempfile
 import time
 from typing import Any
 
@@ -56,6 +55,11 @@ from foundation.transfer.artifact_commit import (
     publish_file,
     reconcile_published_directory,
     reconcile_published_file,
+)
+from foundation.transfer.staging_registry import (
+    SUITE_STAGE_PREFIX,
+    create_staging_subdir,
+    is_managed_staging_subdir,
 )
 
 from . import runtime
@@ -125,6 +129,22 @@ class SuiteTaskStore(SqliteStore):
             """
         )
         connection.execute("BEGIN IMMEDIATE")
+        columns = {
+            str(row["name"])
+            for row in connection.execute("PRAGMA table_info(suite_tasks)").fetchall()
+        }
+        if "execution_generation" not in columns:
+            connection.execute(
+                "ALTER TABLE suite_tasks ADD COLUMN execution_generation INTEGER NOT NULL DEFAULT 1"
+            )
+        if "fence_token" not in columns:
+            connection.execute(
+                "ALTER TABLE suite_tasks ADD COLUMN fence_token TEXT NOT NULL DEFAULT ''"
+            )
+        if "recovery_executor_id" not in columns:
+            connection.execute(
+                "ALTER TABLE suite_tasks ADD COLUMN recovery_executor_id TEXT NOT NULL DEFAULT ''"
+            )
         ensure_task_outbox(connection)
 
     @staticmethod
@@ -711,22 +731,7 @@ def _single_suite_segment(name: str) -> bool:
 
 def _recorded_extract_stage(stage_dir: str, extract_dir: str) -> bool:
     """A stage path may be reconciled only when this task recorded it inside the extract root."""
-    if (
-        not stage_dir
-        or not extract_dir
-        or os.path.islink(stage_dir)
-        or os.path.islink(extract_dir)
-    ):
-        return False
-    stage_name = os.path.basename(os.path.normpath(stage_dir))
-    if not stage_name.startswith(".suite-stage-"):
-        return False
-    try:
-        root = os.path.realpath(extract_dir)
-        parent = os.path.realpath(os.path.dirname(os.path.normpath(stage_dir)))
-    except OSError:
-        return False
-    return os.path.isdir(root) and parent == root
+    return is_managed_staging_subdir(stage_dir, extract_dir, prefix=SUITE_STAGE_PREFIX)
 
 
 def restore_interrupted_extract(stage_dir: str, extract_dir: str, target_dir_name: str) -> str:
@@ -952,16 +957,20 @@ async def run_suite_download_task(task_id: str, url: str, archive_path: str, *, 
             # curl exit 63 means --max-filesize was exceeded; discard that
             # oversized partial. Network failures retain .part so the next
             # task can actually resume via -C -.
-            if process.returncode == 63 and os.path.exists(part_path):
-                with contextlib.suppress(OSError):
-                    os.remove(part_path)
+            def _handle_download_failure() -> bool:
+                if process.returncode == 63 and os.path.exists(part_path):
+                    with contextlib.suppress(OSError):
+                        os.remove(part_path)
+                return os.path.exists(part_path)
+
+            resumable = await asyncio.to_thread(_handle_download_failure)
             update_suite_task(
                 task_id,
                 generation=generation,
                 status="error",
                 progress=0,
                 error=f"Download failed (exit code {process.returncode})",
-                resumable=os.path.exists(part_path),
+                resumable=resumable,
             )
             return
 
@@ -977,12 +986,13 @@ async def run_suite_download_task(task_id: str, url: str, archive_path: str, *, 
                 await terminate_process_tree(process)
             finally:
                 await settle_reader_future(draining)
+        resumable = await asyncio.to_thread(os.path.exists, part_path)
         update_suite_task(
             task_id,
             generation=generation,
             status="recovering",
             message="Download paused during Controller shutdown",
-            resumable=os.path.exists(part_path),
+            resumable=resumable,
         )
         raise
     except Exception as e:
@@ -1029,19 +1039,23 @@ async def run_suite_extract_task(
 
     async def extract_and_settle():
         try:
-            if not _single_suite_segment(resolved_name) or os.path.islink(extract_dir):
-                publish(task_id, status="error", error="Suite extract directory is not available")
+            def _prepare_extract_dir() -> str | None:
+                if not _single_suite_segment(resolved_name) or os.path.islink(extract_dir):
+                    return "Suite extract directory is not available"
+                if not os.path.isdir(extract_dir):
+                    if os.path.lexists(extract_dir):
+                        return "Suite extract directory is not a directory"
+                    parent = os.path.dirname(os.path.abspath(extract_dir))
+                    if os.path.islink(parent) or not os.path.isdir(parent):
+                        return "Suite extract directory is not available"
+                    os.makedirs(extract_dir, mode=0o755)
+                return None
+
+            prep_error = await asyncio.to_thread(_prepare_extract_dir)
+            if prep_error:
+                publish(task_id, status="error", error=prep_error)
                 return
-            if not os.path.isdir(extract_dir):
-                if os.path.lexists(extract_dir):
-                    publish(task_id, status="error", error="Suite extract directory is not a directory")
-                    return
-                parent = os.path.dirname(os.path.abspath(extract_dir))
-                if os.path.islink(parent) or not os.path.isdir(parent):
-                    publish(task_id, status="error", error="Suite extract directory is not available")
-                    return
-                os.makedirs(extract_dir, mode=0o755)
-            staged_parent = tempfile.mkdtemp(prefix=".suite-stage-", dir=extract_dir)
+            staged_parent = create_staging_subdir(extract_dir, prefix=SUITE_STAGE_PREFIX)
             settled = True
             try:
                 recorded = publish(

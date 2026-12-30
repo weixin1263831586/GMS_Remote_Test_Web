@@ -56,7 +56,7 @@ def uploads(tmp_path, monkeypatch):
 
 
 def _create_completed_transfer(store: TransferStore, *, owner: str = "owner", filename: str = "test.bin", payload: bytes = b"ab") -> str:
-    principal = f"user:{owner}"
+    principal = f"owner:{owner}"
     session = store.create_or_resume(owner_id=principal, filename=filename, size_bytes=len(payload))
     store.write_part(session.transfer_id, 0, payload, owner_id=principal)
     store.complete(session.transfer_id, owner_id=principal)

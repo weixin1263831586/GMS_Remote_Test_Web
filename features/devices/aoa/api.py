@@ -684,17 +684,25 @@ async def deploy_calibration_app(request: Request, body: dict[str, Any]):
     device = str(body.get("device") or "").strip()
     if not worker_id or not device:
         raise ApiError.malformed_request("worker_id and device are required")
-    apk = Path(__file__).resolve().parents[3] / "dist" / "aoa-calibration-debug.apk"
-    if not apk.is_file():
+    def _read_apk() -> tuple[str, bytes] | None:
+        apk_path = Path(__file__).resolve().parents[3] / "dist" / "aoa-calibration-debug.apk"
+        if not apk_path.is_file():
+            return None
+        return apk_path.name, apk_path.read_bytes()
+
+    apk_info = await asyncio.to_thread(_read_apk)
+    if apk_info is None:
         raise ApiError.not_found(
             "dist/aoa-calibration-debug.apk 不存在；请先运行 "
             "tools/scripts/utilities/build_aoa_calibration.py 构建标定应用")
+    apk_name, apk_bytes = apk_info
+
     class _Upload:
-        filename = apk.name
+        filename = apk_name
         content_type = "application/vnd.android.package-archive"
 
         async def read(self):
-            return apk.read_bytes()
+            return apk_bytes
 
     payload = await deployment.prepare(request, worker_id, device, True, _Upload())
     return {"success": True, "deployment": payload}

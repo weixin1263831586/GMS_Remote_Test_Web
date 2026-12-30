@@ -591,6 +591,46 @@ class RegistryMergeTests(unittest.TestCase):
                     get_store("alice").path.as_posix(),
                 )
 
+    def test_non_admin_does_not_inherit_legacy_global_user_sources(self):
+        from foundation.config.paths import (
+            legacy_sdk_user_sources_path,
+            sdk_user_sources_path,
+        )
+
+        sp = self._sp
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy_path = legacy_sdk_user_sources_path(root)
+            legacy_store = UserSourceStore(legacy_path)
+            legacy_store.add(
+                source_id="legacy-local", provider="local_git", repo_root="/sdk/legacy-local"
+            )
+            legacy_store.add(
+                source_id="legacy-ssh",
+                provider="ssh_git",
+                repo_root="/sdk/legacy-ssh",
+                ssh_host="10.10.10.206",
+                ssh_username="admin",
+                ssh_password="admin-secret-password",
+            )
+
+            fake_settings = mock.Mock()
+            fake_settings.project_root = str(root)
+            with (
+                mock.patch("foundation.config.settings", fake_settings),
+                mock.patch("foundation.security.secrets.derive_application_key", return_value=b"test"),
+            ):
+                bob_store = sp.user_source_store("bob")
+                self.assertEqual(bob_store.path, sdk_user_sources_path(root, "bob"))
+                self.assertEqual(bob_store.list_sources(), [])
+                bob_store.add(
+                    source_id="bob-a17", provider="local_git", repo_root="/sdk/bob-a17"
+                )
+                self.assertEqual(
+                    [s["source_id"] for s in bob_store.list_sources()],
+                    ["bob-a17"],
+                )
+
     def test_per_owner_signed_tokens_registry_state_and_ssh_cache_isolation(self):
         from features.sdk.source_provider_contract import SourceProviderError, _make_signed_id
         from foundation.config.paths import sdk_user_sources_path
@@ -630,7 +670,7 @@ class RegistryMergeTests(unittest.TestCase):
                 prov_a = reg_a.get("shared-id")
                 prov_b = reg_b.get("shared-id")
 
-                # P1-2: 同名 source_id 下，Alice 签发的 result_id 在 Bob 注册表验签必须失败
+                # 同名 source_id 下，Alice 签发的 result_id 在 Bob 注册表验签必须失败
                 token_a = _make_signed_id(
                     {"source_id": "shared-id", "commit": "a" * 40, "path": "README.md"},
                     prov_a._secret,
@@ -639,7 +679,7 @@ class RegistryMergeTests(unittest.TestCase):
                     reg_b.read_signed(token_a)
                 self.assertEqual(ctx.exception.status_code, 422)
 
-                # P2-1: SSH 仓库发现磁盘缓存路径必须按 owner_id 隔离
+                # SSH 仓库发现磁盘缓存路径必须按 owner_id 隔离
                 self.assertEqual(prov_a.config.owner_id, "alice")
                 self.assertEqual(prov_b.config.owner_id, "bob")
                 self.assertNotEqual(prov_a._cache_path(), prov_b._cache_path())

@@ -4,7 +4,8 @@
 // 列表 = GET /api/sdk/sources（registry 全量，sdk.read）叠加
 // GET /api/sdk/manage/sources（用户注册源 + 每次刷新的远端路径校验，
 // human-only）。管理面（probe/添加/删除）走 /api/sdk/manage/*：
-// 读需登录人类，写需管理员提权（服务端 require_elevated_admin 强制）。
+// 读需登录人类；local_git、无口令托管源及非 build_servers.json 白名单主机需管理员提权，
+// 已登记编译机的个人显式口令 ssh_git 源按账号隔离管理。
 // repo_root 永不出现在只读列表里；SSH 口令任何响应都不回传。
 
 let agentSdkSourcesLoaded = false;

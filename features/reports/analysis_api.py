@@ -519,7 +519,7 @@ async def analyze_suite_log_dir(
     if err:
         return error_response(err, 400)
 
-    if not os.path.isdir(abs_path):
+    if not await asyncio.to_thread(os.path.isdir, abs_path):
         return error_response(
             "日志目录在 Web 服务器本地不可访问",
             400,
@@ -669,7 +669,7 @@ async def delete_report(
             return error_response("Report not found", 404)
 
         result_dir = report.get("result_dir")
-        if result_dir and os.path.exists(result_dir):
+        if result_dir and await asyncio.to_thread(os.path.exists, result_dir):
             if not _is_safe_report_delete_dir(result_dir):
                 logger.warning("[DELETE] Refusing unsafe report directory deletion")
                 return error_response("Unsafe report directory, refusing to delete files", 400)

@@ -27,11 +27,11 @@
 - Features may import `foundation/`. Foundation must never import features.
   Cross-feature calls use public exports from `features/<domain>/__init__.py`.
   Keep the graph acyclic, including deferred imports. For reverse dependencies
-  use narrow capabilities in `foundation/*_port.py` and inject the provider.
+  use narrow capabilities in `foundation/ports/*.py` and inject the provider.
   Keep repository internals and domain decisions with their owner.
-- Keep `features/retrieval/` independent of other features and bootstrap.
-  Use `features.kkagent` for the model gateway and `features.diagnosis` for
-  shared diagnosis orchestration. Revalidate evidence access and identity
+- Keep `foundation/retrieval/` independent of features and bootstrap.
+  Use `foundation.ai` (and the optional `features.kkagent` bridge) for the model
+  gateway and `foundation.diagnosis` for shared diagnosis orchestration. Revalidate evidence access and identity
   before reusing checkpoints. Assistant tools must preserve authorization
   and the public boundary even when resolving string references.
 - `worker/` runs independently of `features/`. Keep shared payload contracts
@@ -50,47 +50,47 @@
   caller, execution and audit. Preserve human-only checks, elevation, Agent
   scopes, Worker/device ACLs and ownership across HTTP, service and tool calls.
 - Preserve JSON envelopes and documented exit codes. New routes use
-  `foundation.error_model.ApiError` and its code table. Return `code` and
+  `foundation.web.error_model.ApiError` and its code table. Return `code` and
   actionable `next_actions`. Map upstream Worker/SSH failures to 502,
   unavailable dependencies to 503 and timeouts to 504. Reserve 500 for
   unexpected programming errors.
 - Resolve deployment config, secrets and runtime preferences with
-  `foundation.config_paths` (defaults under `configs/local/`, `configs/secrets/`
+  `foundation.config.paths` (defaults under `configs/local/`, `configs/secrets/`
   and the configured data root). Use `owner_config_path` for account secrets
   and reject missing owners. Read Controller and Worker `GMS_*` settings
-  through `foundation.runtime_env`. Use `foundation.timestamps` for aware UTC
-  and `foundation.cache.TTLCache` for in-memory TTLs.
-- Use `foundation.database` for SQLite connections. Keep migrations idempotent
+  through `foundation.config.runtime_env`. Use `foundation.observability.timestamps`
+  for aware UTC and `foundation.storage.cache.TTLCache` for in-memory TTLs.
+- Use `foundation.storage.database` for SQLite connections. Keep migrations idempotent
   across processes. Acquire `BEGIN IMMEDIATE` before inspecting and altering
   schema or use a process-safe versioned `PRAGMA user_version` migration.
-- Use the HTTP factories in `foundation.outbound` and `foundation.outbound_aiohttp`
+- Use the HTTP factories in `foundation.net.outbound` and `foundation.net.outbound_aiohttp`
   with the appropriate `TransportPolicy`. Preserve target validation, address
   pinning and redirect restrictions. Retry only replay-safe requests.
-- Use `foundation.processes` for subprocesses, `foundation.ssh_connection` for
-  SSH/SFTP acquisition and the audited `foundation.ssh_executor` for commands
-  (ADR 0004). Use argument vectors or validated templates. Never interpolate
+- Use `foundation.proc.processes` for subprocesses, `foundation.ssh_runtime.connection`
+  for SSH/SFTP acquisition and the audited `foundation.ssh_runtime.executor` for
+  commands (ADR 0004). Use argument vectors or validated templates. Never interpolate
   untrusted values into shell commands.
 
 ## Task execution and device ownership
 
 - Declare native transitions, phases and recovery in the feature's
   `TaskKindContract` and load its module in `bootstrap/task_kinds.py`.
-  Use `foundation.task_registry.TaskRegistry` for durable identity,
+  Use `foundation.task_runtime.registry.TaskRegistry` for durable identity,
   idempotency and execution generations.
-  Use `foundation.task_execution.OwnedExecution` for registry-owned attempts.
+  Use `foundation.task_runtime.execution.OwnedExecution` for registry-owned attempts.
 - Where the domain store owns the state machine, keep it the single writer.
-  Record its projection in the same transaction via the `foundation.task_mirror`
+  Record its projection in the same transaction via the `foundation.task_runtime.mirror`
   outbox and replay after commit. Keep domain leases distinct from registry
   generations. Recheck execution authority before side effects and final writes.
-- Reuse `foundation.tasks` for scheduling and lease renewal. Its
+- Reuse `foundation.task_runtime.tasks` for scheduling and lease renewal. Its
   `next_retry_at` helper calculates a deadline for replay-safe work. Persist
   the count and deadline with the task. Reconcile uncertain work from receipts.
-  Use `foundation.artifact_commit` for recoverable file or directory publication.
+  Use `foundation.transfer.artifact_commit` for recoverable file or directory publication.
 - Workers register, heartbeat, poll typed commands and ACK over authenticated
   HTTP(S) with a Worker Token and session/generation fencing (ADR 0001).
-  Resolve the local Worker via `foundation.cluster_port.get_local_worker_id()`.
+  Resolve the local Worker via `foundation.ports.cluster.get_local_worker_id()`.
   Preserve the selected Worker, physical device aliases and claim generation.
-- Use `foundation.device_claims` and `foundation.remote_execution` for device
+- Use `foundation.devices.claims` and `foundation.net.remote_execution` for device
   effects. Journal irreversible operations before dispatch. Cancellation,
   timeout, disconnect and restart alone cannot prove exit. Keep unresolved
   work fenced for reconciliation or `review_required`. Release only the
@@ -173,7 +173,7 @@
   For UI changes run syntax checks and relevant Playwright tests including
   repeated navigation. Ordinary readable text must remain natively selectable
   and copyable; only narrowly scoped interaction surfaces may suppress it.
-  Follow the selection contract in [UI standards](docs/ui-sizing.md), including
+  Follow the selection contract in [UI standards](docs/ui/sizing.md), including
   its architecture guard and real pointer-selection regression tests.
   Avoid repeating full suites after small edits.
 - Default pytest roots are `tests`, `features`, `foundation`, `bootstrap` and

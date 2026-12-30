@@ -65,7 +65,7 @@ def _trigger_for(settings: dict[str, Any], owner_id: str | None = None) -> WallC
 
 
 def _iter_scheduled_owners() -> list[str]:
-    """Return enabled non-admin accounts that have a configured Redmine base URL."""
+    """Return enabled accounts that have a configured Redmine base URL."""
     from features.auth import auth_service
 
     owners: list[str] = []
@@ -78,8 +78,6 @@ def _iter_scheduled_owners() -> list[str]:
         if not isinstance(entry, dict):
             continue
         if not entry.get("enabled", True):
-            continue
-        if str(entry.get("role") or "").strip() == "admin":
             continue
         owner_id = str(entry.get("id") or "").strip()
         if not owner_id:

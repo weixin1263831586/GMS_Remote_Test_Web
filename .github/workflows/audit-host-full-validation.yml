@@ -259,7 +259,7 @@ jobs:
           trap 'rm -rf -- "$scratch"' EXIT
           export GMS_DATA_ROOT="$scratch/data"
           python3 -m pytest -q -s \
-            features/knowledge/tests/test_web_sources.py features/knowledge/tests/test_web_sources_live.py \
+            features/knowledge/tests/test_web_sources.py \
             features/knowledge/tests/test_policy_imports.py \
             tests/unit/retrieval features/knowledge/tests/test_external_federation.py \
             features/knowledge/tests/test_cdd_semantic.py features/knowledge/tests/test_personal_semantic.py \

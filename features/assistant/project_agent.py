@@ -188,13 +188,41 @@ def _context(session: dict, observations: list, *, message: str = "") -> str:
 
 async def start_project_turn(session: dict, request, req) -> bool:
     """Return immediately; session polling observes the model's bounded tool loop."""
-    if env_get("GMS_ASSISTANT_KKAGENT_ENABLED", "1").lower() in {"0", "false", "off"}:
-        session["agent_backend"] = {"mode": "rules", "state": "disabled", "detail": "kkagent 已禁用，使用规则路由"}
+    backend_pref = env_get("GMS_ASSISTANT_BACKEND", "").strip().lower()
+    kkagent_enabled = env_get("GMS_ASSISTANT_KKAGENT_ENABLED", "1").lower() not in {"0", "false", "off"}
+    valid_backends = {"", "auto", "kkagent", "native", "rules"}
+    if backend_pref not in valid_backends:
+        session["agent_backend"] = {
+            "mode": "rules",
+            "state": "unavailable",
+            "detail": f"未知的 GMS_ASSISTANT_BACKEND 配置：{backend_pref}",
+        }
         return False
-    kkagent_ready = bool(kkagent_bridge.availability()["available"])
-    native_ready = not kkagent_ready and native_runtime.native_available()
+    # 兼容旧开关：未显式指定 GMS_ASSISTANT_BACKEND 时，KKAGENT_ENABLED=0 仍作为全局关闭模型驱动的快捷开关；
+    # 若需禁用 kkagent 并回落 native_ai，可显式设置 GMS_ASSISTANT_BACKEND=auto 或 native。
+    if backend_pref == "rules" or (not backend_pref and not kkagent_enabled):
+        session["agent_backend"] = {"mode": "rules", "state": "disabled", "detail": "模型驱动已禁用，使用规则路由"}
+        return False
+    kkagent_ready = (
+        backend_pref in {"", "auto", "kkagent"}
+        and kkagent_enabled
+        and bool(kkagent_bridge.availability()["available"])
+    )
+    native_ready = (
+        backend_pref in {"", "auto", "native"}
+        and not kkagent_ready
+        and native_runtime.native_available()
+    )
     if not kkagent_ready and not native_ready:
-        session["agent_backend"] = {"mode": "rules", "state": "unavailable", "detail": "kkagent 未安装"}
+        if backend_pref == "native":
+            detail = "本地模型不可用"
+        elif backend_pref == "auto" and not kkagent_enabled:
+            detail = "本地模型不可用（kkagent 已禁用）"
+        elif backend_pref == "kkagent" and not kkagent_enabled:
+            detail = "kkagent 已禁用"
+        else:
+            detail = "kkagent 未安装"
+        session["agent_backend"] = {"mode": "rules", "state": "unavailable", "detail": detail}
         return False
     backend_mode = "native_ai" if native_ready else "kkagent"
     infer_fn = native_runtime.run_native_turn if native_ready else kkagent_bridge.run_turn
@@ -237,7 +265,7 @@ async def start_project_turn(session: dict, request, req) -> bool:
             from foundation.web.error_model import record_internal_error
 
             record_internal_error(logger, "处理 Agent 指令", "project_agent.background")
-            session["agent_backend"] = {"mode": "kkagent", "state": "failed", "detail": "Agent 处理失败"}
+            session["agent_backend"] = {"mode": backend_mode, "state": "failed", "detail": "Agent 处理失败"}
             _append_message(session, "assistant", "Agent 本轮处理失败，请重试；未提交新的执行计划。")
         finally:
             finish_keyed_task(_project_tasks, sid, asyncio.current_task())

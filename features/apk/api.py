@@ -175,7 +175,7 @@ async def analyze_apk(task_id: str, request: Request):
     task_id = normalize_apk_task_id(task_id)
 
     apk_path = task['apk_path']
-    if not os.path.exists(apk_path):
+    if not await asyncio.to_thread(os.path.exists, apk_path):
         return ApiResponse.error('APK file not found, please re-upload', status_code=404)
 
     output_dir = safe_join(runtime.apk_upload_dir, task_id, 'jadx_output')
@@ -313,7 +313,7 @@ async def get_apk_source(
         return err
 
     sources_dir = safe_join(task.get('output_dir', ''), 'sources')
-    if not os.path.exists(sources_dir):
+    if not await asyncio.to_thread(os.path.exists, sources_dir):
         return ApiResponse.error('Source directory not found', status_code=404)
 
     if view:
@@ -321,9 +321,9 @@ async def get_apk_source(
             file_path = safe_join(sources_dir, path)
         except ValueError:
             return ApiResponse.error('Illegal path', status_code=400)
-        if not os.path.isfile(file_path):
+        if not await asyncio.to_thread(os.path.isfile, file_path):
             return ApiResponse.error('File not found', status_code=404)
-        file_size = os.path.getsize(file_path)
+        file_size = await asyncio.to_thread(os.path.getsize, file_path)
         if file_size > runtime.apk_max_source_file_size:
             return ApiResponse.error(
                 f'File too large ({file_size // 1024}KB), exceeds {runtime.apk_max_source_file_size // (1024 * 1024)}MB limit',
@@ -345,7 +345,7 @@ async def get_apk_source(
             target_dir = safe_join(sources_dir, path) if path else sources_dir
         except ValueError:
             return ApiResponse.error('Illegal path', status_code=400)
-        if not os.path.isdir(target_dir):
+        if not await asyncio.to_thread(os.path.isdir, target_dir):
             return ApiResponse.error('Directory not found', status_code=404)
 
         def _list_source_dir() -> list[dict[str, Any]]:
@@ -392,7 +392,7 @@ async def search_apk_source_files(
 
     limit = max(1, min(limit, 50))
     sources_dir = safe_join(task.get('output_dir', ''), 'sources')
-    if not os.path.exists(sources_dir):
+    if not await asyncio.to_thread(os.path.exists, sources_dir):
         return ApiResponse.error('Source directory not found', status_code=404)
 
     # 大型反编译源码树上的 os.walk 在事件循环内可达数百 ms~秒级，放线程池。
@@ -455,7 +455,7 @@ async def download_apk_source(task_id: str, request: Request):
         return err
 
     output_dir = task.get('output_dir', '')
-    if not os.path.exists(output_dir):
+    if not await asyncio.to_thread(os.path.exists, output_dir):
         return ApiResponse.error('Output directory not found', status_code=404)
 
     filename = (
@@ -657,7 +657,7 @@ async def apk_source_content_search(
     except ValueError as exc:
         return _source_error(str(exc), status_code=404)
     sources_dir = safe_join(str(task.get('output_dir') or ''), 'sources')
-    if not os.path.isdir(sources_dir):
+    if not await asyncio.to_thread(os.path.isdir, sources_dir):
         return _source_error('源码目录不存在', status_code=404)
 
     needle = q
@@ -792,7 +792,7 @@ async def apk_source_read(
     except ValueError as exc:
         return _source_error(str(exc), status_code=404)
     sources_dir = safe_join(str(task.get('output_dir') or ''), 'sources')
-    if not os.path.isdir(sources_dir):
+    if not await asyncio.to_thread(os.path.isdir, sources_dir):
         return _source_error('源码目录不存在', status_code=404)
     normalized = (path or '').replace('\\', '/').lstrip('/')
     if normalized.startswith('..') or '/../' in normalized or '\x00' in normalized:
@@ -801,7 +801,7 @@ async def apk_source_read(
         target = safe_join(sources_dir, normalized)
     except ValueError:
         return _source_error('非法路径', status_code=422)
-    if not os.path.isfile(target):
+    if not await asyncio.to_thread(os.path.isfile, target):
         return _source_error('文件不存在', status_code=404)
 
     if unit == 'bytes':
@@ -817,7 +817,7 @@ async def apk_source_read(
 
     max_file = int(runtime.apk_max_source_file_size or 0)
     try:
-        if max_file and os.path.getsize(target) > max_file:
+        if max_file and await asyncio.to_thread(os.path.getsize, target) > max_file:
             return _source_error(
                 f'文件超过读取上限 {max_file // (1024 * 1024)}MB；请用搜索定位后缩小范围',
                 status_code=413,

@@ -177,9 +177,9 @@ def _server_cache_dir() -> Path:
 
         return deployment_service.store().root / "scrcpy-server"
     except Exception:
-        # 单测/未装配 cluster port 时 data 根不可达：退回仓库 data/，
-        # 发行包仍只会在首次请求时下载到此缓存目录。
-        return Path(__file__).resolve().parents[2] / "data" / "scrcpy-server"
+        from foundation.config import settings
+
+        return settings.data_root / "scrcpy-server"
 
 
 def server_jar_path() -> Path:

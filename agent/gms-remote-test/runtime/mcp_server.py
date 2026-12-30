@@ -1676,12 +1676,41 @@ def handle(message: dict[str, Any]) -> None:
     )
 
 
+class _LineReader:
+    """Line reader that keeps pending bytes visible so exec never drops them."""
+
+    def __init__(self) -> None:
+        self._pending = b""
+        try:
+            self._fd = sys.stdin.fileno()
+        except (AttributeError, OSError, ValueError):
+            self._fd = None
+
+    @property
+    def idle(self) -> bool:
+        return not self._pending
+
+    def readline(self) -> str:
+        if self._fd is None:
+            return sys.stdin.readline()
+        while b"\n" not in self._pending:
+            chunk = os.read(self._fd, 65536)
+            if not chunk:
+                rest, self._pending = self._pending, b""
+                return rest.decode("utf-8", "replace")
+            self._pending += chunk
+        raw, _, self._pending = self._pending.partition(b"\n")
+        return (raw + b"\n").decode("utf-8", "replace")
+
+
 def main() -> None:
+    reader = _LineReader()
     while True:
-        # Follow an upgraded install BEFORE reading a line: exec in the
-        # idle gap so no buffered request is lost across the exec.
-        _follow_current_version()
-        line = sys.stdin.readline()
+        # Follow an upgraded install only when no request bytes are buffered
+        # in this process; pending data would be lost across the exec.
+        if reader.idle:
+            _follow_current_version()
+        line = reader.readline()
         if not line:
             break
         message = None

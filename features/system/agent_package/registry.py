@@ -41,7 +41,8 @@ from fastapi.responses import Response
 from features.system.agent_package.builder import build_package_bytes, payload_files, read_declared_version
 from foundation.config.paths import runtime_data_root
 from foundation.config.runtime_env import env_get
-from foundation.storage.database import connect_sqlite
+from foundation.storage.sqlite_store import SqliteStore
+from foundation.storage.store_registry import process_store_registry
 from foundation.web.error_model import ApiError, record_internal_error
 from foundation.web.responses import error_response
 
@@ -91,6 +92,19 @@ def _publication_ledger_path() -> Path:
     return runtime_data_root(PROJECT_ROOT) / "settings" / "agent-publications.sqlite3"
 
 
+class _PublicationLedgerStore(SqliteStore):
+    _REQUIRED_TABLES = frozenset({"publications"})
+
+    def _apply_schema(self, conn: sqlite3.Connection) -> None:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS publications "
+            "(version TEXT PRIMARY KEY, sha256 TEXT NOT NULL)"
+        )
+
+
+_LEDGER_STORES = process_store_registry.register_keyed("features.system.agent_package.publications")
+
+
 def _pin_publication(version: str, digest: str) -> None:
     """Atomically bind a version to its first digest across worker processes.
 
@@ -98,11 +112,11 @@ def _pin_publication(version: str, digest: str) -> None:
     Database errors propagate to the endpoint, which must fail closed.
     """
     path = _publication_ledger_path()
-    with connect_sqlite(path) as connection:
-        connection.execute(
-            "CREATE TABLE IF NOT EXISTS publications "
-            "(version TEXT PRIMARY KEY, sha256 TEXT NOT NULL)"
-        )
+    store = _LEDGER_STORES.get_or_create(
+        str(path.resolve()),
+        lambda: _PublicationLedgerStore(path),
+    )
+    with store.write_transaction() as connection:
         connection.execute(
             "INSERT INTO publications(version, sha256) VALUES (?, ?) "
             "ON CONFLICT(version) DO NOTHING",

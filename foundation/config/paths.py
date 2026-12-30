@@ -166,6 +166,11 @@ def ensure_owner_dir(directory: Path) -> Path:
     return directory
 
 
+def legacy_owner_sha256(owner_id: object) -> str:
+    """Return the legacy full SHA-256 hex key for read-only backward compatibility."""
+    return hashlib.sha256(str(owner_id or "").encode()).hexdigest()
+
+
 def owner_config_path(project_root: Path | str, feature: str, owner_id: str) -> Path:
     """按用户隔离的「配置/凭据」路径（ADR-0007）。
 
@@ -190,6 +195,11 @@ def automation_profiles_path(project_root: Path | str) -> Path:
 def build_servers_path(project_root: Path | str) -> Path:
     root = config_root(project_root)
     return root / "local/build_servers.json"
+
+
+def legacy_sdk_user_sources_path(project_root: Path | str) -> Path:
+    """升级前全局 SDK 源存储路径（仅作只读回退，不再写入）。"""
+    return config_root(project_root) / "secrets" / "sdk_sources" / "user_sources.json"
 
 
 def sdk_user_sources_path(project_root: Path | str, owner_id: str) -> Path:

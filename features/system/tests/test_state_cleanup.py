@@ -38,10 +38,12 @@ def test_idle_state_keeps_24_hour_threshold() -> None:
 
 def test_unparsable_last_seen_is_removed_and_logs_cleared() -> None:
     state = GlobalState()
-    state.user_states['broken'] = {'running': False, 'last_seen': 'not-a-date'}
-    state.test_logs['broken'] = [{'line': 1}]
+    state.user_states['broken'] = {
+        'running': False,
+        'last_seen': 'not-a-date',
+        'log_file': '/tmp/broken.log',
+    }
 
     state.cleanup_old_user_states()
 
     assert 'broken' not in state.user_states
-    assert 'broken' not in state.test_logs

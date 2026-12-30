@@ -201,7 +201,7 @@ class _StaticConfig:
 class RockusbManagerScanTests(unittest.TestCase):
     def _local_manager(self):
         manager = DeviceManager(config_manager=_StaticConfig())
-        enter = patch("features.devices.manager.is_local_host", return_value=True)
+        enter = patch("features.devices.manager.is_local_execution_channel", return_value=True)
         enter.start()
         self.addCleanup(enter.stop)
         return manager

@@ -43,7 +43,7 @@ _blocked_adb_cache_lock = threading.Lock()
 # Worker stores rich probe dicts; Controller stores/reads serial lists.
 _ADB_SNAPSHOT_LOCK = threading.Lock()
 _LAST_ADB_PROBES: dict[str, dict[str, Any]] = {}
-_LAST_LOCAL_ADB_SERIALS: list[str] = []
+_LAST_LOCAL_ADB_SERIALS: list[str] | None = None
 
 _ADB_LIVE_STATES = frozenset({"available", "offline", "unauthorized", "unresponsive"})
 
@@ -105,21 +105,23 @@ def local_adb_suppressed() -> bool:
 
 def remember_adb_probes(devices: list[dict[str, Any]]) -> None:
     """Record the latest successful Worker ADB probe snapshot."""
+    global _LAST_LOCAL_ADB_SERIALS
     with _ADB_SNAPSHOT_LOCK:
         _LAST_ADB_PROBES.clear()
         serials: list[str] = []
         for item in devices:
-            if item.get("transport") == "adb_proxy" or item.get("state") in _ADB_LIVE_STATES:
+            transport = item.get("transport") or "local_usb"
+            if transport == "adb_proxy" or item.get("state") in _ADB_LIVE_STATES:
                 serial = str(item["serial"])
                 _LAST_ADB_PROBES[serial] = {
                     "serial": serial,
-                    "transport": item.get("transport") or "local_usb",
+                    "transport": transport,
                     "state": item.get("state") or "available",
                     "properties": dict(item.get("properties") or {}),
                 }
-                if item.get("state") == "available":
+                if transport != "adb_proxy" and item.get("state") == "available":
                     serials.append(serial)
-        _LAST_LOCAL_ADB_SERIALS[:] = serials
+        _LAST_LOCAL_ADB_SERIALS = serials
 
 
 def remembered_adb_probes() -> list[dict[str, Any]]:
@@ -136,27 +138,28 @@ def remembered_adb_probes() -> list[dict[str, Any]]:
 
 def remember_local_adb_serials(serials: list[str]) -> None:
     """Record the latest successful local ``adb devices`` serial list."""
+    global _LAST_LOCAL_ADB_SERIALS
     with _ADB_SNAPSHOT_LOCK:
-        _LAST_LOCAL_ADB_SERIALS[:] = list(serials)
+        _LAST_LOCAL_ADB_SERIALS = list(serials)
 
 
 def remembered_local_adb_serials() -> list[str]:
     """Return the last successful local ``adb devices`` serial list."""
     with _ADB_SNAPSHOT_LOCK:
-        if _LAST_LOCAL_ADB_SERIALS:
+        if _LAST_LOCAL_ADB_SERIALS is not None:
             return list(_LAST_LOCAL_ADB_SERIALS)
         return [
             serial
             for serial, item in _LAST_ADB_PROBES.items()
-            if item.get("state") == "available"
+            if item.get("transport") != "adb_proxy" and item.get("state") == "available"
         ]
 
 
 def reset_adb_probe_state() -> None:
     """Reset in-memory probe caches (intended for unit tests)."""
-    global _blocked_adb_cache
+    global _blocked_adb_cache, _LAST_LOCAL_ADB_SERIALS
     with _blocked_adb_cache_lock:
         _blocked_adb_cache = (0.0, False)
     with _ADB_SNAPSHOT_LOCK:
         _LAST_ADB_PROBES.clear()
-        _LAST_LOCAL_ADB_SERIALS.clear()
+        _LAST_LOCAL_ADB_SERIALS = None

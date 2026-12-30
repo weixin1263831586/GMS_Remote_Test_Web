@@ -829,7 +829,10 @@ async def run_jadx_analysis(task_id: str, apk_path: str, output_dir: str, *, exe
                     if current and apk_execution(task_id, current) == execution:
                         current.update(persisted)
                     return
-            if os.path.lexists(backup_path(tmp_output)) or os.path.lexists(pending_path(tmp_output)):
+            has_unreconciled = await asyncio.to_thread(
+                lambda: os.path.lexists(backup_path(tmp_output)) or os.path.lexists(pending_path(tmp_output))
+            )
+            if has_unreconciled:
                 logger.error(
                     'APK publication left unreconciled backup for %s; retaining artifacts for recovery', task_id
                 )

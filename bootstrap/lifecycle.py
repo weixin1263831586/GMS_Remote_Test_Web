@@ -64,7 +64,7 @@ def initialize_runtime_data(services: AppServices) -> None:
         'config_explorer_cache', 'devices_console', 'gerrit', 'gerrit/by_user', 'knowledge',
         'knowledge/attachments', 'notes', 'notes/uploads', 'notifications',
         'redmine', 'redmine/attachments', 'redmine/by_user', 'redmine/docs',
-        'reports', 'secrets', 'test_execution', 'uploads', 'uploads/gms_uploads',
+        'reports', 'secrets', 'test_execution', 'transfers', 'uploads', 'uploads/gms_uploads',
         'user_prefs',
     ):
         (data_root / sub).mkdir(parents=True, exist_ok=True)
@@ -101,8 +101,38 @@ def initialize_runtime_data(services: AppServices) -> None:
     initialize_gms_update(data_root / 'gms_update.sqlite3')
 
 
+def _sweep_transfer_store(
+    *,
+    dry_run: bool = False,
+    max_age: int = 24 * 60 * 60,
+) -> dict[str, int]:
+    """Single transfer-store reclamation entry point shared by ops & periodic sweeps."""
+    from foundation.transfer import get_active_transfer_store
+
+    store = get_active_transfer_store()
+    if hasattr(store, "sweep_stale_detailed"):
+        stats = store.sweep_stale_detailed(max_age, dry_run=dry_run)
+        return {
+            "removed_sessions": int(stats.get("removed", 0)),
+            "freed_bytes": int(stats.get("freed_bytes", 0)),
+        }
+    if dry_run:
+        return {"removed_sessions": 0, "freed_bytes": 0}
+    removed = int(store.sweep_stale(max_age) or 0)
+    return {"removed_sessions": removed, "freed_bytes": 0}
+
+
+def register_transfer_store_janitor() -> None:
+    """Wire unified transfer store reclamation into the ops sweeper (ADR 0030)."""
+    from foundation.ports.ops import configure_upload_staging_janitor
+
+    configure_upload_staging_janitor(_sweep_transfer_store)
+
+
 def _register_default_staging_namespaces() -> None:
     """Register managed upload/staging namespaces for unified startup & periodic reconciliation."""
+    staging_namespace_registry.clear()
+
     def _reconcile_apk_uploads():
         from features.apk import runtime as apk_runtime
 
@@ -136,6 +166,14 @@ def _register_default_staging_namespaces() -> None:
         run_on_startup=True,
         run_periodically=True,
     )
+    def _reconcile_transfers():
+        return _sweep_transfer_store()
+
+    def _reconcile_cluster_artifact_uploads():
+        from features.cluster.artifacts_api import purge_orphan_artifact_uploads
+
+        return purge_orphan_artifact_uploads()
+
     staging_namespace_registry.register(
         "build_log_archives",
         relative_dir="build",
@@ -143,10 +181,26 @@ def _register_default_staging_namespaces() -> None:
         run_on_startup=False,
         run_periodically=True,
     )
+    staging_namespace_registry.register(
+        "transfers",
+        relative_dir="transfers",
+        reconciler=_reconcile_transfers,
+        run_on_startup=False,
+        run_periodically=True,
+    )
+    staging_namespace_registry.register(
+        "cluster_artifact_uploads",
+        relative_dir="cluster/artifact-uploads",
+        reconciler=_reconcile_cluster_artifact_uploads,
+        run_on_startup=False,
+        run_periodically=True,
+    )
 
 
 def _register_default_startup_reconcilers(diagnosis_repository: DiagnosisRepository) -> None:
     """Register domain startup interrupted-task reconcilers under one uniform loop."""
+    startup_reconciler_registry.clear()
+
     def _reconcile_cluster_local_actions():
         return get_cluster_service().repository.fail_stale_local_device_actions(max_age_seconds=0)
 
@@ -395,7 +449,7 @@ def _start_local_vnc():
     threading.Thread(target=_start, name="VNC-AutoStart", daemon=True).start()
 
 
-def _start_usb_monitor(app):
+def _start_usb_monitor(app, *, supervisor: BackgroundSupervisor | None = None):
     from foundation.devices.usb_classification import normalize_protocol_state
     from foundation.devices.usb_monitor import diff_device_snapshots
     from foundation.observability.events import EVENT_WORKER_DEVICES_CHANGED, event_bus
@@ -593,6 +647,8 @@ def _start_usb_monitor(app):
         finally:
             unsubscribe_worker_events()
 
+    if supervisor is not None:
+        return supervisor.spawn("usb_event_dispatcher", _dispatch_with_cleanup())
     return asyncio.create_task(_dispatch_with_cleanup())
 
 
@@ -677,7 +733,7 @@ def create_lifespan(services: AppServices):
             except Exception:
                 logger.exception('Failed to apply static routes')
             try:
-                usb_dispatch_task = _start_usb_monitor(app)
+                usb_dispatch_task = _start_usb_monitor(app, supervisor=bg_supervisor)
             except Exception:
                 logger.exception('Failed to start USB monitor')
                 usb_dispatch_task = None
@@ -739,9 +795,6 @@ def create_lifespan(services: AppServices):
                         asyncio.gather(*background_tasks, return_exceptions=True),
                     )
                 await _run_async_cleanup('periodic_tasks', bg_supervisor.shutdown())
-                if usb_dispatch_task:
-                    usb_dispatch_task.cancel()
-                    await _run_async_cleanup('usb_dispatch_task', usb_dispatch_task)
                 if automation_task:
                     from features.automation.worker import stop_automation_worker
 

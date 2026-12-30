@@ -54,7 +54,7 @@ async def scp_put_with_deadline(ssh, local_path: str, remote_path: str) -> None:
     cancel_event = threading.Event()
     loop = asyncio.get_running_loop()
     try:
-        local_size = os.path.getsize(local_path)
+        local_size = await asyncio.to_thread(os.path.getsize, local_path)
     except OSError:
         local_size = None
     try:
@@ -268,7 +268,7 @@ async def controller_firmware_for_source_flash(
     ``SFTP.put`` would open a same-named Controller file, or fail after USB
     ownership was already returned.
     """
-    if local_firmware_path and os.path.isfile(local_firmware_path):
+    if local_firmware_path and await asyncio.to_thread(os.path.isfile, local_firmware_path):
         return local_firmware_path, None
     descriptor, local_path = tempfile.mkstemp(
         prefix="gms-source-firmware-", suffix=".img",

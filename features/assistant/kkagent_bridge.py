@@ -20,13 +20,14 @@ import shutil
 import signal
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from typing import Any
 
 from features.kkagent import KKAGENT_BINARY, TURN_TIMEOUT_SECONDS, run_headless_turn
 from features.kkagent import child_env as _engine_child_env
 from foundation.agent_runtime.turn_contract import (
     AgentTurnResult as BridgeTurnResult,
+)
+from foundation.agent_runtime.turn_contract import (
     ModelHealthTracker,
 )
 

@@ -275,9 +275,30 @@
         if (button) button.textContent = state.enabled ? '⊞ 网格开' : '⊞ 网格关';
     }
 
+    function _readGridPref() {
+        try {
+            if (typeof window.gmsReadPrivateStorage === 'function') {
+                return window.gmsReadPrivateStorage(PREF_KEY);
+            }
+            return localStorage.getItem(PREF_KEY);
+        } catch (error) {
+            return null;
+        }
+    }
+
+    function _writeGridPref(val) {
+        try {
+            if (typeof window.gmsWritePrivateStorage === 'function') {
+                window.gmsWritePrivateStorage(PREF_KEY, val);
+                return;
+            }
+            localStorage.setItem(PREF_KEY, val);
+        } catch (error) { /* 隐私模式忽略 */ }
+    }
+
     function aoaToggleScreenGrid() {
         state.enabled = !state.enabled;
-        try { localStorage.setItem(PREF_KEY, state.enabled ? '1' : '0'); } catch (error) { /* 隐私模式忽略 */ }
+        _writeGridPref(state.enabled ? '1' : '0');
         syncButton();
         draw();
     }
@@ -290,19 +311,19 @@
             }
             return;
         }
-        try { state.enabled = localStorage.getItem(PREF_KEY) !== '0'; } catch (error) { state.enabled = true; }
+        state.enabled = _readGridPref() !== '0';
         syncButton();
         const stage = el('aoa-screen-stage');
         const canvas = el('aoa-screen-canvas');
         const image = el('aoa-screen-image');
         state.observer = window.GmsResources.document.resizeObserver(() => draw(), stage, canvas, image);
         window.GmsResources.listen(window, 'resize', draw);
-        stage.addEventListener('pointermove', event => {
+        window.GmsResources.listen(stage, 'pointermove', event => {
             if (!state.enabled) return;
             state.hover = aoaCoord(event);
             draw();
         });
-        stage.addEventListener('pointerleave', () => {
+        window.GmsResources.listen(stage, 'pointerleave', () => {
             if (!state.enabled && !state.calibrate) return;
             state.hover = null;
             draw();

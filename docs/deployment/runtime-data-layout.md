@@ -18,17 +18,18 @@
 | `GMS_TEST_LOG_ROOT` | `<data_root>/tmp/test-logs` | 人工保存的测试日志 |
 | `GMS_REPORT_TEMP_DIR` | `<data_root>/tmp/gms_report` | 报告解析 workspace |
 
-路径解析的唯一入口是 `foundation/config_paths.py`
+路径解析的唯一入口是 `foundation/config/paths.py`
 （`runtime_data_root` / `runtime_tmp_root` / `make_runtime_scratch_dir`）与
-`foundation/uploads.py::upload_temp_root`。业务代码不应再自行拼 `tempfile` 或
+`foundation/transfer/uploads.py::upload_temp_root`。业务代码不应再自行拼 `tempfile` 或
 `Path.home()`。
 
 ## data 目录分类
 
 | 路径 | 内容 | 回收时机 |
 | --- | --- | --- |
+| `transfers/{sessions,blobs}/` | 统一 CAS 大文件传输会话与只读 Blob 池（固件/APK/套件/终端/集群共用） | 每小时 `disk_hygiene` 过期清扫（24h 窗口） |
 | `uploads/gms_uploads/` | 终端/通用分片上传会话 | 每小时 `disk_hygiene` 过期清扫 |
-| `uploads/gms_firmware_uploads/` | 固件分片与 merged 镜像暂存 | 每小时 staging janitor（24h 窗口） |
+| `uploads/gms_firmware_uploads/` | 旧版固件分片残留暂存（向后兼容统计） | 每小时 staging janitor（24h 窗口） |
 | `apk_uploads/` | APK 原包与 JADX 反编译产物 | 按任务数配额淘汰（`APK_MAX_TASKS`） |
 | `automation/artifact-stage/` | 自动化暂存固件 | 非终态 run 受保护，需管理员显式清理 |
 | `cluster/{firmware,artifacts,artifact-uploads,transfers}/` | 集群测试产物与传输暂存 | 任务终态 ACK 后回收 |
@@ -82,14 +83,14 @@ Agent 发布身份账本记录版本与首次发布 SHA-256 的不可变绑定�
 
 ## 校验方式
 
-安全审计页面的磁盘清单（`GET /api/ops/disk`）按上表分类统计，未匹配到具体
+安全审计页面的磁盘清单（`GET /api/security-audit/disk-artifacts`）按上表分类统计，未匹配到具体
 分类的 data 内容会归入「Controller 其他数据」。确认所有落点都在 data 树内：
 
 ```bash
 PYTHONPATH=. python - <<'PY'
 from pathlib import Path
-from foundation.config_paths import runtime_data_root, runtime_tmp_root
-from foundation.uploads import upload_temp_root
+from foundation.config.paths import runtime_data_root, runtime_tmp_root
+from foundation.transfer.uploads import upload_temp_root
 from worker.config import _default_worker_data_root
 
 data = runtime_data_root('.').resolve()

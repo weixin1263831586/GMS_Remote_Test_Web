@@ -587,7 +587,7 @@ async def search_suite_files(
     if not trimmed_query:
         return ApiResponse.error("Search query cannot be empty", status_code=400)
 
-    if os.path.isdir(suite_root):
+    if await asyncio.to_thread(os.path.isdir, suite_root):
         items = await asyncio.to_thread(search_suite_files_local, suite_root, trimmed_query, limit)
         return ApiResponse.success({"suite_path": suite_path, "suite_root": suite_root, "query": query, "items": items, "count": len(items)})
 

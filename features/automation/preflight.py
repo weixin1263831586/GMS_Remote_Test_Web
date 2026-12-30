@@ -29,6 +29,7 @@ from foundation import config as _config
 from foundation.observability.timestamps import try_parse_utc, utc_iso, utc_now
 from foundation.storage.database import sqlite_transaction
 from foundation.storage.sqlite_store import SqliteStore
+from foundation.storage.store_registry import process_store_registry
 from foundation.task_runtime.lifecycle import TaskPhase
 from foundation.task_runtime.progress import TaskStageReporter, task_stage_snapshot
 from foundation.task_runtime.registry import (
@@ -99,18 +100,12 @@ class _PreflightDbStore(SqliteStore):
         conn.executescript(_SCHEMA)
 
 
-_PREFLIGHT_STORE_LOCK = threading.Lock()
-_PREFLIGHT_STORES: dict[str, _PreflightDbStore] = {}
+_PREFLIGHT_STORES = process_store_registry.register_keyed("features.automation.preflight")
 
 
 def _get_preflight_store(path: Path) -> _PreflightDbStore:
     key = str(path.resolve())
-    with _PREFLIGHT_STORE_LOCK:
-        store = _PREFLIGHT_STORES.get(key)
-        if store is None:
-            store = _PreflightDbStore(path)
-            _PREFLIGHT_STORES[key] = store
-        return store
+    return _PREFLIGHT_STORES.get_or_create(key, lambda: _PreflightDbStore(path))
 
 
 def _sanitized_plan(plan: Any) -> Any:

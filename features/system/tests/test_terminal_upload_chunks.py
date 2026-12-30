@@ -72,7 +72,7 @@ def test_rejects_missing_or_incomplete_transfer_session(terminal_client):
     missing = client.post("/api/terminal/push", data={"transfer_id": f"tr-{'a' * 32}", "path": "/tmp"})
     assert missing.status_code == 409
 
-    pending = store.create_or_resume(owner_id="user:admin", filename="firmware.img", size_bytes=4)
+    pending = store.create_or_resume(owner_id="owner:u-admin", filename="firmware.img", size_bytes=4)
     incomplete = client.post("/api/terminal/push", data={"transfer_id": pending.transfer_id, "path": "/tmp"})
     assert incomplete.status_code == 409
     assert pushed == []
@@ -80,9 +80,9 @@ def test_rejects_missing_or_incomplete_transfer_session(terminal_client):
 
 def test_completed_transfer_validates_filename_and_succeeds(terminal_client):
     client, store, pushed = terminal_client
-    session = store.create_or_resume(owner_id="user:admin", filename="firmware.img", size_bytes=4)
-    store.write_part(session.transfer_id, 0, b"abcd", owner_id="user:admin")
-    store.complete(session.transfer_id, owner_id="user:admin")
+    session = store.create_or_resume(owner_id="owner:u-admin", filename="firmware.img", size_bytes=4)
+    store.write_part(session.transfer_id, 0, b"abcd", owner_id="owner:u-admin")
+    store.complete(session.transfer_id, owner_id="owner:u-admin")
 
     bad_name = client.post(
         "/api/terminal/push",

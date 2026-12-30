@@ -37,13 +37,11 @@ from features.redmine.dashboard import (
 )
 from features.redmine.history_search import search_issue_history as _search_issue_history_service
 from features.redmine.owner_services import (
-    _USER_REDMINE_SERVICE_LOCK,
     _USER_REDMINE_SERVICES,
     get_redmine_service_for_owner,
 )
 from features.redmine.page import page_router
 from features.redmine.repository import (
-    RedmineAgentDB,
     display_names_from_mapping,
     find_user_mapping_for_names,
     load_redmine_user_map_for_owner,
@@ -52,7 +50,6 @@ from features.redmine.scheduler import get_scheduler_config
 from features.redmine.service import RedmineService
 from features.redmine.utils import attachment_content_disposition, sanitize_attachment_filename
 from features.users import owner_id_from_request
-from foundation.config import settings
 from foundation.storage.cache import TTLCache
 from foundation.web.error_model import ApiError, record_internal_error
 from foundation.web.responses import error_response
@@ -218,8 +215,7 @@ async def start_redmine_agent_sync(
 
 
 def _clear_user_redmine_service(owner_id: str) -> None:
-    with _USER_REDMINE_SERVICE_LOCK:
-        service = _USER_REDMINE_SERVICES.pop(owner_id, None)
+    service = _USER_REDMINE_SERVICES.pop(owner_id, None)
     if service is not None:
         try:
             service.task.cancel()

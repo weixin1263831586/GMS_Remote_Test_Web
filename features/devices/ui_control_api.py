@@ -23,7 +23,7 @@ from features.auth import (
     ensure_agent_device_allowed,
     require_permission_when_auth_required,
 )
-from foundation.net.networking import is_local_host
+from foundation.devices.execution_channel import is_local_execution_channel
 from foundation.proc.command_result import CommandResult
 from foundation.ssh_runtime.connection import open_sftp_channel
 from foundation.web.error_model import ApiError, record_internal_error
@@ -185,7 +185,7 @@ def _center_from_bounds(bounds: str):
 
 
 def _capture_screenshot_sync(config: dict, capture_cmd: str, remote_png: str) -> bytes:
-    if is_local_host(runtime.config_manager.get_ubuntu_host(config)):
+    if is_local_execution_channel(runtime.config_manager.get_ubuntu_host(config)):
         try:
             result = runtime.run_local_shell_command(capture_cmd, 30)
             if not result.ok or not os.path.exists(remote_png):
@@ -300,7 +300,7 @@ async def ui_layout(req: UiControlRequest, request: Request):
     cmd = f"{shlex.quote(android)} layout --device={shlex.quote(serial)} -p"
 
     try:
-        if is_local_host(runtime.config_manager.get_ubuntu_host(config)):
+        if is_local_execution_channel(runtime.config_manager.get_ubuntu_host(config)):
             try:
                 elements = await asyncio.wait_for(
                     asyncio.to_thread(_layout_with_uiautomator2_sync, serial),
@@ -403,7 +403,7 @@ async def ui_tap(req: UiTapRequest, request: Request):
     cmd = f"adb -s {shlex.quote(serial)} shell input tap {int(req.x)} {int(req.y)}"
 
     try:
-        if is_local_host(runtime.config_manager.get_ubuntu_host(config)):
+        if is_local_execution_channel(runtime.config_manager.get_ubuntu_host(config)):
             tap_result = await asyncio.to_thread(runtime.run_local_shell_command, cmd, 10)
             out, err, code = tap_result.stdout, tap_result.stderr, tap_result.code
         else:
