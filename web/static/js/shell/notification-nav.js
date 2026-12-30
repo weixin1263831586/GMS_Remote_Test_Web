@@ -27,7 +27,7 @@ function notificationDestination(item) {
     }
     if (category === 'report-analysis') return {kind: 'page', page: 'report-analysis'};
     if (category === 'report-download') return {kind: 'page', page: 'reports'};
-    if (automationRunId && (category === 'automation' || !jobId)) return {kind: 'workspace', page: 'automation', context: {
+    if (automationRunId && (category === 'automation' || !jobId || text('command_type') === 'start_test')) return {kind: 'workspace', page: 'automation', context: {
         automation_run_id: automationRunId, worker_id: workerId,
         cluster_job_id: jobId, attempt_id: attemptId, scope_mode: 'cluster'
     }};

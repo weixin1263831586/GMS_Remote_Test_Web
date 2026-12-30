@@ -337,6 +337,9 @@
     wires.setAttribute('height',height);
     wires.setAttribute('viewBox',[x,y,width,height].join(' '));
     canvas.style.zoom=String(scale);
+    const rowHeight=sideBySide&&heightRoom>0?Math.max(Math.ceil(height*scale)+2,Math.floor(heightRoom+2*pad)):0;
+    if(rowHeight>0)layout.style.setProperty('--scene-row-height',rowHeight+'px');
+    else layout.style.removeProperty('--scene-row-height');
   }
   function mounted() {
     mount();

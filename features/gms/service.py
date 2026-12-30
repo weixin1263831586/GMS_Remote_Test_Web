@@ -135,8 +135,12 @@ def execute_reserved(mode, keys, *, trigger='manual', cancel_event=None, descrip
     for source, fd in zip(sources, fds):
         argv.extend(['--source', source.key, '--sync-lock-fd', str(fd)])
     try:
+        # Manual scans default to auto-launching host Firefox on Partner auth failure
+        # ('1'), whereas scheduled scans stay non-interactive ('0'); explicit os.environ
+        # overrides take precedence via dict merge order.
+        auto_login_default = '1' if trigger == 'manual' else '0'
         command = run_local_command(argv, timeout=3600, cwd=str(settings.project_root),
-            env={**os.environ, 'GMS_PARTNER_ANDROID_AUTO_LOGIN': '0'},
+            env={'GMS_PARTNER_ANDROID_AUTO_LOGIN': auto_login_default, **os.environ},
             cancel_event=cancel_event, pass_fds=tuple(fds))
         run = get_run(run_id)
         if run['state'] == 'running':

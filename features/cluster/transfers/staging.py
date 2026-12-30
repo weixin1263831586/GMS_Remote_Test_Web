@@ -56,6 +56,7 @@ from .support import (
     _transfer_root,
     operation_claim_for_request,
     worker_device,
+    worker_devices,
 )
 
 
@@ -167,7 +168,7 @@ async def stage_worker_firmware(
         raise ApiError.conflict("集群 Worker 暂不支持擦除 Flash，请使用单台本地 USB 烧写入口") from exc
     _require_cluster_enabled(remote=worker_id != service().config.local_worker_id)
     _online_worker(worker_id)
-    device_id = worker_device(
+    device_ids = worker_devices(
         worker_id,
         devices,
         "firmware flashing",
@@ -177,7 +178,7 @@ async def stage_worker_firmware(
         allowed_states=("available", "rockusb-loader", "loader", "maskrom"),
     )
     recovery = freeze_firmware_recovery(
-        request, service().repository, worker_id, [device_id],
+        request, service().repository, worker_id, device_ids,
         aoa_profile_id, aoa_boot_wait_seconds)
     if automation_run_id:
         existing = service().repository.find_correlated_command(
@@ -228,7 +229,7 @@ async def stage_worker_firmware(
     claim_payload = operation_claim_for_request(
         request,
         worker_id,
-        device_id,
+        device_ids,
         stage_id,
         reservation_id=reservation_id,
     )
@@ -283,7 +284,7 @@ async def stage_worker_firmware(
                 "filename": filename,
                 "sha256": staged_sha256,
                 "size_bytes": total,
-                "devices": [device_id],
+                "devices": device_ids,
                 "reservation_id": reservation_id,
                 "automation_run_id": automation_run_id,
                 **({"aoa_firmware_sha256": aoa_firmware_sha256} if aoa_firmware_sha256 else {}),

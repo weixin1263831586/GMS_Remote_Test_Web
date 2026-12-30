@@ -341,7 +341,7 @@ function renderDepartmentOverdue(data) {
   const users = (data.users || []).slice().sort(function(a, b) {
     return String(a.name || '').localeCompare(String(b.name || ''), 'zh-Hans-CN-u-co-pinyin');
   });
-  const generatedAt = formatRedmineAnalysisTime(data.generated_at, 'minute') || '-';
+  const generatedAt = formatRedmineAnalysisTime(data.generated_at, 'minute') || '—';
   const profile = data.profile || {};
   const sd = data.stale_days || 20;
   window._departmentStaleDays = sd;
@@ -565,7 +565,7 @@ function renderProjectDashboard(data) {
     statsConfig.dashboard = Object.assign({}, statsConfig.dashboard || {}, {project_profiles: data.available_profiles});
   }
   window._projectUsers = data.assignees || [];
-  const generatedAt = formatRedmineAnalysisTime(data.generated_at, 'minute') || '-';
+  const generatedAt = formatRedmineAnalysisTime(data.generated_at, 'minute') || '—';
   const profileSelect = `<div class="select-with-add">
     <select id="projectProfileSelect" data-change="onProjectProfileChange" style="min-width:220px">${projectOptionsHtml(projectProfileId)}</select>
     <button class="select-add-btn" type="button" data-click="showAddProjectModal" title="添加项目">＋</button>

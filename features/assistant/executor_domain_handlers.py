@@ -738,6 +738,31 @@ class DomainQueryHandlersMixin:
             ],
         )
 
+    async def _query_test_preflight_check(self, session, request, params) -> ToolResult:
+        from features.assistant.preflight import run_test_preflight_check
+
+        return await run_test_preflight_check(self, session, request, params)
+
+    async def _query_automation_run_diagnose(self, session, request, params) -> ToolResult:
+        from features.assistant.execution_diagnosis import run_automation_diagnose_tool
+
+        return await run_automation_diagnose_tool(session, request, params)
+
+    async def _exec_automation_run_retry(self, session, request, params) -> ToolResult:
+        from features.assistant.run_actions import run_automation_retry_tool
+
+        return await run_automation_retry_tool(session, request, params)
+
+    async def _exec_automation_retry_failed_cases(self, session, request, params) -> ToolResult:
+        from features.assistant.run_actions import run_automation_retry_failed_cases_tool
+
+        return await run_automation_retry_failed_cases_tool(session, request, params)
+
+    async def _exec_device_prepare_screen(self, session, request, params) -> ToolResult:
+        from features.assistant.run_actions import run_device_prepare_screen_tool
+
+        return await run_device_prepare_screen_tool(self, session, request, params)
+
     def _resolve_preferences_owner(self, session: Any, request: Any) -> str:
         owner = owner_id_from_request(request)
         if not owner and isinstance(session, dict):

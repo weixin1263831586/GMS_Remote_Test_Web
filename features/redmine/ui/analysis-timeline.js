@@ -166,7 +166,7 @@ function analysisTimelineEventRow(event) {
     analysis_completed: '✓', analysis_failed: cancelled ? '■' : '✗' })[type] || '·';
   var time = formatRedmineAnalysisTime(event.created_at, 'time');
   var duration = type === 'tool_completed' && Number(event.duration_ms) > 0
-    ? '<span class="analysis-timeline-duration">' + (Math.round(Number(event.duration_ms) / 100) / 10) + 's</span>'
+    ? '<span class="analysis-timeline-duration">' + esc(formatLatencyMs(event.duration_ms)) + '</span>'
     : '';
   var parts = analysisTimelineEventText(event);
   return '<div class="analysis-timeline-item ' + cls + '">'

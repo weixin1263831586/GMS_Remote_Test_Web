@@ -30,8 +30,12 @@ class ListSuiteModulesTests(unittest.TestCase):
     def test_lists_dirs_and_config_files_deduped(self):
         with tempfile.TemporaryDirectory() as tmp:
             tools = _make_suite(tmp, ["CtsHardwareTestCases", "CtsNetTestCases"])
+            testcases = Path(tools).parent / "testcases"
+            (testcases / "GtsBetocqAqtTests").write_bytes(b"binary")
+            (testcases / "GtsBetocqAqtTests.configv2").write_text("<configuration/>", encoding="utf-8")
             modules = list_suite_modules(tools)
-            self.assertEqual(modules, ["CtsHardwareTestCases", "CtsNetTestCases"])
+            self.assertEqual(modules, ["CtsHardwareTestCases", "CtsNetTestCases", "GtsBetocqAqtTests"])
+            self.assertIsNone(validate_module_name("GtsBetocqAqtTests", tools))
 
     def test_missing_testcases_returns_empty(self):
         self.assertEqual(list_suite_modules("/nonexistent/tools"), [])
@@ -75,6 +79,14 @@ class DetectNoMatchedModulesTests(unittest.TestCase):
         self.assertIsNotNone(error)
         self.assertIn("module not found in suite", error)
         self.assertIn("android.hardware.cts", error)
+
+    def test_skips_no_matched_modules_when_non_tradefed_result_directory_exists(self):
+        stdout = (
+            "I/AtsSessionPlugin: Failed to create tradefed jobs due to skippable exception: "
+            "[No matched tradefed modules from the given modules: [GtsBetocqAqtTests]].\n"
+            "RESULT DIRECTORY            : /tmp/android-gts/results/2026.12.30_14.56.34\n"
+        )
+        self.assertIsNone(detect_no_matched_modules(stdout))
 
     def test_normal_stdout_returns_none(self):
         self.assertIsNone(detect_no_matched_modules("RESULT DIRECTORY: /tmp/x"))

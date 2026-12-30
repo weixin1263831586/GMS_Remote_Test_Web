@@ -151,8 +151,10 @@ function buildDeviceItemEl({
         ? `已被 ${lockedBy} 占用`
         : status === 'fastboot'
         ? 'Fastboot/Fastbootd 设备可用于 GSI 烧写和重启'
+        : status === 'maskrom'
+        ? 'MaskROM 烧写模式设备（空片/BootROM），可直接选中重新烧写固件'
         : status === 'loader'
-        ? 'Loader/MaskROM 烧写模式设备，可直接选中重新烧写固件'
+        ? 'Loader 烧写模式设备，可直接选中重新烧写固件'
         : status === 'usb_only'
         ? '仅检测到 USB 连接，ADB 未连接；USB-HID/AOA 能力待验证，可在 AOA 工作台探测'
         : status === 'unresponsive'
@@ -191,6 +193,8 @@ function buildDeviceItemEl({
     const statusLower = String(status || '').toLowerCase();
     const displayStatus = statusLower === 'fastboot'
         ? 'Fastboot'
+        : statusLower === 'maskrom'
+        ? 'MaskROM'
         : statusLower === 'loader'
         ? 'Loader'
         : statusLower === 'unauthorized'
@@ -208,12 +212,13 @@ function buildDeviceItemEl({
         : displayStatus;
     const statusIcon = isLocked ? 'lock'
         : statusLower === 'fastboot' ? 'bolt'
-        : statusLower === 'loader' ? 'chip'
+        : (statusLower === 'loader' || statusLower === 'maskrom') ? 'chip'
         : ['online', 'available'].includes(statusLower) ? 'check'
         : ['offline', 'absent'].includes(statusLower) ? 'close'
         : 'warning';
     const statusTone = isLocked ? 'warning'
         : ['online', 'available'].includes(statusLower) ? 'success'
+        : statusLower === 'maskrom' ? 'warning'
         : ['fastboot', 'loader'].includes(statusLower) ? 'info'
         : ['offline', 'absent'].includes(statusLower) ? 'neutral'
         : 'warning';
@@ -1300,8 +1305,6 @@ async function lockSelectedDevices(action) {
     }
 
     try {
-        const granted = await requestElevatedAccess(`${actionText}设备 Bootloader`);
-        if (!granted) return;
         const workerId = selectedClusterWorker();
         // 执行集：专用 Bootloader 谓词——空闲的本机或 Worker Fastboot 及
         // ADB 可用设备；ADB Proxy 与占用设备被谓词排除（审核 P2）。
@@ -1316,15 +1319,17 @@ async function lockSelectedDevices(action) {
         // 继续轮询命令终态并返回 command.result。silentToast 关闭 apiCall 的
         // 原始报错，由下方分支按结果语义补回。
         let result;
+        const elevationLabel = `${actionText}设备 Bootloader`;
         try {
             result = workerId
                 ? await executeClusterCommandAndWait({
                     worker_id: workerId,
                     devices,
                     action: action === 'lock' ? 'bootloader_lock' : 'bootloader_unlock',
-                }, null, {silentToast: true})
-                : await apiCall(`/api/devices/bootloader-${action}`, 'POST', {devices}, {silentToast: true});
+                }, null, {silentToast: true, elevationLabel})
+                : await apiCall(`/api/devices/bootloader-${action}`, 'POST', {devices}, {silentToast: true, elevationLabel});
         } catch (error) {
+            if (error?.elevationDeclined) return;
             // 只信任等待函数标注的 acceptedCommandId（仅在等待窗口超时、
             // 断网或取消时出现）：终态 502 信封里的 details.command_id 属于
             // 已结算的失败命令，不得当成"已受理待核对"（尤其

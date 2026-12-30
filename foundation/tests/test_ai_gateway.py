@@ -198,6 +198,74 @@ class FoundationAIGatewayTests(unittest.TestCase):
         auth_msg = normalize_provider_error("remote: 401 Unauthorized")
         self.assertIn("鉴权失败", auth_msg)
 
+    def test_openai_and_anthropic_native_tool_calling_normalization(self):
+        tools = [{
+            "type": "function",
+            "function": {
+                "name": "call_tool",
+                "description": "Invoke tool",
+                "parameters": {"type": "object", "properties": {"tool": {"type": "string"}}},
+            },
+        }]
+        openai_cfg = {
+            "enabled": True,
+            "primary_provider": "oa",
+            "providers": {"oa": {"enabled": True, "base_url": "http://127.0.0.1:8010/v1", "model": "gpt", "auth_required": False}},
+        }
+        anthropic_cfg = {
+            "enabled": True,
+            "primary_provider": "ant",
+            "providers": {"ant": {"enabled": True, "base_url": "https://api.anthropic.com", "model": "claude", "api_key": "k-test"}},
+        }
+
+        captured = []
+
+        def fake_openai(url, headers, data, api_format, **kw):
+            captured.append((api_format, data))
+            return _json_response(200, {
+                "choices": [{
+                    "finish_reason": "tool_calls",
+                    "message": {
+                        "content": None,
+                        "tool_calls": [{
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "call_tool", "arguments": '{"tool":"devices_list","params":{}}'},
+                        }],
+                    },
+                }],
+            })
+
+        def fake_anthropic(url, headers, data, api_format, **kw):
+            captured.append((api_format, data))
+            return _json_response(200, {
+                "stop_reason": "tool_use",
+                "content": [{
+                    "type": "tool_use",
+                    "id": "tu_1",
+                    "name": "call_tool",
+                    "input": {"tool": "test_preflight_check", "params": {"test_type": "gts"}},
+                }],
+            })
+
+        oa_resp = ModelGateway(openai_cfg, post_fn=fake_openai).complete(
+            CompletionRequest(user_prompt="check", tools=tools, tool_choice="auto")
+        )
+        self.assertTrue(oa_resp.success)
+        self.assertEqual(len(oa_resp.tool_calls), 1)
+        self.assertEqual(oa_resp.tool_calls[0]["name"], "call_tool")
+        self.assertEqual(oa_resp.tool_calls[0]["arguments"], {"tool": "devices_list", "params": {}})
+        self.assertEqual(captured[0][1]["tool_choice"], "auto")
+
+        ant_resp = ModelGateway(anthropic_cfg, post_fn=fake_anthropic).complete(
+            CompletionRequest(user_prompt="check", tools=tools, tool_choice="auto")
+        )
+        self.assertTrue(ant_resp.success)
+        self.assertEqual(len(ant_resp.tool_calls), 1)
+        self.assertEqual(ant_resp.tool_calls[0]["arguments"]["tool"], "test_preflight_check")
+        self.assertIn("input_schema", captured[1][1]["tools"][0])
+        self.assertEqual(captured[1][1]["tool_choice"], {"type": "auto"})
+
 
 if __name__ == "__main__":
     unittest.main()

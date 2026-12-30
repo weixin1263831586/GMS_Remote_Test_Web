@@ -129,6 +129,8 @@ class CompletionRequest:
     user_prompt: str = ""
     system_prompt: str = ""
     messages: list[dict[str, Any]] | None = None
+    tools: tuple[dict[str, Any], ...] | list[dict[str, Any]] | None = None
+    tool_choice: str | dict[str, Any] | None = None
     profile: str = "default_text"
     preferred_provider: str | None = None
     local_only: bool | None = None
@@ -149,6 +151,7 @@ class GatewayResponse:
 
     success: bool
     text: str = ""
+    tool_calls: tuple[dict[str, Any], ...] = ()
     data: dict[str, Any] | None = None
     provider: str = ""
     model: str = ""

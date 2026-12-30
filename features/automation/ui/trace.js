@@ -331,7 +331,7 @@ function renderRunTrace(run, data) {
     const postFlash = prep.post_flash || {};
     const vendorArtifact = (prep.build_receipt || {}).vendor_artifact || null;
     const vendorFromBuild = Boolean(Object.keys(gsiReceipt.sha256 || {}).includes('vendor'));
-    setTraceCard('trace-prep', [
+    const prepRows = [
         ...(Object.keys(postFlash).length ? [
             traceField('基准指纹 (post_flash)', postFlash.fingerprint),
             ...(postFlash.skipped ? [traceField('烧写校验', '已跳过')] : []),
@@ -353,7 +353,39 @@ function renderRunTrace(run, data) {
             ...(bootloaderReceipt.skipped ? [traceField('Bootloader', '已满足目标状态，跳过操作')] : []),
             ...(bootloaderReceipt.applied_pending_boot ? [traceField('Bootloader', '已应用 pending boot')] : []),
         ] : []),
-    ]);
+    ].filter(Boolean);
+    setTraceCard('trace-prep', prepRows);
+
+    const prepStrip = qs('trace-prep-strip');
+    if (prepStrip) {
+        const onlyReservation = Boolean(
+            data.device_reservation_id
+            && !data.artifact_path
+            && !data.build_artifact_id
+            && !data.firmware_sha256
+            && !data.flash_stage_id
+            && !data.flash_command_id
+        );
+        const onlyFlashSkipped = Boolean(
+            postFlash.skipped
+            && !postFlash.fingerprint
+            && !Object.keys(gsiReceipt).length
+            && !Object.keys(bootloaderReceipt).length
+            && !vendorArtifact
+            && !vendorFromBuild
+        );
+        if (!build && onlyReservation && onlyFlashSkipped) {
+            const artifactPanel = qs('trace-artifact')?.closest('.ui-workspace-panel');
+            const prepPanel = qs('trace-prep')?.closest('.ui-workspace-panel');
+            if (artifactPanel) artifactPanel.hidden = true;
+            if (prepPanel) prepPanel.hidden = true;
+            prepStrip.innerHTML = `<span class="ats-prep-strip-title">环境与准备</span><span class="ats-prep-strip-item"><span class="ui-meta">设备预约</span><span class="ats-val-mono">${esc(data.device_reservation_id)}</span></span><span class="ats-prep-strip-sep" aria-hidden="true"></span><span class="ats-prep-strip-item"><span class="ui-meta">烧写校验</span><span class="badge">已跳过</span></span>`;
+            prepStrip.hidden = false;
+        } else {
+            prepStrip.hidden = true;
+            prepStrip.innerHTML = '';
+        }
+    }
 
     setTraceCard('trace-test', [
         traceField('Cluster Job', data.cluster_job_id),
@@ -384,25 +416,61 @@ function renderRunTrace(run, data) {
             : '',
     ]);
     const reportTimestamp = data.report_timestamp || run.report_timestamp;
-    const reportGeneratedAt = data.report_generated_at || run.completed_at || '';
-    const reportDisplayTime = reportTimestamp && !String(reportTimestamp).startsWith('cluster:')
-        ? reportTimestamp
+    const reportGeneratedAt = data.report_generated_at || run.completed_at || run.finished_at || run.updated_at || '';
+    const rawReportTs = String(reportTimestamp || '').trim();
+    const isClusterJobToken = /^(cluster[:\-]|job\-)/i.test(rawReportTs);
+    const reportDisplayTime = rawReportTs && !isClusterJobToken
+        ? rawReportTs
         : reportGeneratedAt;
     const reportId = data.report_id || run.report_id;
     const reportSummary = data.test_summary || run.test_summary || {};
-    const reportRows = [
-        `<div class="ui-detail-pair"><span class="ui-meta">用例结果</span><div class="ui-name">${renderTestOutcome(data)}</div></div>`,
-        traceField('报告时间', reportDisplayTime ? compactTime(reportDisplayTime) : ''),
-        traceField('报告 ID', reportId),
-        ...[['用例总数','total'],['通过','passed'],['失败','failed']].map(([label, key]) => traceField(label, reportSummary[key])),
-    ].join('');
+    const totalNum = Number(reportSummary.total);
+    const passedNum = Number(reportSummary.passed);
+    const failedNum = Number(reportSummary.failed);
+    const hasCounts = Number.isFinite(totalNum) && totalNum >= 0;
+    const passRateText = hasCounts && totalNum > 0 && Number.isFinite(passedNum)
+        ? `${((passedNum / totalNum) * 100).toFixed(1)}%`
+        : '-';
+    const passPct = hasCounts && totalNum > 0 && Number.isFinite(passedNum)
+        ? Math.max(0, Math.min(100, (passedNum / totalNum) * 100))
+        : 0;
+    const failPct = hasCounts && totalNum > 0 && Number.isFinite(failedNum)
+        ? Math.max(0, Math.min(100 - passPct, (failedNum / totalNum) * 100))
+        : 0;
     const terminal = TERMINAL_STATUSES.has(run.status);
     const stage = run.current_stage || run.status || '';
     const hasReport = Boolean(reportTimestamp || reportId);
-    const emptyReportHtml = `<div class="ui-empty-state ui-empty-state--compact">${esc(terminal ? '本次任务已结束，未归档测试报告。' : `尚未生成测试报告（当前处于 ${statusLabel(stage)} 阶段）。`)}</div>`;
+    const headerActionsEl = qs('ats-run-report-actions');
+    if (headerActionsEl) {
+        if (hasReport && run.report_timestamp) {
+            headerActionsEl.innerHTML = `<button type="button" class="btn-xs" data-click="openRunReport" data-r0="event" data-a1="${esc(runId)}">报告详情</button><button type="button" class="btn-xs primary" data-click="openRunAnalysis" data-r0="event" data-a1="${esc(runId)}">分析报告</button>`;
+            headerActionsEl.hidden = false;
+        } else {
+            headerActionsEl.innerHTML = '';
+            headerActionsEl.hidden = true;
+        }
+    }
+    const reportCardHtml = hasReport
+        ? `<div class="ats-report-head"><span class="ui-meta">用例结果</span>${renderTestOutcome(data)}</div>`
+            + `<div class="ats-report-kpis">`
+                + `<div class="ats-report-kpi"><span class="ats-report-kpi-label">用例总数</span><strong class="ats-report-kpi-val">${esc(reportSummary.total ?? '-')}</strong></div>`
+                + `<div class="ats-report-kpi${Number.isFinite(passedNum) && passedNum > 0 ? ' is-ok' : ''}"><span class="ats-report-kpi-label">通过</span><strong class="ats-report-kpi-val">${esc(reportSummary.passed ?? '-')}</strong></div>`
+                + `<div class="ats-report-kpi${Number.isFinite(failedNum) && failedNum > 0 ? ' is-danger' : ''}"><span class="ats-report-kpi-label">失败</span><strong class="ats-report-kpi-val">${esc(reportSummary.failed ?? '-')}</strong></div>`
+                + `<div class="ats-report-kpi${Number.isFinite(failedNum) && failedNum > 0 ? ' is-warn' : ''}"><span class="ats-report-kpi-label">通过率</span><strong class="ats-report-kpi-val">${esc(passRateText)}</strong></div>`
+            + `</div>`
+            + (hasCounts && totalNum > 0
+                ? `<div class="ats-report-ratio-bar" aria-hidden="true"><span class="ats-ratio-pass" style="width:${passPct.toFixed(2)}%"></span><span class="ats-ratio-fail" style="width:${failPct.toFixed(2)}%"></span></div>`
+                : '')
+            + `<div class="ats-report-meta-strip">`
+                + `<div class="ats-report-meta-item"><span class="ui-meta">报告生成时间</span><span class="ats-val-mono">${esc(reportDisplayTime ? compactTime(reportDisplayTime) : '-')}</span></div>`
+                + `<div class="ats-report-meta-item"><span class="ui-meta">归档报告 ID</span><span class="ats-val-mono ats-report-id" title="${esc(reportId || '')}">${esc(reportId || '-')}</span></div>`
+            + `</div>`
+            + (headerActionsEl ? '' : reportActions)
+        : '';
+    const emptyReportHtml = `<div class="ui-empty-state ui-empty-state--compact">${esc(terminal ? '本次任务已结束，未归档测试报告。' : `归档报告与分析将在测试完成后自动生成（当前处于 ${statusLabel(stage)} 阶段）。`)}</div>`;
     const reportEl = qs('trace-report');
     reportEl.dataset.empty = hasReport ? '0' : '1';
-    reportEl.innerHTML = hasReport ? reportRows + reportActions : emptyReportHtml;
+    reportEl.innerHTML = hasReport ? reportCardHtml : emptyReportHtml;
     if (typeof syncReportEmptyState === 'function') syncReportEmptyState(run, data);
 
 

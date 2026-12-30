@@ -323,13 +323,6 @@ window.submitReportCopy = async function submitReportCopy() {
         setReportCopyStatus('同一主机内请选择不同的来源套件和目标套件', 'error');
         return;
     }
-    if (typeof window.requestElevatedAccess === 'function') {
-        const granted = await window.requestElevatedAccess(`拷贝测试报告：${reportName}`);
-        if (!granted) {
-            setReportCopyStatus('已取消管理员验证，未执行拷贝', 'info');
-            return;
-        }
-    }
 
     _reportCopyRunning = true;
     const submit = $('report-copy-submit');
@@ -343,7 +336,7 @@ window.submitReportCopy = async function submitReportCopy() {
             report_name: reportName,
             target_worker_id: targetWorkerId,
             target_suite_path: targetSuitePath
-        });
+        }, { elevationLabel: `拷贝测试报告：${reportName}` });
         const transferId = created.copy_id;
         let transfer = created.transfer || {};
         if (transfer.status !== 'completed') {

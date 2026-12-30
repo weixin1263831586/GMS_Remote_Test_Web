@@ -168,7 +168,7 @@ function agentModelStatusText(status) {
     if (!provider) return {text: '分析模型：未配置', state: 'unavailable', title: '未配置可用的 AI 分析模型'};
     const label = provider.local ? '本地模型' : '分析模型';
     if (provider.available === true) {
-        const latency = Number.isFinite(provider.latency_ms) ? ` · ${provider.latency_ms}ms` : '';
+        const latency = Number.isFinite(provider.latency_ms) ? ` · ${formatLatencyMs(provider.latency_ms)}` : '';
         return {text: `${label}：可用${latency}`, state: 'available', title: `${provider.name} / ${provider.model}`};
     }
     if (provider.state === 'credential_missing') {
@@ -525,11 +525,14 @@ function renderAgentMessages(session) {
 
         if (plan && plan.type === 'workflow_draft') {
             const planReady = plan.preflight?.ready && session.status !== 'thinking';
-            const blockers = (plan.preflight?.blocks || []).map(item => item.reason || item.stage).join('；')
+            const planBlocks = plan.preflight?.blocks || [];
+            const needsElevation = !planReady && planBlocks.some(item => item.stage === 'permission' && item.elevation_required);
+            const blockers = planBlocks.map(item => item.reason || item.stage).join('；')
                 || '资源预检未通过，请点击重新规划刷新';
             // 多阶段工作流：重新规划走显式 plan 操作（保留实体并升版本）。
             actions += `
                 <div class="agent-actions">
+                    ${needsElevation ? '<button class="btn-xs" data-click="sendAgentAction" data-a0="workflow_elevate_replan" data-a1="{}" data-a2="管理员授权并刷新" data-busy-size="long">管理员授权并刷新</button>' : ''}
                     <button class="btn-xs" data-click="sendAgentMessage" data-a0="false" data-a1="重新规划" data-busy-size="plain">重新规划</button>
                     <button class="btn-xs" data-click="sendAgentMessage" data-a0="false" data-a1="取消计划" data-busy-size="plain">取消计划</button>
                     <button class="btn-xs" data-click="confirmAgentPlan" ${planReady ? '' : 'disabled'}
@@ -754,7 +757,7 @@ function agentArtifactDownloadHtml(download) {
 }
 
 function formatAgentDuration(seconds) {
-    return formatDuration(seconds, {unit: 's', style: 'agent', fallback: ''});
+    return formatDuration(seconds, {unit: 's', style: 'clock', fallback: ''});
 }
 
 // The running analysis owns the latest execution state, not later read-only queries.
@@ -786,11 +789,44 @@ function agentExecutionSteps(session) {
     return entries.map(item => item.step);
 }
 
+const agentStepExpandState = new Map();
+
+function agentStepCollapseKey(sessionKey, step, index) {
+    const stable = step?.id || `${index}:${step?.created_at || ''}:${String(step?.title || '').slice(0, 32)}`;
+    return `${sessionKey}::${stable}`;
+}
+
+function isAgentStepCollapsible(detailText, titleText) {
+    if (!detailText && !titleText) return false;
+    if (titleText.length > 48) return true;
+    return detailText.length > 120 || detailText.split('\n').length > 3;
+}
+
+function bindAgentStepToggles(stepsEl) {
+    if (!stepsEl || stepsEl.dataset.toggleBound === 'true') return;
+    stepsEl.dataset.toggleBound = 'true';
+    stepsEl.addEventListener('click', (event) => {
+        const btn = event.target.closest?.('.agent-step-toggle');
+        if (!btn || !stepsEl.contains(btn)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const key = btn.dataset.stepToggleKey || '';
+        const card = btn.closest('.agent-step-card');
+        if (!key || !card) return;
+        const nextExpanded = card.dataset.expanded !== 'true';
+        agentStepExpandState.set(key, nextExpanded);
+        card.dataset.expanded = nextExpanded ? 'true' : 'false';
+        btn.setAttribute('aria-expanded', nextExpanded ? 'true' : 'false');
+        btn.textContent = nextExpanded ? '收起 ▴' : '展开详情 ▾';
+    });
+}
+
 function renderAgentSteps(session) {
     const stepsEl = $('agent-steps');
     const statusEl = $('agent-status');
     if (statusEl) statusEl.textContent = getAgentStatusLabel(session?.status);
     if (!stepsEl) return;
+    bindAgentStepToggles(stepsEl);
 
     const steps = agentExecutionSteps(session);
     const sessionKey = String(session?.session_id || '');
@@ -813,7 +849,7 @@ function renderAgentSteps(session) {
         error: ['danger', 'error', '失败'],
     };
 
-    stepsEl.innerHTML = steps.map(step => {
+    stepsEl.innerHTML = steps.map((step, index) => {
         const recovering = step.status === 'running' && session.active_run?.monitor_recovering
             && step.id === session.active_run.monitor_step_id;
         const presentation = recovering ? ['accent', 'clock', '恢复监控中']
@@ -823,7 +859,7 @@ function renderAgentSteps(session) {
         const waitStarted = parseTimestampMillis(step.data?.started_at);
         const waiting = step.status === 'running' && step.data?.kind === 'agent_model_wait' && Number.isFinite(waitStarted);
         const waitDetailHtml = waiting
-            ? `<span data-live-elapsed-start="${waitStarted}" data-live-elapsed-format="sec" data-live-elapsed-prefix=" · 已等待 " data-live-elapsed-suffix=" 秒"> · 已等待 ${Math.max(0, Math.floor((Date.now() - waitStarted) / 1000))} 秒</span>`
+            ? `<span data-live-elapsed-start="${waitStarted}" data-live-elapsed-format="clock" data-live-elapsed-prefix=" · 已等待 "> · 已等待 ${escapeHtml(formatAgentDuration((Date.now() - waitStarted) / 1000))}</span>`
             : '';
         // 耗时：终态用后端落盘的 duration_seconds；运行中挂接全局 GmsLiveClock 按秒递增。
         let durationText = '';
@@ -831,7 +867,7 @@ function renderAgentSteps(session) {
         const startMs = parseTimestampMillis(step.started_at || step.created_at);
         if (step.status === 'running' && Number.isFinite(startMs)) {
             durationText = `已进行 ${formatAgentDuration((Date.now() - startMs) / 1000)}`;
-            durationLiveAttr = ` data-live-elapsed-start="${startMs}" data-live-elapsed-format="agent" data-live-elapsed-prefix="已进行 "`;
+            durationLiveAttr = ` data-live-elapsed-start="${startMs}" data-live-elapsed-format="clock" data-live-elapsed-prefix="已进行 "`;
         } else if (step.duration_seconds !== undefined && step.duration_seconds !== null) {
             durationText = `耗时 ${formatAgentDuration(step.duration_seconds)}`;
         }
@@ -857,15 +893,30 @@ function renderAgentSteps(session) {
                 data-key="Enter,32" data-prevent data-a0="redmine-agent"
                 data-a1="${escapeJsAttr(JSON.stringify({tab: 'daily-brief', analysis_run_id: redmineRunId, analysis_issue_id: redmineIssueId}))}"`
             : '';
+        const titleText = String(step.title || '');
+        const detailText = recovering ? '正在重新连接后台任务，确认实际执行进度…' : formatAgentStepDetail(step);
+        const collapsible = isAgentStepCollapsible(detailText, titleText);
+        const collapseKey = collapsible ? agentStepCollapseKey(sessionKey, step, index) : '';
+        const defaultExpanded = ['error', 'warning'].includes(String(step.status || ''));
+        const expanded = collapsible
+            ? (agentStepExpandState.has(collapseKey) ? Boolean(agentStepExpandState.get(collapseKey)) : defaultExpanded)
+            : true;
+        const collapseAttrs = collapsible
+            ? ` data-collapsible="true" data-expanded="${expanded ? 'true' : 'false'}"`
+            : '';
+        const toggleHtml = collapsible
+            ? `<button type="button" class="agent-step-toggle" data-step-toggle-key="${escapeHtml(collapseKey)}" aria-expanded="${expanded ? 'true' : 'false'}">${expanded ? '收起 ▴' : '展开详情 ▾'}</button>`
+            : '';
         return `
             <article class="agent-step" data-status="${escapeHtml(step.status || 'pending')}">
                 <span class="agent-step-marker" aria-hidden="true">${GmsUi.icon(presentation[1])}</span>
-                <div class="agent-step-card ui-card"${redmineLink}>
+                <div class="agent-step-card ui-card"${collapseAttrs}${redmineLink}>
                     <div class="agent-step-heading">
-                        <span class="agent-step-title">${escapeHtml(step.title || '')}</span>
+                        <span class="agent-step-title" title="${escapeHtml(titleText)}">${escapeHtml(titleText)}</span>
                         ${GmsUi.badge(...presentation)}
                     </div>
-                    <div class="agent-step-detail">${escapeHtml(recovering ? '正在重新连接后台任务，确认实际执行进度…' : formatAgentStepDetail(step))}${recovering ? '' : waitDetailHtml}</div>
+                    <div class="agent-step-detail">${escapeHtml(detailText)}${recovering ? '' : waitDetailHtml}</div>
+                    ${toggleHtml}
                     <time class="agent-step-time"><span>${escapeHtml(formatAgentTime(step.created_at))}</span>${durationText ? `<span class="agent-step-duration"${durationLiveAttr}>${escapeHtml(durationText)}</span>` : ''}</time>
                     ${runLink}
                 </div>
@@ -1185,13 +1236,32 @@ async function sendAgentAction(action, paramsJson = '{}', label = '') {
         return;
     }
 
+    if (action === 'workflow_elevate_replan') {
+        if (agentElevationFlight) return;
+        const sessionId = agentSessionId;
+        if (!sessionId) return;
+        const workspace = JSON.stringify(getAgentWorkspaceContext());
+        agentElevationFlight = Promise.resolve().then(() => window.GmsApi.requestElevation('完成工作流所需管理员提权'));
+        try {
+            const granted = await agentElevationFlight;
+            if (!granted || agentSessionId !== sessionId
+                || JSON.stringify(getAgentWorkspaceContext()) !== workspace) return;
+            action = 'workflow_replan';
+            label = '重新规划';
+        } catch (error) {
+            showToast(`管理员授权失败: ${error.message}`, 'error');
+            return;
+        } finally {
+            agentElevationFlight = null;
+        }
+    }
     if (action === 'agent_elevate_retry') {
         if (agentElevationFlight) return;
         const sessionId = agentSessionId;
         const retryId = params.retry_id;
         if (!sessionId || retryId !== agentRetryId) return;
         const workspace = JSON.stringify(getAgentWorkspaceContext());
-        agentElevationFlight = Promise.resolve().then(() => requestElevatedAccess('继续 Agent 资源查询'));
+        agentElevationFlight = Promise.resolve().then(() => window.GmsApi.requestElevation('继续 Agent 资源查询'));
         try {
             const granted = await agentElevationFlight;
             if (!granted || agentSessionId !== sessionId || agentRetryId !== retryId
@@ -1349,9 +1419,14 @@ function openAgentPageAction(page, paramsJson = '{}') {
         const frame = document.getElementById('gerrit-dashboard-frame');
         if (frame) window.setLazyFrameSource?.(frame, '/gerrit-dashboard');
     }
+    if (page === 'reports' && typeof params.report_timestamp === 'string' && params.report_timestamp) {
+        openAgentReportAnalysis(params.report_timestamp);
+        return;
+    }
     const contextPatch = {};
     if (params.worker_id) Object.assign(contextPatch, {worker_id: params.worker_id});
     if (params.devices) contextPatch.device_ids = params.devices;
+    if (params.automation_run_id) contextPatch.automation_run_id = String(params.automation_run_id);
     if (params.report_timestamp || params.timestamp) contextPatch.report_timestamp = params.report_timestamp || params.timestamp;
     if (params.issue_id) contextPatch.redmine_issue_id = String(params.issue_id);
     if (params.change_id) contextPatch.gerrit_change_id = String(params.change_id);

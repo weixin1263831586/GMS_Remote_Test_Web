@@ -188,9 +188,13 @@ class RockusbProbeParsingTests(unittest.TestCase):
 
     def test_loader_vid_pids_read_from_platform_config(self):
         pids = rockusb_loader_vid_pids({
-            "usbip_vid_pids": ["2207:0006", "18d1:4d00", "2207:320b"],
+            "usbip_vid_pids": ["2207:0006", "18d1:4d00", "2207:3999"],
         })
-        self.assertEqual(pids, {"320b"})
+        self.assertIn("3999", pids)
+        self.assertIn("350b", pids)
+        self.assertIn("351a", pids)
+        self.assertNotIn("0006", pids)
+        self.assertNotIn("4d00", pids)
 
 
 class _StaticConfig:

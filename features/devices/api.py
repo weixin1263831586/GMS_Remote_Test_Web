@@ -138,24 +138,27 @@ async def _scan_connected_inventory(force_refresh: bool, cached_inventory: list[
             "transport": "local_usb",
         }
 
-    # 无序列号 MaskROM 空片设备（P2 统一可见性）
+    # 统一 sysfs 烧写态覆盖（Loader / 无序列号 MaskROM）：
+    # 硬件按键进入 Loader/MaskROM 时 adb server 可能残留幽灵条目，sysfs 中明确
+    # 的 VID 2207 烧写态描述符是更底层的物理真相，优先覆盖旧的 ADB online 状态。
     try:
         sysfs_entries = await asyncio.to_thread(
             device_manager.get_local_usb_sysfs_devices,
-            set(inventory_by_id),
+            set(),
         )
     except Exception:
         sysfs_entries = []
     for entry in sysfs_entries:
-        if entry.get("state") != "rockusb-maskrom":
+        state = str(entry.get("state") or "").strip().lower()
+        if state not in {"rockusb-loader", "rockusb-maskrom"}:
             continue
         device_id = str(entry.get("serial") or "").strip()
-        if not device_id or device_id in inventory_by_id:
+        if not device_id:
             continue
         inventory_by_id[device_id] = {
             "device_id": device_id,
-            "status": "maskrom",
-            "protocol": "rockusb-maskrom",
+            "status": "maskrom" if state == "rockusb-maskrom" else "loader",
+            "protocol": state,
             "transport": "local_usb",
         }
     return list(inventory_by_id.values())

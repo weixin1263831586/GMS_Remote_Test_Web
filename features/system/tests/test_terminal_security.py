@@ -179,7 +179,9 @@ class TerminalSecurityTests(unittest.TestCase):
 
     def test_admin_login_uses_worker_directory_without_step_up(self):
         self.assertEqual(self._setup_admin().status_code, 200)
-        self.assertIsNone(self.client.get("/api/auth/status").json()["elevated_until"])
+        status = self.client.get("/api/auth/status").json()
+        self.assertTrue(status["elevated"])
+        self.assertIsNotNone(status["elevated_until"])
         with self.client.websocket_connect(
             "/api/system/websocket/terminal_authorized",
             headers={"Origin": "http://testserver"},

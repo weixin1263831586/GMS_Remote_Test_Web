@@ -357,12 +357,23 @@ class AuthService(
                 return existing
             raise
 
-    def create_session(self, user_id: str, *, replace_token: str | None = None) -> str:
+    def create_session(
+        self,
+        user_id: str,
+        *,
+        replace_token: str | None = None,
+        initial_elevation_admin_id: str | None = None,
+    ) -> str:
         token = secrets.token_urlsafe(32)
         token_hash = self.hash_token(token)
         now = utc_now()
         expires_at = now + timedelta(hours=SESSION_ABSOLUTE_HOURS)
         idle_expires_at = now + timedelta(hours=SESSION_IDLE_HOURS)
+        elevated_until = (
+            min(expires_at, now + timedelta(minutes=max(1, ELEVATION_MINUTES)))
+            if initial_elevation_admin_id
+            else None
+        )
         with closing(self._connect()) as conn, conn:
             # Rotate only the browser's previous session, not other devices.
             # The revocation and new session are committed atomically.
@@ -384,8 +395,9 @@ class AuthService(
                 """
                 INSERT INTO platform_sessions (
                     token_hash, user_id, created_at, last_seen_at,
-                    expires_at, idle_expires_at, revoked_at
-                ) VALUES (?, ?, ?, ?, ?, ?, NULL)
+                    expires_at, idle_expires_at, revoked_at,
+                    elevated_until, elevated_by_user_id
+                ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)
                 """,
                 (
                     token_hash,
@@ -394,6 +406,8 @@ class AuthService(
                     utc_iso_stored(now),
                     utc_iso_stored(expires_at),
                     utc_iso_stored(idle_expires_at),
+                    utc_iso_stored(elevated_until) if elevated_until else None,
+                    initial_elevation_admin_id,
                 ),
             )
             evicted_rows = conn.execute(
@@ -600,6 +614,55 @@ class AuthService(
             )
             conn.commit()
             return cur.rowcount > 0
+
+    def elevate_and_rotate_session(
+        self,
+        token: str,
+        admin_user: CurrentUser,
+        *,
+        minutes: int | None = None,
+    ) -> str | None:
+        """Atomically stamp an elevation grant AND rotate the session token.
+
+        Prevents session fixation on privilege level change (OWASP ASVS V7.2.4):
+        the old token_hash is immediately invalidated while preserving the
+        session's original absolute expiry ceiling.
+        """
+        if admin_user.role != "admin" or not token:
+            return None
+        old_token_hash = self.hash_token(token)
+        new_token = secrets.token_urlsafe(32)
+        new_token_hash = self.hash_token(new_token)
+        now = utc_now()
+        deadline = now + timedelta(minutes=max(1, minutes or ELEVATION_MINUTES))
+        with closing(self._connect()) as conn, conn:
+            cur = conn.execute(
+                """
+                UPDATE platform_sessions
+                SET token_hash = ?,
+                    elevated_until = MIN(expires_at, ?),
+                    elevated_by_user_id = ?
+                WHERE token_hash = ?
+                  AND revoked_at IS NULL
+                  AND expires_at > ? AND idle_expires_at > ?
+                  AND EXISTS (SELECT 1 FROM platform_users WHERE id = platform_sessions.user_id AND disabled = 0)
+                  AND EXISTS (SELECT 1 FROM platform_users WHERE id = ? AND role = 'admin' AND disabled = 0)
+                """,
+                (
+                    new_token_hash,
+                    utc_iso_stored(deadline),
+                    admin_user.id,
+                    old_token_hash,
+                    utc_iso_stored(now),
+                    utc_iso_stored(now),
+                    admin_user.id,
+                ),
+            )
+            conn.commit()
+            if cur.rowcount <= 0:
+                return None
+        self._invalidate_session_cache((old_token_hash,))
+        return new_token
 
     def _connect_readonly(self):
         """Open a fast read-only connection without WAL/schema write-path probes."""

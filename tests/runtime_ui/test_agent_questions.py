@@ -158,7 +158,7 @@ class RuntimeAgentQuestionTests(RuntimeUiHarness):
                 title: 'Agent 规划', status: 'running', detail: '正在等待模型响应',
                 data: {kind: 'agent_model_wait', started_at: new Date(Date.now() - 15000).toISOString()}
             }], agent_backend: {mode: 'kkagent', state: 'retrying'}})""")
-            expect(page.locator('#agent-steps')).to_contain_text('已等待 15 秒')
+            expect(page.locator('#agent-steps')).to_contain_text('已等待 00:15')
             expect(page.locator('#agent-engine-status')).to_have_text('对话引擎：kkagent 重试中')
             page.evaluate("renderAgentSession({status: 'idle', messages: [], steps: [], agent_backend: {mode: 'kkagent', state: 'timeout', detail: '模型回合超时'}})")
             expect(page.locator('#agent-engine-status')).to_have_text('对话引擎：kkagent 响应超时')

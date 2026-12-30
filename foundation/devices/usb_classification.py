@@ -34,15 +34,35 @@ logger = logging.getLogger(__name__)
 ROCKCHIP_USB_VENDOR_ID = "2207"
 GOOGLE_USB_VENDOR_ID = "18d1"
 
-DEFAULT_ANDROID_USBIP_VID_PID_ADB = "2207:0006"         # ADB mode
-DEFAULT_ANDROID_USBIP_VID_PID_FASTBOOT = "18d1:4d00"    # Fastboot / download mode
-DEFAULT_ANDROID_USBIP_VID_PID_LOADER = "2207:351a"      # RockUSB Loader mode (RK3572)
-DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3576 = "2207:350e"  # RockUSB Loader mode (RK3576)
+DEFAULT_ANDROID_USBIP_VID_PID_ADB = "2207:0006"            # ADB mode
+DEFAULT_ANDROID_USBIP_VID_PID_FASTBOOT = "18d1:4d00"       # Fastboot / download mode
+DEFAULT_ANDROID_USBIP_VID_PID_LOADER = "2207:351a"         # RockUSB Loader/MaskROM (RK3572)
+DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3576 = "2207:350e"  # RockUSB Loader/MaskROM (RK3576)
+DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3588 = "2207:350b"  # RockUSB Loader/MaskROM (RK3588)
+DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3568 = "2207:350a"  # RockUSB Loader/MaskROM (RK3568/RK3566)
+DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3562 = "2207:350c"  # RockUSB Loader/MaskROM (RK3562)
+DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3528 = "2207:350d"  # RockUSB Loader/MaskROM (RK3528)
+DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3399 = "2207:330c"  # RockUSB Loader/MaskROM (RK3399)
+DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3368 = "2207:330a"  # RockUSB Loader/MaskROM (RK3368)
+DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3326 = "2207:320c"  # RockUSB Loader/MaskROM (RK3326/RK3328)
+DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3288 = "2207:320a"  # RockUSB Loader/MaskROM (RK3288)
+DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3229 = "2207:320b"  # RockUSB Loader/MaskROM (RK3229)
+DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3506 = "2207:350f"  # RockUSB Loader/MaskROM (RK3506)
 DEFAULT_ANDROID_USBIP_VID_PIDS = (
     DEFAULT_ANDROID_USBIP_VID_PID_ADB,
     DEFAULT_ANDROID_USBIP_VID_PID_FASTBOOT,
     DEFAULT_ANDROID_USBIP_VID_PID_LOADER,
     DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3576,
+    DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3588,
+    DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3568,
+    DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3562,
+    DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3528,
+    DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3506,
+    DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3399,
+    DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3368,
+    DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3326,
+    DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3288,
+    DEFAULT_ANDROID_USBIP_VID_PID_LOADER_RK3229,
 )
 
 # Rockchip BootROM 烧写模式的 USB 产品名标记（iProduct），跨 SoC 世代稳定。
@@ -164,13 +184,18 @@ def configured_usbip_vid_pids(config: dict[str, Any] | None = None) -> tuple[str
 
 
 def rockusb_loader_vid_pids(config: dict[str, Any] | None = None) -> set[str]:
-    """Return lowercase 4-hex Loader/MaskROM PIDs under VID 2207."""
+    """Return lowercase 4-hex Loader/MaskROM PIDs under VID 2207.
+
+    Always includes the built-in Rockchip BootROM/Loader PIDs alongside any
+    custom entries in ``config["usbip_vid_pids"]`` so deployments with older
+    saved config files never lose newly supported SoC PIDs (e.g. RK3588 350b).
+    """
     non_loader = {
         DEFAULT_ANDROID_USBIP_VID_PID_ADB,
         DEFAULT_ANDROID_USBIP_VID_PID_FASTBOOT,
     }
     loader_pids: set[str] = set()
-    for vid_pid in configured_usbip_vid_pids(config):
+    for vid_pid in (*DEFAULT_ANDROID_USBIP_VID_PIDS, *configured_usbip_vid_pids(config)):
         candidate = str(vid_pid).strip().lower()
         if candidate in non_loader:
             continue
@@ -219,6 +244,19 @@ def parse_maskrom_synthetic_id(device_id: str) -> str | None:
     return suffix or None
 
 
+def invalidate_maskrom_cache() -> None:
+    """Clear cached ``upgrade_tool ld`` MaskROM entries (e.g. on udev hotplug)."""
+    _MASKROM_CACHE.clear()
+
+
+def _resolve_upgrade_tool_binary() -> str | None:
+    """Locate bundled ``tools/upgrade_tool`` first, then fall back to PATH."""
+    bundled = Path(__file__).resolve().parents[2] / "tools" / "upgrade_tool"
+    if bundled.is_file():
+        return str(bundled)
+    return shutil.which("upgrade_tool")
+
+
 def probe_maskrom_upgrade_tool(
     *,
     cache_ttl: float = _MASKROM_CACHE_TTL_SECONDS,
@@ -229,16 +267,19 @@ def probe_maskrom_upgrade_tool(
     Only intended to be called when sysfs already sees a serial-less VID 2207
     device so normal hosts pay zero subprocess overhead. Skips spawning
     ``upgrade_tool ld`` while a RockUSB flash session holds ``rockusb_flash_guard()``.
+    Empty results are intentionally not cached for 10s so udev stabilization
+    retries can observe newly enumerated MaskROM devices immediately.
     """
     if is_rockusb_flash_active():
         return list(_MASKROM_CACHE.get("maskrom", [], allow_expired=True) or [])
-    cached = _MASKROM_CACHE.get("maskrom", max_age_seconds=max(0.0, cache_ttl))
-    if cached is not None:
-        return list(cached)
+    if cache_ttl > 0.0:
+        cached = _MASKROM_CACHE.get("maskrom", max_age_seconds=cache_ttl)
+        if cached:
+            return list(cached)
 
-    binary = shutil.which("upgrade_tool")
+    binary = _resolve_upgrade_tool_binary()
     if not binary:
-        _MASKROM_CACHE.set("maskrom", [])
+        _MASKROM_CACHE.clear()
         return []
 
     entries: list[dict[str, str]] = []
@@ -247,12 +288,15 @@ def probe_maskrom_upgrade_tool(
         entries = [
             item
             for item in parse_rockusb_ld_devices(completed.stdout or "")
-            if item.get("mode") == "maskrom" and not item.get("serial")
+            if item.get("mode") in {"maskrom", "loader"} and not item.get("serial")
         ]
     elif completed.error:
         logger.debug("upgrade_tool ld probe failed during MaskROM scan: %s", completed.error)
 
-    _MASKROM_CACHE.set("maskrom", list(entries))
+    if entries:
+        _MASKROM_CACHE.set("maskrom", list(entries))
+    else:
+        _MASKROM_CACHE.clear()
     return entries
 
 
@@ -345,12 +389,13 @@ def probe_sysfs_usb_devices(
             "usb_product_id": product,
         }
         if is_loader:
-            properties["protocol"] = "rockusb-loader"
+            is_maskrom_product = "maskrom" in product_name.lower()
+            state = "rockusb-maskrom" if is_maskrom_product else "rockusb-loader"
+            properties["protocol"] = state
             if product_name:
                 properties["usb_product"] = product_name
-            if "maskrom" in product_name.lower():
+            if is_maskrom_product:
                 properties["maskrom"] = "true"
-            state = "rockusb-loader"
         else:
             properties["aoa_recovery_candidate"] = "true"
             state = "usb_only"
@@ -371,8 +416,8 @@ def probe_sysfs_usb_devices(
         except Exception:
             logger.debug("maskrom_probe raised unexpectedly", exc_info=True)
 
-        remaining_locations = [
-            str(entry.get("location_id") or "").strip()
+        remaining_entries = [
+            entry
             for entry in tool_entries
             if str(entry.get("location_id") or "").strip()
         ]
@@ -380,9 +425,17 @@ def probe_sysfs_usb_devices(
             is_loader = is_rockusb_loader_usb(
                 vendor, product, product_name, loader_pids=resolved_loader_pids,
             )
-            if not is_loader and not remaining_locations:
+            if not is_loader and not remaining_entries:
                 continue
-            location_id = remaining_locations.pop(0) if remaining_locations else ""
+            matched_entry = remaining_entries.pop(0) if remaining_entries else {}
+            location_id = str(matched_entry.get("location_id") or "").strip()
+            matched_mode = str(matched_entry.get("mode") or "").strip().lower()
+            is_serialless_loader = matched_mode == "loader" or (
+                not matched_mode
+                and "maskrom" not in product_name.lower()
+                and "usb download gadget" in product_name.lower()
+            )
+            target_state = "rockusb-loader" if is_serialless_loader else "rockusb-maskrom"
             synthetic_id = f"{ROCKUSB_MASKROM_PREFIX}{location_id or device_path.name}"
             if synthetic_id in known or synthetic_id in seen_ids:
                 continue
@@ -390,10 +443,11 @@ def probe_sysfs_usb_devices(
                 "usb": device_path.name,
                 "usb_vendor_id": vendor,
                 "usb_product_id": product,
-                "protocol": "rockusb-maskrom",
-                "maskrom": "true",
+                "protocol": target_state,
                 "serial_missing": "true",
             }
+            if target_state == "rockusb-maskrom":
+                properties["maskrom"] = "true"
             if product_name:
                 properties["usb_product"] = product_name
             if location_id:
@@ -402,7 +456,7 @@ def probe_sysfs_usb_devices(
             discovered.append({
                 "serial": synthetic_id,
                 "transport": "local_usb",
-                "state": "rockusb-maskrom",
+                "state": target_state,
                 "properties": properties,
             })
 

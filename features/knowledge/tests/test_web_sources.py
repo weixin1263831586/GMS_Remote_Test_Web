@@ -82,20 +82,158 @@ def test_url_validation(url):
         validate_url(url)
 
 
-def test_web_registration_keeps_git_wiki_and_partner_out_of_public_web_index(tmp_path):
+def test_web_registration_keeps_git_wiki_out_of_web_index_and_allows_partner_docs(tmp_path):
     provider = WebKnowledgeProvider(tmp_path / 'web.sqlite3')
     for url in (
         'https://github.com/Gracker/android-internals-wiki',
         'https://github.com/Gracker/android-internals-wiki/blob/master/README.md',
-        'https://docs.partner.android.com/gms/policies/domains/reqs',
+        'https://accounts.google.com/',
     ):
         with pytest.raises(ValueError):
             provider.save_url(url=url, authorized_for_ai_processing=True)
-    url = 'https://source.android.com/docs/compatibility/17/android-17-cdd'
-    provider.save_url(url=url)
-    assert [(row['url'], row['kind'], row['android_version']) for row in provider.list_sources()] == [
-        (url, 'cdd', 17),
-    ]
+    # Partner docs require explicit content-use approval and strip #fragment.
+    partner_url = 'https://docs.partner.android.com/gms/testing/gts/gts-interactive#expandable-8'
+    with pytest.raises(ValueError):
+        provider.save_url(url=partner_url)
+    partner_id = provider.save_url(url=partner_url, authorized_for_ai_processing=True)
+    cdd_url = 'https://source.android.com/docs/compatibility/17/android-17-cdd'
+    provider.save_url(url=cdd_url)
+    assert {(row['id'], row['url'], row['kind'], row['android_version']) for row in provider.list_sources()} == {
+        (
+            next(r['id'] for r in provider.list_sources() if r['kind'] == 'cdd'),
+            cdd_url,
+            'cdd',
+            17,
+        ),
+        (
+            partner_id,
+            'https://docs.partner.android.com/gms/testing/gts/gts-interactive',
+            'document',
+            None,
+        ),
+    }
+
+
+def test_partner_doc_fetch_uses_browser_cookies_and_triggers_auto_login(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from features.knowledge.external import web_fetch
+    from foundation.security import partner_android
+
+    fake_session = MagicMock()
+    fake_session.__enter__.return_value = fake_session
+    fake_session.get.return_value = SimpleNamespace(
+        status_code=200,
+        url='https://docs.partner.android.com/gms/testing/gts/gts-interactive',
+        headers={'Content-Type': 'text/html; charset=utf-8', 'ETag': '"e1"'},
+        content=b'<article><h1>GTS Interactive</h1><p>Guide</p></article>',
+    )
+    monkeypatch.setattr(web_fetch, 'resolve_outbound_target', lambda url: SimpleNamespace(addresses=('142.250.0.1',)))
+    monkeypatch.setattr(web_fetch, 'create_http_session', lambda: fake_session)
+    load_cookies = Mock()
+    monkeypatch.setattr(partner_android, 'load_browser_cookies', load_cookies)
+
+    body, etag, _ = web_fetch.fetch_html(
+        'https://docs.partner.android.com/gms/testing/gts/gts-interactive',
+        allow_auto_login=True,
+    )
+    assert b'GTS Interactive' in body
+    assert etag == '"e1"'
+    load_cookies.assert_called_once()
+
+    fake_session.get.return_value = SimpleNamespace(
+        status_code=200,
+        url='https://accounts.google.com/v3/signin',
+        headers={'Content-Type': 'text/html'},
+        content=b'<html>Sign in</html>',
+    )
+    launch = Mock(return_value=True)
+    monkeypatch.setattr(partner_android, 'launch_login_browser', launch)
+    with pytest.raises(web_fetch.PartnerAuthRequiredError) as raised:
+        web_fetch.fetch_html(
+            'https://docs.partner.android.com/gms/testing/gts/gts-interactive',
+            allow_auto_login=True,
+        )
+    assert raised.value.browser_opened is True
+    launch.assert_called_once()
+
+
+def test_partner_doc_fetch_enforces_streaming_size_limit(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from features.knowledge.external import web_fetch
+    from foundation.security import partner_android
+
+    closed = {'called': False}
+
+    class _HugeStreamResponse:
+        status_code = 200
+        url = 'https://docs.partner.android.com/gms/testing/gts/gts-interactive'
+        headers = {'Content-Type': 'text/html; charset=utf-8'}
+
+        def iter_content(self, chunk_size=65536):
+            for _ in range(3):
+                yield b'x' * (web_fetch.MAX_BYTES // 2 + 1)
+
+        def close(self):
+            closed['called'] = True
+
+    fake_session = MagicMock()
+    fake_session.__enter__.return_value = fake_session
+    fake_session.get.return_value = _HugeStreamResponse()
+    monkeypatch.setattr(web_fetch, 'resolve_outbound_target', lambda url: Mock(addresses=('142.250.0.1',)))
+    monkeypatch.setattr(web_fetch, 'create_http_session', lambda: fake_session)
+    monkeypatch.setattr(partner_android, 'load_browser_cookies', Mock())
+
+    with pytest.raises(ValueError, match='size limit'):
+        web_fetch.fetch_html('https://docs.partner.android.com/gms/testing/gts/gts-interactive')
+    assert fake_session.get.call_args.kwargs.get('stream') is True
+    assert fake_session.get.call_args.kwargs.get('allow_redirects') is False
+    assert closed['called'] is True
+
+
+def test_partner_doc_fetch_validates_redirects_hop_by_hop(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from features.knowledge.external import web_fetch
+    from foundation.security import partner_android
+
+    fake_session = MagicMock()
+    fake_session.__enter__.return_value = fake_session
+    fake_session.get.return_value = SimpleNamespace(
+        status_code=302,
+        url='https://docs.partner.android.com/gms/testing/gts/gts-interactive',
+        headers={'Location': 'https://evil.example.com/steal'},
+        content=b'',
+    )
+    monkeypatch.setattr(web_fetch, 'resolve_outbound_target', lambda url: SimpleNamespace(addresses=('142.250.0.1',)))
+    monkeypatch.setattr(web_fetch, 'create_http_session', lambda: fake_session)
+    monkeypatch.setattr(partner_android, 'load_browser_cookies', Mock())
+
+    with pytest.raises(ValueError, match='Unexpected redirect target'):
+        web_fetch.fetch_html('https://docs.partner.android.com/gms/testing/gts/gts-interactive')
+    assert fake_session.get.call_count == 1
+    assert fake_session.get.call_args.kwargs.get('allow_redirects') is False
+
+    fake_session.get.reset_mock()
+    fake_session.get.return_value = SimpleNamespace(
+        status_code=302,
+        url='https://docs.partner.android.com/gms/testing/gts/gts-interactive',
+        headers={'Location': 'https://accounts.google.com/v3/signin'},
+        content=b'',
+    )
+    launch = Mock(return_value=True)
+    monkeypatch.setattr(partner_android, 'launch_login_browser', launch)
+    with pytest.raises(web_fetch.PartnerAuthRequiredError) as raised:
+        web_fetch.fetch_html(
+            'https://docs.partner.android.com/gms/testing/gts/gts-interactive',
+            allow_auto_login=True,
+        )
+    assert raised.value.browser_opened is True
+    assert fake_session.get.call_count == 1
+    launch.assert_called_once()
 
 
 def test_dns_mixed_public_private_is_rejected(monkeypatch):

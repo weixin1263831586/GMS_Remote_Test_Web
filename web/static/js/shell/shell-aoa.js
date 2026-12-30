@@ -511,7 +511,7 @@ function aoaProfileSelectionChanged() {
     const node = aoaEl('aoa-profile-summary');
     if (!node) return;
     node.textContent = profile
-        ? `${profile.name} · ${(profile.commands || []).length} 条命令 · ADB 等待 ${profile.wait_adb_seconds || 0}s · 更新 ${formatLocalTimestamp(profile.updated_at || profile.created_at, {precision: 'minute', fallback: '-'})}`
+        ? `${profile.name} · ${(profile.commands || []).length} 条命令 · ADB 等待 ${profile.wait_adb_seconds || 0}s · 更新 ${formatLocalTimestamp(profile.updated_at || profile.created_at, {precision: 'minute', fallback: '—'})}`
         : '暂无配置';
     node.title = node.textContent;
 }

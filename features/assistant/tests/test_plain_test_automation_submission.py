@@ -173,6 +173,62 @@ async def test_ats_completed_run_with_failed_report_is_not_marked_success(monkey
 
 
 @pytest.mark.asyncio
+async def test_ats_completed_run_with_incomplete_report_warns_instead_of_false_green(monkeypatch):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    from features.assistant import session_registry
+    from features.assistant import workflow_execution as workflow
+
+    session = {
+        "session_id": "plain-incomplete-report", "owner_id": "alice",
+        "status": "monitoring", "messages": [], "steps": [],
+        "workspace_context": {},
+        "active_run": {"automation_run_id": "r-incomplete", "monitor_token": "token"},
+    }
+
+    class IncompleteReportATS:
+        def get_run(self, run_id):
+            assert run_id == "r-incomplete"
+            return {
+                "id": run_id,
+                "status": "completed",
+                "report_timestamp": "2026.12.30_15.11.25.645_5021",
+                "test_summary_json": json.dumps({
+                    "total": 0,
+                    "passed": 0,
+                    "failed": 0,
+                    "modules_done": 0,
+                    "modules_total": 1,
+                    "outcome": "incomplete",
+                    "counts_complete": False,
+                    "module_error": "GtsBetocqAqtTests: service account auth failed",
+                }),
+            }
+
+    session_registry._agent_sessions[session["session_id"]] = session
+    monkeypatch.setattr(workflow, "_save_session_anchor", lambda _session: None)
+    monkeypatch.setattr(session_registry, "clear_session_anchor", lambda _session: None)
+    monkeypatch.setattr("features.automation.get_automation_service", lambda: IncompleteReportATS())
+    try:
+        await asyncio.wait_for(
+            workflow.monitor_workflow_run(session["session_id"], SimpleNamespace(), "token"),
+            timeout=3,
+        )
+        assert session["status"] == "warning"
+        assert session["steps"][-1]["status"] == "warning"
+        assert "0/1" in session["steps"][-1]["detail"]
+        content = session["messages"][-1]["content"]
+        assert "测试结果不完整" in content
+        assert "0/1" in content
+        assert "GtsBetocqAqtTests: service account auth failed" in content
+        assert session["messages"][-1]["data"]["outcome"] == "incomplete"
+    finally:
+        session_registry._agent_sessions.pop(session["session_id"], None)
+
+
+@pytest.mark.asyncio
 async def test_lost_ats_create_receipt_reattaches_original_owner_run(monkeypatch):
     import sqlite3
 

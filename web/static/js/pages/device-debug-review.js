@@ -41,7 +41,7 @@
                 [s.baseline_source === 'installed' ? '已安装 APK SHA256' : '首次 APK SHA256', s.baseline_sha256],
                 ['授权范围', s.operations.map(a => actions[a] || a).join('、')],
                 ['调试时长', `${s.duration_minutes} 分钟（从批准时开始）`],
-                [s.status === 'pending' ? '审批截止' : '有效至', formatLocalTimestamp(new Date(s.expires_at * 1000), {fallback: '-'})]];
+                [s.status === 'pending' ? '审批截止' : '有效至', formatLocalTimestamp(new Date(s.expires_at * 1000), {fallback: '—'})]];
             window.GmsDetailList.render(details, entries);
             status.textContent = labels[s.status] || s.status;
             if (s.blocked_reason) status.textContent += '，暂不可执行：' + s.blocked_reason;
@@ -55,7 +55,7 @@
             history.replaceChildren();
             for (const operation of operations || []) {
                 const item = document.createElement('li');
-                item.textContent = `${formatLocalTimestamp(new Date(operation.started_at * 1000), {fallback: '-'})} ${actions[operation.action] || operation.action}：${operation.status}`;
+                item.textContent = `${formatLocalTimestamp(new Date(operation.started_at * 1000), {fallback: '—'})} ${actions[operation.action] || operation.action}：${operation.status}`;
                 if (operation.result?.error) item.textContent += '，' + operation.result.error;
                 history.append(item);
             }

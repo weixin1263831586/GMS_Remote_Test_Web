@@ -51,19 +51,13 @@ function shareFirmware() {
 
 async function browseRemoteFileForFirmwareShare() {
     let defaults;
-    // The shell's /api/config/client payload intentionally omits server
-    // topology. Resolve it only for this explicit, privileged browse action —
-    // and confirm the elevation first, because a session that cannot read the
-    // deployment topology would otherwise earn a guaranteed 403.
-    const needsElevation = !window.gmsCanReadDeploymentConfig?.()
-        && typeof window.requestElevatedAccess === 'function';
-    if (needsElevation && !await window.requestElevatedAccess('访问远端固件主机')) {
-        showToast('浏览远端固件主机需要管理员权限', 'warning');
-        return;
-    }
     try {
-        defaults = firmwareShareDefaults(await firmwareShareApi('/api/config/read'));
+        defaults = firmwareShareDefaults(await firmwareShareApi('/api/config/read', { elevation: '访问远端固件主机' }));
     } catch (error) {
+        if (error?.elevationDeclined) {
+            showToast('浏览远端固件主机需要管理员权限', 'warning');
+            return;
+        }
         showToast(`读取共享固件主机配置失败：${error.message}`, 'error');
         return;
     }

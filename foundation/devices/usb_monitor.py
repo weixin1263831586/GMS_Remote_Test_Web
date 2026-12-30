@@ -13,7 +13,10 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
-from foundation.devices.usb_classification import normalize_protocol_state
+from foundation.devices.usb_classification import (
+    invalidate_maskrom_cache,
+    normalize_protocol_state,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -127,6 +130,8 @@ class USBMonitor:
         self._pending_snapshot: DeviceSnapshot | None = None
         self._debounce_counter = 0
         self._last_check_time = 0.0
+        self._last_udev_event_at = 0.0
+        self._last_udev_action = ""
         self._mode = "udev" if self.use_udev else "polling"
 
         if use_udev and not HAS_PYUDEV:
@@ -171,6 +176,7 @@ class USBMonitor:
             "device_count": len(self._current_snapshot),
             "devices": sorted(self._current_snapshot),
             "device_states": dict(self._current_snapshot),
+            "last_udev_action": self._last_udev_action,
         }
 
     def start(self) -> None:
@@ -237,10 +243,19 @@ class USBMonitor:
 
                 action = getattr(device, "action", None)
                 if action in ("add", "remove", "change", "bind", "unbind"):
-                    logger.debug("[USBMonitor] 收到 udev 事件: %s (%s)", action, device.sys_name)
+                    self._last_udev_event_at = time.monotonic()
+                    self._last_udev_action = f"{action}:{getattr(device, 'sys_name', '')}"
+                    logger.info(
+                        "[USBMonitor] 收到 udev 事件: %s (%s)",
+                        action,
+                        getattr(device, "sys_name", ""),
+                    )
                     # Drain queued burst events before starting stabilization check.
                     while self._running and monitor.poll(timeout=0) is not None:
                         pass
+                    # 物理 USB 事件到达时清空 MaskROM 缓存，确保硬件按键进
+                    # MaskROM/Loader 后的首次稳态复检不被旧缓存遮蔽。
+                    invalidate_maskrom_cache()
                     self._check_until_stable(
                         attempts=self.stable_attempts,
                         delay=self.stable_delay,
@@ -319,10 +334,33 @@ class USBMonitor:
             return False
 
     def _check_until_stable(self, attempts: int = 5, delay: float = 0.7) -> None:
-        """Probe multiple times after a udev burst so ADB/Fastboot/sysfs settle."""
-        for _ in range(attempts):
+        """Probe multiple times after a udev burst so ADB/Fastboot/sysfs settle.
+
+        Uses progressive delays when called with default parameters so fast
+        RockUSB/MaskROM transitions confirm within ~1s while slower re-enums
+        still get a ~4.7s settle window, and exits immediately once a confirmed
+        snapshot diff has been dispatched. If a new snapshot is first observed
+        late in the window (``_debounce_counter > 0``), runs the remaining
+        debounce confirmations so transitions are never stranded silently.
+        """
+        if attempts == 5 and abs(delay - 0.7) < 1e-6:
+            schedule = (0.3, 0.7, 1.0, 1.2, 1.5)
+        else:
+            schedule = tuple(delay for _ in range(max(1, int(attempts))))
+        for wait_seconds in schedule:
             if not self._running:
                 return
-            if self._stop_event.wait(delay):
+            if self._stop_event.wait(wait_seconds):
                 return
-            self._check_and_notify_devices()
+            if self._check_and_notify_devices(force=True):
+                return
+        # Finish confirming a pending snapshot observed near the end of the window.
+        confirm_wait = min(delay, 0.5)
+        extra_checks = max(0, self.debounce_count - self._debounce_counter) if self._debounce_counter > 0 else 0
+        for _ in range(extra_checks):
+            if not self._running or self._debounce_counter <= 0:
+                return
+            if self._stop_event.wait(confirm_wait):
+                return
+            if self._check_and_notify_devices(force=True):
+                return

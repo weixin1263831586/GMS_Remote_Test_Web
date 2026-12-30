@@ -64,7 +64,7 @@ function securityAuditGateHtml() {
 }
 
 async function elevateSecurityAuditView() {
-    const granted = await requestElevatedAccess('查看安全审计');
+    const granted = await window.GmsApi.requestElevation('查看安全审计');
     if (!granted) return;
     await loadSecurityAudit(true);
 }
@@ -78,7 +78,7 @@ function diskArtifactAuditGateHtml() {
 }
 
 async function elevateDiskArtifactAudit() {
-    const granted = await requestElevatedAccess('查看磁盘审计');
+    const granted = await window.GmsApi.requestElevation('查看磁盘审计');
     if (!granted) return;
     await loadDiskArtifactAudit(true);
 }
@@ -279,8 +279,6 @@ async function verifySecurityAuditIntegrity() {
     const root = document.getElementById('page-security-audit');
     const button = root?.querySelector('.audit-integrity-check');
     if (!button || button.disabled) return;
-    const granted = await requestElevatedAccess('校验安全审计日志');
-    if (!granted) return;
     const stateNode = root.querySelector('.audit-integrity-state');
     const label = root.querySelector('.audit-integrity-label');
     const summary = root.querySelector('.audit-integrity-summary');
@@ -290,13 +288,22 @@ async function verifySecurityAuditIntegrity() {
     label.textContent = '校验中';
     summary.textContent = '正在核验审计日志 HMAC 签名链…';
     try {
-        const response = await apiCall('/api/security-audit/verify');
+        const response = await apiCall('/api/security-audit/verify', 'GET', null, {
+            elevationLabel: '校验安全审计日志',
+        });
         const result = response.data || {};
         stateNode.dataset.state = 'valid';
         label.textContent = '本次校验通过';
         summary.textContent = '当前审计日志签名链完整';
         count.textContent = `已校验 ${Number(result.signed_records || 0).toLocaleString('zh-CN')} 条签名记录 · 仅代表本次校验`;
     } catch (error) {
+        if (error?.elevationDeclined) {
+            stateNode.dataset.state = 'idle';
+            label.textContent = '已取消校验';
+            summary.textContent = '需要管理员权限方可校验审计日志签名链';
+            count.textContent = '';
+            return;
+        }
         const invalid = Number(error?.status) === 409;
         stateNode.dataset.state = invalid ? 'invalid' : 'error';
         label.textContent = invalid ? '校验未通过' : '校验未完成';
@@ -328,7 +335,7 @@ function getAuditStatusLabel(statusCode) {
 }
 
 function formatAuditTime(timestamp) {
-    return timestamp ? formatLocalTimestamp(timestamp) : '-';
+    return timestamp ? formatLocalTimestamp(timestamp, {fallback: '—'}) : '—';
 }
 
 function renderSecurityAuditRows(records) {
@@ -370,7 +377,7 @@ function buildSecurityAuditRowsHtml(records) {
         ].filter(Boolean).join(' ');
         const operation = record.operation || detail || '-';
         const operationLine = [operation, detail && detail !== operation ? detail : ''].filter(Boolean).join('  |  ');
-        const duration = record.action_type === 'page_view' ? '-' : `${Number(record.duration_ms || 0).toLocaleString('zh-CN')} ms`;
+        const duration = record.action_type === 'page_view' ? '—' : formatLatencyMs(record.duration_ms || 0);
         const rowTitle = [
             '点击查看审计详情',
             `时间: ${formatAuditTime(record.timestamp)}`,
@@ -520,10 +527,10 @@ async function showSecurityAuditDetail(auditId) {
 }
 
 async function exportSecurityAudit() {
-    const granted = await requestElevatedAccess('导出安全审计日志');
-    if (!granted) return;
     try {
-        await apiCall('/api/security-audit/verify');
+        await apiCall('/api/security-audit/verify', 'GET', null, {
+            elevationLabel: '导出安全审计日志',
+        });
     } catch (_error) {
         return;
     }
@@ -759,7 +766,7 @@ function updateAuditOutboxSummary(summary) {
     const total = Number(summary.total || 0);
     const success = Number(summary.success || 0);
     const failed = Number(summary.failed || 0);
-    const latest = formatOutboxTime(summary.latest_at) || '-';
+    const latest = formatOutboxTime(summary.latest_at) || '—';
     const setText = (id, value) => {
         const el = $(id);
         if (el) el.textContent = value;

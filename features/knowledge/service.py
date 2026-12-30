@@ -216,7 +216,7 @@ class KnowledgeService:
 
     def ask(self, user_id: str, question: str, *, space_id: str = "", limit: int = 8,
             include_external: bool = False, include_authorized_imports: bool = False,
-            include_public: bool = False, stop=None) -> dict[str, Any]:
+            include_public: bool = False, allow_partner_external: bool = False, stop=None) -> dict[str, Any]:
         question = (question or "").strip()
         if not question:
             return {"answer": "请输入问题。", "contexts": []}
@@ -230,7 +230,7 @@ class KnowledgeService:
             sources.append(personal_source(self.store, user_id, space_id=space_id,
                                            approved_only=True, catalog_hash=catalog))
         if include_external:
-            sources.extend([web_source(), wiki_source()])
+            sources.extend([web_source(allow_partner_docs=allow_partner_external), wiki_source()])
         result = local_document_rag(question, sources, _ask_analyzer_factory,
                                     limit=limit, catalog_hash=catalog, stop=stop)
         contexts = [{"doc_id": item["metadata"].get("doc_id"), "title": item["metadata"].get("title"),

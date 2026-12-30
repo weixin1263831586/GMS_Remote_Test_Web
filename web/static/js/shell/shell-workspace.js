@@ -183,6 +183,8 @@
                         </div>
                         <span class="host-workspace-pane-status host-desktop-status host-pane-status" id="host-workspace-status-${index}" role="status" aria-live="polite" title="桌面连接状态">准备中</span>
                         <div class="host-desktop-pane-actions host-pane-actions">
+                            <button class="btn-xs host-desktop-icon-button host-pane-icon-button ui-icon-button ui-icon-button--dense" type="button" data-click="syncHostWorkspaceClipboardPush" data-a0="${index}" title="将本地剪贴板同步到桌面（支持中文 UTF-8）" aria-label="粘贴到桌面 ${index + 1}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#upload"></use></svg></button>
+                            <button class="btn-xs host-desktop-icon-button host-pane-icon-button ui-icon-button ui-icon-button--dense" type="button" data-click="syncHostWorkspaceClipboardPull" data-a0="${index}" title="从桌面剪贴板复制到本地（支持中文 UTF-8）" aria-label="复制桌面剪贴板 ${index + 1}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#copy"></use></svg></button>
                             <button class="btn-xs host-workspace-refresh-btn host-desktop-icon-button host-pane-icon-button ui-icon-button ui-icon-button--dense" type="button" data-click="refreshHostWorkspacePane" data-a0="${index}" title="重新连接桌面" aria-label="重新连接桌面 ${index + 1}">${GmsUi.icon('refresh')}</button>
                             <button data-multi-host-control class="btn-xs host-desktop-icon-button host-pane-icon-button ui-icon-button ui-icon-button--dense" type="button" data-click="maximizeHostWorkspacePane" data-a0="${index}" title="${hostWorkspace.maximized === index ? '恢复多屏布局' : '聚焦当前桌面'}" aria-label="${hostWorkspace.maximized === index ? '恢复多屏布局' : '聚焦桌面 ' + (index + 1)}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#layout"></use></svg></button>
                             <button data-multi-host-control class="btn-xs host-desktop-icon-button host-desktop-close host-pane-close host-pane-icon-button ui-icon-button ui-icon-button--dense" type="button" data-click="closeHostWorkspacePane" data-a0="${index}" title="关闭此桌面窗格" aria-label="关闭桌面 ${index + 1}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#close"></use></svg></button>
@@ -349,29 +351,121 @@
                 frame.allowFullscreen = true;
                 frame.allow = 'clipboard-read; clipboard-write';
                 const instanceScope = window.GmsResources.scope('desktop-pane:' + index);
-                const instance = {type: 'desktop', hostId: expectedHostId, frame, scope: instanceScope, disposed: false, connected: false};
+                const paneWorkerId = host.worker_id || (host.id === 'default' ? workspaceLocalWorkerId() : '');
+                const instance = {
+                    type: 'desktop', hostId: expectedHostId, workerId: paneWorkerId,
+                    frame, scope: instanceScope, disposed: false, connected: false,
+                    lastClipboardText: null, pendingLocalCopyText: null, clipboardPullInFlight: false,
+                };
                 const active = () => hostWorkspace.instances.get(index) === instance && !instance.disposed
                     && hostWorkspaceMountIsCurrent(index, body, generation, expectedHostId, paneGeneration);
+                const deliverRemoteClipboardToLocal = text => {
+                    if (!text) return;
+                    if (document.activeElement === instance.frame && document.hasFocus()) {
+                        try {
+                            instance.frame.contentWindow?.postMessage({type: 'gms-novnc-clipboard-write-local', text}, window.location.origin);
+                            instance.pendingLocalCopyText = null;
+                            return;
+                        } catch (_) {}
+                    }
+                    if (document.hasFocus() && typeof copyTextToClipboard === 'function') {
+                        instance.pendingLocalCopyText = null;
+                        copyTextToClipboard(text).catch(() => { instance.pendingLocalCopyText = text; });
+                        return;
+                    }
+                    instance.pendingLocalCopyText = text;
+                };
+                const pullHostClipboard = (forcePull = false, includePrimary = false, syncTerminalPrimary = false) => {
+                    if (!active() || !instance.connected || instance.clipboardPullInFlight) return;
+                    instance.clipboardPullInFlight = true;
+                    const params = new URLSearchParams();
+                    if (instance.workerId) params.set('worker_id', instance.workerId);
+                    if (includePrimary) params.set('include_primary', '1');
+                    if (syncTerminalPrimary) params.set('sync_terminal_primary', '1');
+                    const q = params.toString() ? `?${params.toString()}` : '';
+                    apiCall(`/api/desktop/clipboard${q}`, 'GET', null, {background: true, silentToast: true}).then(res => {
+                        if (!active() || !res?.success) return;
+                        const clipText = typeof res.text === 'string' ? res.text : '';
+                        const primaryText = typeof res.primary === 'string' ? res.primary : '';
+                        let chosen = '';
+                        if (clipText && clipText !== instance.lastClipboardText) {
+                            chosen = clipText;
+                        } else if (includePrimary && primaryText && primaryText !== instance.lastClipboardText) {
+                            chosen = primaryText;
+                        } else if (forcePull && clipText) {
+                            chosen = clipText;
+                        } else if (forcePull && includePrimary && primaryText) {
+                            chosen = primaryText;
+                        }
+                        if (!chosen) return;
+                        instance.lastClipboardText = chosen;
+                        deliverRemoteClipboardToLocal(chosen);
+                    }).catch(() => {}).finally(() => {
+                        instance.clipboardPullInFlight = false;
+                    });
+                };
+                instanceScope.interval(() => {
+                    if (!active() || !instance.connected || currentPage !== 'desktop' || document.hidden) return;
+                    if (document.activeElement !== instance.frame || !document.hasFocus()) return;
+                    pullHostClipboard(false);
+                }, 2500);
+                instanceScope.listen(window, 'focus', () => {
+                    if (!active() || !instance.connected) return;
+                    if (instance.pendingLocalCopyText && typeof copyTextToClipboard === 'function') {
+                        const text = instance.pendingLocalCopyText;
+                        instance.pendingLocalCopyText = null;
+                        copyTextToClipboard(text).catch(() => {});
+                    }
+                });
                 const cancelWatchdog = instanceScope.timeout(() => {
                     if (active() && !instance.connected) recoverDesktopPane(index);
                 }, 30000);
                 instanceScope.listen(window, 'message', event => {
                     if (!active() || event.origin !== window.location.origin || event.source !== frame.contentWindow
-                            || event.data?.type !== 'gms-novnc-state') return;
-                    if (event.data.state === 'connected') {
-                        cancelWatchdog();
-                        instance.connected = true;
-                        GmsHostWorkspace.cancelRecovery(hostWorkspace, index);
-                        setHostWorkspaceStatus(index, '桌面已连接', true);
-                    } else if (event.data.state === 'disconnected') {
-                        cancelWatchdog();
-                        instance.connected = false;
-                        if (event.data.manual) {
+                            || !event.data?.type) return;
+                    if (event.data.type === 'gms-novnc-state') {
+                        if (event.data.state === 'connected') {
+                            cancelWatchdog();
+                            instance.connected = true;
                             GmsHostWorkspace.cancelRecovery(hostWorkspace, index);
-                            setHostWorkspaceStatus(index, '已断开');
-                        } else {
-                            recoverDesktopPane(index);
+                            setHostWorkspaceStatus(index, '桌面已连接', true);
+                        } else if (event.data.state === 'disconnected') {
+                            cancelWatchdog();
+                            instance.connected = false;
+                            if (event.data.manual) {
+                                GmsHostWorkspace.cancelRecovery(hostWorkspace, index);
+                                setHostWorkspaceStatus(index, '已断开');
+                            } else {
+                                recoverDesktopPane(index);
+                            }
                         }
+                        return;
+                    }
+                    if (event.data.type === 'gms-novnc-clipboard-push' && typeof event.data.text === 'string' && event.data.text) {
+                        const reqId = event.data.reqId || '';
+                        const ack = () => {
+                            if (!reqId || !active()) return;
+                            try { instance.frame?.contentWindow?.postMessage({type: 'gms-novnc-clipboard-push-ack', reqId}, window.location.origin); } catch (_) {}
+                        };
+                        if (event.data.text === instance.lastClipboardText && !event.data.force) {
+                            ack();
+                            return;
+                        }
+                        instance.lastClipboardText = event.data.text;
+                        apiCall('/api/desktop/clipboard', 'POST', {worker_id: instance.workerId, text: event.data.text}, {background: true, silentToast: true})
+                            .catch(() => {})
+                            .finally(ack);
+                    } else if (event.data.type === 'gms-novnc-clipboard-remote' && typeof event.data.text === 'string' && event.data.text) {
+                        instance.lastClipboardText = event.data.text;
+                        if (document.activeElement !== instance.frame) {
+                            deliverRemoteClipboardToLocal(event.data.text);
+                        }
+                    } else if (event.data.type === 'gms-novnc-clipboard-pull') {
+                        pullHostClipboard(
+                            Boolean(event.data.force),
+                            Boolean(event.data.includePrimary),
+                            Boolean(event.data.syncTerminalPrimary)
+                        );
                     }
                 });
                 frame.onload = () => {
@@ -441,6 +535,59 @@
             setHostWorkspaceStatus(index, '正在连接桌面…');
             await mountHostWorkspacePane(index, pane, hostWorkspace.renderGeneration, paneGeneration, recovery);
         }
+        async function syncHostWorkspaceClipboardPush(index) {
+            const instance = hostWorkspace.instances.get(index);
+            if (!instance || instance.disposed) { showToast('桌面尚未连接', 'warning'); return; }
+            let text = '';
+            try {
+                if (window.isSecureContext && navigator.clipboard?.readText) {
+                    text = await navigator.clipboard.readText();
+                } else {
+                    const manual = window.prompt('当前环境无法自动读取浏览器剪贴板，请粘贴要发送到桌面的文本：', '');
+                    if (manual === null) return;
+                    text = manual;
+                }
+            } catch (_) {
+                const manual = window.prompt('浏览器拒绝自动读取剪贴板，请在此粘贴要发送到桌面的文本：', '');
+                if (manual === null) return;
+                text = manual;
+            }
+            if (!text) { showToast('本地剪贴板为空', 'info'); return; }
+            try {
+                instance.frame?.contentWindow?.postMessage({type: 'gms-novnc-clipboard-set', text}, window.location.origin);
+            } catch (_) {}
+            try {
+                const res = await apiCall('/api/desktop/clipboard', 'POST', {worker_id: instance.workerId, text}, {silentToast: true});
+                instance.lastClipboardText = text;
+                if (res?.success) {
+                    showToast(`已同步 ${text.length} 字符到桌面剪贴板，可直接粘贴`, 'success');
+                } else {
+                    showToast(res?.error || '已通过 noVNC 发送（主机未安装 xclip/xsel）', 'warning');
+                }
+            } catch (error) {
+                showToast(error?.message || '同步到桌面剪贴板失败', 'error');
+            }
+        }
+        async function syncHostWorkspaceClipboardPull(index) {
+            const instance = hostWorkspace.instances.get(index);
+            if (!instance || instance.disposed) { showToast('桌面尚未连接', 'warning'); return; }
+            const params = new URLSearchParams({include_primary: '1'});
+            if (instance.workerId) params.set('worker_id', instance.workerId);
+            const q = `?${params.toString()}`;
+            try {
+                const res = await apiCall(`/api/desktop/clipboard${q}`, 'GET', null, {silentToast: true});
+                if (!res?.success) { showToast(res?.error || '读取桌面剪贴板失败', 'warning'); return; }
+                const pulled = (typeof res.text === 'string' && res.text)
+                    || (typeof res.primary === 'string' && res.primary)
+                    || '';
+                if (!pulled) { showToast('桌面剪贴板当前为空', 'info'); return; }
+                instance.lastClipboardText = pulled;
+                await copyTextToClipboard(pulled);
+                showToast(`已复制桌面剪贴板（${pulled.length} 字符）到本地`, 'success');
+            } catch (error) {
+                showToast(error?.message || '复制桌面剪贴板到本地失败', 'error');
+            }
+        }
         function closeHostWorkspacePane(index) { hostWorkspace.panes[index].type = 'empty'; renderHostWorkspace(); }
         function reopenHostWorkspacePane(index) { hostWorkspace.panes[index].type = 'desktop'; renderHostWorkspace(); }
         function maximizeHostWorkspacePane(index) { hostWorkspace.maximized = hostWorkspace.maximized === index ? null : index; renderHostWorkspace(); }
@@ -448,6 +595,8 @@
         window.setHostWorkspaceLayout = setHostWorkspaceLayout;
         window.changeHostWorkspacePaneHost = changeHostWorkspacePaneHost;
         window.refreshHostWorkspacePane = refreshHostWorkspacePane;
+        window.syncHostWorkspaceClipboardPush = syncHostWorkspaceClipboardPush;
+        window.syncHostWorkspaceClipboardPull = syncHostWorkspaceClipboardPull;
         window.closeHostWorkspacePane = closeHostWorkspacePane;
         window.reopenHostWorkspacePane = reopenHostWorkspacePane;
         window.maximizeHostWorkspacePane = maximizeHostWorkspacePane;

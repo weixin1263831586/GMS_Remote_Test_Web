@@ -5,34 +5,17 @@
     const aliases = {changes: 'all', critical: 'bulletins', patch: 'security_patches'};
     const taskForTab = tab => aliases[tab] || tab;
 
-    const request = (url, method = 'GET') => window.GmsApi.requestJson(url, {
-        method, cache: 'no-store', requireSuccess: true
+    const request = (url, method = 'GET', extra = {}) => window.GmsApi.requestJson(url, {
+        method, cache: 'no-store', requireSuccess: true, ...extra
     });
 
-    function postScan(url) {
-        // Embedded pages share the shell's authenticated API and elevation flow.
+    function postScan(url, elevationLabel) {
+        // Embedded pages share the shell's authenticated API and unified 403 elevation flow.
         if (window.parent !== window && window.parent.location.origin === window.location.origin
             && typeof window.parent.apiCall === 'function') {
-            return window.parent.apiCall(url, 'POST', null, {silentToast: true});
+            return window.parent.apiCall(url, 'POST', null, {silentToast: true, elevationLabel});
         }
-        return request(url, 'POST');
-    }
-
-    // The scan endpoint requires an elevated admin session; asking first avoids a request guaranteed to be refused, because browsers log every 4xx and the expected 403 reads as a failure even though the elevation prompt then succeeds.
-    function elevationScope() {
-        if (window.parent !== window && window.parent.location.origin === window.location.origin) {
-            return window.parent;
-        }
-        return window;
-    }
-
-    async function ensureScanElevation(label) {
-        const scope = elevationScope();
-        // 管理员会话在服务端恒为 elevated（is_elevated 对 role=admin 直接通过），无需额外确认请求。
-        if (scope.state?.currentUser?.role === 'admin') return true;
-        const request = scope.requestElevatedAccess;
-        if (typeof request !== 'function') return true;
-        return (await request(label, {allowAnonymousDev: true})) !== false;
+        return request(url, 'POST', {elevation: elevationLabel});
     }
 
     function create({onChange, onFinish, onError, post = postScan} = {}) {
@@ -104,13 +87,10 @@
             keys.forEach(key => starting.add(key));
             emit();
             try {
-                // 先提权后发请求：未提权会话直接 POST 必得 403（浏览器固定记录一行，看起来像故障）；用户取消提权视为放弃本次扫描。
-                if (!(await ensureScanElevation(title ? `执行「${title}」扫描` : '执行 GMS 更新扫描'))) {
-                    return null;
-                }
+                const elevationLabel = title ? `执行「${title}」扫描` : '执行 GMS 更新扫描';
                 const params = new URLSearchParams({mode});
                 keys.forEach(key => params.append('source', key));
-                const data = await post(endpoint + '?' + params);
+                const data = await post(endpoint + '?' + params, elevationLabel);
                 const run = data.data?.status;
                 if (!data.success || !run?.run_id) throw new Error(data.error || '扫描批次未返回');
                 if (!notified.has(run.run_id)) {
@@ -122,7 +102,7 @@
                 }
                 return run;
             } catch (error) {
-                if (error.status !== 409) onError?.(error, title);
+                if (!error?.elevationDeclined && error.status !== 409) onError?.(error, title);
                 return null;
             } finally {
                 if (pending) await pending;

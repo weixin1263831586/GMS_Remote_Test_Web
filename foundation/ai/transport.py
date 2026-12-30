@@ -223,6 +223,38 @@ def _resolve_thinking_policy(
     return THINKING_POLICY_AUTO
 
 
+def _anthropic_tools_and_choice(
+    tools: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None,
+    tool_choice: str | dict[str, Any] | None,
+) -> tuple[list[dict[str, Any]] | None, dict[str, Any] | None]:
+    if not tools or tool_choice == "none":
+        return None, None
+    converted: list[dict[str, Any]] = []
+    for item in tools:
+        if not isinstance(item, dict):
+            continue
+        fn = item.get("function") if item.get("type") == "function" else item
+        if not isinstance(fn, dict) or not fn.get("name"):
+            continue
+        converted.append({
+            "name": str(fn["name"]),
+            "description": str(fn.get("description") or ""),
+            "input_schema": dict(fn.get("parameters") or {"type": "object", "properties": {}}),
+        })
+    if not converted:
+        return None, None
+    mapped_choice: dict[str, Any] | None = None
+    if tool_choice == "auto":
+        mapped_choice = {"type": "auto"}
+    elif tool_choice == "required":
+        mapped_choice = {"type": "any"}
+    elif isinstance(tool_choice, dict):
+        fn = tool_choice.get("function") if isinstance(tool_choice.get("function"), dict) else tool_choice
+        if fn and fn.get("name"):
+            mapped_choice = {"type": "tool", "name": str(fn["name"])}
+    return converted, mapped_choice
+
+
 def build_chat_request(
     provider_name: str,
     provider_config: dict[str, Any],
@@ -230,6 +262,8 @@ def build_chat_request(
     messages: list[dict[str, Any]],
     max_tokens: int,
     system_prompt: str = "",
+    tools: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None = None,
+    tool_choice: str | dict[str, Any] | None = None,
     thinking_policy: str | None = None,
     temperature: float | None = None,
     use_thinking_cache: bool = False,
@@ -265,6 +299,11 @@ def build_chat_request(
             data["skip_reasoning"] = True
         if system_prompt:
             data["system"] = system_prompt
+        anth_tools, anth_choice = _anthropic_tools_and_choice(tools, tool_choice)
+        if anth_tools:
+            data["tools"] = anth_tools
+            if anth_choice:
+                data["tool_choice"] = anth_choice
         data = {key: value for key, value in data.items() if value is not None}
     else:
         headers = {
@@ -280,6 +319,10 @@ def build_chat_request(
             "temperature": resolved_temp,
             "max_tokens": max_tokens,
         }
+        if tools:
+            data["tools"] = list(tools)
+            if tool_choice is not None:
+                data["tool_choice"] = tool_choice
         if inject_disable:
             data["disable_thinking"] = True
             data["skip_reasoning"] = True
@@ -389,6 +432,7 @@ class CompletionResult:
 
     success: bool
     text: str = ""
+    tool_calls: tuple[dict[str, Any], ...] = ()
     error: str = ""
     status_code: int = 0
     finish_reason: str = ""
@@ -480,6 +524,56 @@ def _extract_completion_text(payload: dict[str, Any], api_format: str) -> str | 
     return next((value for value in fields if value), "")
 
 
+def _extract_tool_calls(payload: dict[str, Any], api_format: str) -> tuple[dict[str, Any], ...]:
+    calls: list[dict[str, Any]] = []
+    if api_format == API_FORMAT_ANTHROPIC:
+        for part in payload.get("content") or ():
+            if isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name"):
+                args = part.get("input") if isinstance(part.get("input"), dict) else {}
+                calls.append({
+                    "id": str(part.get("id") or ""),
+                    "name": str(part["name"]),
+                    "arguments": args,
+                })
+        return tuple(calls)
+
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return ()
+    message = choices[0].get("message") or {}
+    if not isinstance(message, dict):
+        return ()
+    for item in message.get("tool_calls") or ():
+        if not isinstance(item, dict):
+            continue
+        fn = item.get("function") if isinstance(item.get("function"), dict) else item
+        name = str(fn.get("name") or "").strip()
+        if not name:
+            continue
+        raw_args = fn.get("arguments")
+        if isinstance(raw_args, dict):
+            args = raw_args
+        elif isinstance(raw_args, str) and raw_args.strip():
+            try:
+                parsed = json.loads(raw_args)
+                if isinstance(parsed, dict):
+                    args = parsed
+                else:
+                    logger.warning("Ignoring non-object tool_call arguments for %s", name)
+                    args = {}
+            except ValueError:
+                logger.warning("Failed to parse JSON tool_call arguments for %s", name)
+                args = {}
+        else:
+            args = {}
+        calls.append({
+            "id": str(item.get("id") or ""),
+            "name": name,
+            "arguments": args,
+        })
+    return tuple(calls)
+
+
 def interpret_chat_response(response, api_format: str) -> CompletionResult:
     status_code = _positive_int(getattr(response, "status_code", 0))
     if status_code != 200:
@@ -497,7 +591,8 @@ def interpret_chat_response(response, api_format: str) -> CompletionResult:
             success=False, status_code=status_code, error="response is not an object"
         )
     text = _extract_completion_text(payload, api_format)
-    if text is None:
+    tool_calls = _extract_tool_calls(payload, api_format)
+    if text is None and not tool_calls:
         return CompletionResult(
             success=False, status_code=status_code, error="invalid completion response"
         )
@@ -505,6 +600,7 @@ def interpret_chat_response(response, api_format: str) -> CompletionResult:
     return CompletionResult(
         success=True,
         text=text if isinstance(text, str) else "",
+        tool_calls=tool_calls,
         status_code=status_code,
         finish_reason=reason,
         truncated=reason in _TRUNCATED_REASONS,
@@ -566,6 +662,8 @@ def invoke_chat_completion(
     messages: list[dict[str, Any]],
     max_tokens: int | None = None,
     system_prompt: str = "",
+    tools: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None = None,
+    tool_choice: str | dict[str, Any] | None = None,
     timeout: int = 60,
     max_retries: int = 1,
     retry_delay: float = 1.0,
@@ -599,6 +697,8 @@ def invoke_chat_completion(
             messages=messages,
             max_tokens=output_budget(provider_config, max_tokens),
             system_prompt=system_prompt,
+            tools=tools,
+            tool_choice=tool_choice,
             thinking_policy=thinking_policy,
             temperature=temperature,
             use_thinking_cache=True,

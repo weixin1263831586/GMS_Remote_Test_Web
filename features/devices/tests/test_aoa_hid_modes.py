@@ -94,3 +94,90 @@ def test_recover_forwards_embedded_mapping_and_source_context(environment, monke
     assert response.status_code == 200, response.text
     assert captured["aoa_touch_mapping"] == mapping
     assert captured["aoa_source_touch_mapping"] == mapping
+
+
+def test_recover_multi_device_dispatches_independent_commands(environment, monkeypatch):
+    from features.devices.aoa import api as aoa_api
+
+    monkeypatch.setattr(aoa_api, "require_human_principal", lambda request: None)
+    monkeypatch.setattr(aoa_api, "principal_owner_id", lambda request: "owner-1")
+    monkeypatch.setattr(aoa_api, "trusted_target_context", lambda w, d: {"serial": d})
+    monkeypatch.setattr(aoa_api, "replay_mapping_options", lambda *args, **kwargs: {
+        "aoa_mapping_policy": "pointer",
+    })
+    dispatched: list[dict] = []
+
+    async def submit(request, payload):
+        dispatched.append(dict(payload))
+        return {"accepted": True, "command_id": f"cmd-{payload['devices'][0]}"}
+
+    monkeypatch.setattr(aoa_api.cluster_port, "submit_device_action", submit)
+    response = environment.post("/api/devices/aoa/recover", json={
+        "worker_id": "w",
+        "devices": ["RK3588GMS3", "RK3588GMS9", "RK3588GMS3"],
+        "commands": ["click 180 525"],
+        "playback_control_id": "pb-batch",
+    })
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["accepted"] is True
+    assert [item["device"] for item in data["results"]] == ["RK3588GMS3", "RK3588GMS9"]
+    assert [p["devices"] for p in dispatched] == [["RK3588GMS3"], ["RK3588GMS9"]]
+    assert dispatched[0]["playback_control_id"] != dispatched[1]["playback_control_id"]
+
+
+def test_recover_multi_device_rejects_all_when_any_mapping_unverified(environment, monkeypatch):
+    from features.devices.aoa import api as aoa_api
+
+    monkeypatch.setattr(aoa_api, "require_human_principal", lambda request: None)
+    monkeypatch.setattr(aoa_api, "principal_owner_id", lambda request: "owner-1")
+    monkeypatch.setattr(aoa_api, "trusted_target_context", lambda w, d: {"serial": d})
+    monkeypatch.setattr(
+        aoa_api,
+        "replay_mapping_options",
+        lambda metadata, ctx, *args, **kwargs: {
+            "aoa_mapping_policy": "unsupported" if ctx["serial"] == "BAD" else "pointer",
+        },
+    )
+
+    async def submit(*args, **kwargs):
+        pytest.fail("Unverified device in batch must block dispatch for the whole batch")
+
+    monkeypatch.setattr(aoa_api.cluster_port, "submit_device_action", submit)
+    response = environment.post("/api/devices/aoa/recover", json={
+        "worker_id": "w",
+        "devices": ["ABC", "BAD"],
+        "commands": ["click 180 525"],
+    })
+    assert response.status_code == 409, response.text
+    assert response.json()["details"]["reason"] == "aoa_mapping_not_verified"
+    assert response.json()["details"]["devices"] == ["BAD"]
+
+
+def test_recover_multi_device_isolates_per_device_submit_conflict(environment, monkeypatch):
+    from features.devices.aoa import api as aoa_api
+
+    monkeypatch.setattr(aoa_api, "require_human_principal", lambda request: None)
+    monkeypatch.setattr(aoa_api, "principal_owner_id", lambda request: "owner-1")
+    monkeypatch.setattr(aoa_api, "trusted_target_context", lambda w, d: {"serial": d})
+    monkeypatch.setattr(aoa_api, "replay_mapping_options", lambda *args, **kwargs: {
+        "aoa_mapping_policy": "pointer",
+    })
+
+    async def submit(request, payload):
+        dev = payload["devices"][0]
+        if dev == "BUSY":
+            raise aoa_api.ApiError.conflict("设备占用冲突", details={"reason": "device_busy"})
+        return {"accepted": True, "command_id": f"cmd-{dev}"}
+
+    monkeypatch.setattr(aoa_api.cluster_port, "submit_device_action", submit)
+    response = environment.post("/api/devices/aoa/recover", json={
+        "worker_id": "w",
+        "devices": ["OK1", "BUSY"],
+        "commands": ["home"],
+    })
+    assert response.status_code == 200, response.text
+    results = {item["device"]: item for item in response.json()["results"]}
+    assert results["OK1"]["accepted"] is True
+    assert results["BUSY"]["accepted"] is False
+    assert results["BUSY"]["details"]["reason"] == "device_busy"

@@ -17,30 +17,13 @@
             const tbody = document.getElementById('users-table-body');
             if (signal.aborted) return;
             if (tbody) tbody.setAttribute('aria-busy', 'true');
-            const promptElevation = async () => {
-                const granted = !background && !elevationRetried && window.requestElevatedAccess
-                    && await window.requestElevatedAccess('查看用户管理');
-                if (signal.aborted || window.GmsDocumentAbort.signal.aborted) return;
-                usersAccessDenied = !granted;
-                if (granted) return loadUsersList(true, {background, signal});
-                displayUsersListAccessMessage('需要管理员提权后查看用户管理');
-            };
             try {
-                if (!background && !elevationRetried && state.authRequired && !state.elevated) {
-                    let elevated = false;
-                    try {
-                        const status = await window.GmsApi.requestJson('/api/auth/status', {signal});
-                        elevated = Boolean(status.elevated);
-                        if (elevated) _markElevated(status.elevated_until);
-                    } catch (error) {
-                        if (isApiRequestCancelled(error, signal)) return;
-                        debugLog('[Users] elevation status check failed; falling back to probe', error);
-                    }
-                    if (!elevated) return await promptElevation();
-                }
-
                 const data = await apiCall('/api/users/list', 'GET', null, {
-                    signal, background: true, silentToast: true
+                    signal,
+                    background,
+                    silentToast: true,
+                    autoElevate: !background && !elevationRetried,
+                    elevationLabel: '查看用户管理',
                 });
                 usersAccessDenied = false;
                 if (data.users) {
@@ -49,7 +32,11 @@
                 }
             } catch (error) {
                 if (isApiRequestCancelled(error, signal)) return;
-                if (error.elevationRequired) return await promptElevation();
+                if (error.elevationRequired || error.elevationDeclined) {
+                    usersAccessDenied = true;
+                    displayUsersListAccessMessage('需要管理员提权后查看用户管理');
+                    return;
+                }
                 console.error('[Users] Error loading users:', error);
                 if (usersHasLoaded && !background) showToast(`用户列表刷新失败：${error.message}`, 'error');
                 else if (!usersHasLoaded) displayUsersListAccessMessage(`用户列表加载失败：${error.message}`);
@@ -77,18 +64,18 @@
                 {confirmLabel: '移除用户', sections: [{fields: [{label: '用户', value: ip, fullWidth: true}]}],
                     message: '仅删除其配置映射，不影响当前会话；测试中的用户不可移除。'}
             )) return;
-            // Sensitive operation: require temporary admin elevation.
-            const granted = window.requestElevatedAccess
-                ? await window.requestElevatedAccess(`移除用户 ${ip}`)
-                : true;
-            if (!granted) return;
             if (btn) { btn.disabled = true; btn.textContent = '...'; }
             try {
-                await apiCall('/api/users/remove', 'DELETE', { ip }, {signal: window.GmsPageLifecycle.signalFor('users')});
+                await apiCall('/api/users/remove', 'DELETE', { ip }, {
+                    signal: window.GmsPageLifecycle.signalFor('users'),
+                    elevationLabel: `移除用户 ${ip}`,
+                });
                 showToast(`已移除用户 ${ip}`, 'success');
                 loadUsersList(false, {signal: window.GmsPageLifecycle.signalFor('users')});
             } catch (e) {
-                showToast(`移除失败: ${e.message}`, 'error');
+                if (!e?.elevationDeclined) {
+                    showToast(`移除失败: ${e.message}`, 'error');
+                }
                 if (btn) { btn.disabled = false; btn.textContent = '移除'; }
             }
         }
@@ -202,8 +189,8 @@
                     : (statusLabels[normalizedStatus] || '离线');
                 const statusTone = normalizedStatus === 'testing' ? 'is-warning' : normalizedStatus === 'online' ? 'is-success' : '';
 
-                const lastSeen = user.last_seen ? formatTime(user.last_seen) : '-';
-                const createdAt = user.created_at ? formatTime(user.created_at) : '-';
+                const lastSeen = user.last_seen ? formatTime(user.last_seen) : '—';
+                const createdAt = user.created_at ? formatTime(user.created_at) : '—';
                 const devices = user.devices && user.devices.length > 0 ? user.devices.join(', ') : '-';
                 const localInventory = user.local_devices || null;
                 // local_devices 为 null 表示后台 SSH 枚举尚未完成（首次查看
@@ -246,10 +233,10 @@
                         <td title="${escapeHtml(statusText)}">
                             <span class="ui-status ${statusTone}">${escapeHtml(statusText)}</span>
                         </td>
-                        <td title="${escapeHtml(formatLocalTimestamp(user.created_at, {fallback: '-'}))}">
+                        <td title="${escapeHtml(formatLocalTimestamp(user.created_at, {fallback: '—'}))}">
                             ${createdAt}
                         </td>
-                        <td title="${escapeHtml(formatLocalTimestamp(user.last_seen, {fallback: '-'}))}">
+                        <td title="${escapeHtml(formatLocalTimestamp(user.last_seen, {fallback: '—'}))}">
                             ${lastSeen}
                         </td>
                         <td>
@@ -279,26 +266,6 @@
         }
 
         function formatTime(isoString) {
-            if (!isoString || isoString === '-') return '-';
-
-            try {
-                const stamp = parseTimestampMillis(isoString);
-                if (!Number.isFinite(stamp)) return '-';
-                const diff = Date.now() - stamp;
-
-                if (diff < 60000) { // 小于1分钟
-                    return '刚刚';
-                } else if (diff < 3600000) { // 小于1小时
-                    const minutes = Math.floor(diff / 60000);
-                    return `${minutes}分钟前`;
-                } else if (diff < 86400000) { // 小于24小时
-                    const hours = Math.floor(diff / 3600000);
-                    return `${hours}小时前`;
-                } else {
-                    return formatLocalTimestamp(new Date(stamp), {precision: 'minute'}).slice(5);
-                }
-            } catch (e) {
-                return '-';
-            }
+            return formatRelativeTime(isoString, {fallback: '—'});
         }
 

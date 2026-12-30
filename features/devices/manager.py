@@ -459,15 +459,13 @@ class DeviceManager:
                 snapshot[serial] = "adb"
             for serial in DeviceUtils.parse_fastboot_devices(fb_part):
                 snapshot[serial] = "fastboot"
-            exclude = set(snapshot) | set(parse_adb_device_states(adb_stdout))
             loader_pids = rockusb_loader_vid_pids(config)
             for serial in rockusb_loader_serials(
                 rk_part,
-                exclude_serials=exclude,
+                exclude_serials=set(),
                 loader_pids=loader_pids,
             ):
-                if serial not in snapshot:
-                    snapshot[serial] = "rockusb-loader"
+                snapshot[serial] = "rockusb-loader"
             self._last_remote_snapshot = dict(snapshot)
             return snapshot
         except Exception as exc:
@@ -491,10 +489,17 @@ class DeviceManager:
             snapshot[serial] = "adb"
         for serial in self.get_fastboot_devices():
             snapshot[serial] = "fastboot"
-        for entry in self.get_local_usb_sysfs_devices(exclude_serials=set(snapshot)):
+        # sysfs 的明确 RockUSB Loader/MaskROM 描述符（VID 2207 非健康 PID 或
+        # BootROM 标记）优先于 adb server 可能残留的幽灵条目；普通 usb_only
+        # 候选仍跳过已识别的 ADB/Fastboot 序列号。
+        for entry in self.get_local_usb_sysfs_devices(exclude_serials=set()):
             serial = str(entry.get("serial") or "").strip()
             state = str(entry.get("state") or "").strip().lower()
-            if serial and serial not in snapshot:
+            if not serial:
+                continue
+            if state in {"rockusb-loader", "rockusb-maskrom"}:
+                snapshot[serial] = state
+            elif serial not in snapshot:
                 snapshot[serial] = state or "usb_only"
         return snapshot
 

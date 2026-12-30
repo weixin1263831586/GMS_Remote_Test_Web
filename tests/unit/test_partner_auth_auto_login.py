@@ -216,6 +216,43 @@ class LaunchLoginBrowserTests(unittest.TestCase):
                     self.assertTrue(partner_android.launch_login_browser(url, reason="test"))
         self.assertEqual(popen.call_count, 2)
 
+    def test_build_login_url_uses_english_default_for_partner_docs(self):
+        url = partner_android.build_login_url("https://docs.partner.android.com/gms/testing/gts/gts-interactive")
+        self.assertEqual(
+            url,
+            "https://accounts.google.com/ServiceLogin?hl=en&continue="
+            "https%3A%2F%2Fdocs.partner.android.com%2Fgms%2Ftesting%2Fgts%2Fgts-interactive%3Fhl%3Den",
+        )
+        preserved = partner_android.build_login_url("https://docs.partner.android.com/x?hl=ja")
+        self.assertIn("hl%3Dja", preserved)
+        self.assertNotIn("hl%3Den", preserved.split("continue=", 1)[1])
+
+    def test_display_environment_forces_english_browser_locale(self):
+        with patch.dict(os.environ, {"LANG": "zh_CN.UTF-8", "LANGUAGE": "zh_CN:en", "LC_ALL": "zh_CN.UTF-8"}), \
+                patch("foundation.security.partner_android.Path.exists", return_value=True):
+            env = partner_android._auto_login_display_environment()
+        self.assertIsNotNone(env)
+        self.assertEqual(env["LANG"], "en_US.UTF-8")
+        self.assertEqual(env["LANGUAGE"], "en_US:en")
+        self.assertEqual(env["LC_MESSAGES"], "en_US.UTF-8")
+        self.assertNotIn("LC_ALL", env)
+
+    def test_interactive_auto_login_applies_short_debounce(self):
+        Path(self.marker).write_text(f"{int(time.time())}\trecent\n", encoding="utf-8")
+        with patch("foundation.security.partner_android._auto_login_display_environment",
+                   return_value={"DISPLAY": ":0"}), \
+                patch("foundation.security.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
+                patch("foundation.security.partner_android.open_process_group") as popen:
+            self.assertFalse(partner_android.launch_login_browser(
+                "https://docs.partner.android.com/x", auto_login=True, verbose=False))
+            popen.assert_not_called()
+            # Older than 8s interactive debounce should launch again.
+            old_ts = time.time() - 15
+            os.utime(self.marker, (old_ts, old_ts))
+            self.assertTrue(partner_android.launch_login_browser(
+                "https://docs.partner.android.com/x", auto_login=True, verbose=False))
+            popen.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

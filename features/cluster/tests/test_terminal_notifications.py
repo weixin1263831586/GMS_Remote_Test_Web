@@ -75,7 +75,9 @@ class StartTestNotificationTests(unittest.TestCase):
                 mock.patch("features.system.queue_notification") as queue, \
                 mock.patch("features.cluster.report_index.update_cluster_report_status"):
             service().repository.claim_terminal_notification.return_value = True
-            service().repository.get_job.return_value = _job()
+            job = _job()
+            job["request"]["automation_run_id"] = "ats_run_42"
+            service().repository.get_job.return_value = job
             commands_api.synchronize_command(
                 _command(status="failed", error="module not found in suite: X")
             )
@@ -83,6 +85,20 @@ class StartTestNotificationTests(unittest.TestCase):
             self.assertIn("测试失败", args.args[1])
             self.assertEqual(args.args[3], "error")
             self.assertIn("module not found in suite: X", args.args[2])
+            meta = args.args[5]
+            self.assertEqual(meta.get("automation_run_id"), "ats_run_42")
+
+    def test_agent_op_id_is_not_exposed_as_ats_run_id_in_notification(self):
+        with mock.patch.object(commands_api, "service") as service, \
+                mock.patch("features.system.queue_notification") as queue, \
+                mock.patch("features.cluster.report_index.update_cluster_report_status"):
+            service().repository.claim_terminal_notification.return_value = True
+            job = _job()
+            job["request"]["automation_run_id"] = "agent-op:op-1"
+            service().repository.get_job.return_value = job
+            commands_api.synchronize_command(_command(status="failed", error="boom"))
+            meta = queue.call_args.args[5]
+            self.assertEqual(meta.get("automation_run_id"), "")
 
     def test_running_status_does_not_notify(self):
         with mock.patch.object(commands_api, "service") as service, \

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from foundation.ai import model_catalog_fingerprint
 from foundation.config import settings
 from foundation.observability.timestamps import register_sqlite_time_functions, utc_iso
 from foundation.retrieval import PASSAGE_SIZE, passage_match, split_document
@@ -1224,18 +1225,87 @@ class KnowledgeStore(KnowledgeVersionMixin, SqliteStore):
         ranked.sort(key=lambda row: row[:3])
         return [row[3] for row in ranked[:limit]]
 
-    def list_tags(self, user_id: str) -> list[dict[str, Any]]:
+    def list_tags(self, user_id: str, *, space_id: str = '') -> list[dict[str, Any]]:
         with sqlite_transaction(self._connect()) as conn:
-            rows = conn.execute(
-                """SELECT t.name AS tag, COUNT(dt.doc_id) AS count
-                   FROM knowledge_tags t
-                   JOIN knowledge_doc_tags dt ON dt.tag_id=t.tag_id
-                   WHERE t.user_id=?
-                   GROUP BY t.name
-                   ORDER BY count DESC, t.name""",
-                (user_id,),
-            ).fetchall()
+            if space_id:
+                rows = conn.execute(
+                    """SELECT t.name AS tag, COUNT(dt.doc_id) AS count
+                       FROM knowledge_tags t
+                       JOIN knowledge_doc_tags dt ON dt.tag_id=t.tag_id
+                       JOIN knowledge_docs d ON d.doc_id=dt.doc_id AND d.user_id=t.user_id
+                       WHERE t.user_id=? AND d.space_id=?
+                       GROUP BY t.name
+                       ORDER BY count DESC, t.name""",
+                    (user_id, space_id),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """SELECT t.name AS tag, COUNT(dt.doc_id) AS count
+                       FROM knowledge_tags t
+                       JOIN knowledge_doc_tags dt ON dt.tag_id=t.tag_id
+                       WHERE t.user_id=?
+                       GROUP BY t.name
+                       ORDER BY count DESC, t.name""",
+                    (user_id,),
+                ).fetchall()
         return [dict(r) for r in rows]
+
+    def registered_import_grants(self, owner_id: str) -> set[str]:
+        if not owner_id:
+            return set()
+        with sqlite_transaction(self._connect()) as conn:
+            return {
+                row['doc_id']
+                for row in conn.execute(
+                    'SELECT doc_id FROM knowledge_owner_import_grants WHERE owner_id=?',
+                    (owner_id,),
+                )
+            }
+
+    def approve_import_grant(
+        self,
+        owner_id: str,
+        doc_id: str,
+        content_hash: str,
+        *,
+        model_catalog_hash: str | None = None,
+    ) -> None:
+        fingerprint = model_catalog_fingerprint()
+        if model_catalog_hash is not None and fingerprint != model_catalog_hash:
+            raise ValueError('The model catalog changed during import')
+        if not owner_id or not doc_id or not fingerprint:
+            raise ValueError('Owner, document and configured model catalog required')
+        with sqlite_transaction(self._connect()) as conn:
+            conn.execute(
+                'INSERT OR REPLACE INTO knowledge_owner_import_grants VALUES (?,?,?,?,?)',
+                (owner_id, doc_id, content_hash, fingerprint, utc_iso(timespec='auto', zulu=False)),
+            )
+
+    def approved_import_grants(
+        self,
+        owner_id: str,
+        *,
+        model_catalog_hash: str | None = None,
+    ) -> dict[str, str]:
+        if not owner_id:
+            return {}
+        try:
+            fingerprint = model_catalog_fingerprint()
+            if model_catalog_hash is not None and fingerprint != model_catalog_hash:
+                return {}
+            if not fingerprint:
+                return {}
+            with sqlite_transaction(self._connect()) as conn:
+                return {
+                    row['doc_id']: row['content_hash']
+                    for row in conn.execute(
+                        'SELECT doc_id, content_hash FROM knowledge_owner_import_grants '
+                        'WHERE owner_id=? AND model_catalog_hash=?',
+                        (owner_id, fingerprint),
+                    )
+                }
+        except (sqlite3.Error, OSError, ValueError, TypeError):
+            return {}
 
     def add_attachment(
         self,

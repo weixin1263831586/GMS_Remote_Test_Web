@@ -179,8 +179,8 @@ function startStatusPolling() {
             // WS 已连接且空闲时退化为低频兜底心跳，减少双轨重复请求。
             const wsConnected = Boolean(
                 typeof WebSocket !== 'undefined'
-                && state?.ws
-                && state.ws.readyState === WebSocket.OPEN
+                && state?.websocket
+                && state.websocket.readyState === WebSocket.OPEN
             );
             if (currentWorkerRunning) {
                 pollInterval = 2000;

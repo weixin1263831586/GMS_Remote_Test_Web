@@ -269,8 +269,8 @@ async function submitFirmwareBurn() {
     const aoaProfile = document.getElementById('firmware-aoa-profile').value;
     const bootWaitText = document.getElementById('firmware-aoa-boot-wait').value.trim();
     const bootWait = Number(bootWaitText);
-    if (aoaEnabled && (devices.length !== 1 || !aoaProfile || !bootWaitText || !Number.isInteger(bootWait) || bootWait < 0 || bootWait > 600)) {
-        showToast('启用 AOA 时请选择一台设备、一个已验证的配置，并填写 0..600 秒的启动等待', 'warning');
+    if (aoaEnabled && (devices.length < 1 || !aoaProfile || !bootWaitText || !Number.isInteger(bootWait) || bootWait < 0 || bootWait > 600)) {
+        showToast('启用 AOA 时请至少选择一台设备、一个已验证的配置，并填写 0..600 秒的启动等待', 'warning');
         return;
     }
     const explicitClusterWorker = selectedClusterWorker();
@@ -278,12 +278,12 @@ async function submitFirmwareBurn() {
         showToast('擦除 Flash 仅支持单台本地 USB 设备，不支持远端 Worker', 'warning');
         return;
     }
-    const workerId = resolvePreferredBurnWorker({devices, eraseFlash, aoaEnabled: false});
+    const workerId = resolvePreferredBurnWorker({devices, eraseFlash, aoaEnabled: false, requireSingleDevice: false});
     const isLocalWorker = Boolean(workerId)
         && typeof isLocalWorkspaceWorker === 'function'
         && isLocalWorkspaceWorker(workerId);
-    if (workerId && ((!selectedFirmwareFile && !isLocalWorker) || devices.length !== 1)) {
-        showToast('远端 Worker 烧写须选择一台设备和本机固件文件', 'warning'); return;
+    if (workerId && (!selectedFirmwareFile && !isLocalWorker)) {
+        showToast('远端 Worker 烧写须选择本机固件文件', 'warning'); return;
     }
     if (workerId && !isLocalWorker && !isClusterWorkerOnline(workerId)) {
         showToast(`远端 Worker ${workerId} 当前不在线，请等待重连后再烧写`, 'warning'); return;
@@ -308,10 +308,10 @@ async function submitFirmwareBurn() {
     try {
         if (aoaEnabled) await checkFirmwareAoaBeforeUpload(workerId, devices, aoaProfile, bootWait);
         if (!ModalManager.isOpen('firmware-modal')) return;
-        const granted = await requestElevatedAccess(eraseFlash ? '擦除设备 Flash 全部数据并烧写固件' : '烧写设备固件');
+        const granted = await window.GmsApi.requestElevation(eraseFlash ? '擦除设备 Flash 全部数据并烧写固件' : '烧写设备固件');
         if (!granted) return;
         if (!ModalManager.isOpen('firmware-modal')) return;
-        if (workerId !== resolvePreferredBurnWorker({devices, eraseFlash, aoaEnabled: false})
+        if (workerId !== resolvePreferredBurnWorker({devices, eraseFlash, aoaEnabled: false, requireSingleDevice: false})
                 || JSON.stringify(devices) !== JSON.stringify(selectedBurnableDeviceIds())
                 || firmwarePath !== document.getElementById('firmware-path').value.trim()
                 || selectedFirmwareFile !== (document.getElementById('firmware-file-input')?.files?.[0] || null)
@@ -390,7 +390,7 @@ async function submitFirmwareBurn() {
                         } else {
                             addLogEntry('管理员提权已过期，固件上传已暂停', 'warning');
                         }
-                        return requestElevatedAccess('继续固件上传（管理员验证已过期）');
+                        return window.GmsApi.requestElevation('继续固件上传（管理员验证已过期）');
                     },
                 }
             );
@@ -448,7 +448,10 @@ async function submitFirmwareBurn() {
                 addWorkerLog(workerId, `${workerLabel}开始: ${devices.join(', ')}（Worker: ${workerId}）`, 'info');
                 const command = await waitForBurnClusterCommand(staged.command_id, workerId, workerLabel);
                 unlockDevicesInUI(devices);
-                addWorkerLog(workerId, `${workerLabel}完成: ${command.result?.device || devices[0]}`, 'success');
+                const doneDevices = Array.isArray(command.result?.devices) && command.result.devices.length
+                    ? command.result.devices.join(', ')
+                    : (command.result?.device || devices.join(', '));
+                addWorkerLog(workerId, `${workerLabel}完成: ${doneDevices}`, 'success');
                 showToast(aoaEnabled ? '固件烧写、AOA 回放及 ADB 验证完成' : `${workerLabel}完成`, 'success');
                 await refreshDevicesAfterBurn(workerId);
                 return;
@@ -615,8 +618,6 @@ async function executeBurnOperation(endpoint, data, operationName, closeModalFun
     }
     let stopDeviceProtocolRefresh = () => {};
     try {
-        const granted = await requestElevatedAccess(operationName);
-        if (!granted) return;
         if (closeModalFunc) {
             closeModalFunc();
         }
@@ -635,7 +636,7 @@ async function executeBurnOperation(endpoint, data, operationName, closeModalFun
         const result = await apiCall(endpoint, 'POST', {
             ...data,
             devices: devices
-        });
+        }, { elevationLabel: operationName });
 
         if (result.success) {
             // 显示详细结果
@@ -657,6 +658,7 @@ async function executeBurnOperation(endpoint, data, operationName, closeModalFun
             });
         }
     } catch (error) {
+        if (error?.elevationDeclined) return;
         addLogEntry(`${operationName}失败: ${error.message}`, 'error');
         notifyOperationResult(`${operationName}失败`, error.message, 'error', 'burn-operation', {
             operation: operationName,

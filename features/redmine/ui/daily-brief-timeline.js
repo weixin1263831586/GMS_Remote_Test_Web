@@ -118,12 +118,10 @@ function analysisTimelineMetaHtml(runStatus) {
   var done = state.events.filter(function (event) { return event.event_type === 'tool_completed'; }).length;
   var failed = state.events.filter(function (event) { return event.event_type === 'tool_failed'; }).length;
   var elapsed = Math.max(0, Math.floor((Date.now() - state.openedAt) / 1000));
-  var elapsedText = elapsed >= 60
-    ? Math.floor(elapsed / 60) + 'm ' + (elapsed % 60) + 's'
-    : elapsed + 's';
+  var elapsedText = formatDuration(elapsed, {unit: 's', style: 'clock', fallback: '00:00'});
   var live = ['pending', 'snapshotting', 'analyzing'].indexOf(runStatus) >= 0;
   var liveAttr = live && Number.isFinite(Number(state.openedAt))
-    ? ' data-live-elapsed-start="' + Number(state.openedAt) + '" data-live-elapsed-format="ms" data-live-elapsed-prefix="本次观察 "'
+    ? ' data-live-elapsed-start="' + Number(state.openedAt) + '" data-live-elapsed-format="clock" data-live-elapsed-prefix="本次观察 "'
     : '';
   return '<span>状态 ' + esc(analysisTimelineRunStateLabel(runStatus)) + '</span>'
     + '<span>工具调用 ' + started + '</span>'

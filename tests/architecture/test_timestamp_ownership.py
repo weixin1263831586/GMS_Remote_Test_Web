@@ -232,3 +232,32 @@ def test_migrated_browser_views_use_shared_timestamp_formatter():
         assert ".toLocaleDateString(" not in source, relative
         if relative.endswith("-review.js"):
             assert ".toLocaleString(" not in source, relative
+
+
+def test_live_elapsed_formats_and_tabular_nums_are_unified():
+    css = (ROOT / "web/static/css/ui-foundations.css").read_text(encoding="utf-8")
+    assert "[data-live-elapsed-start]" in css and "tabular-nums" in css
+    bad_formats = []
+    for root in (ROOT / "web/static/js", ROOT / "features"):
+        for path in sorted(root.rglob("*.js")):
+            relative = path.relative_to(ROOT).as_posix()
+            if {"vendor", "lib", "tests"} & set(path.relative_to(ROOT).parts):
+                continue
+            source = path.read_text(encoding="utf-8")
+            for token in (
+                'data-live-elapsed-format="cn"',
+                'data-live-elapsed-format="sec"',
+                'data-live-elapsed-format="hms"',
+                'data-live-elapsed-format="ms"',
+                'data-live-elapsed-format="compact"',
+                'data-live-elapsed-format="clock_full"',
+                "liveElapsedFormat = 'cn'",
+                "liveElapsedFormat = 'sec'",
+                "liveElapsedFormat = 'hms'",
+                "liveElapsedFormat = 'ms'",
+                "liveElapsedFormat = 'compact'",
+                "liveElapsedFormat = 'clock_full'",
+            ):
+                if token in source:
+                    bad_formats.append(f"{relative}:{token}")
+    assert not bad_formats, "Use unified clock live-elapsed format: " + ", ".join(bad_formats)

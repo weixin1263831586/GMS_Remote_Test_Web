@@ -9,7 +9,8 @@ import re
 import uuid
 from typing import Any
 
-from features.assistant import kkagent_bridge, native_runtime
+from features.assistant import kkagent_bridge as kkagent_bridge
+from features.assistant import native_runtime as native_runtime
 from features.assistant import planning_recovery as recovery
 from features.assistant.executor import executor
 from features.assistant.knowledge_answer import (
@@ -65,6 +66,7 @@ def _configured_int(env_key: str, default: int, *, low: int, high: int) -> int:
 
 
 MAX_ROUNDS = _configured_int("GMS_ASSISTANT_MAX_ROUNDS", 16, low=4, high=32)
+MAX_BATCH_CALLS = 6
 CONTEXT_BUDGET_BYTES = _configured_int(
     "GMS_ASSISTANT_CONTEXT_BUDGET_BYTES", 120_000, low=40_000, high=240_000
 )
@@ -86,7 +88,7 @@ def _parse(text: str) -> dict[str, Any]:
         raw = fence[1]
     value = json.loads(raw)
     if not isinstance(value, dict) or value.get("type") not in (
-            "discover", "describe", "call", "question", "answer", "navigate", "workflow", "policy_lookup"):
+            "discover", "describe", "call", "batch", "question", "answer", "navigate", "workflow", "policy_lookup"):
         raise ValueError("model response must be a recognized JSON decision")
     return value
 
@@ -186,46 +188,48 @@ def _context(session: dict, observations: list, *, message: str = "") -> str:
     return encoded
 
 
+def _delta_context(
+    session: dict,
+    observations: list,
+    *,
+    since_index: int = 0,
+    message: str = "",
+) -> str:
+    """Compact incremental context for resumed kkagent rounds (protocol/tools already in session)."""
+    new_obs = observations[max(0, since_index):] if since_index < len(observations) else observations[-2:]
+    evidence, _ = planner_evidence(observations)
+    payload: dict[str, Any] = {
+        "resumed": True,
+        "workspace": session.get("workspace_context") or {},
+        "pending_plan": session.get("pending_plan"),
+        "active_run": {key: value for key, value in (session.get("active_run") or {}).items()
+                       if key in {"redmine_run_id", "redmine_issue_id", "automation_run_id", "cluster_job_id"}},
+        "new_observations": [{key: val for key, val in item.items() if key != "knowledge_rows"}
+                             for item in new_obs[-8:]],
+        "evidence_plan": evidence_plan_context(observations),
+    }
+    if evidence:
+        payload["knowledge_evidence"] = [item.prompt_row() for item in evidence]
+    payload = redact_sensitive_data(payload)
+    encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    while len(encoded.encode("utf-8")) > CONTEXT_BUDGET_BYTES:
+        if len(payload["new_observations"]) > 1:
+            payload["new_observations"].pop(0)
+        elif payload.get("knowledge_evidence"):
+            payload["knowledge_evidence"].pop()
+        else:
+            raise ValueError("project delta context exceeds model budget")
+        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return encoded
+
+
 async def start_project_turn(session: dict, request, req) -> bool:
     """Return immediately; session polling observes the model's bounded tool loop."""
-    backend_pref = env_get("GMS_ASSISTANT_BACKEND", "").strip().lower()
-    kkagent_enabled = env_get("GMS_ASSISTANT_KKAGENT_ENABLED", "1").lower() not in {"0", "false", "off"}
-    valid_backends = {"", "auto", "kkagent", "native", "rules"}
-    if backend_pref not in valid_backends:
-        session["agent_backend"] = {
-            "mode": "rules",
-            "state": "unavailable",
-            "detail": f"未知的 GMS_ASSISTANT_BACKEND 配置：{backend_pref}",
-        }
+    backend_mode, detail, infer_fn = recovery.resolve_assistant_backend()
+    if infer_fn is None:
+        state_name = "disabled" if "禁用" in detail else "unavailable"
+        session["agent_backend"] = {"mode": backend_mode, "state": state_name, "detail": detail}
         return False
-    # 兼容旧开关：未显式指定 GMS_ASSISTANT_BACKEND 时，KKAGENT_ENABLED=0 仍作为全局关闭模型驱动的快捷开关；
-    # 若需禁用 kkagent 并回落 native_ai，可显式设置 GMS_ASSISTANT_BACKEND=auto 或 native。
-    if backend_pref == "rules" or (not backend_pref and not kkagent_enabled):
-        session["agent_backend"] = {"mode": "rules", "state": "disabled", "detail": "模型驱动已禁用，使用规则路由"}
-        return False
-    kkagent_ready = (
-        backend_pref in {"", "auto", "kkagent"}
-        and kkagent_enabled
-        and bool(kkagent_bridge.availability()["available"])
-    )
-    native_ready = (
-        backend_pref in {"", "auto", "native"}
-        and not kkagent_ready
-        and native_runtime.native_available()
-    )
-    if not kkagent_ready and not native_ready:
-        if backend_pref == "native":
-            detail = "本地模型不可用"
-        elif backend_pref == "auto" and not kkagent_enabled:
-            detail = "本地模型不可用（kkagent 已禁用）"
-        elif backend_pref == "kkagent" and not kkagent_enabled:
-            detail = "kkagent 已禁用"
-        else:
-            detail = "kkagent 未安装"
-        session["agent_backend"] = {"mode": "rules", "state": "unavailable", "detail": detail}
-        return False
-    backend_mode = "native_ai" if native_ready else "kkagent"
-    infer_fn = native_runtime.run_native_turn if native_ready else kkagent_bridge.run_turn
     sid = session["session_id"]
     previous = _project_tasks.get(sid)
     if previous and not previous.done():
@@ -326,9 +330,12 @@ def _make_workflow(
     # 约束。作用域边界在 workflow_execution：取消计划、提交执行时清空，
     # 独立新任务不被上一轮计划的要求污染。
     stated = extract_workflow_entities(source_message)
-    if re.search(r"(?:设备|device)\s*[:：]?\s*[A-Za-z0-9]", source_message, re.I):
+    if (
+        re.search(r"(?:设备|device)\s*[:：]?\s*[A-Za-z0-9]", source_message, re.I)
+        or stated.get("device_serials")
+    ):
         specified = stated.get("device_serials") or []
-        if specified and serials != specified:
+        if specified and [str(s).strip() for s in serials if str(s).strip()] != specified:
             raise ValueError("用户明确指定了设备，不得自动替换：" + ", ".join(specified))
     constraints = freeze_user_constraints(
         stated, session.get("workflow_user_constraints")
@@ -348,6 +355,166 @@ def _make_workflow(
     _append_message(session, "assistant", summarize_draft(draft, preflight), kind="plan", data={"plan": plan})
 
 
+def _prepare_tool_call(
+    decision: dict[str, Any],
+    *,
+    session: dict,
+    state: recovery.PlanningState,
+    message: str,
+    read_only_knowledge: bool,
+    cdd_only: bool,
+    supplementing: bool,
+    batch_mode: bool,
+) -> dict[str, Any]:
+    """Validate and normalize one tool call for both single ``call`` and ``batch``."""
+    raw_tool_name = str(decision.get("tool") or "")
+    tool = registry.get(raw_tool_name)
+    params = decision.get("params") or {}
+    if not tool or not isinstance(params, dict) or tool.category == "agent":
+        suggested = [
+            item.tool.name
+            for item in registry.find(raw_tool_name, top_k=3)
+            if item.tool.category != "agent"
+        ] if raw_tool_name else []
+        error_obs: dict[str, Any] = {
+            "tool": raw_tool_name,
+            "error": "未知工具或参数类型无效，请使用 discover 或从 suggested_tools 选择并按 params 传 dict",
+        }
+        if suggested:
+            error_obs["suggested_tools"] = suggested
+        return {"status": "error", "observation": error_obs}
+    if batch_mode and (not tool.is_readonly or tool.requires_confirm or tool.is_dangerous):
+        return {
+            "status": "error",
+            "observation": {
+                "tool": tool.name,
+                "error": "batch 仅允许并发执行只读工具；写操作或需确认工具请单独使用 call",
+            },
+        }
+    if read_only_knowledge and tool.name not in KNOWLEDGE_TOOLS:
+        return {
+            "status": "error",
+            "observation": {"error": "本轮只读取知识证据。请查询文档、公开资料或说明缺少的信息。"},
+        }
+    if cdd_only:
+        if tool.name != "android_internals_search":
+            return {
+                "status": "error",
+                "observation": {"error": "本轮仅查询公开 CDD 原文，请使用 android_internals_search。"},
+            }
+        params = {**params, "sources": ["web_documents"], "cdd_only": True}
+        versions = policy_android_versions(message)
+        if len(versions) == 1 and versions[0].isdecimal():
+            params["android_api_level"] = int(versions[0]) + 20
+    if tool.name == "knowledge_ask":
+        question = str(params.get("question") or "").strip()
+        if not question:
+            return {"status": "error", "observation": {"error": "知识问答缺少问题"}}
+        tool = registry.get("knowledge_search")
+        if tool is None:
+            return {"status": "error", "observation": {"error": "知识检索工具不可用"}}
+        params = {
+            "q": "bundle:overview:" + question[:300],
+            "limit": 10,
+            **({"space_id": params["space_id"]} if params.get("space_id") else {}),
+        }
+    if tool.name in {"redmine_issue_analyze", "redmine_issue_analysis_status"}:
+        unexpected = set(params) - {item["name"] for item in tool.params}
+        if unexpected:
+            return {
+                "status": "error",
+                "observation": {
+                    "tool": tool.name,
+                    "error": "参数校验未通过，工具尚未调用；请按工具定义纠正参数后重试。",
+                    "unexpected_parameters": sorted(unexpected),
+                    "tool_schema": _schema(tool),
+                },
+            }
+    params = _apply_workspace_tool_params(tool.name, params, session.get("workspace_context") or {})
+    params = apply_report_goal_params(tool.name, params, message)
+    if not _schema(tool)["supported"]:
+        return {
+            "status": "error",
+            "observation": {"tool": tool.name, "error": "该工具需要页面文件或交互；烧写和测试应生成 workflow"},
+        }
+    missing = _missing_required_params(tool, params)
+    if missing:
+        return {
+            "status": "error",
+            "observation": {
+                "tool": tool.name,
+                "error": "缺少参数，请查询资源后用 question 补齐或按 tool_schema 补全必填参数",
+                "missing": missing,
+                "tool_schema": _schema(tool),
+            },
+        }
+    if supplementing and (not tool.is_readonly or tool.requires_confirm or tool.is_dangerous):
+        return {
+            "status": "error",
+            "observation": {"error": "补证阶段禁止写操作，请根据已取得证据回答。"},
+        }
+    key = recovery.operation_key(tool.name, params)
+    if tool.requires_confirm or tool.is_dangerous:
+        return {"status": "confirm", "tool": tool, "params": params, "key": key}
+    if key in state.successful_retrievals and (supplementing or tool.name in {"android_internals_search", "knowledge_search"}):
+        return {
+            "status": "error",
+            "observation": {"tool": tool.name, "error": "相同检索已执行，请缩小范围、翻页或核验原文。"},
+        }
+    if not tool.is_readonly and key in state.completed:
+        return {"status": "cached", "observation": state.completed[key]}
+    return {"status": "ready", "tool": tool, "params": params, "key": key}
+
+
+def _record_tool_outcome(
+    *,
+    session: dict,
+    state: recovery.PlanningState,
+    observations: list[dict[str, Any]],
+    tool: Any,
+    params: dict[str, Any],
+    key: str,
+    outcome: Any,
+    started_at: str,
+) -> tuple[str, str, dict[str, Any]] | None:
+    """Record tool outcome into observations/steps; return elevation pause tuple when required."""
+    if tool.name == "reports_list":
+        state.report_actions = list(outcome.quick_actions) if outcome.success else []
+    safe_payload = redact_sensitive_data(outcome.to_dict())
+    safe = compact_observation(safe_payload)
+    observation: dict[str, Any] = {"tool": tool.name, "result": safe}
+    if outcome.success and tool.name in KNOWLEDGE_TOOLS:
+        observation["knowledge_rows"] = knowledge_rows(tool.name, safe_payload.get("data"), params)
+    if json.loads(safe).get("observation_truncated"):
+        safe_payload = {**safe_payload, "observation_truncated": True}
+    evidence = summarize_evidence(tool.name, safe_payload) if tool.is_readonly else None
+    if evidence is not None:
+        observation["evidence"] = evidence
+        if outcome.success:
+            state.successful_retrievals.add(key)
+    observations.append(observation)
+    if not tool.is_readonly:
+        state.completed[key] = observation
+    source_warnings = (external_knowledge_warnings(outcome.data)
+                       if tool.name == "android_internals_search" else [])
+    step_status = "done" if outcome.success and not source_warnings else "warning"
+    step_data = None
+    if tool.name == "redmine_issue_analysis_status":
+        step_data = {"kind": "redmine_status_query", "queried_run_id": str(params.get("run_id") or "")}
+    elif outcome.success and tool.name in {"redmine_workload_stats", "security_audit_logs"}:
+        step_data = {"kind": "timestamped_summary"}
+    _append_step(
+        session, tool.display_name, step_status,
+        (outcome.formatted_text or outcome.error or "操作完成")[:1000],
+        data=step_data, started_at=started_at,
+    )
+    if (not outcome.success and isinstance(outcome.data, dict)
+            and outcome.data.get("status_code") == 403 and outcome.data.get("elevation_required") is True):
+        state.completed.pop(key, None)  # Guard refused before execution.
+        return (tool.name, tool.display_name, params)
+    return None
+
+
 async def execute_confirmed_tool(session, request, tool_name, params):
     outcome = await executor.execute(session, request, tool_name, params)
     return {"success": outcome.success, "outcome": outcome}
@@ -355,10 +522,10 @@ async def execute_confirmed_tool(session, request, tool_name, params):
 
 async def handle_project_turn(session: dict, request, req) -> bool:
     """Use rules only when disabled/uninstalled, never after a runtime failure."""
-    if env_get("GMS_ASSISTANT_KKAGENT_ENABLED", "1").lower() in {"0", "false", "off"}:
-        return False
-    if not kkagent_bridge.availability()["available"] and not native_runtime.native_available():
-        session["agent_backend"] = {"mode": "rules", "state": "unavailable", "detail": "kkagent 未安装"}
+    backend_mode, detail, infer_fn = recovery.resolve_assistant_backend()
+    if infer_fn is None:
+        state_name = "disabled" if "禁用" in detail else "unavailable"
+        session["agent_backend"] = {"mode": backend_mode, "state": state_name, "detail": detail}
         return False
     if session.get("agent_thinking"):
         _append_message(session, "assistant", "Agent 正在处理上一条指令，请稍候。")
@@ -402,8 +569,18 @@ async def handle_project_turn(session: dict, request, req) -> bool:
                     decision = state.pending_call
                     state.pending_call = None
                 else:
+                    def _build_ctx(resumed: bool) -> str:
+                        if resumed and state.rounds > 0:
+                            return _delta_context(
+                                session,
+                                observations,
+                                since_index=state.last_sent_observation_count,
+                                message=message,
+                            )
+                        return _context(session, observations, message=message)
+
                     result, decision = await recovery.infer(
-                        session, state, _context(session, observations, message=message), _parse
+                        session, state, _build_ctx, _parse
                     )
                     if session.get("status") == "cancelled":
                         return True
@@ -418,7 +595,7 @@ async def handle_project_turn(session: dict, request, req) -> bool:
                         recovery.fail(session, state, result.error or "模型未响应", result.error_code,
                                       fallback_answer=public_answer or "")
                         return True
-                    session["agent_backend"] = {"mode": "kkagent", "state": "ready"}
+                    session["agent_backend"] = {"mode": backend_mode, "state": "ready"}
                     state.rounds += 1
                 kind = decision.get("type")
                 if kind == "policy_lookup":
@@ -448,76 +625,105 @@ async def handle_project_turn(session: dict, request, req) -> bool:
                         names = [item.tool.name for item in registry.find(str(decision.get("query") or ""), top_k=8)]
                     observations.append({"tools": [_schema(tool) for name in names[:12] if (tool := registry.get(str(name)))]})
                     continue
-                if kind == "call":
-                    raw_tool_name = str(decision.get("tool") or "")
-                    tool = registry.get(raw_tool_name)
-                    params = decision.get("params") or {}
-                    if not tool or not isinstance(params, dict) or tool.category == "agent":
-                        suggested = [
-                            item.tool.name
-                            for item in registry.find(raw_tool_name, top_k=3)
-                            if item.tool.category != "agent"
-                        ] if raw_tool_name else []
-                        error_obs: dict[str, Any] = {
-                            "tool": raw_tool_name,
-                            "error": "未知工具或参数类型无效，请使用 discover 或从 suggested_tools 选择并按 params 传 dict",
-                        }
-                        if suggested:
-                            error_obs["suggested_tools"] = suggested
-                        observations.append(error_obs)
+                if kind == "batch":
+                    raw_calls = decision.get("calls")
+                    if not isinstance(raw_calls, list) or not raw_calls:
+                        observations.append({"error": "batch 必须提供非空 calls 数组"})
                         continue
-                    if read_only_knowledge and tool.name not in KNOWLEDGE_TOOLS:
-                        observations.append({"error": "本轮只读取知识证据。请查询文档、公开资料或说明缺少的信息。"})
-                        continue
-                    if cdd_only:
-                        if tool.name != "android_internals_search":
-                            observations.append({"error": "本轮仅查询公开 CDD 原文，请使用 android_internals_search。"})
-                            continue
-                        params = {**params, "sources": ["web_documents"], "cdd_only": True}
-                        versions = policy_android_versions(message)
-                        if len(versions) == 1 and versions[0].isdecimal():
-                            params["android_api_level"] = int(versions[0]) + 20
-                    if tool.name == "knowledge_ask":
-                        # The model already owns answer synthesis. Convert its
-                        # legacy Q&A selection to the same evidence-only boundary.
-                        question = str(params.get("question") or "").strip()
-                        if not question:
-                            observations.append({"error": "知识问答缺少问题"})
-                            continue
-                        tool = registry.get("knowledge_search")
-                        if tool is None:
-                            observations.append({"error": "知识检索工具不可用"})
-                            continue
-                        params = {"q": "bundle:overview:" + question[:300], "limit": 10,
-                                  **({"space_id": params["space_id"]} if params.get("space_id") else {})}
-                    if tool.name in {"redmine_issue_analyze", "redmine_issue_analysis_status"}:
-                        unexpected = set(params) - {item["name"] for item in tool.params}
-                        if unexpected:
-                            observations.append({
-                                "tool": tool.name, "error": "参数校验未通过，工具尚未调用；请按工具定义纠正参数后重试。",
-                                "unexpected_parameters": sorted(unexpected), "tool_schema": _schema(tool),
-                            })
-                            continue
-                    params = _apply_workspace_tool_params(tool.name, params, session.get("workspace_context") or {})
-                    params = apply_report_goal_params(tool.name, params, message)
-                    if not _schema(tool)["supported"]:
-                        observations.append({"tool": tool.name, "error": "该工具需要页面文件或交互；烧写和测试应生成 workflow"})
-                        continue
-                    missing = _missing_required_params(tool, params)
-                    if missing:
+                    if len(raw_calls) > MAX_BATCH_CALLS:
                         observations.append({
-                            "tool": tool.name,
-                            "error": "缺少参数，请查询资源后用 question 补齐或按 tool_schema 补全必填参数",
-                            "missing": missing,
-                            "tool_schema": _schema(tool),
+                            "error": f"单次 batch 最多并发 {MAX_BATCH_CALLS} 条只读查询，请拆分后调用",
                         })
                         continue
-                    if supplementing and (not tool.is_readonly or tool.requires_confirm or tool.is_dangerous):
-                        observations.append({"error": "补证阶段禁止写操作，请根据已取得证据回答。"})
+                    validated_calls: list[tuple[Any, dict[str, Any], str]] = []
+                    seen_batch_keys: set[str] = set()
+                    for entry in raw_calls:
+                        if not isinstance(entry, dict):
+                            observations.append({"error": "batch 中的每项必须为包含 tool 和 params 的对象"})
+                            continue
+                        prep = _prepare_tool_call(
+                            entry,
+                            session=session,
+                            state=state,
+                            message=message,
+                            read_only_knowledge=read_only_knowledge,
+                            cdd_only=cdd_only,
+                            supplementing=supplementing,
+                            batch_mode=True,
+                        )
+                        if prep["status"] == "error":
+                            observations.append(prep["observation"])
+                            continue
+                        if prep["key"] in seen_batch_keys:
+                            observations.append({
+                                "tool": prep["tool"].name,
+                                "error": "同一 batch 内存在重复查询，已跳过重复项",
+                            })
+                            continue
+                        seen_batch_keys.add(prep["key"])
+                        validated_calls.append((prep["tool"], prep["params"], prep["key"]))
+                    if not validated_calls:
                         continue
-                    if tool.requires_confirm or tool.is_dangerous:
-                        # 已有未提交工作流计划时不得隐式覆盖（审核不变量，
-                        # 与规则路由同一状态机语义）；用户先处理当前计划。
+                    labels = "、".join(t.display_name for t, _, _ in validated_calls[:4])
+                    if len(validated_calls) > 4:
+                        labels += f" 等 {len(validated_calls)} 项"
+                    recovery.progress(session, state, "running", f"正在并发检查：{labels}")
+                    batch_started = _now_iso()
+                    raw_outcomes = await asyncio.gather(
+                        *(executor.execute(session, request, t.name, p) for t, p, _ in validated_calls),
+                        return_exceptions=True,
+                    )
+                    elevation_pause: tuple[str, str, dict[str, Any]] | None = None
+                    for (tool, params, key), outcome in zip(validated_calls, raw_outcomes, strict=True):
+                        if isinstance(outcome, Exception):
+                            observations.append({
+                                "tool": tool.name,
+                                "error": f"工具执行异常: {type(outcome).__name__}",
+                            })
+                            _append_step(
+                                session, tool.display_name, "warning",
+                                f"工具执行异常: {type(outcome).__name__}",
+                                started_at=batch_started,
+                            )
+                            continue
+                        pause_info = _record_tool_outcome(
+                            session=session,
+                            state=state,
+                            observations=observations,
+                            tool=tool,
+                            params=params,
+                            key=key,
+                            outcome=outcome,
+                            started_at=batch_started,
+                        )
+                        if pause_info is not None and elevation_pause is None:
+                            elevation_pause = pause_info
+                    if elevation_pause is not None:
+                        failure = True
+                        recovery.pause_for_elevation(session, state, *elevation_pause)
+                        return True
+                    continue
+                if kind == "call":
+                    prep = _prepare_tool_call(
+                        decision,
+                        session=session,
+                        state=state,
+                        message=message,
+                        read_only_knowledge=read_only_knowledge,
+                        cdd_only=cdd_only,
+                        supplementing=supplementing,
+                        batch_mode=False,
+                    )
+                    if prep["status"] == "error":
+                        observations.append(prep["observation"])
+                        continue
+                    if prep["status"] == "cached":
+                        observations.append(prep["observation"])
+                        continue
+                    tool = prep["tool"]
+                    params = prep["params"]
+                    key = prep["key"]
+                    if prep["status"] == "confirm":
                         if has_unsubmitted_workflow_plan(session):
                             _append_message(session, "assistant",
                                             workflow_plan_busy_hint(tool.display_name))
@@ -528,55 +734,28 @@ async def handle_project_turn(session: dict, request, req) -> bool:
                         _append_message(session, "assistant", f"已生成「{tool.display_name}」计划：\n"
                                             + _format_params(params) + "\n请确认执行。", kind="plan", data={"plan": plan}, private_params=params)
                         return True
-                    key = recovery.operation_key(tool.name, params)
-                    if key in state.successful_retrievals and (supplementing or tool.name in {"android_internals_search", "knowledge_search"}):
-                        observations.append({"tool": tool.name,
-                                             "error": "相同检索已执行，请缩小范围、翻页或核验原文。"})
-                        continue
-                    if not tool.is_readonly and key in state.completed:
-                        observations.append(state.completed[key])
-                        continue
                     if not tool.is_readonly:
                         # An interrupted write has an uncertain outcome; do not dispatch it again.
                         state.completed[key] = {"tool": tool.name, "error": "操作已开始但回执未确认，请先查询状态，禁止重复提交"}
+                    recovery.progress(session, state, "running", f"正在执行：{tool.display_name}")
                     started_at = _now_iso()
                     outcome = await executor.execute(session, request, tool.name, params)
-                    if tool.name == "reports_list":
-                        state.report_actions = list(outcome.quick_actions) if outcome.success else []
-                    safe_payload = redact_sensitive_data(outcome.to_dict())
-                    safe = compact_observation(safe_payload)
-                    observation = {"tool": tool.name, "result": safe}
-                    if outcome.success and tool.name in KNOWLEDGE_TOOLS:
-                        observation["knowledge_rows"] = knowledge_rows(tool.name, safe_payload.get("data"), params)
-                    if json.loads(safe).get("observation_truncated"):
-                        safe_payload = {**safe_payload, "observation_truncated": True}
-                    evidence = summarize_evidence(tool.name, safe_payload) if tool.is_readonly else None
-                    if evidence is not None:
-                        observation["evidence"] = evidence
-                        if outcome.success:
-                            state.successful_retrievals.add(key)
-                    observations.append(observation)
-                    if not tool.is_readonly:
-                        state.completed[key] = observation
+                    pause_info = _record_tool_outcome(
+                        session=session,
+                        state=state,
+                        observations=observations,
+                        tool=tool,
+                        params=params,
+                        key=key,
+                        outcome=outcome,
+                        started_at=started_at,
+                    )
                     if tool.name == "redmine_issue_analyze" and outcome.success:
                         # The durable analysis now owns progress; the planning turn must not wait or redispatch.
                         return True
-                    source_warnings = (external_knowledge_warnings(outcome.data)
-                                       if tool.name == "android_internals_search" else [])
-                    step_status = "done" if outcome.success and not source_warnings else "warning"
-                    step_data = None
-                    if tool.name == "redmine_issue_analysis_status":
-                        step_data = {"kind": "redmine_status_query", "queried_run_id": str(params.get("run_id") or "")}
-                    elif outcome.success and tool.name in {"redmine_workload_stats", "security_audit_logs"}:
-                        step_data = {"kind": "timestamped_summary"}
-                    _append_step(session, tool.display_name, step_status,
-                                 (outcome.formatted_text or outcome.error or "操作完成")[:1000],
-                                 data=step_data, started_at=started_at)
-                    if (not outcome.success and isinstance(outcome.data, dict)
-                            and outcome.data.get("status_code") == 403 and outcome.data.get("elevation_required") is True):
-                        state.completed.pop(key, None)  # Guard refused before execution.
+                    if pause_info is not None:
                         failure = True
-                        recovery.pause_for_elevation(session, state, tool.name, tool.display_name, params)
+                        recovery.pause_for_elevation(session, state, *pause_info)
                         return True
                     continue
                 if kind == "question":

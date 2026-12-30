@@ -42,6 +42,7 @@ class BurnRunState:
     burn_succeeded: bool = False
     aoa_recovery_confirmed: bool = False
     aoa_reconcile_required: bool = True
+    aoa_reconcile_devices: set[str] = field(default_factory=set)
     results: list[dict[str, Any]] = field(default_factory=list)
     retained_devices: set[str] = field(default_factory=set)
 
@@ -586,11 +587,12 @@ async def execute_local_usb_burn(
                 status_code=409,
             )
 
-    if len(devices) > 1 and api.has_notification_target(api.runtime.global_state, client_id):
+    use_parallel = len(devices) > 1 and not erase_flash
+    if use_parallel and api.has_notification_target(api.runtime.global_state, client_id):
         with contextlib.suppress(Exception):
             await api.runtime.safe_websocket_send(client_id, {
                 "type": "log_update",
-                "log": "多设备固件任务将按设备安全执行并逐台校验（upgrade_tool 不支持并发选择）",
+                "log": f"多设备固件任务将按 LocationID 并行烧写（{len(devices)} 台设备）",
                 "log_type": "info",
             })
     api.validate_local_firmware_recovery(aoa_recovery)
@@ -607,6 +609,7 @@ async def execute_local_usb_burn(
         task_id=burn.execution_id,
         task_generation=burn.task_generation,
         erase_flash=erase_flash,
+        **({"parallel": True} if use_parallel else {}),
     )
     state.results.extend(batch_results)
     state.retained_devices.update(
@@ -614,17 +617,24 @@ async def execute_local_usb_burn(
         for item in batch_results
         if item.get("retain_lock") and item.get("device")
     )
-    if batch_error is None:
-        state.burn_succeeded = True
+    any_flashed = any(item.get("success") is True for item in batch_results)
+    if batch_error is None or (use_parallel and any_flashed and aoa_recovery):
+        state.burn_succeeded = batch_error is None
         if aoa_recovery:
             recovery = await api.recover_after_burn(aoa_recovery, client_id, state.results)
-            state.aoa_recovery_confirmed = recovery["success"] is True
+            state.aoa_recovery_confirmed = recovery["success"] is True and batch_error is None
             state.aoa_reconcile_required = bool(recovery.get("reconcile_required"))
+            state.aoa_reconcile_devices.update(
+                str(dev).split(":", 1)[-1]
+                for dev in (recovery.get("reconcile_devices") or [])
+                if dev
+            )
             if not state.aoa_recovery_confirmed:
+                combined_err = recovery["error"] if batch_error is None else f"{batch_error}; {recovery['error']}"
                 return ApiError.upstream_failure(
-                    recovery["error"],
+                    combined_err,
                     service="aoa",
-                    details={"flash_success": True, "results": state.results},
+                    details={"flash_success": batch_error is None, "results": state.results},
                     next_actions=["检查设备当前页面，在 AOA 工作台单独调试；无需重新烧写固件"],
                 ).to_response()
         if api.has_notification_target(api.runtime.global_state, client_id):
@@ -661,7 +671,7 @@ async def execute_local_usb_burn(
         return success_response(
             data={
                 "results": state.results,
-                "execution_mode": "serial-per-device",
+                "execution_mode": "parallel-rockusb" if use_parallel else "serial-per-device",
             },
             message="Firmware burn completed successfully",
         )
@@ -731,20 +741,41 @@ async def finalize_burn_cleanup(
         if pending_burn is None:
             await burn.stop_heartbeat()
             burn.close(state.results, succeeded=workflow_succeeded)
+    any_flashed_for_aoa = state.burn_succeeded or any(
+        row.get("flash_success") for row in state.results
+    )
     retain_recovery = bool(
         aoa_recovery
         and (
             state.retained_devices
-            or (state.burn_succeeded and not state.aoa_recovery_confirmed and state.aoa_reconcile_required)
+            or bool(state.aoa_reconcile_devices)
+            or (any_flashed_for_aoa and not state.aoa_recovery_confirmed and state.aoa_reconcile_required)
         )
     )
     if retain_recovery:
-        state.retained_devices.update(locked_devices)
+        if aoa_recovery.get("batch") and (state.aoa_reconcile_devices or state.retained_devices):
+            reconcile_serials = set(state.aoa_reconcile_devices) | {
+                str(dev).split(":", 1)[-1] for dev in state.retained_devices if dev
+            }
+            state.retained_devices.update(
+                dev for dev in locked_devices
+                if str(dev).split(":", 1)[-1] in reconcile_serials
+            )
+            per_tokens = aoa_recovery.get("per_device_lease_tokens") or {}
+            tokens_to_isolate = [
+                token
+                for dev_id, dev_tokens in per_tokens.items()
+                if str(dev_id).split(":", 1)[-1] in reconcile_serials
+                for token in dev_tokens
+            ] or list(aoa_recovery.get("lease_tokens") or [])
+        else:
+            state.retained_devices.update(locked_devices)
+            tokens_to_isolate = list(aoa_recovery.get("lease_tokens") or [])
         try:
             isolated = api.device_lock_manager.registry.isolate_recorded_group(
                 [
                     (token["device_id"], token["lease_id"], int(token["generation"]))
-                    for token in aoa_recovery["lease_tokens"]
+                    for token in tokens_to_isolate
                 ],
                 reason="Firmware/AOA remote exit or device recovery not confirmed",
             )
@@ -773,6 +804,18 @@ async def finalize_burn_cleanup(
             cleanup.defer(
                 "local recovery",
                 partial(api.release_local_firmware_recovery, aoa_recovery),
+            )
+        elif aoa_recovery and aoa_recovery.get("batch") and releasable_devices:
+            retained_serials = {
+                str(dev).split(":", 1)[-1] for dev in state.retained_devices if dev
+            }
+            cleanup.defer(
+                "local recovery partial",
+                partial(
+                    api.release_local_firmware_recovery,
+                    aoa_recovery,
+                    exclude_devices=retained_serials,
+                ),
             )
     if state.downloaded_firmware:
         cleanup.defer("downloaded firmware", partial(os.remove, state.downloaded_firmware))

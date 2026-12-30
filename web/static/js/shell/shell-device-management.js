@@ -29,7 +29,7 @@
             devicesEventRefreshTimer = window.GmsPageLifecycle.scopeFor('devices').timeout(() => {
                 devicesEventRefreshTimer = null;
                 if (currentPage !== 'devices' || document.hidden) return;
-                loadDevicesManagement().catch(error => debugLog('[Devices] Event refresh failed:', error));
+                loadDevicesManagement({forceRefresh: true}).catch(error => debugLog('[Devices] Event refresh failed:', error));
             }, 250);
         }
 

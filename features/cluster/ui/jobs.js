@@ -33,16 +33,16 @@ async function checkLocalVpn(signal){try{const d=await api('/api/vpn/status',{si
 let vpnElevationPromptAt=0;
 async function checkWorkerVpn(signal){
  const promises=state.workers.filter(w=>w.status!=='offline').map(async w=>{
-  try{const d=await api(`/api/cluster/workers/${encodeURIComponent(w.id)}/vpn-status`,{signal,background:Boolean(signal)});workerVpnCache[w.id]=d.connected}catch(e){
+  try{const d=await api(`/api/cluster/workers/${encodeURIComponent(w.id)}/vpn-status`,{signal,background:Boolean(signal),autoElevate:false});workerVpnCache[w.id]=d.connected}catch(e){
    if(signal?.aborted)return;
    // 403 elevation 需弹提权框，但自动刷新周期会反复命中：
    // 节流为 3 分钟一次，窗口内的后续失败保持 VPN 状态未知。
    if(!signal&&e?.elevationRequired&&Date.now()-vpnElevationPromptAt>180000){
     vpnElevationPromptAt=Date.now();
-    if(typeof window.parent?.requestElevatedAccess==='function'){
+    if(typeof window.GmsApi?.requestElevation==='function'){
      try{
-      const granted=await window.parent.requestElevatedAccess('查看 Worker VPN 状态');
-      if(granted){const d=await api(`/api/cluster/workers/${encodeURIComponent(w.id)}/vpn-status`,{signal});workerVpnCache[w.id]=d.connected;return}
+      const granted=await window.GmsApi.requestElevation('查看 Worker VPN 状态');
+      if(granted){const d=await api(`/api/cluster/workers/${encodeURIComponent(w.id)}/vpn-status`,{signal,autoElevate:false});workerVpnCache[w.id]=d.connected;return}
      }catch(_){/* 弹框失败保持静默降级 */}
     }
    }
@@ -105,11 +105,15 @@ function displayJobData(job){
  };
  return convert(job);
 }
+function jobAtsRunId(job){
+ const id=String(job?.request?.automation_run_id||'').trim();
+ return id&&!id.startsWith('agent-op:')?id:'';
+}
 // The request field is also used as an Agent idempotency key. It is not
 // evidence of an ATS Run until the readable Run points back to this Job.
 async function resolveClusterJobNavigation(job){
- const candidate=String(job?.request?.automation_run_id||'').trim();
- if(candidate&&!candidate.startsWith('agent-op:')){
+ const candidate=jobAtsRunId(job);
+ if(candidate){
   try{
    const payload=await window.GmsApi.requestJson(`/api/automation/runs/${encodeURIComponent(candidate)}`,{cache:'no-store',silentToast:true});
    const run=payload?.data||payload;
@@ -117,7 +121,8 @@ async function resolveClusterJobNavigation(job){
   }catch(_){/* Missing, inaccessible or temporarily unavailable: fail closed. */}
   return {kind:'unresolved',runId:''};
  }
- const historicalAgent=String(job?.request?.idempotency_key||'').startsWith('agent-op:')||candidate.startsWith('agent-op:');
+ const rawRunId=String(job?.request?.automation_run_id||'').trim();
+ const historicalAgent=String(job?.request?.idempotency_key||'').startsWith('agent-op:')||rawRunId.startsWith('agent-op:');
  return {kind:job?.source_type==='test-ui'||historicalAgent?'test':'unresolved',runId:''};
 }
 let selectedClusterJobNavigation={kind:'unresolved',runId:''};
@@ -155,6 +160,17 @@ async function openClusterJobAts(){
  if(selectedClusterJob!==job||document.querySelector('#detail').hidden)return;
  selectedClusterJobNavigation=navigation;
  renderClusterJobNavigation(job,navigation,selectedClusterReport);
+ if(navigation.kind!=='ats'){toast('关联 ATS 任务不存在、不可访问或暂不可用');return}
+ window.GmsEmbeddedWorkspace?.navigate('automation',clusterJobWorkspace(job,navigation));
+}
+async function openJobAtsById(jobId,runId=''){
+ const job=(selectedClusterJob&&selectedClusterJob.id===jobId?selectedClusterJob:null)
+  ||state.jobs.find(item=>item.id===jobId)||null;
+ if(!job){
+  if(runId)window.GmsEmbeddedWorkspace?.navigate('automation',{automation_run_id:runId,cluster_job_id:jobId||'',scope_mode:'cluster',origin_page:'cluster'});
+  return;
+ }
+ const navigation=await resolveClusterJobNavigation(job);
  if(navigation.kind!=='ats'){toast('关联 ATS 任务不存在、不可访问或暂不可用');return}
  window.GmsEmbeddedWorkspace?.navigate('automation',clusterJobWorkspace(job,navigation));
 }
@@ -211,8 +227,14 @@ function artifactDownloadUrl(jobId,artifact){return `/api/cluster/jobs/${encodeU
 function renderJobSummary(job, report){
  const time=value=>formatLocalTimestamp(value,{fallback:'—'});
  const currentAttempt=job.attempt?.id===job.current_attempt_id?job.attempt:null;
+ const atsRunId=selectedClusterJobNavigation.kind==='ats'?selectedClusterJobNavigation.runId:jobAtsRunId(job);
+ const atsBadge=atsRunId
+  ?`<button type="button" class="job-ats-badge" data-action="open-job-ats" data-job-id="${esc(job.id)}" data-run-id="${esc(atsRunId)}" title="点击跳转至自动工坊 ${esc(atsRunId)}">ATS · ${esc(atsRunId)}</button>`
+  :'';
  const fields=[
-  ['任务 ID',job.id],['客户端',job.client_display_id],['Worker',job.assigned_worker_id],
+  ['任务 ID',job.id],
+  ...(atsBadge?[['所属流水线',atsBadge,true]]:[]),
+  ['客户端',job.client_display_id],['Worker',job.assigned_worker_id],
   ['状态',badge(job.status),true],['设备',(job.leases||[]).map(x=>x.serial).join(', ')],
   ['套件',job.suite_key]
  ];
@@ -228,8 +250,7 @@ function renderJobSummary(job, report){
  const finished=parseTimestampMillis(currentAttempt?.finished_at||job.finished_at);
  const terminal=['completed','failed','cancelled'].includes(job.status);
  const seconds=Math.floor(((terminal?finished:Date.now())-started)/1000);
- const duration=Number.isFinite(seconds)&&seconds>=0?
-  [Math.floor(seconds/3600)?Math.floor(seconds/3600)+'h':'',Math.floor(seconds%3600/60)+'m',seconds%60+'s'].filter(Boolean).join(' '):'—';
+ const duration=formatDuration(seconds,{unit:'s',style:'clock',fallback:'—'});
  const isCount=value=>Number.isInteger(value)&&value>=0;
  const verified=matchesClusterJobReport(job,report)&&Boolean(report.report_artifact_id)
   &&isCount(report.pass)&&isCount(report.fail)&&isCount(report.total)
@@ -242,7 +263,7 @@ function renderJobSummary(job, report){
   ['执行耗时',duration,'',liveDurationStart],['退出代码',exit,exit!=='—'&&exit!==0?'ui-task-kpi-danger':'',NaN]
  ];
  document.querySelector('#job-result-stats').innerHTML=metrics.map(([label,value,tone,liveStart])=>{
-  const liveAttr=Number.isFinite(liveStart)?` data-live-elapsed-start="${liveStart}" data-live-elapsed-format="hms"`:'';
+  const liveAttr=Number.isFinite(liveStart)?` data-live-elapsed-start="${liveStart}" data-live-elapsed-format="clock"`:'';
   return `<div class="ui-detail-pair ui-detail-pair--compact"><span class="ui-meta">${esc(label)}</span><strong class="ui-name ${tone}"${liveAttr}>${esc(value)}</strong></div>`;
  }).join('');
  window.GmsLiveClock?.sync();
@@ -319,9 +340,26 @@ async function showJob(id,scroll=true){
   if(scroll)detail.focus({preventScroll:true});
  }catch(e){if(ModalLifecycle.isCurrentRequest(detail,token))toast(e.message)}
 }
-async function cancelJob(id){try{await api(`/api/cluster/jobs/${encodeURIComponent(id)}/cancel`,{method:'POST'});toast('停止命令已下发');await refresh()}catch(e){toast(e.message)}}
+async function cancelJob(id){
+ const job=(selectedClusterJob&&selectedClusterJob.id===id?selectedClusterJob:null)
+  ||state.jobs.find(item=>item.id===id)||null;
+ const atsRunId=jobAtsRunId(job);
+ if(atsRunId){
+  const confirmed=await confirmAction('停止自动工坊子任务',{
+   confirmLabel:'确认停止',
+   sections:[{fields:[
+    {label:'集群任务',value:id,fullWidth:true},
+    {label:'所属流水线',value:atsRunId,fullWidth:true}
+   ]}],
+   message:'该集群任务由自动工坊编排执行。',
+   risks:['停止后，对应自动工坊流水线的测试阶段将同步中止并标记为失败或已取消。']
+  });
+  if(!confirmed)return;
+ }
+ try{await api(`/api/cluster/jobs/${encodeURIComponent(id)}/cancel`,{method:'POST'});toast('停止命令已下发');await refresh()}catch(e){toast(e.message)}
+}
 async function deleteJob(id){if(!await confirmAction('删除任务历史','确定删除该任务历史及事件记录？'))return;try{await api(`/api/cluster/jobs/${encodeURIComponent(id)}`,{method:'DELETE'});toast('任务历史已删除');await refresh()}catch(e){toast(e.message)}}
 async function deleteWorker(id){if(!await confirmAction('删除集群主机',{confirmLabel:'删除主机',sections:[{fields:[{label:'Worker',value:id,fullWidth:true}]}],message:'不会删除主机上的测试报告和测试数据。',risks:['Worker Agent 将停止，设备和套件记录将从集群移除。']}))return;try{toast(`正在停止 ${id} 的 Worker Agent…`);await api(`/api/cluster/workers/${encodeURIComponent(id)}`,{method:'DELETE'});toast(`${id} 的 Worker Agent 已停止并从集群删除`);await refresh()}catch(e){toast(e.message)}}
 async function restartWorkerVnc(id){if(!await confirmAction('重启桌面服务',{confirmLabel:'重启服务',sections:[{fields:[{label:'Worker',value:id,fullWidth:true}]}],risks:['当前桌面连接将中断。']}))return;try{toast(`正在重启 ${id} 的 VNC…`);const d=await api(`/api/cluster/workers/${encodeURIComponent(id)}/restart-vnc`,{method:'POST'});if(d.success)toast(`${id} 桌面 VNC 已恢复`);else toast(`${id} VNC 重启后 RFB 握手仍失败，请检查远端日志`);await refresh()}catch(e){toast(e.message)}}
 async function waitLocalSoftwareTask(taskId,button){for(let i=0;i<900;i++){const d=await api(`/api/cluster/workers/local/software/reconfigure/${encodeURIComponent(taskId)}`),task=d.task||{};if(task.status==='completed')return task;if(task.status==='failed')throw new Error(task.error||'Software 重配置失败');setActionButtonBusy(button,true,`配置中 ${i}s`);await new Promise(resolve=>window.GmsResources.timeout(resolve,1000))}throw new Error('Software 重配置超时')}
-async function reconfigureLocalSoftware(button){if(!await confirmAction('重新配置本机软件','重新配置 Controller / Local Worker 的 JDK、ADB、Fastboot、AAPT 和 scrcpy？请先停止本机测试。'))return;setActionButtonBusy(button,true,'配置中');try{if(typeof window.parent?.requestElevatedAccess==='function'){const granted=await window.parent.requestElevatedAccess('重新配置 Controller / Local Worker Software',{allowAnonymousDev:true});if(!granted)throw new Error('已取消管理员提权')}toast('已提交本机 Software 重配置任务');const accepted=await api('/api/cluster/workers/local/software/reconfigure',{method:'POST'});await waitLocalSoftwareTask(accepted.task.id,button);toast('本机 Software 已重新配置');await refresh()}catch(e){toast(e.message)}finally{setActionButtonBusy(button,false)}}
+async function reconfigureLocalSoftware(button){if(!await confirmAction('重新配置本机软件','重新配置 Controller / Local Worker 的 JDK、ADB、Fastboot、AAPT 和 scrcpy？请先停止本机测试。'))return;setActionButtonBusy(button,true,'配置中');try{const accepted=await api('/api/cluster/workers/local/software/reconfigure',{method:'POST',elevation:'重新配置 Controller / Local Worker Software'});toast('已提交本机 Software 重配置任务');await waitLocalSoftwareTask(accepted.task.id,button);toast('本机 Software 已重新配置');await refresh()}catch(e){toast(e.message)}finally{setActionButtonBusy(button,false)}}

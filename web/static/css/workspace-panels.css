@@ -72,8 +72,12 @@
 .agent-step-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: var(--ui-control-icon-gap); margin-bottom: 6px; }
 .agent-step-title { min-width: 0; overflow-wrap: anywhere;   }
 .agent-step-detail { color: var(--text-secondary); line-height: 1.6; overflow-wrap: anywhere; white-space: pre-line; }
+.agent-step-card[data-collapsible="true"][data-expanded="false"] .agent-step-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.agent-step-card[data-collapsible="true"][data-expanded="false"] .agent-step-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.agent-step-toggle { display: inline-flex; align-items: center; margin-top: 6px; padding: 1px 8px; font-size: var(--ui-type-size-compact); line-height: 1.5; color: var(--primary-light); background: transparent; border: 1px solid color-mix(in srgb, var(--primary-color) 35%, transparent); border-radius: var(--ui-radius-xs); cursor: pointer; }
+.agent-step-toggle:hover { background: var(--ui-nav-selected-bg); border-color: var(--primary-color); }
 .agent-step-time { display: flex; justify-content: space-between; gap: var(--ui-spacing-sm); margin-top: 6px; color: var(--text-muted);  }
-.agent-step-duration { flex-shrink: 0; }
+.agent-step-duration { flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .agent-run-progress { margin-top: var(--ui-spacing-sm); }
 
 @media (max-width: 900px) {

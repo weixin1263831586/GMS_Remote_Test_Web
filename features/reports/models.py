@@ -1,6 +1,7 @@
 """Data models for parsed test reports."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass
@@ -26,3 +27,41 @@ class TestReport:
     fail_count: int
     pass_rate: str
     failures: list[TestFailure]
+    modules_done: int | None = None
+    modules_total: int | None = None
+    module_errors: list[dict[str, str]] = field(default_factory=list)
+
+    def to_api_dict(self) -> dict[str, Any]:
+        """Serialize parsed report into the canonical summary/details/failures API envelope."""
+        summary: dict[str, Any] = {
+            "total": self.total,
+            "pass": self.pass_count,
+            "fail": self.fail_count,
+            "pass_rate": self.pass_rate,
+        }
+        if self.modules_done is not None:
+            summary["modules_done"] = self.modules_done
+        if self.modules_total is not None:
+            summary["modules_total"] = self.modules_total
+        if self.module_errors:
+            summary["module_errors"] = list(self.module_errors)
+        return {
+            "summary": summary,
+            "details": {
+                "test_type": self.test_type,
+                "device": self.device,
+                "suite_version": self.suite_version,
+                "android_version": self.android_version,
+                "start_time": self.start_time,
+            },
+            "failures": [
+                {
+                    "name": failure.name,
+                    "reason": failure.reason,
+                    "module": failure.module,
+                    "stack_trace": failure.stack_trace,
+                    "raw_log": failure.raw_log,
+                }
+                for failure in self.failures
+            ],
+        }

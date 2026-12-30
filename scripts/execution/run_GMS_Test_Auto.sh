@@ -300,8 +300,12 @@ run_tradefed() {
 
     log "⏱️ 结束时间: $(date)"
     log "📊 退出代码: $exit_code"
-    # 0 模块匹配时结构化透传根因，避免被"未找到 RESULT DIRECTORY"掩盖。
-    if grep -Fq "No matched tradefed modules" "$LOG_FILE"; then
+    # 0 模块匹配时结构化透传根因，避免被"未找到 RESULT DIRECTORY"掩盖；
+    # Mobly/.configv2 等 non-tradefed 模块在 ats-console 中也会打印
+    # skippable 的 "No matched tradefed modules"，若已产出 RESULT DIRECTORY
+    # 说明实际已进入 non-tradefed 执行，不得误判为模块不存在。
+    if grep -Fq "No matched tradefed modules" "$LOG_FILE" \
+        && ! grep -Fq "RESULT DIRECTORY" "$LOG_FILE"; then
         log "❌ module not found in suite: tradefed matched 0 modules"
         return 2
     fi
@@ -399,14 +403,34 @@ analyze_result() {
     log "📁 结果目录: $result_dir"
     RESULT_TIMESTAMP=$(basename "$result_dir")
 
+    PASS_COUNT=0
+    FAIL_COUNT=0
+    MODULES_DONE=""
+    MODULES_TOTAL=""
+    MODULE_ERROR_REASON=""
+
     if [[ -f "$result_dir/test_result.xml" ]]; then
-        PASS_COUNT=$(grep -o 'pass="[0-9]*"' "$result_dir/test_result.xml" | head -1 | sed 's/pass="//; s/"//')
-        FAIL_COUNT=$(grep -o 'failed="[0-9]*"' "$result_dir/test_result.xml" | head -1 | sed 's/failed="//; s/"//')
+        local summary_tag
+        summary_tag=$(grep -o '<Summary [^>]*>' "$result_dir/test_result.xml" | head -1 || true)
+        PASS_COUNT=$(printf '%s\n' "$summary_tag" | grep -o 'pass="[0-9]*"' | head -1 | sed 's/pass="//; s/"//' || true)
+        FAIL_COUNT=$(printf '%s\n' "$summary_tag" | grep -o 'failed="[0-9]*"' | head -1 | sed 's/failed="//; s/"//' || true)
+        MODULES_DONE=$(printf '%s\n' "$summary_tag" | grep -o 'modules_done="[0-9]*"' | head -1 | sed 's/modules_done="//; s/"//' || true)
+        MODULES_TOTAL=$(printf '%s\n' "$summary_tag" | grep -o 'modules_total="[0-9]*"' | head -1 | sed 's/modules_total="//; s/"//' || true)
+        MODULE_ERROR_REASON=$(grep -o '<Reason [^>]*message="[^"]*"' "$result_dir/test_result.xml" | head -1 | sed -n 's/.*message="\([^"]*\)".*/\1/p' | head -c 300 || true)
     else
         PASS_COUNT=$(awk '/^PASSED[[:space:]]+:/ {print $2}' "$LOG_FILE")
         FAIL_COUNT=$(awk '/^FAILED[[:space:]]+:/ {print $2}' "$LOG_FILE")
     fi
-    log "📊 测试结果: PASS: $PASS_COUNT  FAIL: $FAIL_COUNT"
+    PASS_COUNT="${PASS_COUNT:-0}"
+    FAIL_COUNT="${FAIL_COUNT:-0}"
+    if [[ -n "$MODULES_TOTAL" ]]; then
+        log "📊 测试结果: PASS: $PASS_COUNT  FAIL: $FAIL_COUNT  MODULES: ${MODULES_DONE:-0}/$MODULES_TOTAL"
+    else
+        log "📊 测试结果: PASS: $PASS_COUNT  FAIL: $FAIL_COUNT"
+    fi
+    if [[ -n "$MODULE_ERROR_REASON" ]]; then
+        log "⚠️ 模块未完成/异常原因: $MODULE_ERROR_REASON"
+    fi
 }
 
 ## 远程拷贝
@@ -480,7 +504,9 @@ validate_module() {
     local testcases_dir
     testcases_dir="$(cd "$SUITE_PATH/.." && pwd)/testcases"
     [[ -d "$testcases_dir" ]] || return 0
-    if [[ -d "$testcases_dir/$Test_Module" ]] || [[ -f "$testcases_dir/$Test_Module.config" ]]; then
+    if [[ -d "$testcases_dir/$Test_Module" ]] \
+        || [[ -f "$testcases_dir/$Test_Module.config" ]] \
+        || [[ -f "$testcases_dir/$Test_Module.configv2" ]]; then
         return 0
     fi
     local match
@@ -524,10 +550,18 @@ main() {
         analyze_result
         retry_if_needed
         copy_to_remote_server
+        local modules_incomplete=false
+        if [[ -n "${MODULES_TOTAL:-}" && "${MODULES_TOTAL}" =~ ^[0-9]+$ && "${MODULES_TOTAL}" -gt 0 ]]; then
+            if [[ ! "${MODULES_DONE:-}" =~ ^[0-9]+$ || "${MODULES_DONE}" -lt "${MODULES_TOTAL}" ]]; then
+                modules_incomplete=true
+            fi
+        fi
         if (( FAIL_COUNT > 0 )); then
             log "⚠️ GMS 测试执行完成，报告包含失败项 (PASS: $PASS_COUNT FAIL: $FAIL_COUNT)"
+        elif [[ "$modules_incomplete" == "true" || -n "${MODULE_ERROR_REASON:-}" || ( "$PASS_COUNT" -eq 0 && "$FAIL_COUNT" -eq 0 ) ]]; then
+            log "⚠️ GMS 测试执行结束，但结果不完整 (PASS: $PASS_COUNT FAIL: $FAIL_COUNT${MODULES_TOTAL:+ MODULES: ${MODULES_DONE:-0}/$MODULES_TOTAL})"
         else
-            log "✅ GMS 测试执行完成，报告无失败项"
+            log "✅ GMS 测试执行完成，报告无失败项 (PASS: $PASS_COUNT)"
         fi
     else
         log "❌ GMS 测试执行失败"

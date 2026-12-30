@@ -8,7 +8,7 @@ async function handleUploadFile() {
         showToast('请先选择要上传的文件', 'warning');
         return;
     }
-    const granted = await requestElevatedAccess('上传文件到测试主机');
+    const granted = await window.GmsApi.requestElevation('上传文件到测试主机');
     if (!granted || isFileProgressBusy() || fileInput.files[0] !== file) return;
     setFileProgress(0, '准备上传');
     const failProgress = () => {

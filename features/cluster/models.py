@@ -228,7 +228,7 @@ class ClusterDeviceAction(BaseModel):
 
 class FirmwareRecoveryPreflight(BaseModel):
     worker_id: str = Field(default="", max_length=128)
-    devices: list[str] = Field(min_length=1, max_length=1)
+    devices: list[str] = Field(min_length=1, max_length=32)
     aoa_profile_id: str = Field(min_length=1, max_length=128)
     aoa_boot_wait_seconds: int = Field(default=60, strict=True, ge=0, le=600)
     recovery_scene: str = Field(default="firmware_wizard", pattern=r"^(firmware_wizard|gsi_launcher)$")

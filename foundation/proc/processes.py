@@ -91,6 +91,8 @@ class _BoundedBytesBuffer(BoundedOutput[bytes]):
 
 def _pump_stream(stream, buffer: _BoundedTextBuffer) -> None:
     """Drain one pipe into a bounded buffer so a fast writer never blocks."""
+    if stream is None:
+        return
     try:
         while True:
             chunk = stream.read(64 * 1024)
@@ -104,10 +106,10 @@ def _pump_stream(stream, buffer: _BoundedTextBuffer) -> None:
             stream.close()
 
 
-def _feed_stdin(stream, text: str) -> None:
+def _feed_stdin(stream, payload: str | bytes) -> None:
     try:
-        if text:
-            stream.write(text)
+        if payload:
+            stream.write(payload)
             stream.flush()
     except (OSError, ValueError):
         pass
@@ -209,7 +211,7 @@ def _run_bounded(
     timeout: float,
     bounds: dict[str, _BoundedTextBuffer],
     cancel_event: threading.Event | None = None,
-    input_text: str | None = None,
+    input_text: str | bytes | None = None,
 ) -> CommandResult:
     """Drain both pipes into bounded buffers while watching timeout and cancel.
 
@@ -220,8 +222,9 @@ def _run_bounded(
     """
     stdout_buffer, stderr_buffer = bounds['stdout'], bounds['stderr']
     readers = [
-        threading.Thread(target=_pump_stream, args=(process.stdout, stdout_buffer), daemon=True),
-        threading.Thread(target=_pump_stream, args=(process.stderr, stderr_buffer), daemon=True),
+        threading.Thread(target=_pump_stream, args=(stream, buf), daemon=True)
+        for stream, buf in ((process.stdout, stdout_buffer), (process.stderr, stderr_buffer))
+        if stream is not None
     ]
     for reader in readers:
         reader.start()
@@ -334,11 +337,13 @@ def open_process_group(
 
 
 def run_local_command(
-    argv: list[str], timeout: int = 30, *,
+    argv: list[str], timeout: float = 30, *,
     env: dict[str, str] | None = None, cwd: str | None = None,
     cancel_event: threading.Event | None = None,
     pass_fds: tuple[int, ...] = (),
     input_text: str | None = None,
+    input_data: str | bytes | None = None,
+    discard_output: bool = False,
     text: bool = True,
     max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
 ) -> CommandResult:
@@ -360,6 +365,7 @@ def run_local_command(
     ``truncated``; the pipes are still drained completely so a chatty command
     cannot deadlock.
     """
+    stdin_payload = input_data if input_data is not None else input_text
     if cancel_event is not None and cancel_event.is_set():
         return CommandResult(stdout="", stderr="Command cancelled", code=-1)
     bounds = _result_bounds(max_output_chars, text=text)
@@ -367,9 +373,9 @@ def run_local_command(
     try:
         process = open_process_group(
             argv,
-            stdin=subprocess.PIPE if input_text is not None else None,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stdin=subprocess.PIPE if stdin_payload is not None else None,
+            stdout=subprocess.DEVNULL if discard_output else subprocess.PIPE,
+            stderr=subprocess.DEVNULL if discard_output else subprocess.PIPE,
             text=text,
             env=env,
             cwd=cwd,
@@ -377,7 +383,7 @@ def run_local_command(
         )
         return _run_bounded(
             process, timeout=timeout, bounds=bounds,
-            cancel_event=cancel_event, input_text=input_text,
+            cancel_event=cancel_event, input_text=stdin_payload,
         )
     except Exception as exc:
         if process is not None:

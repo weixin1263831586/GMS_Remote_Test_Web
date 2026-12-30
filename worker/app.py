@@ -582,6 +582,10 @@ class WorkerAgent(WorkerJobReportingMixin):
                     default_path=default_dir,
                     allowed_roots=self._file_browse_roots(),
                 )
+            elif kind == "host_preflight":
+                from .preflight_probe import run_host_preflight
+
+                result = run_host_preflight(self.config, command.get("payload") or {})
             elif kind == "report_import":
                 self.runtime.save_command(command["id"], "running", {})
                 self._ack_command(command["id"], "running", {})
@@ -1453,7 +1457,10 @@ class WorkerAgent(WorkerJobReportingMixin):
                       if command["command_type"] == "flash_gsi" else
                       flash_firmware(self.config, downloaded["firmware"], payload.get("devices", []),
                                      on_output=_report_flash_output))
-            if recovery and result.get("success"):
+            if recovery and (
+                result.get("success")
+                or any(isinstance(r, dict) and r.get("success") for r in (result.get("results") or []))
+            ):
                 from .firmware_recovery import recover_after_flash
 
                 running = self.runtime.running_jobs()

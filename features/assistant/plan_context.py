@@ -85,11 +85,14 @@ def _select_devices(
 
 
 def _score_suite(suite: dict[str, Any], test_type: str, module: str) -> int:
+    from foundation.task_runtime.execution_spec import suite_type_for_test
+
     score = 0
     haystack = " ".join(str(suite.get(key, "")) for key in (
         "test_type", "suite_type", "version", "suite_version", "tools_path", "binary"
     )).lower()
-    if test_type and test_type.lower() in haystack:
+    mapped_type = suite_type_for_test(test_type).lower() if test_type else ""
+    if test_type and (test_type.lower() in haystack or (mapped_type and mapped_type in haystack)):
         score += 20
     if module:
         module_prefix = re.sub(r"TestCases?$", "", module, flags=re.IGNORECASE).lower()

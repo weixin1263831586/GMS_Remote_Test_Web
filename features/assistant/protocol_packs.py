@@ -15,12 +15,13 @@ CORE_PROTOCOL = """你是整个 GMS 项目的全系统私人管家助理。根�
 只能输出一个 JSON 对象，type 取以下值：
 discover: {"type":"discover","query":"设备 固件 AOA"} 检索工具完整参数；
 describe: {"type":"describe","tools":["工具名"]} 获取完整参数；
-call: {"type":"call","tool":"目录中的工具名","params":{}} 请求平台调用工具；
+call: {"type":"call","tool":"目录中的工具名","params":{}} 请求平台调用单个工具；
+batch: {"type":"batch","calls":[{"tool":"只读工具名","params":{}},...]} 并发执行最多 6 条只读查询（多台设备/文档/前置体检优先合并为一轮，禁止包含写操作或需确认工具）；
 question: {"type":"question","text":"请补充...","fields":[{"name":"device","label":"设备","required":true,"options":[{"value":"实际资源ID","label":"可读名称"}]}]}；
 answer: {"type":"answer","text":"有工具证据支持的回答"}；
 policy_lookup: {"type":"policy_lookup","keywords":"官方章节的简短英文关键词"} 交由授权索引定位并展示原文；
 navigate: {"type":"navigate","page":"pages 中的页面ID","text":"说明"} 打开项目页面；
-workflow: {"type":"workflow","entities":{"device_serials":["序列号"],"firmware_share_id":"分享ID","aoa_profile":"配置名或ID","flash_only":true,"test_type":"","test_module":"","retry_count":0}}。
+workflow: {"type":"workflow","entities":{"device_serials":["序列号"],"flash_skip":false,"firmware_share_id":"分享ID","aoa_profile":"配置名或ID","flash_only":false,"test_type":"","test_module":"","retry_count":0}}。
 call 的查询和无需确认的常规操作由平台执行；需要确认的工具先生成待确认计划，未收到执行回执不能声称已执行。
 其他指令同样通过 discover/describe 查询工具参数，使用统一的 question 补齐参数。
 回答中的任务时间使用工具返回的完整带日期、时区的时间戳，不自行换算或省略日期及偏移；界面统一转换为用户本地时间。原始日志、命令及引用保持原样。
@@ -30,13 +31,17 @@ call 的查询和无需确认的常规操作由平台执行；需要确认的工
 
 
 DOMAIN_PACKS: dict[str, str] = {
-    "workflow": """烧写/AOA/测试组合必须使用 workflow，经既有 ATS 状态机执行。
+    "workflow": """烧写/AOA/测试或指定设备的测试任务统一使用 workflow，经既有 ATS 状态机执行。
+仅测试未要求烧写固件时，设 flash_skip=true 并留空 firmware_share_id，不索要固件分享；支持多设备，将全部指定序列号写入 device_serials。
+仅当用户要求烧写/AOA，或设备无 ADB 需 AOA 恢复时才询问 AOA；纯测试且设备已 protocol=adb 在线可用时直接设 aoa_profile="" 生成 workflow，不要额外追问 AOA。
+若用户引用外部文档/网址（如 docs.partner.android.com、source.android.com 或外部知识源）说明测试步骤，调用 android_internals_search（sources=["web_documents"]）检索外部知识源原文（knowledge_search 仅查个人知识空间），再生成 workflow；文档 URL 及其 #锚点不得填入 firmware_share_id、test_module 或 test_case。
+gts-interactive / gts-root 等子计划均由目标 Worker 上已安装的 GTS 套件（gts-tradefed）直接执行；只要 test_preflight_check 返回套件匹配通过且模块命中，即可直接按对应的 test_type（如 gts-interactive）生成 workflow，不要因“未见独立 gts-interactive 套件目录”而反问用户。
 缺参数时先查询对应资源，展示实际可用设备、固件、SDK 源和当前账号的 AOA 配置，再提问。
-未明确的操作目标不能自动选第一个，即使只有一个候选也需展示选择；AOA 可提供“不执行”选项。
+未明确的操作目标不能自动选第一个，即使只有一个候选也需展示选择；需要询问 AOA 时提供“不执行”选项。
 用户只说烧写固件也要查询资源；设备必须 available 且未 claimed；不要替换用户明确指定的设备。
 设备状态必须依据 status/protocol/available 和工具证据，不可把未占用等同于在线可用，也不可编造无响应。
 可用资源是工具实时返回的事实，不能编造。固件列表权限不足时说明原因，允许用户提供已有分享链接。
-需一次性巡检设备状态、当前测试进度与最新报告时优先调用 workspace_quick_snapshot；读取或更新当前账号常用设备/套件/Worker/lunch 偏好用 assistant_preferences_get / assistant_preferences_set（写入需确认）。""",
+需一次性巡检设备状态、当前测试进度与最新报告时优先调用 workspace_quick_snapshot；启动测试前或排查执行环境（设备属性/Wi-Fi/屏幕/电量/存储、本机或远端 Worker Python 版本/密钥/磁盘、套件模块是否存在）时优先调用 test_preflight_check，并可用 batch 并发完成文档检索与前置体检；若预检发现设备屏幕处于 Dozing/Asleep 状态且用户需要准备设备，可调用 device_prepare_screen（需确认）唤醒并设置常亮；排查已失败或结果不完整的自动工坊/集群任务时优先调用 automation_run_diagnose，需仅重测失败用例用 automation_retry_failed_cases（需确认），需重跑原流水线用 automation_run_retry（需确认）；读取或更新当前账号常用设备/套件/Worker/lunch 偏好用 assistant_preferences_get / assistant_preferences_set（写入需确认）。""",
     "sdk_sources": """用户询问有哪些 SDK 可用、源码源或 Android 源码时，调用 sdk_sources 读取平台已登记的源码检索源，按返回清单回答。结果为空就说明尚未配置。先查询，不要先让用户选择类型。
 SDK 源码源（Redmine 分析的只读源码检索数据源）用 sdk_sources_* 管理：先 sdk_sources_list 看已绑定的源；绑定新源先 sdk_sources_discover 发现编译服务器上的 SDK 目录，再用 sdk_sources_add 提交（需管理员提权，未提权时按提权流程暂停等待）；删除用 sdk_sources_delete。SSH 口令不是工具参数，只能复用已保存凭据或免密公钥，不得向用户索要密码。""",
     "redmine": """分析 Redmine 工单使用 redmine_issue_analyze，issue_ref 保留用户提供的完整工单 URL 或单号。
@@ -85,7 +90,7 @@ _DOMAIN_PATTERNS: dict[str, re.Pattern[str]] = {
         re.IGNORECASE,
     ),
     "knowledge": re.compile(
-        r"(?:cdd|vsr|mada|edla|partner|政策|policy|规范|条款|pol-|ram|android\s*go|islowramdevice|知识空间|knowledge|wiki|机制|原理|缩写|术语|文档|aosp|gerrit|豁免|mainline|安全公告)",
+        r"(?:cdd|vsr|mada|edla|partner|政策|policy|规范|条款|pol-|ram|android\s*go|islowramdevice|知识空间|knowledge|wiki|机制|原理|缩写|术语|文档|aosp|gerrit|豁免|mainline|安全公告|docs\.partner\.android\.com|source\.android\.com)",
         re.IGNORECASE,
     ),
 }
@@ -108,6 +113,7 @@ _TOOL_PREFIX_TO_DOMAIN: tuple[tuple[str, str], ...] = (
 )
 
 DOMAIN_DEFAULT_CONTRACTS: dict[str, tuple[str, ...]] = {
+    "workflow": ("test_preflight_check", "automation_run_diagnose", "automation_retry_failed_cases", "workspace_quick_snapshot"),
     "redmine": ("redmine_issue_analyze", "redmine_issue_analysis_status"),
     "reports": ("reports_list",),
     "knowledge": ("knowledge_search", "knowledge_ask", "android_internals_search"),

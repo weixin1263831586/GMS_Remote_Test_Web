@@ -35,3 +35,15 @@ def test_concurrent_module_checks_scan_once(tmp_path, monkeypatch):
         results = list(pool.map(read, range(8)))
     assert all('First' in result for result in results)
     assert scan.call_count == 1
+
+
+def test_resolve_test_module_accepts_configv2_mobly_modules(tmp_path, monkeypatch):
+    monkeypatch.setattr(workflow, '_suite_modules_cache', TTLCache(30, max_entries=32))
+    tools = tmp_path / 'android-gts' / 'tools'
+    testcases = tmp_path / 'android-gts' / 'testcases'
+    tools.mkdir(parents=True)
+    testcases.mkdir(parents=True)
+    (testcases / 'GtsBetocqAqtTests').write_bytes(b'mobly-pkg')
+    (testcases / 'GtsBetocqAqtTests.configv2').write_text('<configuration/>', encoding='utf-8')
+    assert workflow._resolve_test_module(str(tools), 'GtsBetocqAqtTests') == ''
+

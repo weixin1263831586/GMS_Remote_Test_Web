@@ -14,7 +14,7 @@ from foundation.task_runtime.tasks import poll_until
 
 from .aoa_control import register, unregister, wait_if_paused
 from .aoa_diagnostics import record_failure
-from .aoa_usb import bound_port, validate_binding
+from .aoa_usb import PYUSB_LOCK, bound_port, validate_binding
 
 
 logger = logging.getLogger(__name__)
@@ -115,7 +115,8 @@ class AoaSession:
         try:
             # Standard, read-only GET_DESCRIPTOR(Device). It detects an invalid
             # old handle even when Linux has reused the same USB address.
-            descriptor = target.ctrl_transfer(0x80, 6, 0x0100, 0, 18, timeout=1000)
+            with PYUSB_LOCK:
+                descriptor = target.ctrl_transfer(0x80, 6, 0x0100, 0, 18, timeout=1000)
         except Exception as exc:
             if _preflight_disconnected(exc):
                 return False

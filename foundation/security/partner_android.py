@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlsplit, urlunsplit
 
 import requests
 
@@ -203,10 +203,10 @@ def load_browser_cookies(
     session: requests.Session,
     *,
     url: str,
-    cookie_file: Path | None,
-    cookie_header: str | None,
-    browser: str,
-    verbose: bool,
+    cookie_file: Path | None = None,
+    cookie_header: str | None = None,
+    browser: str = 'auto',
+    verbose: bool = False,
 ) -> int:
     loaded = 0
     if cookie_file:
@@ -301,6 +301,10 @@ def _auto_login_display_environment():
         return None
     env = dict(os.environ)
     env['DISPLAY'] = display
+    env['LANG'] = 'en_US.UTF-8'
+    env['LANGUAGE'] = 'en_US:en'
+    env['LC_MESSAGES'] = 'en_US.UTF-8'
+    env.pop('LC_ALL', None)
     xauth = os.getenv('XAUTHORITY')
     if not xauth:
         candidate = Path(f'/run/user/{os.getuid()}/gdm/Xauthority')
@@ -329,28 +333,55 @@ def _auto_login_url_allowed(url: str) -> bool:
     return any(host == suffix.lstrip('.') or host.endswith(suffix) for suffix in COOKIE_HOST_SUFFIXES)
 
 
-def launch_login_browser(url: str = DEFAULT_URL, *, reason: str = '', verbose: bool = False) -> bool:
+_ENGLISH_DEFAULT_DOC_HOSTS = frozenset({'docs.partner.android.com', 'source.android.com'})
+
+
+def build_login_url(target_url: str = DEFAULT_URL) -> str:
+    """Build a Google ServiceLogin URL that preserves the target doc's default English language."""
+    parts = urlsplit(target_url)
+    host = (parts.hostname or '').lower().rstrip('.')
+    continue_url = target_url
+    if host in _ENGLISH_DEFAULT_DOC_HOSTS:
+        query = parse_qsl(parts.query, keep_blank_values=True)
+        if not any(key.lower() == 'hl' for key, _ in query):
+            query.append(('hl', 'en'))
+            continue_url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+    return f'https://accounts.google.com/ServiceLogin?hl=en&continue={quote(continue_url, safe="")}'
+
+
+def launch_login_browser(
+    url: str = DEFAULT_URL,
+    *,
+    reason: str = '',
+    verbose: bool = False,
+    auto_login: bool | None = None,
+) -> bool:
     """Open `url` in the host desktop Firefox to restore the Google session.
 
     Sync jobs call this when Partner authentication fails: the browser has
     the saved account session and password manager, so recovery takes a few
     clicks without any credential handling in code. Off by default — callers
     must surface manual sign-in guidance in their error text; opt in with
-    GMS_PARTNER_ANDROID_AUTO_LOGIN=1. Debounced via a marker file so
-    repeated failures in one scan launch at most one window. The URL is
-    constrained to https on the Android/Google doc hosts (_auto_login_url_allowed).
+    GMS_PARTNER_ANDROID_AUTO_LOGIN=1 (or ``auto_login=True`` for interactive
+    manual sync). Debounced via a marker file so repeated failures in one scan
+    launch at most one window. The URL is constrained to https on the
+    Android/Google doc hosts (_auto_login_url_allowed).
     """
     if not _auto_login_url_allowed(url):
         if verbose:
             print(f'auto-login launch rejected: URL outside trusted Partner hosts: {url}', file=sys.stderr)
         return False
-    if not _auto_login_enabled():
+    enabled = _auto_login_enabled() if auto_login is None else bool(auto_login)
+    if not enabled:
         if verbose:
             print(f'auto-login launch disabled ({AUTO_LOGIN_ENV}=1 to enable)', file=sys.stderr)
         return False
     marker = _auto_login_marker_path()
+    # Interactive manual sync still applies a short debounce window (8s) so rapid
+    # double-clicks or concurrent Partner source syncs do not spawn window storms.
+    debounce_seconds = 8 if auto_login is True else AUTO_LOGIN_DEBOUNCE_SECONDS
     try:
-        if marker.exists() and time.time() - marker.stat().st_mtime < AUTO_LOGIN_DEBOUNCE_SECONDS:
+        if marker.exists() and time.time() - marker.stat().st_mtime < debounce_seconds:
             if verbose:
                 print('auto-login launch skipped: launched recently (debounce)', file=sys.stderr)
             return False

@@ -90,14 +90,17 @@ async function _apiCallOnce(url, method, data, opts) {
         if (!response.ok) {
             const error = window.GmsApi.responseError(response, result);
             const needsElevation = error.elevationRequired;
-            // Background polls never trigger interactive elevation prompts.
-            if (needsElevation && !opts._elevationRetried && !opts.background && (opts.shouldRetry?.() ?? true)) {
-                const granted = await (window.requestElevatedAccess
-                    ? window.requestElevatedAccess('需要管理员权限执行此操作') : Promise.resolve(false));
-                window.GmsApi.requireActiveRequest(opts.signal);
-                if (granted && (opts.shouldRetry?.() ?? true)) {
-                    return _apiCallOnce(url, method, data, { ...opts, _elevationRetried: true });
-                }
+            const retryAfterElevation = await window.GmsApi.handleElevationChallenge(error, {
+                elevation: opts.elevation,
+                elevationLabel: opts.elevationLabel,
+                autoElevate: opts.autoElevate,
+                retried: opts._elevationRetried,
+                background: Boolean(opts.background),
+                shouldRetry: opts.shouldRetry,
+                signal: opts.signal,
+            });
+            if (retryAfterElevation) {
+                return _apiCallOnce(url, method, data, { ...opts, _elevationRetried: true });
             }
             error.message = normalizeApiErrorMessage(error.message, response.status);
             if (response.status === 401) {
@@ -235,8 +238,7 @@ async function ensureAuthenticatedBeforeAppStart() {
         updateLoginAccountDisplay();
         state.authReady = !state.authRequired;
         if (state.authReady) restoreAccountPreferences();
-        state.elevated = false;
-        state.elevatedUntil = null;
+        window.AuthElevation?.clearLocal();
         if (state.authRequired) {
             await showAuthGate(Boolean(status.setup_required));
             return false;
@@ -251,13 +253,7 @@ async function ensureAuthenticatedBeforeAppStart() {
     updateLoginAccountDisplay();
     state.authReady = true;
     restoreAccountPreferences();
-    _clearElevationExpiryTimer();
-    if (status.elevated) {
-        _markElevated(status.elevated_until);
-    } else {
-        state.elevated = false;
-        state.elevatedUntil = null;
-    }
+    window.AuthElevation?.syncFromStatus(status);
     hideAuthGate();
     applyRoleBasedUiAccess();
     return true;

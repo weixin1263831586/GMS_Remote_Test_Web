@@ -14,6 +14,11 @@ class VNCStartRequest(BaseModel):
     force_restart: bool = False
 
 
+class DesktopClipboardRequest(BaseModel):
+    worker_id: str | None = None
+    text: str = Field(default="", max_length=262144)
+
+
 class VPNConnectRequest(BaseModel):
     vpn_name: str | None = None
 

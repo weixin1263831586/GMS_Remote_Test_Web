@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from features.auth import (
     CurrentUser,
     browser_session_page,
+    build_elevation_required_detail,
     has_permission,
     principal_actor_id,
     principal_owner_id,
@@ -552,11 +553,13 @@ async def serial_console_websocket(websocket: WebSocket, port_key: str):
             if not await asyncio.to_thread(_websocket_can_write, websocket, user):
                 await asyncio.to_thread(release_writer_claim, writer_claim, user, port)
                 writer_claim = None
-                await websocket.send_json({
-                    "type": "error",
-                    "error": "串口写入需要管理员临时授权",
-                    "elevation_required": True,
-                })
+                await websocket.send_json(
+                    build_elevation_required_detail(
+                        "串口写入需要管理员临时授权",
+                        action_label="串口交互写入",
+                        extra={"type": "error", "error": "串口写入需要管理员临时授权"},
+                    )
+                )
                 continue
             if user is not None and not user.has_permission("devices.inventory"):
                 websocket.state.requires_live_elevation = True

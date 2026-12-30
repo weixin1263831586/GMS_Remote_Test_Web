@@ -49,8 +49,9 @@ def fetch_source(session: requests.Session, source: SourceConfig, timeout: float
     if source.auth_required and fetch_partner_android.is_auth_failure(response.status_code, str(response.url)):
         # 认证失效默认不再自动弹桌面浏览器（GMS_PARTNER_ANDROID_AUTO_LOGIN=1
         # 可恢复旧行为），报错里直接给出手动登录指引。
+        login_url = fetch_partner_android.build_login_url(source.url)
         if fetch_partner_android.launch_login_browser(
-                source.url, reason=f'{source.name} HTTP {response.status_code}'):
+                login_url, reason=f'{source.name} HTTP {response.status_code}'):
             opened_hint = '已尝试在主机桌面 Firefox 打开该页'
         else:
             opened_hint = '请在本机 Firefox 登录 docs.partner.android.com 的 Google 账号（无需保持页面打开）'

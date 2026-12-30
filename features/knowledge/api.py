@@ -286,7 +286,7 @@ async def delete_space(request: Request, space_id: str):
 
 @personal_router.get("/tree")
 @handle_api_errors
-async def get_tree(request: Request, space_id: str = Query("gms")):
+async def get_tree(request: Request, space_id: str = Query("")):
     user_id, resolved = storage_scope(_service.store, request, space_id, default=True)
     return success_response(data={"nodes": _service.store.list_tree(user_id, resolved) if resolved else []})
 
@@ -665,7 +665,10 @@ async def search_docs(
 async def personal_semantic_status(request: Request, kind: str = Query("embedding"),
                                    approved_only: bool = Query(False)):
     require_human_principal(request)
-    owner = _user(request)
+    space_id = str(request.query_params.get("space_id") or "").strip()
+    owner, _ = storage_scope(_service.store, request, space_id, write=False)
+    if owner == PUBLIC_KNOWLEDGE_OWNER and approved_only:
+        return error_response("公共知识库不包含授权规范导入", 422)
     if kind == "understanding":
         result = await asyncio.to_thread(_service.document_understanding, owner, approved_only=approved_only)
         return success_response(data=result)
@@ -686,7 +689,10 @@ async def personal_semantic_status(request: Request, kind: str = Query("embeddin
 async def sync_personal_semantic(request: Request, batch_size: int = Query(128, ge=1, le=128),
                                  kind: str = Query("embedding"), approved_only: bool = Query(False)):
     require_human_principal(request)
-    owner = _user(request)
+    space_id = str(request.query_params.get("space_id") or "").strip()
+    owner, _ = storage_scope(_service.store, request, space_id, write=True)
+    if owner == PUBLIC_KNOWLEDGE_OWNER and approved_only:
+        return error_response("公共知识库不包含授权规范导入", 422)
     if kind == "understanding":
         result = await asyncio.to_thread(_service.document_understanding, owner, approved_only=approved_only,
                                          sync=True, batch_size=min(batch_size, 4))
@@ -704,7 +710,18 @@ async def sync_personal_semantic(request: Request, batch_size: int = Query(128, 
 @personal_router.get("/tags")
 @handle_api_errors
 async def list_tags(request: Request):
-    return success_response(data={"tags": _service.store.list_tags(_user(request))})
+    space_id = str(request.query_params.get("space_id") or "").strip()
+    scopes = readable_scopes(_service.store, request, space_id)
+    counts: dict[str, int] = {}
+    for owner, resolved in scopes:
+        for row in _service.store.list_tags(owner, space_id=resolved):
+            tag = row["tag"]
+            counts[tag] = counts.get(tag, 0) + int(row["count"])
+    tags = [
+        {"tag": tag, "count": count}
+        for tag, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    ]
+    return success_response(data={"tags": tags})
 
 
 @personal_router.post("/docs/{doc_id}/attachments")
@@ -904,7 +921,7 @@ async def upload_doc_version(request: Request, doc_id: str, file: UploadFile | N
                 return _refuse_unverified_import()
             if policy_import:
                 try:
-                    await run_owned_thread(approve_policy_import, user_id, doc, model_catalog_hash=catalog)
+                    await run_owned_thread(approve_policy_import, user_id, doc, model_catalog_hash=catalog, store=_service.store)
                 except (OSError, sqlite3.Error, ValueError):
                     if not _service.store.original_verified(
                         user_id, str(doc.get("doc_id") or ""), str(doc.get("original_sha256") or ""),
@@ -933,7 +950,7 @@ async def upload_doc_version(request: Request, doc_id: str, file: UploadFile | N
 async def upload_doc_file(
     request: Request,
     file: UploadFile | None = File(None),
-    space_id: str = Form("gms"),
+    space_id: str = Form(""),
     parent_id: str = Form(""),
     tags: str = Form(""),
 ):
@@ -971,7 +988,7 @@ async def upload_doc_file(
                 return _refuse_unverified_import()
             if policy_import and doc.get("import_status") != "existing_version":
                 try:
-                    await run_owned_thread(approve_policy_import, user_id, doc, model_catalog_hash=model_catalog_hash)
+                    await run_owned_thread(approve_policy_import, user_id, doc, model_catalog_hash=model_catalog_hash, store=_service.store)
                 except (OSError, sqlite3.Error, ValueError):
                     if not _service.store.original_verified(
                         user_id, str(doc.get("doc_id") or ""), str(doc.get("original_sha256") or ""),
@@ -1013,6 +1030,7 @@ async def ask_knowledge(request: Request):
         require_human_principal(request)
     requested = str(data.get("space_id") or "")
     owner, resolved = storage_scope(_service.store, request, requested)
+    reader = public_reader(request)
     # Retrieval answering can call a local model: stop it when the caller leaves.
     async with request_cancellation(request) as stop:
         result = await run_owned_thread(
@@ -1020,10 +1038,11 @@ async def ask_knowledge(request: Request):
             owner,
             str(data.get("question") or ""),
             space_id=resolved,
-            include_public=not requested and bool(public_reader(request)),
+            include_public=not requested and bool(reader),
             limit=limit,
             include_external=data.get("include_external") is True,
             include_authorized_imports=include_imports and owner != PUBLIC_KNOWLEDGE_OWNER,
+            allow_partner_external=bool(reader and reader.role == "admin"),
             stop=stop,
         )
     return success_response(data=result)

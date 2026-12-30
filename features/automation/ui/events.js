@@ -128,13 +128,7 @@ function formatElapsedDuration(startIso, endIso = null) {
     if (!Number.isFinite(startMs)) return '';
     const endMs = endIso == null ? Date.now() : (typeof endIso === 'number' ? endIso : parseTimestampMillis(String(endIso)));
     if (!Number.isFinite(endMs)) return '';
-    const totalSec = Math.max(0, Math.floor((endMs - startMs) / 1000));
-    const hours = Math.floor(totalSec / 3600);
-    const mins = Math.floor((totalSec % 3600) / 60);
-    const secs = totalSec % 60;
-    const pad = n => String(n).padStart(2, '0');
-    if (hours > 0) return `${hours}h ${pad(mins)}m`;
-    return `${pad(mins)}:${pad(secs)}`;
+    return formatDuration(Math.max(0, (endMs - startMs) / 1000), {unit: 's', style: 'clock', fallback: ''});
 }
 
 function computeStepDurations(run, steps, stageToStep) {
@@ -180,18 +174,31 @@ function computeStepDurations(run, steps, stageToStep) {
     return {durations, starts};
 }
 
+const ACTIVE_TEST_STAGES = new Set(['test_queued', 'testing', 'test_running', 'report_collecting', 'reporting', 'analyzing']);
+
+function isActiveTestStage(run = selectedRunRecord) {
+    if (!run || TERMINAL_STATUSES.has(run.status)) return false;
+    const stage = String(run.current_stage || run.status || '');
+    const status = String(run.status || '');
+    return ACTIVE_TEST_STAGES.has(stage) || ACTIVE_TEST_STAGES.has(status);
+}
+
 function renderStageWaitingCard({title, detail, stage, terminal = false, run = selectedRunRecord, trace = selectedRunTrace}) {
     const stageText = stage ? statusLabel(stage) : '';
-    const isBuildActive = !terminal && ['jenkins_queued', 'jenkins_building'].includes(String(stage || '')) && runHasBuild(run, trace);
+    const stageKey = String(stage || '');
+    const isBuildActive = !terminal && ['jenkins_queued', 'jenkins_building'].includes(stageKey) && runHasBuild(run, trace);
+    const isTestActive = !terminal && ACTIVE_TEST_STAGES.has(stageKey);
     const jumpBtn = !terminal
         ? (isBuildActive
             ? '<button type="button" class="btn-xs primary ats-stage-empty-action" data-click="selectRunView" data-a0="build">查看当前构建日志 →</button>'
-            : '<button type="button" class="btn-xs ats-stage-empty-action" data-click="selectRunView" data-a0="timeline">查看执行记录 →</button>')
+            : (isTestActive
+                ? '<button type="button" class="btn-xs primary ats-stage-empty-action" data-click="selectRunView" data-a0="testlog">查看实时测试日志 →</button>'
+                : '<button type="button" class="btn-xs ats-stage-empty-action" data-click="selectRunView" data-a0="timeline">查看执行记录 →</button>'))
         : '';
     return window.GmsEmptyState.renderStageCard({
         title,
         detail,
-        pillLabel: terminal ? '最终状态' : '当前前置阶段',
+        pillLabel: terminal ? '最终状态' : (isTestActive ? '当前阶段' : '当前前置阶段'),
         pillText: stageText,
         actionHtml: jumpBtn,
     });
@@ -363,7 +370,43 @@ function eventLevelClass(event) {
     return 'info';
 }
 
+function renderLiveReportBanner(run, trace) {
+    const banner = qs('ats-run-live-banner');
+    if (!banner) return;
+    if (!isActiveTestStage(run)) {
+        banner.hidden = true;
+        banner.innerHTML = '';
+        delete banner.dataset.markup;
+        return;
+    }
+    const stage = String(run.current_stage || run.status || 'testing');
+    const startTs = trace?.result_summary?.stage_started_at || run.started_at || run.created_at;
+    const startMs = startTs ? parseTimestampMillis(String(startTs)) : NaN;
+    const elapsedText = formatElapsedDuration(startMs) || '00:00';
+    const liveAttr = Number.isFinite(startMs)
+        ? ` data-live-elapsed-start="${startMs}" data-live-elapsed-format="clock" data-live-elapsed-prefix="已运行 "`
+        : '';
+    const devices = formatDevices(run.devices_json, run.worker_id);
+    const plannedModule = run.test_module || trace?.test_configuration?.test_module || trace?.dispatch_overview?.test?.test_module || '';
+    const metaParts = [
+        run.test_type || trace?.test_configuration?.test_type || '',
+        devices && devices !== '-' ? `目标设备：${devices}` : '',
+        plannedModule ? `模块：${plannedModule}` : '',
+    ].filter(Boolean);
+    const markup = `<div class="ats-live-banner-row"><div class="ats-live-banner-main"><span class="ats-live-dot" aria-hidden="true"></span><strong>${esc(statusLabel(stage))}中</strong><span class="ats-live-elapsed"${liveAttr}>已运行 ${esc(elapsedText)}</span></div><button type="button" class="btn-xs primary" data-click="selectRunView" data-a0="testlog">查看实时日志 →</button></div><div class="ats-live-banner-meta ui-meta">${esc(metaParts.join(' · ') || '等待集群回传测试进度…')}</div><div class="ats-live-progress-track" aria-hidden="true"><span class="ats-live-progress-bar"></span></div>`;
+    banner.hidden = false;
+    if (banner.dataset.markup !== markup) {
+        banner.innerHTML = markup;
+        banner.dataset.markup = markup;
+    }
+}
+
+function buildSeededModuleTable(moduleName) {
+    return `<div class="list-table-wrap ats-progress-table-scroll ui-workspace-scroll ui-panel-frame"><table class="ui-table list-table ats-progress-table ui-table--scroll-rows" role="table"><thead><tr><th>模块</th><th>ABI</th><th>状态</th><th class="ui-col-num">通过</th><th class="ui-col-num">失败</th><th class="ui-col-num">观测耗时</th><th>最近上报</th></tr></thead><tbody><tr><td>${esc(moduleName)}</td><td>-</td><td><span class="ats-mod-state is-live">执行中（等待首条上报）</span></td><td class="ui-col-num">统计中</td><td class="ui-col-num">统计中</td><td class="ui-col-num">-</td><td>等待上报</td></tr></tbody></table></div>`;
+}
+
 function syncReportEmptyState(run = selectedRunRecord, trace = selectedRunTrace) {
+    const reportView = qs('ats-run-view-report');
     const emptyHost = qs('ats-run-report-empty');
     const progressSection = qs('ats-run-progress-section');
     const reportSection = qs('ats-run-report-section');
@@ -372,6 +415,33 @@ function syncReportEmptyState(run = selectedRunRecord, trace = selectedRunTrace)
     if (!emptyHost || !progressSection || !reportSection || !progressEl || !reportEl) return;
     const progressEmpty = progressEl.dataset.empty !== '0';
     const reportEmpty = reportEl.dataset.empty !== '0';
+    const liveTesting = isActiveTestStage(run);
+    if (reportView) {
+        reportView.classList.toggle('is-live-testing', liveTesting);
+        reportView.classList.toggle('has-report', !reportEmpty);
+    }
+    renderLiveReportBanner(run, trace);
+    if (liveTesting) {
+        const plannedModule = run?.test_module || trace?.test_configuration?.test_module || trace?.dispatch_overview?.test?.test_module || '';
+        if (progressEmpty && plannedModule) {
+            const seededHtml = buildSeededModuleTable(plannedModule);
+            progressEl.dataset.empty = '0';
+            if (progressEl.dataset.markup !== seededHtml) {
+                progressEl.innerHTML = seededHtml;
+                progressEl.dataset.markup = seededHtml;
+            }
+            const note = qs('ats-run-progress-note');
+            if (note) {
+                note.hidden = false;
+                note.textContent = '已按计划目标预填，待测试日志回传后自动更新。';
+            }
+        }
+        emptyHost.hidden = true;
+        progressSection.hidden = false;
+        reportSection.hidden = false;
+        window.GmsLiveClock?.sync();
+        return;
+    }
     const bothEmpty = progressEmpty && reportEmpty;
     if (bothEmpty) {
         progressSection.hidden = true;
@@ -402,26 +472,64 @@ function syncReportEmptyState(run = selectedRunRecord, trace = selectedRunTrace)
 
 function renderLiveProgress(progress) {
     const preparationNames = {stay_awake: '充电时常亮', animations_off: '关闭动画', wifi_on: '启用 Wi-Fi', wake_screen: '亮屏解锁'};
-    const stage = selectedRunRecord?.current_stage || selectedRunRecord?.status || '';
+    const run = selectedRunRecord;
+    const stage = run?.current_stage || run?.status || '';
     const note = qs('ats-run-progress-note');
     const preparations = (progress.preparations || []).length
         ? `<div class="ats-prep-list">${progress.preparations.map(item => `<span class="ats-prep-chip"><strong>${esc(preparationNames[item.action] || item.action)}</strong><span>${esc(item.device)}</span><span class="ui-meta">${esc(statusLabel(item.state))}</span></span>`).join('')}</div>`
         : '';
     const moduleState = item => {
+        if (item.seeded) return `<span class="ats-mod-state is-live">${esc(item.stateLabel || '执行中（等待上报）')}</span>`;
         if (!item.stale) return esc(statusLabel(item.state));
         return `${esc(statusLabel(item.state))} <span class="ui-meta" title="日志已超过 ${esc(progress.module_stale_seconds ?? 600)} 秒没有上报该模块">（上报陈旧）</span>`;
     };
-    const modules = (progress.modules || []).map(item => `<tr><td>${esc(item.module)}</td><td>${esc(item.abi || '-')}</td><td>${moduleState(item)}</td><td class="ui-col-num">${esc(item.passed ?? '-')}</td><td class="ui-col-num">${esc(item.failed ?? '-')}</td><td class="ui-col-num">${item.observed_seconds != null ? `${esc(item.observed_seconds)} 秒` : '-'}</td><td>${esc(compactTime(item.last_reported_at))}</td></tr>`).join('');
+    const rawModules = Array.isArray(progress.modules) ? progress.modules.slice() : [];
+    const liveTesting = isActiveTestStage(run);
+    const plannedModule = run?.test_module || selectedRunTrace?.test_configuration?.test_module || selectedRunTrace?.dispatch_overview?.test?.test_module || '';
+    let seededTarget = false;
+    let reconciledFromReport = false;
+    if (!rawModules.length && liveTesting && plannedModule) {
+        seededTarget = true;
+        rawModules.push({
+            module: plannedModule,
+            abi: '-',
+            state: 'testing',
+            stateLabel: '执行中（等待首条上报）',
+            passed: null,
+            failed: null,
+            observed_seconds: null,
+            last_reported_at: '',
+            seeded: true,
+        });
+    } else if (rawModules.length === 1) {
+        const only = rawModules[0];
+        const summary = selectedRunTrace?.test_summary || run?.test_summary || {};
+        if (only.passed == null && only.failed == null && (summary.passed != null || summary.failed != null)) {
+            reconciledFromReport = true;
+            rawModules[0] = {
+                ...only,
+                passed: summary.passed ?? '-',
+                failed: summary.failed ?? '-',
+            };
+        }
+    }
+    const modules = rawModules.map(item => `<tr><td>${esc(item.module)}</td><td>${esc(item.abi || '-')}</td><td>${moduleState(item)}</td><td class="ui-col-num">${esc(item.passed ?? (item.seeded ? '统计中' : '-'))}</td><td class="ui-col-num">${esc(item.failed ?? (item.seeded ? '统计中' : '-'))}</td><td class="ui-col-num">${item.observed_seconds != null ? esc(formatDuration(item.observed_seconds, {unit: 's', style: 'clock', fallback: '—'})) : '—'}</td><td>${esc(item.last_reported_at ? compactTime(item.last_reported_at) : (item.seeded ? '等待上报' : '—'))}</td></tr>`).join('');
     const download = renderArtifactDownload(progress.artifact_download);
     const staging = renderArtifactStaging(progress.flash_staging_progress);
     const transfers = (download || staging) ? `<div class="ats-transfer-grid">${download}${staging}</div>` : '';
     const observed = Boolean(transfers || preparations || modules);
     note.hidden = !observed;
-    note.textContent = observed ? '日志观测，最终结果以归档报告为准。' : '';
-    if (selectedRunRecord?.status === 'flashing' && progress.flash_staging_progress?.percent < 100) {
+    note.textContent = observed
+        ? (seededTarget
+            ? '已按计划目标预填，待测试日志回传后自动更新。'
+            : (reconciledFromReport
+                ? '单模块计数已与归档报告对齐，最终结果以归档报告为准。'
+                : '日志观测，最终结果以归档报告为准。'))
+        : '';
+    if (run?.status === 'flashing' && progress.flash_staging_progress?.percent < 100) {
         qs('ats-run-status').textContent = '固件暂存中';
     }
-    const terminal = TERMINAL_STATUSES.has(selectedRunRecord?.status);
+    const terminal = TERMINAL_STATUSES.has(run?.status);
     const empty = `<div class="ui-empty-state ui-empty-state--compact">${esc(terminal ? '任务已结束，未观测到测试模块进度。' : `等待进入测试执行阶段（当前处于 ${statusLabel(stage)} 阶段）。`)}</div>`;
     const progressEl = qs('automation-live-progress');
     progressEl.dataset.empty = observed ? '0' : '1';
@@ -560,12 +668,9 @@ function formatDurationCompact(startIso, endIso) {
     const startMs = parseTimestampMillis(startIso || '');
     const endMs = parseTimestampMillis(endIso || '');
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return '';
-    const totalSec = Math.round((endMs - startMs) / 1000);
+    const totalSec = Math.floor((endMs - startMs) / 1000);
     if (totalSec < 1) return '';
-    if (totalSec < 60) return `${totalSec}s`;
-    const mins = Math.floor(totalSec / 60);
-    const secs = totalSec % 60;
-    return secs ? `${mins}m ${secs}s` : `${mins}m`;
+    return formatDuration(totalSec, {unit: 's', style: 'clock', fallback: ''});
 }
 
 function commandLogGroupLabel(events) {
@@ -985,9 +1090,7 @@ function renderEventSourceStrip(run) {
         return;
     }
     strip.hidden = false;
-    strip.innerHTML = `
-        <div class="ui-action-group"><span class="ui-meta">来源</span>${chips.join('')}</div>
-        <div class="ui-toolbar-actions">${buttons.join('')}</div>`;
+    strip.innerHTML = `${chips.join('')}${buttons.join('')}`;
 }
 
 // 平台受阻提示只针对非终态：终态（含 failed）是运行自身的结果，与
@@ -1073,6 +1176,10 @@ function resetRunWorkspace() {
     qs('ats-run-error').textContent = '';
     qs('ats-run-error').title = '';
     qs('trace-report').textContent = '尚未生成报告。';
+    if (qs('ats-run-report-actions')) { qs('ats-run-report-actions').innerHTML = ''; qs('ats-run-report-actions').hidden = true; }
+    if (qs('ats-run-live-banner')) { qs('ats-run-live-banner').innerHTML = ''; qs('ats-run-live-banner').hidden = true; delete qs('ats-run-live-banner').dataset.markup; }
+    if (qs('trace-prep-strip')) { qs('trace-prep-strip').innerHTML = ''; qs('trace-prep-strip').hidden = true; }
+    if (qs('ats-run-view-report')) qs('ats-run-view-report').classList.remove('is-live-testing', 'has-report');
     if (qs('trace-dispatch-state')) qs('trace-dispatch-state').textContent = '';
     if (qs('trace-dispatch-execution')) qs('trace-dispatch-execution').textContent = '-';
     if (qs('trace-dispatch-test')) qs('trace-dispatch-test').textContent = '-';

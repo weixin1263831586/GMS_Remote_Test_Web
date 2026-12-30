@@ -787,3 +787,52 @@ async def test_agent_compares_public_cdd_and_protected_policy_without_mixing_inp
     assert message["data"]["gms_policy_lookup"] == "section:topic:Vulkan support;android=17"
     turn.assert_awaited_once()
     assert original not in turn.await_args.kwargs["context"]
+
+
+@pytest.mark.asyncio
+async def test_multi_device_test_with_doc_url_skips_firmware_and_keeps_all_devices(model, monkeypatch):
+    from features.assistant.tests.test_agent_session_safety import _bare_request
+
+    turn, _execute = model
+    turn.side_effect = [
+        decision("workflow", entities={
+            "device_serials": ["RK3588GMS3"],
+            "flash_skip": True,
+            "test_type": "GTS-INTERACTIVE",
+            "test_module": "GtsBetocqAqtTests",
+        }),
+        decision("workflow", entities={
+            "device_serials": ["RK3588GMS3", "RK3588GMS9"],
+            "flash_skip": True,
+            "test_type": "GTS-INTERACTIVE",
+            "test_module": "GtsBetocqAqtTests",
+        }),
+    ]
+    monkeypatch.setattr(
+        "features.assistant.workflow_execution.workflow_preflight_lookups",
+        lambda *_args, **_kwargs: {
+            "share_lookup": lambda _s: {"ok": False},
+            "device_lookup": lambda _s, _w: {"ok": True, "worker_id": "ats-worker-controller", "detail": "available"},
+            "aoa_lookup": lambda _p, _o: {"ok": True},
+            "suite_lookup": lambda _t, _w: {"ok": True, "tools_path": "/opt/android-gts/tools"},
+        },
+    )
+    monkeypatch.setattr(
+        "features.assistant.workflow_execution.workflow_execution_readiness_block",
+        lambda *_args, **_kwargs: None,
+    )
+    current = session()
+    msg = (
+        "用RK3588GMS3 RK3588GMS9这2台设备，"
+        "按照https://docs.partner.android.com/gms/testing/gts/gts-interactive#expandable-8"
+        "说明帮我测试GtsBetocqAqtTests"
+    )
+    assert await agent.handle_project_turn(current, _bare_request(), request(msg))
+    plan = current["pending_plan"]
+    assert plan["type"] == "workflow_draft"
+    assert plan["preflight"]["ready"] is True
+    assert plan["draft"]["device"]["serials"] == ["RK3588GMS3", "RK3588GMS9"]
+    assert plan["draft"]["firmware"]["mode"] == "skip"
+    assert plan["draft"]["test"]["module"] == "GtsBetocqAqtTests"
+    assert "不得自动替换" in turn.call_args.kwargs["context"]
+

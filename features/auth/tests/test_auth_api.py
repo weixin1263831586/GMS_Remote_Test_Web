@@ -243,7 +243,7 @@ class AuthApiTests(AuthApiMixin, unittest.TestCase):
         )
         self.assertEqual(setup.status_code, 200)
         self.assertTrue(setup.json()["elevated"])
-        self.assertIsNone(setup.json()["elevated_until"])
+        self.assertIsNotNone(setup.json()["elevated_until"])
         created = self.client.post(
             "/api/auth/users",
             json={
@@ -327,7 +327,7 @@ class AuthApiTests(AuthApiMixin, unittest.TestCase):
             "/api/auth/setup", json={"username": "admin", "password": "strongpass1"},
         )
         self.assertTrue(setup.json()["elevated"])
-        self.assertIsNone(setup.json()["elevated_until"])
+        self.assertIsNotNone(setup.json()["elevated_until"])
         self.assertEqual(self.client.get("/api/auth/roles").status_code, 200)
         self.client.post("/api/auth/logout")
         login = self.client.post(
@@ -336,7 +336,7 @@ class AuthApiTests(AuthApiMixin, unittest.TestCase):
         self.assertTrue(login.json()["elevated"])
         status = self.client.get("/api/auth/status").json()
         self.assertTrue(status["elevated"])
-        self.assertIsNone(status["elevated_until"])
+        self.assertIsNotNone(status["elevated_until"])
         self.assertEqual(self.client.get("/api/auth/roles").status_code, 200)
 
     def test_user_temporary_elevation_expires_and_clears_on_new_session(self):
@@ -356,7 +356,7 @@ class AuthApiTests(AuthApiMixin, unittest.TestCase):
         self.client.post("/api/auth/login", json={"username": "alice", "password": "alicepass1"})
         self.assertFalse(self.client.get("/api/auth/status").json()["elevated"])
 
-    def test_explicit_elevation_reset_clears_only_temporary_grants(self):
+    def test_explicit_elevation_reset_clears_sudo_and_temporary_grants(self):
         admin_cookie, user_cookie = self._setup_admin_and_user()
         self._set_session(user_cookie)
         self.assertEqual(self.client.post(
@@ -370,8 +370,48 @@ class AuthApiTests(AuthApiMixin, unittest.TestCase):
         self._set_session(admin_cookie)
         # The original admin cookie was revoked by logout; log in again.
         self.client.post("/api/auth/login", json={"username": "admin", "password": "strongpass1"})
-        self.assertTrue(self.client.post("/api/auth/elevation/reset").json()["elevated"])
-        self.assertTrue(self.client.get("/api/auth/status").json()["elevated"])
+        # Under Admin Sudo Mode, explicit reset drops the admin's active Sudo window
+        # while preserving their admin role (and allowing re-elevation).
+        self.assertFalse(self.client.post("/api/auth/elevation/reset").json()["elevated"])
+        self.assertFalse(self.client.get("/api/auth/status").json()["elevated"])
+        self.assertEqual(self.client.get("/api/auth/roles").status_code, 200)
+        re_elev = self.client.post(
+            "/api/auth/elevate", json={"username": "admin", "password": "strongpass1"},
+        )
+        self.assertEqual(re_elev.status_code, 200)
+        self.assertTrue(re_elev.json()["elevated"])
+        self.assertIsNotNone(re_elev.json()["elevated_until"])
+
+    def test_elevate_rotates_session_token_and_revokes_old_cookie(self):
+        _admin_cookie, user_cookie = self._setup_admin_and_user()
+        self._set_session(user_cookie)
+        elev = self.client.post(
+            "/api/auth/elevate", json={"username": "admin", "password": "strongpass1"},
+        )
+        self.assertEqual(elev.status_code, 200)
+        new_cookie = elev.cookies.get("gms_session")
+        self.assertTrue(new_cookie)
+        self.assertNotEqual(new_cookie, user_cookie)
+        # Old pre-elevation cookie must be invalidated immediately.
+        self._set_session(user_cookie)
+        self.assertFalse(self.client.get("/api/auth/status").json()["authenticated"])
+        # Rotated cookie must carry the active elevation grant.
+        self._set_session(new_cookie)
+        status = self.client.get("/api/auth/status").json()
+        self.assertTrue(status["authenticated"])
+        self.assertTrue(status["elevated"])
+
+    def test_require_account_admin_rejects_non_admin_without_elevation_loop(self):
+        _admin_cookie, user_cookie = self._setup_admin_and_user()
+        self._set_session(user_cookie)
+        resp = self.client.post(
+            "/api/auth/users",
+            json={"username": "bob", "password": "bobpass123", "role": "user"},
+        )
+        self.assertEqual(resp.status_code, 403)
+        detail = resp.json()["detail"]
+        self.assertEqual(detail.get("message"), "Account administrator required")
+        self.assertNotIn("elevation_required", detail)
 
     def test_normal_user_not_elevated_and_blocked_from_sensitive_endpoint(self):
         _admin_cookie, user_cookie = self._setup_admin_and_user()
@@ -408,9 +448,13 @@ class AuthApiTests(AuthApiMixin, unittest.TestCase):
         self.assertEqual(elev.json()["user"]["username"], "alice")
         self.assertEqual(elev.json()["user"]["role"], "user")
         self.assertEqual(elev.json()["user"]["resource_owner_id"], elev.json()["user"]["id"])
-        self.assertEqual(self.client.cookies.get("gms_session"), user_cookie)
+        rotated_cookie = elev.cookies.get("gms_session")
+        self.assertTrue(rotated_cookie)
+        self.assertNotEqual(rotated_cookie, user_cookie)
+        self._set_session(rotated_cookie)
         self.assertEqual(self.client.get("/api/auth/status").json()["user"]["role"], "user")
-        grant = auth_service.get_elevation_grant(user_cookie)
+        self.assertIsNone(auth_service.get_elevation_grant(user_cookie))
+        grant = auth_service.get_elevation_grant(rotated_cookie)
         self.assertIsNotNone(grant)
         self.assertEqual(grant["elevated_by_user_id"], auth_service.get_enabled_user("admin").id)
 

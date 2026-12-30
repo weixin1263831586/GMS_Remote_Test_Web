@@ -18,6 +18,39 @@
             let busy = false;
             let partnerPoll = null;
             let partnerNeedsPoll = false;
+            let readonlyBar = null;
+
+            function isPublicSpaceSelected() {
+                return typeof kbState !== 'undefined' && kbState?.currentSpace === 'public_knowledge';
+            }
+            function appendQueryParam(endpoint, key, value) {
+                const sep = endpoint.includes('?') ? '&' : '?';
+                return endpoint + sep + encodeURIComponent(key) + '=' + encodeURIComponent(value);
+            }
+            function updateExternalToolbar(canManage) {
+                const nameInput = controls.namedItem('name');
+                const urlInput = controls.namedItem('url');
+                if (nameInput) nameInput.hidden = !canManage;
+                if (urlInput) urlInput.hidden = !canManage;
+                submitButton.hidden = !canManage;
+                if (!canManage) resetButton.hidden = true;
+                if (canManage) {
+                    if (readonlyBar) readonlyBar.hidden = true;
+                    return;
+                }
+                if (!readonlyBar) {
+                    readonlyBar = document.createElement('span');
+                    readonlyBar.className = 'ui-meta pane-grow';
+                    readonlyBar.dataset.kbExternalReadonly = 'true';
+                    readonlyBar.textContent = '外部知识源为全局共享只读，仅管理员可管理';
+                    const elevate = button('管理员提权', () => run(async () => {}, refreshButton, '验证中', panel, {requireManage: true, forceElevate: true}));
+                    elevate.className = 'btn-xs ui-workspace-control';
+                    elevate.style.marginLeft = 'var(--ui-spacing-sm)';
+                    readonlyBar.append(elevate);
+                    form.insertBefore(readonlyBar, refreshButton);
+                }
+                readonlyBar.hidden = false;
+            }
 
             function reset() {
                 form.reset();
@@ -68,9 +101,11 @@
                 });
             }
             async function documentUnderstanding(trigger) {
-                const approved = await showConfirmDialog('文档理解范围',
+                const publicSpace = isPublicSpaceSelected();
+                const approved = publicSpace ? false : await showConfirmDialog('文档理解范围',
                     '是否处理本人已授权导入的规范？取消则处理本人普通文档。');
-                const endpoint = '/api/knowledge/semantic-index?kind=understanding&approved_only=' + (approved ? 'true' : 'false');
+                let endpoint = '/api/knowledge/semantic-index?kind=understanding&approved_only=' + (approved ? 'true' : 'false');
+                if (publicSpace) endpoint = appendQueryParam(endpoint, 'space_id', 'public_knowledge');
                 const before = await kbFetch(endpoint);
                 const counts = value => (value.processed ?? 0) + '/' + (value.total ?? 0);
                 trigger.title = 'LLM 文档理解：' + counts(before);
@@ -136,7 +171,7 @@
                     // Keep each server request bounded; committed batches can be resumed.
                     for (let batch = 0; batch < 256; batch++) {
                         if (!trigger.isConnected || workspace.hidden) break;
-                        const result = await kbFetch(endpoint + '?batch_size=128', {method: 'POST'});
+                        const result = await kbFetch(appendQueryParam(endpoint, 'batch_size', '128'), {method: 'POST'});
                         trigger.title = '语义索引覆盖：' + counts(result) + '；' + scheduling;
                         if (result.coverage_complete) {
                             showToast('语义索引覆盖：' + counts(result), 'success');
@@ -191,12 +226,16 @@
                     + (known ? '；已解析 ' + done + '/' + total + ' 个文档事件' : '');
                 return {scan, source, locked, scanning, label, title};
             }
-            async function load({signal, promptElevation = true} = {}) {
+            async function load({signal, promptElevation = false} = {}) {
                 const options = {cache: 'no-store', signal, promptElevation};
                 const data = await kbFetch(api, options);
+                const canManage = data.can_manage !== undefined
+                    ? Boolean(data.can_manage)
+                    : (!state.authRequired || Boolean(state.elevated) || state.currentUser?.role === 'admin');
+                updateExternalToolbar(canManage);
                 const [partnerIndex, partnerScan] = await Promise.all([
-                    kbFetch(partnerApi + '/requirements/coverage', options).catch(() => null),
-                    kbFetch(partnerApi + '/scan/status', options).catch(() => null)
+                    kbFetch(partnerApi + '/requirements/coverage', {cache: 'no-store', signal, promptElevation: false}).catch(() => null),
+                    kbFetch(partnerApi + '/scan/status', {cache: 'no-store', signal, promptElevation: false}).catch(() => null)
                 ]);
                 window.GmsApi.requireActiveRequest(signal);
                 const table = document.createElement('table');
@@ -227,25 +266,27 @@
                     const actions = document.createElement('div');
                     actions.className = 'kb-source-actions ui-table-actions';
                     row.insertCell().append(actions);
-                    actions.append(button('编辑', () => edit(source)),
-                        button('同步', event => run(async () => {
-                            const result = await kbFetch(api + '/' + encodeURIComponent(source.id) + '/sync', {method: 'POST'});
-                            showToast(result.status === 'in_progress' ? '知识源正在同步' : '知识源同步完成', 'info');
-                        }, event.currentTarget, '同步中')),
-                        button(source.enabled ? '禁用' : '启用', () => run(() => sourceRequest(source, !source.enabled)), source.enabled),
-                        button('删除', async () => {
-                            if (await window.showConfirmDialog('删除外部知识源', '删除此知识源及其索引和历史修订？')) {
-                                run(async () => {
-                                    await kbFetch(api + '/' + encodeURIComponent(source.id), {method: 'DELETE'});
-                                    if (editing?.id === source.id) reset();
-                                });
-                            }
-                        }, true));
-                    if (source.enabled && source.revision) {
-                        actions.append(button('语义索引', event => {
-                            semanticIndex(api + '/' + encodeURIComponent(source.id) + '/semantic-index',
-                                event.currentTarget).catch(error => showToast(error.message, 'warning'));
-                        }));
+                    if (canManage) {
+                        actions.append(button('编辑', () => edit(source)),
+                            button('同步', event => run(async () => {
+                                const result = await kbFetch(api + '/' + encodeURIComponent(source.id) + '/sync', {method: 'POST'});
+                                showToast(result.status === 'in_progress' ? '知识源正在同步' : '知识源同步完成', 'info');
+                            }, event.currentTarget, '同步中')),
+                            button(source.enabled ? '禁用' : '启用', () => run(() => sourceRequest(source, !source.enabled)), source.enabled),
+                            button('删除', async () => {
+                                if (await window.showConfirmDialog('删除外部知识源', '删除此知识源及其索引和历史修订？')) {
+                                    run(async () => {
+                                        await kbFetch(api + '/' + encodeURIComponent(source.id), {method: 'DELETE'});
+                                        if (editing?.id === source.id) reset();
+                                    });
+                                }
+                            }, true));
+                        if (source.enabled && source.revision) {
+                            actions.append(button('语义索引', event => {
+                                semanticIndex(api + '/' + encodeURIComponent(source.id) + '/semantic-index',
+                                    event.currentTarget).catch(error => showToast(error.message, 'warning'));
+                            }));
+                        }
                     }
                     const open = openUrlButton(source.url);
                     if (open) actions.append(open);
@@ -290,17 +331,20 @@
                 const actions = document.createElement('div');
                 actions.className = 'kb-source-actions ui-table-actions';
                 partner.insertCell().append(actions);
-                const sync = button('同步', event => {
-                    run(async () => {
-                        const result = await kbFetch(partnerApi + '/scan?mode=full&source=gms_requirements', {method: 'POST'});
-                        showToast(result.status?.running ? 'GMS Requirements 同步已启动，进度自动更新'
-                            : '已提交同步请求', 'info');
-                    }, event.currentTarget, '同步中');
-                });
-                sync.disabled = Boolean(partnerLocked) || !scanStatus;
-                sync.title = !scanStatus ? '扫描状态不可用' : partnerLocked
-                    ? 'GMS Requirements 正在同步' : '使用现有授权来源重新扫描 GMS Requirements';
-                actions.append(sync, button('GMS 更新中心', () => window.open('/gms-update-center', '_blank', 'noopener,noreferrer')),
+                if (canManage) {
+                    const sync = button('同步', event => {
+                        run(async () => {
+                            const result = await kbFetch(partnerApi + '/scan?mode=full&source=gms_requirements', {method: 'POST'});
+                            showToast(result.status?.running ? 'GMS Requirements 同步已启动，进度自动更新'
+                                : '已提交同步请求', 'info');
+                        }, event.currentTarget, '同步中');
+                    });
+                    sync.disabled = Boolean(partnerLocked) || !scanStatus;
+                    sync.title = !scanStatus ? '扫描状态不可用' : partnerLocked
+                        ? 'GMS Requirements 正在同步' : '使用现有授权来源重新扫描 GMS Requirements';
+                    actions.append(sync);
+                }
+                actions.append(button('GMS 更新中心', () => window.open('/gms-update-center', '_blank', 'noopener,noreferrer')),
                     openUrlButton(partnerUrl));
                 list.replaceChildren(table);
                 schedulePartnerPoll();
@@ -343,7 +387,13 @@
                     schedulePartnerPoll();
                 }, 3000);
             }
-            async function run(action, trigger = refreshButton, label = '刷新中', workspace = panel) {
+            function navigateToDesktopForPartnerLogin(message) {
+                showToast(message, 'warning');
+                if (typeof switchPage === 'function') {
+                    switchPage('desktop', null);
+                }
+            }
+            async function run(action, trigger = refreshButton, label = '刷新中', workspace = panel, {requireManage = true, forceElevate = false} = {}) {
                 const webSources = workspace === panel;
                 if (workspace.getAttribute('aria-busy') === 'true' || (webSources && busy)) return;
                 setActionButtonBusy(trigger, true, label);
@@ -355,16 +405,17 @@
                 workspace.setAttribute('aria-busy', 'true');
                 const signal = window.GmsPageLifecycle.signalFor('notes');
                 try {
-                    if (webSources && state.authRequired && !state.elevated && state.currentUser?.role !== 'admin') {
-                        if (!await window.requestElevatedAccess('管理外部知识源')) {
-                            throw new Error('已取消管理员验证');
-                        }
-                    }
                     window.GmsApi.requireActiveRequest(signal);
                     await action();
-                    if (webSources) await load({signal});
+                    if (webSources) await load({signal, promptElevation: false});
                 } catch (error) {
-                    if (!isApiRequestCancelled(error, signal)) showToast(error.message, 'warning');
+                    if (!isApiRequestCancelled(error, signal) && !error?.elevationDeclined) {
+                        if (error?.details?.partner_auth_required === true) {
+                            navigateToDesktopForPartnerLogin(error.message);
+                        } else {
+                            showToast(error.message, 'warning');
+                        }
+                    }
                 } finally {
                     setActionButtonBusy(trigger, false);
                     if (webSources) {
@@ -409,7 +460,12 @@
                         body: JSON.stringify(payload)
                     });
                     reset();
-                    if (result.sync?.status === 'error') {
+                    if (result.sync?.error_code === 'partner_auth_required') {
+                        const loginHint = result.sync.browser_opened
+                            ? '知识源已添加，已在主机桌面打开 Firefox 登录页，正在跳转主机桌面，请登录后重试同步'
+                            : '知识源已添加，Partner 登录态失效，正在跳转主机桌面，请在 Firefox 登录后重试同步';
+                        navigateToDesktopForPartnerLogin(loginHint);
+                    } else if (result.sync?.status === 'error') {
                         showToast('知识源已添加，首次同步失败，可重试同步', 'warning');
                     } else if (result.sync?.status === 'in_progress') {
                         showToast('知识源正在同步', 'info');
@@ -419,14 +475,18 @@
                 }, submitButton, editing ? '保存中' : '添加中');
             });
             resetButton.addEventListener('click', reset);
-            refreshButton.addEventListener('click', () => run(async () => {}));
-            for (const [workspace, endpoint] of [[personal, '/api/knowledge/semantic-index'],
-                [wiki, '/api/knowledge/external/wiki-semantic-index']]) {
-                workspace.querySelector('[data-kb-build-semantic]').addEventListener('click', event => {
-                    semanticIndex(endpoint, event.currentTarget, workspace)
-                        .catch(error => showToast(error.message, 'warning'));
-                });
-            }
+            refreshButton.addEventListener('click', () => run(async () => {}, refreshButton, '刷新中', panel, {requireManage: false}));
+            personal.querySelector('[data-kb-build-semantic]').addEventListener('click', event => {
+                const endpoint = isPublicSpaceSelected()
+                    ? '/api/knowledge/semantic-index?space_id=public_knowledge'
+                    : '/api/knowledge/semantic-index';
+                semanticIndex(endpoint, event.currentTarget, personal)
+                    .catch(error => showToast(error.message, 'warning'));
+            });
+            wiki.querySelector('[data-kb-build-semantic]').addEventListener('click', event => {
+                semanticIndex('/api/knowledge/external/wiki-semantic-index', event.currentTarget, wiki)
+                    .catch(error => showToast(error.message, 'warning'));
+            });
             personal.querySelector('[data-kb-understanding]').addEventListener('click', event => {
                 documentUnderstanding(event.currentTarget).catch(error => showToast(error.message, 'warning'));
             });
@@ -441,12 +501,12 @@
                 wiki.hidden = selected !== 'wiki';
                 window.GmsPageRefresh.tabs.commitMarkup(document.getElementById('knowledge-view-tabs'), selected);
                 try { window.GmsPageRefresh.tabs.write('gms_knowledge_view', selected); } catch (_error) {}
-                if (external) run(async () => {});
+                if (external) run(async () => {}, refreshButton, '刷新中', panel, {requireManage: false});
             }
             for (const tab of tabs) {
                 tab.addEventListener('click', () => switchView(tab.dataset.kbView));
             }
             let saved = 'personal';
             try { saved = window.GmsPageRefresh.tabs.read('gms_knowledge_view', 'personal'); } catch (_error) {}
-            switchView(saved === 'external' && !state.elevated ? 'personal' : saved);
+            switchView(saved);
         }

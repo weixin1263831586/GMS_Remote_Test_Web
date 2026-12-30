@@ -55,6 +55,8 @@ class XMLReportParser:
         start_time = self._get_start_time(root)
 
         total, pass_count, fail_count = self._get_summary(root)
+        modules_done, modules_total = self._get_module_counts(root)
+        module_errors = self._parse_module_errors(root)
 
         failures = self._parse_failures(root)
 
@@ -70,7 +72,10 @@ class XMLReportParser:
             pass_count=pass_count,
             fail_count=fail_count,
             pass_rate=pass_rate,
-            failures=failures
+            failures=failures,
+            modules_done=modules_done,
+            modules_total=modules_total,
+            module_errors=module_errors,
         )
 
     @staticmethod
@@ -131,6 +136,46 @@ class XMLReportParser:
 
         # 如果没有Summary，手动统计
         return self._count_tests(root)
+
+    @staticmethod
+    def _parse_non_negative_int(raw: str | None) -> int | None:
+        if raw is None or raw == '':
+            return None
+        try:
+            value = int(raw)
+        except ValueError:
+            return None
+        return value if value >= 0 else None
+
+    def _get_module_counts(self, root) -> tuple[int | None, int | None]:
+        """提取 <Summary> 中的模块完成进度（modules_done / modules_total）。"""
+        summary = root.find('.//Summary')
+        if summary is None:
+            return None, None
+        done = self._parse_non_negative_int(summary.get('modules_done'))
+        total = self._parse_non_negative_int(summary.get('modules_total'))
+        return done, total
+
+    def _parse_module_errors(self, root, *, limit: int = 20) -> list[dict[str, str]]:
+        """提取未完成或带模块级 <Reason> 异常的 <Module> 记录。"""
+        errors: list[dict[str, str]] = []
+        for module in root.iter('Module'):
+            done_attr = (module.get('done') or '').strip().lower()
+            reason_elem = module.find('Reason')
+            reason = ''
+            if reason_elem is not None:
+                reason = (reason_elem.get('message') or reason_elem.text or '').strip()
+            if done_attr != 'false' and not reason:
+                continue
+            entry = {
+                'module': (module.get('name') or '未知模块').strip(),
+                'abi': (module.get('abi') or '').strip(),
+                'reason': reason[:500] or 'module did not finish (done=false)',
+            }
+            errors.append(entry)
+            if len(errors) >= limit:
+                break
+        return errors
 
     def _count_tests(self, root) -> tuple[int, int, int]:
         """手动统计测试用例"""

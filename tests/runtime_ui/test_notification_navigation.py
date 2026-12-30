@@ -196,5 +196,16 @@ class NotificationNavigationTests(RuntimeUiHarness):
             self.assertEqual(target["context"]["cluster_job_id"], "job-agent")
             self.assertEqual(target["context"]["attempt_id"], "attempt-2")
             self.assertNotIn("automation_run_id", target["context"])
+
+            ats_target = page.evaluate("""() => notificationDestination({
+                category: 'cluster', data: {
+                    command_type: 'start_test', status: 'failed',
+                    cluster_job_id: 'job-ats', attempt_id: 'attempt-3',
+                    automation_run_id: 'ats_e61c417e298e', worker_id: 'w-1'
+                }
+            })""")
+            self.assertEqual(ats_target["page"], "automation")
+            self.assertEqual(ats_target["context"]["automation_run_id"], "ats_e61c417e298e")
+            self.assertEqual(ats_target["context"]["cluster_job_id"], "job-ats")
         finally:
             page.close()

@@ -36,10 +36,12 @@ from .aoa_calibration import resolve_frame_input
 from .aoa_diagnostics import confirm_usb_restore, record_failure
 from .aoa_session import AoaSession, device_gone, register_hids
 from .aoa_usb import (
+    PYUSB_LOCK,
     bound_port,
     bound_serial,
     cleanup_diagnostics,
     cleanup_steps,
+    dispose_quietly,
     find_bound_device,
     same_physical_usb_port,
     validate_binding,
@@ -70,13 +72,20 @@ class AoaError(RuntimeError):
 
 
 def _usb():
-    try:
-        import usb.core
-        import usb.util
+    with PYUSB_LOCK:
+        try:
+            import usb.core
+            import usb.util
 
-        return usb.core, usb.util
-    except ImportError as exc:  # pragma: no cover - 依赖缺失路径
-        raise AoaError("Worker 缺少 pyusb 依赖，无法执行 AOA 操作") from exc
+            try:
+                import usb.backend.libusb1 as _libusb1
+
+                _libusb1.get_backend()
+            except Exception:
+                pass
+            return usb.core, usb.util
+        except ImportError as exc:  # pragma: no cover - 依赖缺失路径
+            raise AoaError("Worker 缺少 pyusb 依赖，无法执行 AOA 操作") from exc
 
 
 def auto_touch_allowed_by_policy(policy: str) -> bool:
@@ -105,11 +114,15 @@ def _open_device(usb_core, serial: str):
             return False
 
     def find_serial():
-        matches = iter(usb_core.find(custom_match=match, find_all=True))
-        device = next(matches, None)
-        if next(matches, None) is not None:
-            raise AoaError(f"ambiguous USB serial on this worker: {serial}")
-        return device
+        with PYUSB_LOCK:
+            matches = list(usb_core.find(custom_match=match, find_all=True))
+            device = matches[0] if matches else None
+            for extra in matches[1:]:
+                dispose_quietly(extra)
+            if len(matches) > 1:
+                dispose_quietly(device)
+                raise AoaError(f"ambiguous USB serial on this worker: {serial}")
+            return device
 
     return find_bound_device(usb_core, serial, find_serial)
 
@@ -118,7 +131,8 @@ def _open_device(usb_core, serial: str):
 def _reset_usb(device) -> None:
     validate_binding()
     try:
-        device.reset()
+        with PYUSB_LOCK:
+            device.reset()
         return
     except Exception as reset_error:
         # 句柄随 accessory/native 重枚举失效（实机 ENOENT）：串号跨模式
@@ -127,26 +141,31 @@ def _reset_usb(device) -> None:
         serial = bound_serial()
         if not serial:
             raise
-        usb_core, _usb_util = _usb()
+        usb_core, usb_util = _usb()
         fresh = _open_device(usb_core, serial)
         if fresh is None:
             raise reset_error
-        validate_binding()
-        fresh.reset()
+        try:
+            validate_binding()
+            with PYUSB_LOCK:
+                fresh.reset()
+        finally:
+            dispose_quietly(fresh, usb_util)
 
 
 def _detach_kernel_drivers(device) -> None:
     validate_binding()
-    try:
-        configuration = device.get_active_configuration()
-    except Exception:
-        return
-    for interface in range(configuration.bNumInterfaces):
+    with PYUSB_LOCK:
         try:
-            if device.is_kernel_driver_active(interface):
-                device.detach_kernel_driver(interface)
+            configuration = device.get_active_configuration()
         except Exception:
-            continue
+            return
+        for interface in range(configuration.bNumInterfaces):
+            try:
+                if device.is_kernel_driver_active(interface):
+                    device.detach_kernel_driver(interface)
+            except Exception:
+                continue
 
 
 def probe_aoa(serial: str) -> dict[str, Any]:
@@ -163,18 +182,19 @@ def probe_aoa(serial: str) -> dict[str, Any]:
     }
     try:
         try:
-            protocol = device.ctrl_transfer(
-                aoa_profile.AOA_REQUEST_INPUT,
-                aoa_profile.AOA_ACCESSORY_GET_PROTOCOL, 0, 0, 2,
-                timeout=USB_TRANSFER_TIMEOUT_MS,
-            )
+            with PYUSB_LOCK:
+                protocol = device.ctrl_transfer(
+                    aoa_profile.AOA_REQUEST_INPUT,
+                    aoa_profile.AOA_ACCESSORY_GET_PROTOCOL, 0, 0, 2,
+                    timeout=USB_TRANSFER_TIMEOUT_MS,
+                )
             info["aoa_protocol"] = int(protocol[0]) | (int(protocol[1]) << 8)
         except usb_core.USBError as exc:
             info["aoa_protocol"] = None
             info["probe_error"] = f"GET_PROTOCOL failed: {exc}"
         info["aoa_supported"] = bool(info.get("aoa_protocol")) and info["aoa_protocol"] >= 2
     finally:
-        usb_util.dispose_resources(device)
+        dispose_quietly(device, usb_util)
     return info
 
 
@@ -259,10 +279,11 @@ def _adb_wait_timeout(last_state: str) -> dict[str, Any]:
 def _transfer(device, request: int, value: int, index: int, data: bytes = b"") -> int:
     validate_binding()
     try:
-        return int(device.ctrl_transfer(
-            aoa_profile.AOA_REQUEST_OUTPUT, request, value, index, data,
-            timeout=USB_TRANSFER_TIMEOUT_MS,
-        ))
+        with PYUSB_LOCK:
+            return int(device.ctrl_transfer(
+                aoa_profile.AOA_REQUEST_OUTPUT, request, value, index, data,
+                timeout=USB_TRANSFER_TIMEOUT_MS,
+            ))
     except Exception as exc:  # pyusb 把 libusb 错误包装成 USBError
         if "not found" in str(exc).lower() or device_gone(exc):
             return DEVICE_NOT_FOUND
@@ -284,22 +305,30 @@ def _configure_accessory(usb_core, serial: str, timeout_seconds: int = 20):
         if _accessory_mode(usb_core, device):
             return device
         if attempts >= ACCESSORY_START_MAX_RETRIES:
+            dispose_quietly(device)
             raise AoaError(
                 f"failed to start accessory mode on {serial} after {attempts} attempts")
         if time.monotonic() > deadline:
             break
         attempts += 1
         try:
-            protocol = device.ctrl_transfer(
-                aoa_profile.AOA_REQUEST_INPUT, aoa_profile.AOA_ACCESSORY_GET_PROTOCOL,
-                0, 0, 2, timeout=USB_TRANSFER_TIMEOUT_MS)
+            with PYUSB_LOCK:
+                protocol = device.ctrl_transfer(
+                    aoa_profile.AOA_REQUEST_INPUT, aoa_profile.AOA_ACCESSORY_GET_PROTOCOL,
+                    0, 0, 2, timeout=USB_TRANSFER_TIMEOUT_MS)
         except Exception as exc:
+            dispose_quietly(device)
             raise AoaError(f"cannot negotiate AOAv2 on {serial}: {exc}") from exc
         if len(protocol) != 2 or (int(protocol[0]) | (int(protocol[1]) << 8)) < 2:
+            dispose_quietly(device)
             raise AoaError(f"device does not support AOAv2: {serial}")
         for index, payload in _ACCESSORY_STRINGS:
             _transfer(device, aoa_profile.AOA_ACCESSORY_SEND_STRING, 0, index, payload)
         _transfer(device, aoa_profile.AOA_ACCESSORY_START, 0, 0)
+        # Release the pre-accessory handle deterministically before USB
+        # re-enumeration rather than leaving it to cyclic GC on random threads.
+        dispose_quietly(device)
+        device = None
         time.sleep(CONFIGURE_DELAY_SECONDS)
         # 配件模式触发重枚举：轮询等待同串号设备重新出现。
         while time.monotonic() <= deadline:
@@ -309,6 +338,7 @@ def _configure_accessory(usb_core, serial: str, timeout_seconds: int = 20):
             time.sleep(1)
     if device is None:
         raise AoaError(f"AOAv2-compatible device not found: {serial}")
+    dispose_quietly(device)
     raise AoaError(f"timed out entering accessory mode: {serial}")
 
 
@@ -1210,6 +1240,7 @@ def run_aoa_sequence(
     touch_mapping: dict | None = None,
     source_touch_mapping: dict | None = None,
     mapping_policy: str = "",
+    defer_adb_wait: bool = False,
     _deadline: float | None = None,
 ) -> dict[str, Any]:
     """执行一条 AOA 命令序列，随后可选等待 ADB 恢复。
@@ -1290,7 +1321,8 @@ def run_aoa_sequence(
                 mapping_policy=mapping_policy, _deadline=deadline)
 
         return run_step_sessions(serial, commands, parsed, run_one=run_one, wait_adb=_wait_adb_state,
-            validate=validate_binding, error_type=AoaError, sleep=sleep, wait_adb_seconds=wait_adb_seconds,
+            validate=validate_binding, error_type=AoaError, sleep=sleep,
+            wait_adb_seconds=0 if defer_adb_wait else wait_adb_seconds,
             on_event=on_event, on_progress=on_progress, control_id=control_id, control_source=control_source,
             on_control_event=on_control_event, touch_mode=touch_mode, hid_settle_seconds=hid_settle_seconds)
     usb_core, usb_util = _usb()
@@ -1377,7 +1409,7 @@ def run_aoa_sequence(
             find=lambda: _open_device(usb_core, serial),
             configure=lambda **kwargs: _configure_accessory(usb_core, serial, **kwargs),
             detach=_detach_kernel_drivers, register=register_all,
-            dispose=lambda old: usb_util.dispose_resources(old), sleep=sleep, error_type=AoaError,
+            dispose=lambda old: dispose_quietly(old, usb_util), sleep=sleep, error_type=AoaError,
             clock=time.monotonic)
 
         def send_hid(hid_id: int, data: bytes, pause: float) -> None:
@@ -1555,7 +1587,7 @@ def run_aoa_sequence(
                 device, aoa_profile.AOA_ACCESSORY_UNREGISTER_HID, hid, 0))
                 for hid in registered]
             steps += [("reset_usb", lambda: _reset_usb(device)),
-                      ("dispose_usb", lambda: usb_util.dispose_resources(device)),
+                      ("dispose_usb", lambda: dispose_quietly(device, usb_util)),
                       ("restore_native_mode", lambda: _ensure_native_mode(usb_core, serial))]
             cleanup_steps(steps, cleanup_errors)
         if control_id:
@@ -1587,26 +1619,42 @@ def run_aoa_sequence(
         "native_mode_restored": not any(e["step"] == "restore_native_mode" for e in cleanup_errors),
         "usb_reconnections": session.rebuilds if session else 0,
     }
-    if wait_adb_seconds:
-        result.update(_wait_adb_state(serial, int(wait_adb_seconds)))
-
-        def observe_native():
-            validate_binding()
-            current = _open_device(usb_core, serial)
-            try:
-                native = current is not None and not _accessory_mode(usb_core, current)
-                validate_binding()
-                return native
-            finally:
-                if current is not None:
-                    usb_util.dispose_resources(current)
-
-        confirm_usb_restore(result, observe_native)
-        # Input completion, authorized ADB and verified native USB are distinct
-        # postconditions; the firmware workflow requires all of them.
-        result["success"] = result.get("adb_recovered", False) and result["native_mode_restored"]
+    if wait_adb_seconds and not defer_adb_wait:
+        verify_aoa_adb_recovery(serial, int(wait_adb_seconds), result, usb_core=usb_core, usb_util=usb_util)
     # 走到这里说明全部命令已执行：回放完成证据独立于 ADB 终验。adbd 半死
     # 的镜像上输入层可能已全部成功，recover_after_flash 据此区分
     # REPLAY_DONE_ADB_UNAVAILABLE，不再把"回放没跑"与"ADB 没恢复"混为一谈。
     result["replay_completed"] = True
     return result
+
+
+def verify_aoa_adb_recovery(
+    serial: str,
+    wait_adb_seconds: int,
+    result: dict[str, Any] | None = None,
+    *,
+    usb_core: Any = None,
+    usb_util: Any = None,
+) -> dict[str, Any]:
+    """Verify authorized ADB + native USB restoration after AOA replay and suppression end."""
+    if usb_core is None or usb_util is None:
+        usb_core, usb_util = _usb()
+    target = result if result is not None else {"serial": serial, "native_mode_restored": True}
+    target.update(_wait_adb_state(serial, int(wait_adb_seconds)))
+
+    def observe_native():
+        validate_binding()
+        current = _open_device(usb_core, serial)
+        try:
+            native = current is not None and not _accessory_mode(usb_core, current)
+            validate_binding()
+            return native
+        finally:
+            if current is not None:
+                dispose_quietly(current, usb_util)
+
+    confirm_usb_restore(target, observe_native)
+    # Input completion, authorized ADB and verified native USB are distinct
+    # postconditions; the firmware workflow requires all of them.
+    target["success"] = bool(target.get("adb_recovered", False) and target.get("native_mode_restored", True))
+    return target

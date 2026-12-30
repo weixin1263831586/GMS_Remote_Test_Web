@@ -247,7 +247,7 @@ def auth_status(request: Request):
 
 @router.post("/elevation/reset")
 async def auth_elevation_reset(request: Request):
-    """Clear a temporary grant; an admin's role authority is unchanged."""
+    """Clear an active elevation / Sudo Mode grant from the current browser session."""
     user = get_authenticated_user(request)
     if not user:
         return error_response("请先登录", status_code=401)
@@ -256,12 +256,13 @@ async def auth_elevation_reset(request: Request):
     token = request.cookies.get(AUTH_COOKIE_NAME)
     auth_service.clear_elevation(token)
     request.state.is_elevated = False
-    return success_response(message=None, elevated=is_elevated(request))
+    request.state.elevation_grant = None
+    return success_response(message=None, elevated=is_elevated(request), elevated_until=None)
 
 
 @router.post("/elevate")
 async def auth_elevate(request: Request, req: dict):
-    """Grant ordinary human sessions temporary administrator authority."""
+    """Grant temporary administrator authority or refresh admin Sudo Mode with token rotation."""
 
     current_user = get_authenticated_user(request)
     if getattr(request.state, "auth_method", None) != "session":
@@ -295,19 +296,17 @@ async def auth_elevate(request: Request, req: dict):
     auth_service.clear_auth_failures("elevate", username, source_ip)
 
     token = request.cookies.get(AUTH_COOKIE_NAME)
-    issued_session = False
     if anonymous_step_up:
-        token = auth_service.create_session(admin.id)
-        issued_session = True
-    if not token:
-        return error_response("当前会话无效，请重新登录", status_code=401)
-    effective_user = current_user or admin
-    if effective_user.role != "admin" and not auth_service.elevate_session(token, admin):
-        return error_response("无法提权当前会话", status_code=400)
+        token = auth_service.create_session(admin.id, initial_elevation_admin_id=admin.id)
+    else:
+        if not token:
+            return error_response("当前会话无效，请重新登录", status_code=401)
+        rotated = auth_service.elevate_and_rotate_session(token, admin)
+        if not rotated:
+            return error_response("无法提权当前会话", status_code=400)
+        token = rotated
 
-    elevated_until = (
-        auth_service.get_elevated_until(token) if effective_user.role != "admin" else None
-    )
+    elevated_until = auth_service.get_elevated_until(token)
     response = JSONResponse(
         content={
             "success": True,
@@ -318,8 +317,7 @@ async def auth_elevate(request: Request, req: dict):
             "client_id": current_user.id if current_user else admin.id,
         }
     )
-    if issued_session:
-        _set_session_cookie(response, token)
+    _set_session_cookie(response, token)
     return response
 
 
@@ -338,10 +336,14 @@ async def auth_setup(request: Request, req: dict):
             str(req.get("password", "")),
             str(req.get("display_name", "")),
         )
-        token = auth_service.create_session(user.id)
+        token = auth_service.create_session(
+            user.id,
+            initial_elevation_admin_id=user.id if user.role == "admin" else None,
+        )
     except ValueError as exc:
         return error_response(str(exc), status_code=400)
 
+    elevated_until = auth_service.get_elevated_until(token) if user.role == "admin" else None
     response = JSONResponse(
         content={
             "success": True,
@@ -350,7 +352,7 @@ async def auth_setup(request: Request, req: dict):
             "user": user.as_dict(),
             "client_id": user.id,
             "elevated": user.role == "admin",
-            "elevated_until": None,
+            "elevated_until": elevated_until,
         }
     )
     _set_session_cookie(response, token)
@@ -456,7 +458,12 @@ async def auth_login(request: Request, req: dict):
         return error_response("用户名或密码错误", status_code=401)
     auth_service.clear_auth_failures("login", username, source_ip)
 
-    token = auth_service.create_session(user.id, replace_token=request.cookies.get(AUTH_COOKIE_NAME))
+    token = auth_service.create_session(
+        user.id,
+        replace_token=request.cookies.get(AUTH_COOKIE_NAME),
+        initial_elevation_admin_id=user.id if user.role == "admin" else None,
+    )
+    elevated_until = auth_service.get_elevated_until(token) if user.role == "admin" else None
     response = JSONResponse(
         content={
             "success": True,
@@ -465,7 +472,7 @@ async def auth_login(request: Request, req: dict):
             "user": user.as_dict(),
             "client_id": user.id,
             "elevated": user.role == "admin",
-            "elevated_until": None,
+            "elevated_until": elevated_until,
         }
     )
     _set_session_cookie(response, token)

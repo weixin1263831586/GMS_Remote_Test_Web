@@ -411,3 +411,129 @@ class RuntimeAgentRunProgressTests(RuntimeUiHarness):
             assert result['scripts'] == 0
         finally:
             page.close()
+
+    def test_incomplete_workflow_and_quick_actions_render_cleanly(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('agent', null)")
+            page.locator("#agent-steps").wait_for(state="visible")
+            result = page.evaluate("""() => {
+                renderAgentSession({
+                    session_id: 'ui-phase4-check',
+                    status: 'warning',
+                    steps: [{
+                        title: '创建 ATS 工作流',
+                        status: 'done',
+                        detail: 'Run ats_ui_1 · 当前阶段：测试中 · 实时进展：[Test] BtPerformanceTest PASS',
+                    }, {
+                        title: 'ATS 工作流结束',
+                        status: 'warning',
+                        detail: 'Run ats_ui_1 → completed；测试结果不完整（已完成 0/1 个模块）',
+                        data: {automation_run_id: 'ats_ui_1', status: 'completed', outcome: 'incomplete'},
+                    }],
+                    messages: [{
+                        id: 'msg-inc',
+                        role: 'assistant',
+                        kind: 'text',
+                        content: '工作流 ats_ui_1 流程已结束（completed），但测试结果不完整（已完成 0/1 个模块）。',
+                        data: {
+                            automation_run_id: 'ats_ui_1',
+                            status: 'completed',
+                            outcome: 'incomplete',
+                            report_timestamp: '2026.12.30_16.00.00_0001',
+                            quick_actions: [
+                                {label: '仅重测失败用例', action: 'automation_retry_failed_cases', params: {run_id: 'ats_ui_1'}},
+                                {label: '重跑流水线', action: 'automation_run_retry', params: {run_id: 'ats_ui_1'}},
+                                {label: '打开报告分析', page: 'reports', params: {report_timestamp: '2026.12.30_16.00.00_0001'}},
+                            ],
+                        },
+                    }],
+                });
+                const stepsText = document.getElementById('agent-steps').textContent;
+                const msgButtons = Array.from(document.querySelectorAll('#agent-chat-messages .agent-actions button'))
+                    .map(btn => btn.textContent.trim());
+                const warningSteps = document.querySelectorAll('#agent-steps .agent-step[data-status="warning"]').length;
+                return {stepsText, msgButtons, warningSteps};
+            }""")
+            assert '测试结果不完整' in result['stepsText']
+            assert result['warningSteps'] == 1
+            assert '仅重测失败用例' in result['msgButtons']
+            assert '重跑流水线' in result['msgButtons']
+            assert '打开报告分析' in result['msgButtons']
+        finally:
+            page.close()
+
+    def test_step_durations_use_clock_format(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('agent', null)")
+            page.locator("#agent-steps").wait_for(state="visible")
+            result = page.evaluate("""() => {
+                const startIso = new Date(Date.now() - 452 * 1000).toISOString();
+                renderAgentSteps({
+                    session_id: 'clock-format-check',
+                    status: 'running',
+                    steps: [
+                        {id: 's0', title: '零秒步骤', status: 'done', duration_seconds: 0, created_at: startIso},
+                        {id: 's1', title: '一秒步骤', status: 'done', duration_seconds: 1, created_at: startIso},
+                        {id: 's2', title: '分钟步骤', status: 'done', duration_seconds: 452, created_at: startIso},
+                        {id: 's3', title: '小时步骤', status: 'done', duration_seconds: 3905, created_at: startIso},
+                        {id: 's4', title: '进行中步骤', status: 'running', started_at: startIso, created_at: startIso},
+                    ],
+                });
+                const nodes = Array.from(document.querySelectorAll('#agent-steps .agent-step-duration'));
+                return nodes.map(el => ({
+                    text: el.textContent.trim(),
+                    liveFormat: el.dataset.liveElapsedFormat || '',
+                    livePrefix: el.dataset.liveElapsedPrefix || '',
+                }));
+            }""")
+            assert [row['text'] for row in result[:4]] == [
+                '耗时 00:00',
+                '耗时 00:01',
+                '耗时 07:32',
+                '耗时 1h 05m',
+            ], result
+            assert result[4]['liveFormat'] == 'clock', result
+            assert result[4]['livePrefix'] == '已进行 ', result
+            assert result[4]['text'].startswith('已进行 07:3'), result
+
+            shared = page.evaluate("""() => {
+                const now = Date.now();
+                return {
+                    dur0: formatDuration(0),
+                    durSec: formatDuration(452),
+                    durHr: formatDuration(3905),
+                    durMsShort: formatDuration(450, {unit: 'ms', style: 'ms'}),
+                    durMsLong: formatDuration(125000, {unit: 'ms', style: 'ms'}),
+                    liveClock: window.GmsLiveClock.format(3905),
+                    latSmall: formatLatencyMs(122),
+                    latLarge: formatLatencyMs(1234),
+                    latEmpty: formatLatencyMs(null),
+                    relJustNow: formatRelativeTime(new Date(now - 5000).toISOString()),
+                    relMins: formatRelativeTime(new Date(now - 3 * 60000).toISOString()),
+                    relHours: formatRelativeTime(new Date(now - 2 * 3600000).toISOString()),
+                    relOld: formatRelativeTime('2026-01-15T08:05:00+08:00'),
+                    hm: formatLocalTimestamp('2026-12-02T07:59:58+08:00', {precision: 'hour_minute', timeZone: 'Asia/Shanghai'}),
+                    shortDt: formatLocalTimestamp('2026-12-02T07:59:58+08:00', {precision: 'short_datetime', timeZone: 'Asia/Shanghai'}),
+                };
+            }""")
+            assert shared['dur0'] == '00:00', shared
+            assert shared['durSec'] == '07:32', shared
+            assert shared['durHr'] == '1h 05m', shared
+            assert shared['durMsShort'] == '450 ms', shared
+            assert shared['durMsLong'] == '02:05', shared
+            assert shared['liveClock'] == '1h 05m', shared
+            assert shared['latSmall'] == '122 ms', shared
+            assert shared['latLarge'] == '1,234 ms', shared
+            assert shared['latEmpty'] == '—', shared
+            assert shared['relJustNow'] == '刚刚', shared
+            assert shared['relMins'] == '3分钟前', shared
+            assert shared['relHours'] == '2小时前', shared
+            assert len(shared['relOld']) == 11 and '-' in shared['relOld'], shared
+            assert shared['hm'] == '07:59', shared
+            assert shared['shortDt'] == '12-02 07:59', shared
+        finally:
+            page.close()

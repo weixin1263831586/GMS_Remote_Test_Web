@@ -803,6 +803,100 @@ class OwnerIdentityTaintCheckTests(unittest.TestCase):
             f"instead of sanitize_owner_id: {offenders}",
         )
 
+    def test_elevation_required_challenge_payloads_use_single_builder(self):
+        """Production modules must build elevation challenges via features.auth.access.build_elevation_required_detail."""
+        offenders: list[tuple[str, int]] = []
+        for path in sorted((ROOT / "features").rglob("*.py")):
+            relative = str(path.relative_to(ROOT))
+            if "/tests/" in relative or "__pycache__" in relative or relative == "features/auth/access.py":
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Dict):
+                    continue
+                for key, value in zip(node.keys, node.values):
+                    if (
+                        isinstance(key, ast.Constant)
+                        and key.value == "elevation_required"
+                        and isinstance(value, ast.Constant)
+                        and value.value is True
+                    ):
+                        offenders.append((relative, node.lineno))
+        self.assertEqual(
+            offenders,
+            [],
+            "Hand-crafted {'elevation_required': True} dicts bypass features.auth.access.build_elevation_required_detail: "
+            f"{offenders}",
+        )
+
+    def test_sensitive_get_routes_carry_explicit_authorization(self):
+        """High-sensitivity GET endpoints must enforce explicit admin/elevation/permission authorization."""
+        sensitive_get_targets = {
+            ("features/system/audit.py", "/api/security-audit/logs"),
+            ("features/system/audit.py", "/api/security-audit/detail/{event_id}"),
+            ("features/system/audit.py", "/api/security-audit/export"),
+            ("features/system/audit.py", "/api/security-audit/verify"),
+            ("features/system/audit.py", "/api/security-audit/disk-artifacts"),
+            ("features/auth/agent_api.py", "/agent-tokens"),
+            ("features/auth/api.py", "/users"),
+        }
+        verified: set[tuple[str, str]] = set()
+        missing_auth: list[tuple[str, str, str]] = []
+        strict_markers = (
+            "require_permission",
+            "require_role",
+            "require_elevated_admin",
+            "require_account_admin",
+            "require_human_principal",
+            "require_agent_scope",
+            "is_elevated",
+        )
+        for relative, target_path in sorted(sensitive_get_targets):
+            file_path = ROOT / relative
+            if not file_path.exists():
+                continue
+            tree = ast.parse(file_path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)):
+                    continue
+                for decorator in node.decorator_list:
+                    func = decorator.func if isinstance(decorator, ast.Call) else decorator
+                    if not (
+                        isinstance(func, ast.Attribute)
+                        and isinstance(func.value, ast.Name)
+                        and func.attr == "get"
+                    ):
+                        continue
+                    route_path = ""
+                    if isinstance(decorator, ast.Call) and decorator.args:
+                        first = decorator.args[0]
+                        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                            route_path = first.value
+                    if route_path != target_path:
+                        continue
+                    verified.add((relative, target_path))
+                    has_dep = _has_authorization(node)
+                    has_call = any(
+                        isinstance(sub, ast.Call)
+                        and (
+                            (isinstance(sub.func, ast.Name) and any(sub.func.id.startswith(m) for m in strict_markers))
+                            or (isinstance(sub.func, ast.Attribute) and any(sub.func.attr.startswith(m) for m in strict_markers))
+                        )
+                        for sub in ast.walk(node)
+                    )
+                    if not (has_dep or has_call):
+                        missing_auth.append((relative, route_path, node.name))
+        self.assertEqual(
+            missing_auth,
+            [],
+            f"Sensitive GET routes missing explicit authorization: {missing_auth}",
+        )
+        self.assertEqual(
+            verified,
+            sensitive_get_targets,
+            f"Expected every sensitive GET target to exist and be verified; missing: {sensitive_get_targets - verified}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

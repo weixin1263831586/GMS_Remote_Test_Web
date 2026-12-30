@@ -2,15 +2,32 @@
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 
 _USB_PORT_PATH_RE = re.compile(r"^(\d+)-(\d+(?:\.\d+)*)$")
 _SYSFS_USB_DEVICES = Path("/sys/bus/usb/devices")
+# Serialize pyusb/libusb C calls in-process so concurrent threads cannot race
+# on backend initialization, device list enumeration, or libusb_unref_device.
+PYUSB_LOCK = threading.RLock()
+
+
+def dispose_quietly(device: Any, usb_util: Any = None) -> None:
+    if device is None:
+        return
+    try:
+        if usb_util is None:
+            import usb.util as usb_util
+        with PYUSB_LOCK:
+            usb_util.dispose_resources(device)
+    except Exception:
+        pass
 
 
 def _parse_usb_port_path(raw: str) -> tuple[str, tuple[str, ...]] | None:
@@ -142,19 +159,29 @@ def find_bound_device(usb_core, serial: str, serial_finder):
         if not binding.port:
             raise RuntimeError("USB physical port is unavailable; refusing AOA input")
         return device
-    candidates = list(usb_core.find(
-        find_all=True,
-        custom_match=lambda d: same_physical_usb_port(binding.port, port_path(d)),
-    ))
-    # Test doubles and older backends may ignore custom_match.
-    candidates = [d for d in candidates if same_physical_usb_port(binding.port, port_path(d))]
+    with PYUSB_LOCK:
+        candidates = list(usb_core.find(
+            find_all=True,
+            custom_match=lambda d: same_physical_usb_port(binding.port, port_path(d)),
+        ))
+        # Test doubles and older backends may ignore custom_match.
+        matched = []
+        for candidate in candidates:
+            if same_physical_usb_port(binding.port, port_path(candidate)):
+                matched.append(candidate)
+            else:
+                dispose_quietly(candidate)
+        candidates = matched
     if len(candidates) > 1:
+        for candidate in candidates:
+            dispose_quietly(candidate)
         raise RuntimeError("ambiguous USB physical port; refusing AOA input")
     if not candidates:
         return None
     device = candidates[0]
     accessory = device.idVendor == 0x18D1 and 0x2D00 <= device.idProduct <= 0x2D05
     if not accessory and device.serial_number != serial:
+        dispose_quietly(device)
         raise RuntimeError("USB identity changed on the reserved port; refusing AOA input")
     return device
 

@@ -960,7 +960,7 @@
             "type": "string"
           },
           "space_id": {
-            "default": "gms",
+            "default": "",
             "title": "Space Id",
             "type": "string"
           },
@@ -2119,6 +2119,29 @@
         "title": "DecompileRequest",
         "type": "object"
       },
+      "DesktopClipboardRequest": {
+        "properties": {
+          "text": {
+            "default": "",
+            "maxLength": 262144,
+            "title": "Text",
+            "type": "string"
+          },
+          "worker_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker Id"
+          }
+        },
+        "title": "DesktopClipboardRequest",
+        "type": "object"
+      },
       "DeviceAction": {
         "enum": [
           "reboot",
@@ -2528,7 +2551,7 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 1,
+            "maxItems": 32,
             "minItems": 1,
             "title": "Devices",
             "type": "array"
@@ -6390,7 +6413,7 @@
     },
     "/api/auth/elevate": {
       "post": {
-        "description": "Grant ordinary human sessions temporary administrator authority.",
+        "description": "Grant temporary administrator authority or refresh admin Sudo Mode with token rotation.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -6428,7 +6451,7 @@
     },
     "/api/auth/elevation/reset": {
       "post": {
-        "description": "Clear a temporary grant; an admin's role authority is unchanged.",
+        "description": "Clear an active elevation / Sudo Mode grant from the current browser session.",
         "responses": {
           "200": {
             "content": {
@@ -15140,6 +15163,98 @@
         "summary": "Upsert Wifi Profile Api"
       }
     },
+    "/api/desktop/clipboard": {
+      "get": {
+        "description": "读取主机桌面 X11/Wayland UTF-8 剪贴板，绕过旧版 x0vncserver 无剪贴板或 x11vnc 仅 Latin-1 限制。",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "worker_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Worker Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_primary",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Primary",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sync_terminal_primary",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Sync Terminal Primary",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Desktop Clipboard"
+      },
+      "post": {
+        "description": "将 UTF-8 文本写入主机桌面 X11/Wayland 剪贴板。",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesktopClipboardRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Desktop Clipboard"
+      }
+    },
     "/api/desktop/novnc/access": {
       "post": {
         "description": "Issue a short-lived grant bound to this admin session and one Worker.",
@@ -16193,7 +16308,7 @@
     },
     "/api/devices/aoa/recover": {
       "post": {
-        "description": "执行 Profile（或内联 commands）并等待 ADB 恢复。",
+        "description": "执行 Profile（或内联 commands）并等待 ADB 恢复；支持单设备或多设备并行派发。",
         "requestBody": {
           "content": {
             "application/json": {
@@ -22324,7 +22439,7 @@
             "name": "space_id",
             "required": false,
             "schema": {
-              "default": "gms",
+              "default": "",
               "title": "Space Id",
               "type": "string"
             }

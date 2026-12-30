@@ -216,13 +216,13 @@ def _merge_device_protocols(
     for entry in sysfs_devices or ():
         serial = str(entry.get("serial") or "").strip()
         state = normalize_protocol_state(entry.get("state"))
-        if not serial or serial in protocols:
+        if not serial:
             continue
-        if state in {
-            PROTOCOL_STATE_ROCKUSB_MASKROM,
-            PROTOCOL_STATE_ROCKUSB_LOADER,
-            PROTOCOL_STATE_USB_ONLY,
-        }:
+        # Explicit sysfs Loader/MaskROM descriptors override stale adb ghosts.
+        if (
+            state in {PROTOCOL_STATE_ROCKUSB_MASKROM, PROTOCOL_STATE_ROCKUSB_LOADER}
+            or (state == PROTOCOL_STATE_USB_ONLY and serial not in protocols)
+        ):
             protocols[serial] = state
     return list(protocols), protocols
 
@@ -555,7 +555,7 @@ async def devices_management(request: Request, force_refresh: bool = False):
             try:
                 sysfs_devices = await asyncio.to_thread(
                     device_manager.get_local_usb_sysfs_devices,
-                    set(adb_devices) | set(fastboot_devices),
+                    set(),
                 )
             except Exception:
                 logger.warning("[Device Management] local sysfs fallback scan failed", exc_info=True)

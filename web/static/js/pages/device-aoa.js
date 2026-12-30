@@ -1,9 +1,9 @@
-// 测试界面「设备AOA」快捷执行弹框：选择设备与已保存 AOA 配置文件直接回放，
+// 测试界面「设备AOA」快捷执行弹框：支持选择一台或多台设备与已保存 AOA 配置文件并行回放，
 // 复用 /api/devices/aoa/profiles 与 /api/devices/aoa/recover。
 'use strict';
 
 const DEVICE_AOA_PROFILE_STORAGE_KEY = 'gms_device_aoa_last_profile_id';
-let deviceAoaRunning = false;
+const deviceAoaRunningDevices = new Map();
 let deviceAoaProfiles = [];
 let deviceAoaLoadRevision = 0;
 
@@ -30,6 +30,23 @@ function deviceAoaResolveWorker(device = null) {
     );
 }
 
+function deviceAoaTargetSerial(deviceId, workerId) {
+    return typeof serialForWorker === 'function'
+        ? serialForWorker(deviceId, workerId)
+        : deviceId;
+}
+
+function deviceAoaRunKey(workerId, serial) {
+    return `${String(workerId || '')}::${String(serial || '')}`;
+}
+
+function isDeviceAoaDeviceRunning(device) {
+    const id = deviceAoaNormalizeId(device);
+    const workerId = deviceAoaResolveWorker(device);
+    const serial = deviceAoaTargetSerial(id, workerId);
+    return deviceAoaRunningDevices.has(deviceAoaRunKey(workerId, serial));
+}
+
 function deviceAoaCandidateDevices() {
     const list = Array.isArray(state.devices) ? state.devices : [];
     return list.filter(device => {
@@ -44,47 +61,152 @@ function deviceAoaCandidateDevices() {
 
 function deviceAoaStatusSuffix(device) {
     if (!device || typeof device === 'string') return '';
-    if (device.claim_status === 'review_required') return '（占用待审核）';
-    if (device.locked) return '（已占用）';
+    if (isDeviceAoaDeviceRunning(device)) return 'AOA 执行中';
+    if (device.claim_status === 'review_required') return '占用待审核';
+    if (device.locked) return '已占用';
     const status = typeof workspaceDeviceStatus === 'function'
         ? workspaceDeviceStatus(device)
         : String(device.status || device.state || '').toLowerCase();
-    if (status === 'usb_only') return '（USB-HID / AOA）';
-    if (status === 'unresponsive') return '（ADB 无响应）';
-    if (status === 'unauthorized') return '（未授权）';
+    if (status === 'usb_only') return 'USB-HID / AOA';
+    if (status === 'unresponsive') return 'ADB 无响应';
+    if (status === 'unauthorized') return '未授权';
     return '';
 }
 
+function deviceAoaSelectedCheckboxes() {
+    const container = document.getElementById('device-aoa-target');
+    if (!container) return [];
+    return Array.from(container.querySelectorAll('input[type="checkbox"][data-device-id]:not(:disabled)'));
+}
+
+function deviceAoaTargetToolbar() {
+    return document.querySelector('#device-aoa-modal .device-aoa-target-toolbar');
+}
+
+function updateDeviceAoaTargetSummary() {
+    const container = document.getElementById('device-aoa-target');
+    if (!container) return;
+    const boxes = deviceAoaSelectedCheckboxes();
+    const checked = boxes.filter(cb => cb.checked).length;
+    const summary = deviceAoaTargetToolbar()?.querySelector('.device-aoa-target-summary')
+        || container.querySelector('.device-aoa-target-summary');
+    if (summary) {
+        const runningCount = container.querySelectorAll('input[type="checkbox"][data-running="true"]').length;
+        summary.textContent = runningCount > 0
+            ? `已选 ${checked} / ${boxes.length} 台可用（${runningCount} 台执行中）`
+            : `已选 ${checked} / ${boxes.length} 台可用`;
+    }
+    updateDeviceAoaSubmitState();
+}
+
+function updateDeviceAoaSubmitState() {
+    const submit = document.getElementById('device-aoa-submit');
+    if (!submit) return;
+    const profileSelect = document.getElementById('device-aoa-profile');
+    const checkedCount = deviceAoaSelectedCheckboxes().filter(cb => cb.checked).length;
+    const hasProfiles = deviceAoaProfiles.length > 0 && !profileSelect?.disabled;
+    submit.disabled = !hasProfiles || checkedCount === 0;
+    submit.textContent = checkedCount > 1 ? `并行执行 (${checkedCount} 台)` : '开始执行';
+}
+
 function renderDeviceAoaTargets() {
-    const select = document.getElementById('device-aoa-target');
-    if (!select) return [];
+    const container = document.getElementById('device-aoa-target');
+    if (!container) return [];
+    const toolbarHost = deviceAoaTargetToolbar();
     const candidates = deviceAoaCandidateDevices();
-    const selectedIds = Array.from(state.selectedDevices || []);
-    const options = candidates.map(device => {
+    const selectedSet = new Set(Array.from(state.selectedDevices || []));
+    container.replaceChildren();
+    if (toolbarHost) toolbarHost.replaceChildren();
+    if (!candidates.length) {
+        const empty = document.createElement('div');
+        empty.className = 'device-aoa-pick-empty';
+        empty.textContent = '（当前测试主机无可用 USB 设备）';
+        container.appendChild(empty);
+        updateDeviceAoaSubmitState();
+        return [];
+    }
+
+    const summary = document.createElement('span');
+    summary.className = 'device-aoa-target-summary';
+    const actions = document.createElement('div');
+    actions.className = 'device-aoa-target-actions';
+    const selectAllBtn = document.createElement('button');
+    selectAllBtn.type = 'button';
+    selectAllBtn.className = 'btn-xxs';
+    selectAllBtn.textContent = '全选可用';
+    selectAllBtn.addEventListener('click', () => {
+        deviceAoaSelectedCheckboxes().forEach(cb => { cb.checked = true; });
+        updateDeviceAoaTargetSummary();
+    });
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'btn-xxs';
+    clearBtn.textContent = '清空';
+    clearBtn.addEventListener('click', () => {
+        deviceAoaSelectedCheckboxes().forEach(cb => { cb.checked = false; });
+        updateDeviceAoaTargetSummary();
+    });
+    actions.append(selectAllBtn, clearBtn);
+    if (toolbarHost) {
+        toolbarHost.append(summary, actions);
+    } else {
+        const fallbackToolbar = document.createElement('div');
+        fallbackToolbar.className = 'device-aoa-target-toolbar';
+        fallbackToolbar.append(summary, actions);
+        container.appendChild(fallbackToolbar);
+    }
+
+    const listEl = document.createElement('div');
+    listEl.className = 'device-aoa-picklist';
+
+    const idleCandidates = candidates.filter(d => !isDeviceAoaDeviceRunning(d) && d?.claim_status !== 'review_required');
+    const preselectedIds = new Set(
+        idleCandidates
+            .map(d => deviceAoaNormalizeId(d))
+            .filter(id => selectedSet.has(id))
+    );
+    if (preselectedIds.size === 0 && idleCandidates.length > 0) {
+        preselectedIds.add(deviceAoaNormalizeId(idleCandidates[0]));
+    }
+
+    candidates.forEach(device => {
         const id = deviceAoaNormalizeId(device);
         const serial = deviceAoaDisplaySerial(device);
-        const label = typeof GmsUi?.deviceLabel === 'function' && typeof device === 'object'
+        const running = isDeviceAoaDeviceRunning(device);
+        const reviewBlocked = device?.claim_status === 'review_required';
+        const disabled = running || reviewBlocked;
+        const labelText = typeof GmsUi?.deviceLabel === 'function' && typeof device === 'object'
             ? GmsUi.deviceLabel(serial, device)
             : serial;
         const suffix = deviceAoaStatusSuffix(device);
-        return typeof GmsUi?.deviceOption === 'function'
-            ? GmsUi.deviceOption(id, serial, label, suffix)
-            : new Option(`${label}${suffix}`, id);
+
+        const row = document.createElement('label');
+        row.className = `device-aoa-pick-item${disabled ? ' is-disabled' : ''}`;
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.dataset.deviceId = id;
+        if (running) checkbox.dataset.running = 'true';
+        checkbox.disabled = disabled;
+        checkbox.checked = !disabled && preselectedIds.has(id);
+        checkbox.addEventListener('change', updateDeviceAoaTargetSummary);
+
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'device-aoa-pick-label';
+        nameSpan.textContent = labelText;
+        nameSpan.title = labelText;
+        row.append(checkbox, nameSpan);
+
+        if (suffix) {
+            const badge = document.createElement('span');
+            badge.className = `device-aoa-pick-status${running ? ' is-running' : ''}`;
+            badge.textContent = suffix;
+            row.appendChild(badge);
+        }
+        listEl.appendChild(row);
     });
-    if (typeof GmsUi?.replaceSelectOptions === 'function') {
-        GmsUi.replaceSelectOptions(
-            select,
-            options.length ? options : [new Option('（当前测试主机无可用 USB 设备）', '')]
-        );
-    } else {
-        select.replaceChildren(...(options.length ? options : [new Option('（当前测试主机无可用 USB 设备）', '')]));
-    }
-    const preferred = selectedIds.find(id => candidates.some(d => deviceAoaNormalizeId(d) === id));
-    if (preferred) {
-        select.value = preferred;
-    } else if (candidates.length) {
-        select.value = deviceAoaNormalizeId(candidates[0]);
-    }
+
+    container.append(listEl);
+    updateDeviceAoaTargetSummary();
     return candidates;
 }
 
@@ -108,8 +230,8 @@ function onDeviceAoaProfileChange() {
     }
     const count = Array.isArray(profile.commands) ? profile.commands.length : 0;
     const updated = typeof formatLocalTimestamp === 'function'
-        ? formatLocalTimestamp(profile.updated_at || profile.created_at, {precision: 'minute', fallback: '-'})
-        : (profile.updated_at || profile.created_at || '-');
+        ? formatLocalTimestamp(profile.updated_at || profile.created_at, {precision: 'minute', fallback: '—'})
+        : (profile.updated_at || profile.created_at || '—');
     hint.textContent = `${profile.name} · ${count} 条命令 · 默认 ADB 等待 ${profile.wait_adb_seconds || 60}s · 更新 ${updated}`;
     hint.title = hint.textContent;
 }
@@ -148,8 +270,8 @@ async function loadDeviceAoaProfiles() {
             select.value = deviceAoaProfiles[0].id;
         }
         select.disabled = !deviceAoaProfiles.length;
-        if (submit) submit.disabled = !deviceAoaProfiles.length;
         onDeviceAoaProfileChange();
+        updateDeviceAoaSubmitState();
     } catch (error) {
         if (revision !== deviceAoaLoadRevision) return;
         deviceAoaProfiles = [];
@@ -158,12 +280,12 @@ async function loadDeviceAoaProfiles() {
             hint.dataset.state = 'error';
             hint.textContent = `AOA 配置加载失败：${error.message}`;
         }
+        updateDeviceAoaSubmitState();
     }
 }
 
-function isDeviceAoaConflictRunning() {
-    return deviceAoaRunning
-        || (typeof aoaPanelState !== 'undefined' && Boolean(aoaPanelState.running || aoaPanelState.recording));
+function isDeviceAoaRecordingConflict() {
+    return typeof aoaPanelState !== 'undefined' && Boolean(aoaPanelState.recording);
 }
 
 function deviceAoaCreateControlId() {
@@ -174,8 +296,8 @@ function deviceAoaCreateControlId() {
 }
 
 async function openDeviceAoaModal() {
-    if (isDeviceAoaConflictRunning()) {
-        showToast('当前已有 AOA 任务或录制正在进行，请等待完成后再试', 'warning');
+    if (isDeviceAoaRecordingConflict()) {
+        showToast('AOA 工作台正在录制，请先停止录制后再执行设备 AOA', 'warning');
         return;
     }
     const candidates = renderDeviceAoaTargets();
@@ -198,16 +320,20 @@ function closeDeviceAoaModal() {
     ModalManager.close('device-aoa-modal');
 }
 
-function setDeviceAoaButtonBusy(busy) {
+function updateDeviceAoaButtonState() {
     const btn = document.getElementById('device-aoa-btn');
     if (!btn) return;
-    btn.disabled = busy;
+    const count = deviceAoaRunningDevices.size;
+    btn.disabled = false;
+    const runningSerials = Array.from(deviceAoaRunningDevices.values()).map(item => item.displaySerial);
+    btn.title = count > 0
+        ? `正在并行执行 AOA：${runningSerials.join('、')}（点击可继续为其他设备启动 AOA）`
+        : '';
+    const label = count > 0 ? `设备AOA (${count})` : '设备AOA';
     if (typeof GmsUi?.testEmoji === 'function') {
-        btn.innerHTML = busy
-            ? `${GmsUi.testEmoji('🎮')} 执行中...`
-            : `${GmsUi.testEmoji('🎮')} 设备AOA`;
+        btn.innerHTML = `${GmsUi.testEmoji('🎮')} ${label}`;
     } else {
-        btn.textContent = busy ? '执行中...' : '设备AOA';
+        btn.textContent = label;
     }
 }
 
@@ -227,26 +353,68 @@ async function awaitDeviceAoaCommand(workerId, deviceLabel, payload) {
         trackPlayback: false,
         onProgress: ev => {
             const phase = ev.phase || 'running';
+            // 与后端 format_aoa_recovery_log_line 一致：过滤每步的“执行中”，
+            // 仅在步骤“已完成”及重连/校验/跳过/失败/停止等阶段输出日志，避免重复刷屏。
+            if (phase === 'running') return;
             const index = Number(ev.index);
             const total = Number(ev.total);
             const progress = index >= 1 && total >= 1 ? `${index}/${total}` : '';
-            const cmd = ev.command ? ` ${ev.command}` : '';
+            const rawCmd = String(ev.command || '').trim();
+            const prefix = `[${deviceLabel}]`;
+            const cleanCmd = rawCmd.startsWith(prefix) ? rawCmd.slice(prefix.length).trim() : rawCmd;
+            const cmd = cleanCmd ? ` ${cleanCmd}` : '';
             const level = phase === 'failed' ? 'error' : phase === 'completed' ? 'success' : 'info';
             addWorkerLog(workerId, `[AOA ${deviceLabel}] ${phaseLabels[phase] || phase} ${progress}${cmd}`.trim(), level);
         },
     });
 }
 
+async function finishSingleDeviceAoa(target, profile, acceptedPayload) {
+    const {workerId, displaySerial, runKey} = target;
+    try {
+        const result = await awaitDeviceAoaCommand(workerId, displaySerial, acceptedPayload);
+        const entry = result?.entries?.[0] || result?.results?.[target.targetSerial] || result || {};
+        const parts = [`[AOA ${displaySerial}] 执行完成：${profile.name}`];
+        if (entry.commands_executed !== undefined) {
+            parts.push(`命令 ${entry.commands_executed}/${entry.commands_total}`);
+        }
+        if (entry.adb_recovered !== undefined) {
+            parts.push(`ADB ${entry.adb_recovered ? '已恢复' : `未恢复（${entry.adb_state || 'absent'}）`}`);
+        }
+        const ok = result?.success !== false && entry.adb_recovered !== false;
+        addWorkerLog(workerId, parts.join(' · '), ok ? 'success' : 'warning');
+        showToast(
+            ok ? `AOA 执行完成：${displaySerial}` : `AOA 已执行但 ADB 尚未恢复：${displaySerial}`,
+            ok ? 'success' : 'warning'
+        );
+    } catch (error) {
+        const reason = error?.details?.reason === 'device_claim_review_required'
+            ? `设备 ${displaySerial} 占用已隔离待审核，请到设备管理页执行「审核释放」`
+            : (error?.message || 'AOA 执行失败');
+        addWorkerLog(workerId, `[AOA ${displaySerial}] 执行失败：${reason}`, 'error');
+        showToast(`AOA 执行失败（${displaySerial}）：${reason}`, 'error');
+    } finally {
+        deviceAoaRunningDevices.delete(runKey);
+        updateDeviceAoaButtonState();
+        if (typeof loadDevices === 'function') {
+            Promise.resolve(loadDevices(true)).catch(() => {});
+        }
+    }
+}
+
 async function submitDeviceAoa() {
-    if (isDeviceAoaConflictRunning()) {
-        showToast('当前已有 AOA 任务或录制正在进行，请等待完成后再试', 'warning');
+    if (isDeviceAoaRecordingConflict()) {
+        showToast('AOA 工作台正在录制，请先停止录制后再执行设备 AOA', 'warning');
         return;
     }
-    const targetId = document.getElementById('device-aoa-target')?.value || '';
+    const checkedIds = deviceAoaSelectedCheckboxes()
+        .filter(cb => cb.checked)
+        .map(cb => cb.dataset.deviceId || '')
+        .filter(Boolean);
     const profileId = document.getElementById('device-aoa-profile')?.value || '';
     const rawWait = Number(document.getElementById('device-aoa-wait')?.value);
-    if (!targetId) {
-        showToast('请选择目标设备', 'warning');
+    if (!checkedIds.length) {
+        showToast('请至少选择一台可用目标设备', 'warning');
         return;
     }
     const profile = deviceAoaProfiles.find(item => item.id === profileId) || null;
@@ -258,21 +426,31 @@ async function submitDeviceAoa() {
         showToast('所选 AOA 配置命令为空，请先在 AOA 工作台完善', 'warning');
         return;
     }
-    const targetDevice = (state.devices || []).find(d => deviceAoaNormalizeId(d) === targetId) || null;
-    if (targetDevice?.claim_status === 'review_required') {
-        const serial = deviceAoaDisplaySerial(targetDevice);
-        showToast(`设备 ${serial} 的占用待审核，请先到设备管理页核对并「审核释放」`, 'warning');
+
+    const targets = [];
+    for (const targetId of checkedIds) {
+        const targetDevice = (state.devices || []).find(d => deviceAoaNormalizeId(d) === targetId) || null;
+        if (targetDevice?.claim_status === 'review_required') {
+            const serial = deviceAoaDisplaySerial(targetDevice);
+            showToast(`设备 ${serial} 的占用待审核，请先到设备管理页核对并「审核释放」`, 'warning');
+            return;
+        }
+        const workerId = deviceAoaResolveWorker(targetDevice);
+        if (!workerId) {
+            showToast('未能识别当前测试主机（Worker），请刷新页面后重试', 'warning');
+            return;
+        }
+        const targetSerial = deviceAoaTargetSerial(targetId, workerId);
+        const runKey = deviceAoaRunKey(workerId, targetSerial);
+        if (deviceAoaRunningDevices.has(runKey)) continue;
+        const displaySerial = targetDevice ? deviceAoaDisplaySerial(targetDevice) : targetSerial;
+        targets.push({targetId, workerId, targetSerial, displaySerial, runKey});
+    }
+    if (!targets.length) {
+        showToast('所选设备已在执行 AOA，请勿重复启动', 'warning');
         return;
     }
-    const workerId = deviceAoaResolveWorker(targetDevice);
-    if (!workerId) {
-        showToast('未能识别当前测试主机（Worker），请刷新页面后重试', 'warning');
-        return;
-    }
-    const targetSerial = typeof serialForWorker === 'function'
-        ? serialForWorker(targetId, workerId)
-        : targetId;
-    const displaySerial = targetDevice ? deviceAoaDisplaySerial(targetDevice) : targetSerial;
+
     const waitSeconds = Number.isFinite(rawWait) && rawWait >= 1
         ? Math.min(600, Math.round(rawWait))
         : Math.max(1, Number(profile.wait_adb_seconds) || 60);
@@ -280,52 +458,101 @@ async function submitDeviceAoa() {
     try { window.gmsWritePrivateStorage?.(DEVICE_AOA_PROFILE_STORAGE_KEY, profile.id); } catch (_) {}
     closeDeviceAoaModal();
 
-    deviceAoaRunning = true;
-    const acquiredPanelLock = typeof aoaPanelState !== 'undefined' && !aoaPanelState.running;
-    if (acquiredPanelLock) aoaPanelState.running = true;
-    setDeviceAoaButtonBusy(true);
-    addWorkerLog(workerId, `[AOA ${displaySerial}] 开始执行配置「${profile.name}」（${profile.commands.length} 条命令，ADB 等待 ${waitSeconds}s）`, 'info');
-    showToast(`正在对 ${displaySerial} 执行 AOA：${profile.name}`, 'info');
-
-    try {
-        const response = await window.GmsApi.requestJson('/api/devices/aoa/recover', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-                worker_id: workerId,
-                device: targetSerial,
-                profile_id: profile.id,
-                wait_adb_seconds: waitSeconds,
-                playback_control_id: deviceAoaCreateControlId(),
-            }),
+    targets.forEach(target => {
+        deviceAoaRunningDevices.set(target.runKey, {
+            workerId: target.workerId,
+            targetSerial: target.targetSerial,
+            displaySerial: target.displaySerial,
+            profileName: profile.name,
         });
-        const accepted = response.data || response;
-        const result = await awaitDeviceAoaCommand(workerId, displaySerial, accepted);
-        const entry = result?.entries?.[0] || result || {};
-        const parts = [`[AOA ${displaySerial}] 执行完成：${profile.name}`];
-        if (entry.commands_executed !== undefined) {
-            parts.push(`命令 ${entry.commands_executed}/${entry.commands_total}`);
+        addWorkerLog(
+            target.workerId,
+            `[AOA ${target.displaySerial}] 开始执行配置「${profile.name}」（${profile.commands.length} 条命令，ADB 等待 ${waitSeconds}s）`,
+            'info'
+        );
+    });
+    updateDeviceAoaButtonState();
+
+    const serialListText = targets.map(t => t.displaySerial).join('、');
+    showToast(
+        targets.length > 1
+            ? `正在并行对 ${targets.length} 台设备执行 AOA（${serialListText}）：${profile.name}`
+            : `正在对 ${serialListText} 执行 AOA：${profile.name}`,
+        'info'
+    );
+
+    const groups = new Map();
+    targets.forEach(target => {
+        if (!groups.has(target.workerId)) groups.set(target.workerId, []);
+        groups.get(target.workerId).push(target);
+    });
+
+    await Promise.allSettled(Array.from(groups.entries()).map(async ([workerId, groupTargets]) => {
+        try {
+            const requestBody = groupTargets.length === 1
+                ? {
+                    worker_id: workerId,
+                    device: groupTargets[0].targetSerial,
+                    profile_id: profile.id,
+                    wait_adb_seconds: waitSeconds,
+                    playback_control_id: deviceAoaCreateControlId(),
+                }
+                : {
+                    worker_id: workerId,
+                    devices: groupTargets.map(t => t.targetSerial),
+                    profile_id: profile.id,
+                    wait_adb_seconds: waitSeconds,
+                    playback_control_id: deviceAoaCreateControlId(),
+                };
+            const response = await window.GmsApi.requestJson('/api/devices/aoa/recover', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(requestBody),
+            });
+            const data = response.data || response;
+            if (groupTargets.length === 1) {
+                await finishSingleDeviceAoa(groupTargets[0], profile, data);
+                return;
+            }
+            const bySerial = new Map(groupTargets.map(t => [t.targetSerial, t]));
+            const items = Array.isArray(data.results) ? data.results : [];
+            const handledKeys = new Set();
+            const awaitTasks = items.map(item => {
+                const target = bySerial.get(String(item.device || ''));
+                if (!target) return Promise.resolve();
+                handledKeys.add(target.runKey);
+                if (item.accepted === false || item.success === false) {
+                    const reason = item?.details?.reason === 'device_claim_review_required'
+                        ? `设备 ${target.displaySerial} 占用已隔离待审核，请到设备管理页执行「审核释放」`
+                        : (item.error || 'AOA 派发失败');
+                    addWorkerLog(workerId, `[AOA ${target.displaySerial}] 执行失败：${reason}`, 'error');
+                    showToast(`AOA 执行失败（${target.displaySerial}）：${reason}`, 'error');
+                    deviceAoaRunningDevices.delete(target.runKey);
+                    updateDeviceAoaButtonState();
+                    return Promise.resolve();
+                }
+                return finishSingleDeviceAoa(target, profile, item);
+            });
+            groupTargets.forEach(target => {
+                if (!handledKeys.has(target.runKey)) {
+                    deviceAoaRunningDevices.delete(target.runKey);
+                }
+            });
+            updateDeviceAoaButtonState();
+            await Promise.allSettled(awaitTasks);
+        } catch (error) {
+            groupTargets.forEach(target => {
+                const reason = error?.details?.reason === 'device_claim_review_required'
+                    ? `设备 ${target.displaySerial} 占用已隔离待审核，请到设备管理页执行「审核释放」`
+                    : (error?.message || 'AOA 执行失败');
+                addWorkerLog(workerId, `[AOA ${target.displaySerial}] 执行失败：${reason}`, 'error');
+                deviceAoaRunningDevices.delete(target.runKey);
+            });
+            updateDeviceAoaButtonState();
+            showToast(`AOA 执行失败：${error?.message || '请求失败'}`, 'error');
+            if (typeof loadDevices === 'function') {
+                Promise.resolve(loadDevices(true)).catch(() => {});
+            }
         }
-        if (entry.adb_recovered !== undefined) {
-            parts.push(`ADB ${entry.adb_recovered ? '已恢复' : `未恢复（${entry.adb_state || 'absent'}）`}`);
-        }
-        const ok = result?.success !== false && entry.adb_recovered !== false;
-        addWorkerLog(workerId, parts.join(' · '), ok ? 'success' : 'warning');
-        showToast(ok ? `AOA 执行完成：${displaySerial}` : `AOA 已执行但 ADB 尚未恢复：${displaySerial}`, ok ? 'success' : 'warning');
-    } catch (error) {
-        const reason = error?.details?.reason === 'device_claim_review_required'
-            ? `设备 ${displaySerial} 占用已隔离待审核，请到设备管理页执行「审核释放」`
-            : (error?.message || 'AOA 执行失败');
-        addWorkerLog(workerId, `[AOA ${displaySerial}] 执行失败：${reason}`, 'error');
-        showToast(`AOA 执行失败：${reason}`, 'error');
-    } finally {
-        deviceAoaRunning = false;
-        if (acquiredPanelLock && typeof aoaPanelState !== 'undefined') {
-            aoaPanelState.running = false;
-        }
-        setDeviceAoaButtonBusy(false);
-        if (typeof loadDevices === 'function') {
-            Promise.resolve(loadDevices(true)).catch(() => {});
-        }
-    }
+    }));
 }

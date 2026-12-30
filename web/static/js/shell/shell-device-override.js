@@ -30,11 +30,14 @@
             }
             const qs = `device_id=${encodeURIComponent(context.storageId)}`;
             const sep = path.includes('?') ? '&' : '?';
-            return apiCall(path + sep + qs, init?.method || 'GET');
-        }
-
-        async function dcfgRequireElevation(actionLabel) {
-            return requestElevatedAccess(actionLabel, {allowAnonymousDev: true});
+            try {
+                return await apiCall(path + sep + qs, init?.method || 'GET', null, {
+                    elevationLabel: init?.elevationLabel,
+                    shouldRetry: () => dcfgContextIsCurrent(context),
+                });
+            } catch (error) {
+                return {success: false, error: error.message || String(error), elevationDeclined: Boolean(error?.elevationDeclined)};
+            }
         }
 
         // 本机接口用 success 信封；远端巡检结果是 {rows}/{resources}，没有 success 字段。
@@ -318,11 +321,9 @@
                 '将编译 RRO 覆盖包，推送到 /product/overlay 并重启设备（约 40 秒后恢复连接）。期间设备的其他操作会中断。继续？'
             );
             if (!ok || !dcfgContextIsCurrent(context)) return;
-            if (!await dcfgRequireElevation('应用设备 RRO 配置覆盖')) return;
-            if (!dcfgContextIsCurrent(context)) return;
             showToast('正在编译并推送 overlay…', 'info');
-            const r = await dcfgOvrApi('/api/config-override/apply', { method: 'POST' }, context);
-            if (!dcfgContextIsCurrent(context)) return;
+            const r = await dcfgOvrApi('/api/config-override/apply', { method: 'POST', elevationLabel: '应用设备 RRO 配置覆盖' }, context);
+            if (!dcfgContextIsCurrent(context) || r.elevationDeclined) return;
             if (!r.success) { showToast('应用失败：' + (r.error || ''), 'error'); return; }
             dcfgOvrSetBusy(45);
             showToast('已推送并重启，设备恢复后状态将自动更新', 'success');
@@ -338,10 +339,8 @@
                 '将删除设备上的 overlay 包并重启（host 覆盖列表保留，可重新应用）。继续？'
             );
             if (!ok || !dcfgContextIsCurrent(context)) return;
-            if (!await dcfgRequireElevation('撤销设备 RRO 配置覆盖')) return;
-            if (!dcfgContextIsCurrent(context)) return;
-            const r = await dcfgOvrApi('/api/config-override/revert', { method: 'POST' }, context);
-            if (!dcfgContextIsCurrent(context)) return;
+            const r = await dcfgOvrApi('/api/config-override/revert', { method: 'POST', elevationLabel: '撤销设备 RRO 配置覆盖' }, context);
+            if (!dcfgContextIsCurrent(context) || r.elevationDeclined) return;
             if (!r.success) { showToast('撤销失败：' + (r.error || ''), 'error'); return; }
             dcfgOvrSetBusy(45);
             showToast('已删除 overlay 并重启，设备恢复后状态将自动更新', 'success');
@@ -365,11 +364,9 @@
                 : '恢复验证启动（dm-verity）。需要重启设备生效。继续？';
             const ok = await showConfirmDialog(title, desc);
             if (!ok || !dcfgContextIsCurrent(context)) return;
-            if (!await dcfgRequireElevation(`${title}并重启设备`)) return;
-            if (!dcfgContextIsCurrent(context)) return;
             const path = isDisable ? '/api/config-override/disable-verity' : '/api/config-override/enable-verity';
-            const r = await dcfgOvrApi(path, { method: 'POST' }, context);
-            if (!dcfgContextIsCurrent(context)) return;
+            const r = await dcfgOvrApi(path, { method: 'POST', elevationLabel: `${title}并重启设备` }, context);
+            if (!dcfgContextIsCurrent(context) || r.elevationDeclined) return;
             if (!r.success) { showToast((isDisable ? '关闭' : '恢复') + '失败：' + (r.error || ''), 'error'); return; }
             if (r.data && r.data.needs_reboot) {
                 // 链式调用专用 reboot（同 adb 路径，device_id 一致）

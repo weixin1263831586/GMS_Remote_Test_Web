@@ -279,7 +279,7 @@ function checkPendingFirmwareUpload() {
         if (!warningShown) {
             const message = `⚠️ 固件上传已中断: ${fileName}\n` +
                            `上次进度: ${progress.toFixed(1)}% (${formatBytes(uploadedSize)}/${formatBytes(totalSize)})\n` +
-                           `中断时间: ${Math.floor(elapsed / 1000)}秒前\n\n` +
+                           `中断时间: ${formatRelativeTime(new Date(Date.now() - elapsed), {fallback: '刚刚'})}\n\n` +
                            `重新选择同一文件后会自动从已上传分片继续。`;
 
             addLogEntry(message, 'warning');

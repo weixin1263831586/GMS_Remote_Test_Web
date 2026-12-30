@@ -261,7 +261,10 @@ def _activity_summary(active: dict, events: list[dict]) -> str:
     if tool:
         started = active.get("tool_started_at")
         seconds = max(0, int(elapsed_seconds(started, naive_timezone=None) or 0))
-        lines.append(f"当前工具：{tool} · 已等待 {seconds} 秒")
+        hours, rem = divmod(seconds, 3600)
+        mins, secs = divmod(rem, 60)
+        waited = f"{hours}h {mins:02d}m" if hours > 0 else f"{mins:02d}:{secs:02d}"
+        lines.append(f"当前工具：{tool} · 已等待 {waited}")
     last = str(active.get("last_analysis_activity") or "")
     if last:
         lines.append(f"最近活动：{last}")

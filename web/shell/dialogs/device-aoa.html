@@ -5,18 +5,19 @@
                 <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="closeDeviceAoaModal">&times;</button>
             {% include 'components/modal-header-rule.html' %}</div>
             <div class="modal-body">
-                <p class="tech-intro">选择目标设备与已保存的 AOA 配置文件，直接执行 USB/HID 回放并等待 ADB 恢复。</p>
+                <p class="tech-intro">选择一台或多台目标设备与已保存的 AOA 配置文件，并行执行 USB/HID 回放并等待 ADB 恢复。</p>
                 <form id="device-aoa-form" data-submit="submitDeviceAoa" data-prevent autocomplete="off">
                     <section class="tech-form-section tech-aligned-fields" aria-label="AOA 执行配置">
-                        <div class="modal-form-row tech-structured-row tech-field-card">
+                        <div class="modal-form-row tech-structured-row tech-field-card device-aoa-target-row">
                             <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#device"></use></svg></span>
-                            <label for="device-aoa-target">目标设备:</label>
-                            <select id="device-aoa-target" class="ui-control ui-control--dense ui-device-select" data-modal-initial-focus></select>
+                            <label>目标设备:</label>
+                            <div class="device-aoa-target-toolbar"></div>
+                            <div id="device-aoa-target" class="device-aoa-target-box" role="group" aria-label="目标设备"></div>
                         </div>
                         <div class="modal-form-row tech-structured-row tech-field-card">
                             <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#settings"></use></svg></span>
                             <label for="device-aoa-profile">AOA 配置:</label>
-                            <select id="device-aoa-profile" class="ui-control ui-control--dense" data-change="onDeviceAoaProfileChange" aria-describedby="device-aoa-profile-hint">
+                            <select id="device-aoa-profile" class="ui-control ui-control--dense" data-change="onDeviceAoaProfileChange" aria-describedby="device-aoa-profile-hint" data-modal-initial-focus>
                                 <option value="">正在加载配置…</option>
                             </select>
                         </div>

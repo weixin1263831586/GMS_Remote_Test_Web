@@ -16,6 +16,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -430,9 +431,28 @@ def probe_devices(
             known.add(serial)
     # USB 调试关闭的 Android 设备不会出现在 ``adb devices``，但必须继续
     # 出现在 Worker 心跳里，才能从 Web 选择它并发起无 ADB 的 AOA 回放。
-    # ``known`` 已含抑制窗口沿用的观测，同 serial 不会被重复列成 usb_only；
-    # 回放目标反过来必须让出 known，否则它会从整份清单里消失。
-    devices.extend(_probe_usb_only_devices(known - replay))
+    # 物理按键进入 RockUSB Loader/MaskROM 时，adb server 可能短暂残留幽灵
+    # 条目（尤其在 USBMonitor 传 check_liveness=False 时）：sysfs 明确识别的
+    # rockusb-loader / rockusb-maskrom 直接覆写同序列号条目；普通 usb_only
+    # 仍跳过 known - replay。
+    active_known = known - replay
+    index_by_serial = {item["serial"]: idx for idx, item in enumerate(devices)}
+    for entry in _probe_usb_only_devices(set()):
+        serial = str(entry.get("serial") or "").strip()
+        entry_state = str(entry.get("state") or "").strip().lower()
+        if not serial:
+            continue
+        if entry_state in {"rockusb-loader", "rockusb-maskrom"}:
+            if serial in index_by_serial:
+                devices[index_by_serial[serial]] = entry
+            else:
+                index_by_serial[serial] = len(devices)
+                devices.append(entry)
+            active_known.add(serial)
+        elif serial not in active_known:
+            index_by_serial[serial] = len(devices)
+            devices.append(entry)
+            active_known.add(serial)
     if not suppressed:
         _remember_adb_probes(devices)
     return devices
@@ -642,14 +662,23 @@ def execute_device_action(
     _inspection_actions = _inspection_builder()
 
     options = options or {}
+    batch_boot_errors: dict[str, str] = {}
     if action == "aoa_sequence" and options.get("post_flash_recovery"):
-        from .firmware_recovery import recovery_options, wait_for_boot
+        from .firmware_recovery import is_batch_snapshot, recovery_options, wait_for_boot, wait_for_boot_batch
 
-        options = {**options, **recovery_options(options["post_flash_recovery"])}
-        wait_for_boot(options["post_flash_recovery"], device_ids,
-                      options.get("_validate_fencing"), probe_devices, progress_event_callback,
-                      kick=_post_flash_boot_kick(),
-                      boot_completed=_post_flash_boot_completed())
+        if len(device_ids) > 1 or is_batch_snapshot(options["post_flash_recovery"]):
+            batch_boot_errors = wait_for_boot_batch(
+                options["post_flash_recovery"], device_ids,
+                options.get("_validate_fencing"), probe_devices, progress_event_callback,
+                kick=_post_flash_boot_kick(),
+                boot_completed=_post_flash_boot_completed(),
+            )
+        else:
+            options = {**options, **recovery_options(options["post_flash_recovery"])}
+            wait_for_boot(options["post_flash_recovery"], device_ids,
+                          options.get("_validate_fencing"), probe_devices, progress_event_callback,
+                          kick=_post_flash_boot_kick(),
+                          boot_completed=_post_flash_boot_completed())
     elif action == "aoa_sequence" and (
         options.get("automation_recovery_stage")
         or options.get("automation_run_id")
@@ -687,6 +716,9 @@ def execute_device_action(
     serials = []
     for device_id in device_ids:
         serial = str(device_id).split(":", 1)[-1]
+        if serial in batch_boot_errors:
+            serials.append(serial)
+            continue
         if serial not in attached:
             raise ValueError(f"device is not attached to this worker: {serial}")
         if (
@@ -819,6 +851,12 @@ def execute_device_action(
         # AOA 走 Worker 本地 USB（libusb），无需 ADB：user build 烧写后
         # ADB 关闭时的 UI 注入通道。命令序列白名单校验在 aoa_profile。
         # aoa_record 例外：在 userdebug 设备（ADB 可用）上经 ADB 录制。
+        if action == "aoa_sequence" and (len(serials) > 1 or bool(options.get("per_device_options"))):
+            return _execute_parallel_aoa_sequence(
+                device_ids, serials, attached, options,
+                progress_event_callback=progress_event_callback,
+                boot_errors=batch_boot_errors,
+            )
         if len(serials) != 1:
             raise ValueError(f"{action} requires exactly one device")
         from .aoa_actions import (
@@ -1112,20 +1150,217 @@ def _reboot_rockusb_loader(
     }
 
 
-def _wait_until_single_loader(tool: Path, serial: str = "") -> str | None:
+def _execute_parallel_aoa_sequence(
+    device_ids: list[str],
+    serials: list[str],
+    attached: dict[str, dict[str, Any]],
+    options: dict[str, Any],
+    *,
+    progress_event_callback: Callable[[dict], None] | None = None,
+    boot_errors: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Run multi-device AOA replay concurrently with a host ADB suppression barrier.
+
+    Phase 1: Hold one batch-level ADB suppression session so ``adb server`` stays
+    stopped while all devices run AOAv2 HID replay + ``restore_native_mode`` in
+    parallel (each bound to its own physical USB port via ``ContextVar``).
+    Barrier: Wait for every device to finish Phase 1 and release suppression.
+    Phase 2: Concurrently run ``verify_aoa_adb_recovery`` for all Phase-1 winners.
+    """
+    from .adb_suppression import begin_suppression
+    from .aoa_actions import AoaError, verify_aoa_adb_recovery
+    from .aoa_diagnostics import failure_detail
+    from .aoa_subprocess import run_aoa_sequence_subprocess
+    from .aoa_usb import bind_usb
+
+    per_device_opts = options.get("per_device_options") or {}
+    validate_fencing = options.get("_validate_fencing")
+    max_workers = min(max(len(serials), 1), 4)
+
+    def _opts_for(device_id: str, serial: str) -> dict[str, Any]:
+        sub = per_device_opts.get(device_id) or per_device_opts.get(serial)
+        return {**options, **sub} if isinstance(sub, dict) else options
+
+    def _port_for(dev_opts: dict[str, Any], serial: str) -> str:
+        return str(
+            dev_opts.get("usb_port_path")
+            or ((attached.get(serial) or {}).get("properties") or {}).get("usb")
+            or ""
+        )
+
+    suppress_now = bool(options.get("suppress_adb_daemon"))
+    gate = options.get("suppress_adb_daemon_gate")
+    if suppress_now and callable(gate):
+        try:
+            suppress_now = bool(gate())
+        except Exception:
+            logger.warning("parallel AOA adb suppression gate raised; suppression disabled", exc_info=True)
+            suppress_now = False
+
+    phase1_results: dict[str, dict[str, Any]] = {}
+    reconcile_devices: list[str] = []
+    failed_boot = dict(boot_errors or {})
+    for ser, err in failed_boot.items():
+        phase1_results[ser] = {
+            "serial": ser,
+            "success": False,
+            "adb_recovered": False,
+            "replay_completed": False,
+            "reconcile_required": False,
+            "error": err,
+        }
+    active_pairs = [
+        (dev_id, ser)
+        for dev_id, ser in zip(device_ids, serials)
+        if ser not in failed_boot
+    ]
+    batch_adb_session = begin_suppression() if (suppress_now and active_pairs) else None
+    try:
+        def _replay_one(device_id: str, serial: str) -> tuple[str, dict[str, Any]]:
+            dev_opts = _opts_for(device_id, serial)
+            if dev_opts.get("aoa_semantic_plan") is not None:
+                return serial, {
+                    "serial": serial,
+                    "success": False,
+                    "adb_recovered": False,
+                    "replay_completed": False,
+                    "reconcile_required": False,
+                    "error": "parallel AOA sequence does not support semantic observation plans",
+                }
+            dev_port = _port_for(dev_opts, serial)
+
+            def _emit(event: dict) -> None:
+                if callable(progress_event_callback):
+                    progress_event_callback({
+                        **event,
+                        "device": serial,
+                        "command": f"[{serial}] {event.get('command', '')}".strip(),
+                    })
+
+            try:
+                res = run_aoa_sequence_subprocess(
+                    serial,
+                    [str(item) for item in dev_opts.get("aoa_commands") or []],
+                    int(dev_opts.get("wait_adb_seconds") or 0),
+                    usb_port_path=dev_port,
+                    on_event=_emit,
+                    validate_fencing=validate_fencing,
+                    suppress_adb_daemon=False,
+                    touch_mode=dev_opts.get("aoa_hid_touch_mode", "pointer"),
+                    hid_settle_seconds=dev_opts.get("aoa_hid_settle_seconds", 2),
+                    session_mode=dev_opts.get("aoa_hid_session_mode", "continuous"),
+                    touch_mapping=dev_opts.get("aoa_touch_mapping"),
+                    source_touch_mapping=dev_opts.get("aoa_source_touch_mapping"),
+                    mapping_policy=str(dev_opts.get("aoa_mapping_policy") or ""),
+                    defer_adb_wait=True,
+                )
+                return serial, res
+            except AoaError as exc:
+                details = getattr(exc, "cleanup_errors", [])
+                receipt = getattr(exc, "aoa_result", {})
+                context = failure_detail(receipt)
+                message = str(exc) + (f"; {context}" if context else "")
+                message += f"; cleanup diagnostics: {details}" if details else ""
+                return serial, {
+                    **receipt,
+                    "serial": serial,
+                    "success": False,
+                    "adb_recovered": False,
+                    "replay_completed": False,
+                    "cleanup_errors": details,
+                    "reconcile_required": bool(details) or bool(receipt.get("reconcile_required")),
+                    "error": message,
+                }
+            except Exception as exc:
+                return serial, {
+                    "serial": serial,
+                    "success": False,
+                    "adb_recovered": False,
+                    "replay_completed": False,
+                    "reconcile_required": True,
+                    "error": str(exc),
+                }
+
+        if active_pairs:
+            with ThreadPoolExecutor(max_workers=min(len(active_pairs), max_workers)) as pool:
+                futures = [pool.submit(_replay_one, dev_id, ser) for dev_id, ser in active_pairs]
+                for future in as_completed(futures):
+                    ser, res = future.result()
+                    phase1_results[ser] = res
+    finally:
+        if batch_adb_session is not None:
+            batch_adb_session.end()
+
+    # Phase 2: All devices have exited accessory mode and global ADB suppression
+    # is released. Now concurrently verify authorized ADB + native USB restoration.
+    verify_targets = [
+        (dev_id, ser, _opts_for(dev_id, ser))
+        for dev_id, ser in zip(device_ids, serials)
+        if phase1_results.get(ser, {}).get("replay_completed") is True
+        and int(_opts_for(dev_id, ser).get("wait_adb_seconds") or 0) > 0
+    ]
+
+    def _verify_one(device_id: str, serial: str, dev_opts: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        dev_port = _port_for(dev_opts, serial)
+        res = dict(phase1_results[serial])
+        try:
+            with bind_usb(dev_port, validate_fencing, serial=serial):
+                verify_aoa_adb_recovery(serial, int(dev_opts.get("wait_adb_seconds") or 0), res)
+            return serial, res
+        except Exception as exc:
+            res["success"] = False
+            res["adb_recovered"] = False
+            res["error"] = str(exc)
+            return serial, res
+
+    if verify_targets:
+        with ThreadPoolExecutor(max_workers=min(len(verify_targets), 4)) as pool:
+            futures = [pool.submit(_verify_one, dev_id, ser, dev_opts) for dev_id, ser, dev_opts in verify_targets]
+            for future in as_completed(futures):
+                ser, res = future.result()
+                phase1_results[ser] = res
+
+    errors: list[str] = []
+    for ser in serials:
+        res = phase1_results.get(ser) or {"serial": ser, "success": False, "error": "missing AOA result"}
+        if res.get("reconcile_required") or res.get("cleanup_errors") or res.get("native_mode_restored") is False:
+            reconcile_devices.append(ser)
+        if res.get("success") is not True:
+            errors.append(f"[{ser}] {res.get('error') or 'AOA recovery failed'}")
+
+    all_ok = bool(serials) and all(phase1_results.get(ser, {}).get("success") is True for ser in serials)
+    all_adb = bool(serials) and all(phase1_results.get(ser, {}).get("adb_recovered") is True for ser in serials)
+    all_replayed = bool(serials) and all(phase1_results.get(ser, {}).get("replay_completed") is True for ser in serials)
+    return {
+        "success": all_ok,
+        "adb_recovered": all_adb,
+        "replay_completed": all_replayed,
+        "native_mode_restored": all(phase1_results.get(ser, {}).get("native_mode_restored", True) for ser in serials),
+        "reconcile_required": bool(reconcile_devices),
+        "reconcile_devices": sorted(set(reconcile_devices)),
+        "execution_mode": "parallel-barrier-aoa",
+        "results": phase1_results,
+        "error": "" if all_ok else "; ".join(errors),
+    }
+
+
+def _wait_until_single_loader(tool: Path, serial: str = "", *, require_location_id: bool = False) -> str | None:
     """Poll the RockUSB listing until the target loader is uniquely addressable.
 
     Returns ``LocationID`` when ``-s <LocationID>`` is required to disambiguate
     the target ``SerialNo`` among multiple connected RockUSB devices, or ``None``
-    when only a single unambiguous RockUSB device is attached. Refuses
-    immediately when multiple RockUSB devices cannot be disambiguated by
-    ``SerialNo``.
+    when only a single unambiguous RockUSB device is attached (unless
+    ``require_location_id=True`` for concurrent multi-device flashing, in which
+    case an explicit ``LocationID`` is mandatory). Refuses immediately when
+    multiple RockUSB devices cannot be disambiguated by ``SerialNo``.
     """
     def _probe() -> tuple[bool, tuple[CommandResult, int | None, str | None]]:
         listed = run_local_command([str(tool), "ld"], timeout=20)
         count = parse_rockusb_ld_count(listed.stdout or "")
         ready, location_id, fatal_ambiguity = resolve_rockusb_target_location(
-            listed.stdout or "", serial=serial,
+            listed.stdout or "",
+            serial=serial,
+            require_explicit_identity=require_location_id,
         )
         if listed.ok and ready:
             return True, (listed, count, location_id)
@@ -1141,6 +1376,30 @@ def _wait_until_single_loader(tool: Path, serial: str = "") -> str | None:
     return location_id
 
 
+def _wait_for_worker_loader_exit(tool: Path, serial: str, *, timeout: float = 30.0) -> tuple[bool, str]:
+    """Verify that the flashed serial has left RockUSB Loader mode."""
+    from foundation.devices.firmware_flash_policy import parse_rockusb_ld_devices
+
+    def _probe() -> tuple[bool, str]:
+        listed = run_local_command([str(tool), "ld"], timeout=15)
+        if not listed.ok:
+            return False, (listed.stderr or listed.stdout or "upgrade_tool ld failed").strip()
+        loaders = parse_rockusb_ld_devices(listed.stdout or "")
+        if not loaders:
+            return True, ""
+        # When SerialNo is reported, only check the flashed serial (concurrent-safe).
+        if any(entry.get("serial") for entry in loaders):
+            if any(entry.get("serial") == serial for entry in loaders):
+                return False, f"device {serial} still present in RockUSB Loader"
+            return True, ""
+        return False, f"RockUSB Loader still active ({len(loaders)} device(s))"
+
+    exited, detail = poll_until(
+        _probe, timeout=timeout, interval=2, monotonic=time.monotonic, sleep=time.sleep,
+    )
+    return exited, detail
+
+
 def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
                    on_output=None) -> dict[str, Any]:
     """Flash exactly one locally attached device using a Worker-local image."""
@@ -1152,8 +1411,10 @@ def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
         rockusb_flash_guard,
     )
 
-    if len(device_ids) != 1:
-        raise ValueError("firmware flashing requires exactly one device")
+    if len(device_ids) == 0:
+        raise ValueError("firmware flashing requires at least one device")
+    if len(device_ids) > 1:
+        return _flash_firmware_parallel(config, firmware, device_ids, on_output=on_output)
     raw_device_id = str(device_ids[0]).strip()
     serial = raw_device_id if is_maskrom_synthetic_id(raw_device_id) else raw_device_id.split(":", 1)[-1]
     attached = {item["serial"]: item for item in probe_devices()}
@@ -1232,6 +1493,154 @@ def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
     return {"device": serial, "success": confirmed,
             "exit_code": completed.code, "output": clean_output[-20000:],
             **_unconfirmed_exit(completed)}
+
+
+def _flash_firmware_parallel(
+    config: WorkerConfig,
+    firmware: Path,
+    device_ids: list[str],
+    on_output=None,
+) -> dict[str, Any]:
+    """Flash multiple locally attached devices concurrently via ``upgrade_tool -s <LocationID>``."""
+    from foundation.devices.usb_classification import (
+        PROTOCOL_STATE_ROCKUSB_LOADER,
+        PROTOCOL_STATE_ROCKUSB_MASKROM,
+        is_maskrom_synthetic_id,
+        normalize_protocol_state,
+        rockusb_flash_guard,
+    )
+    from foundation.tradefed.common_utils import strip_ansi_codes
+
+    serials = [
+        str(raw).strip() if is_maskrom_synthetic_id(str(raw).strip()) else str(raw).strip().split(":", 1)[-1]
+        for raw in device_ids
+    ]
+    attached = {item["serial"]: item for item in probe_devices()}
+    for serial in serials:
+        if serial not in attached:
+            raise ValueError(f"device is not attached to this Worker: {serial}")
+        if attached[serial].get("transport") == "adb_proxy":
+            raise ValueError(f"firmware flashing requires a device attached by local USB: {serial}")
+    firmware = firmware.resolve()
+    allowed_root = (config.data_root / "firmware").resolve()
+    if not firmware.is_file() or not firmware.is_relative_to(allowed_root):
+        raise ValueError("firmware is outside the Worker staging root")
+    bundled = Path(__file__).resolve().parent.parent / "tools" / "upgrade_tool"
+    tool = Path(env_get("GMS_WORKER_UPGRADE_TOOL", str(bundled))).resolve()
+    if not tool.is_file() or not os.access(tool, os.X_OK):
+        raise RuntimeError("upgrade_tool is not installed on this Worker")
+
+    def _emit(message: str, is_err: bool = False) -> None:
+        if callable(on_output):
+            on_output(message, is_err)
+
+    protos = {s: normalize_protocol_state(attached[s].get("state")) for s in serials}
+    rockusb_states = {PROTOCOL_STATE_ROCKUSB_LOADER, PROTOCOL_STATE_ROCKUSB_MASKROM}
+    if any(protos[s] not in rockusb_states for s in serials):
+        _emit(f"[batch] 正在预检固件镜像 ({len(serials)} 台设备并行烧写)...")
+        sfi = run_local_command([str(tool), "SFI", str(firmware)], timeout=60)
+        if not sfi.ok:
+            detail = strip_ansi_codes(sfi.output or "").strip()
+            raise RuntimeError(
+                f"firmware validation failed before reboot: {detail}" if detail else "firmware validation failed before reboot"
+            )
+
+    def _prepare_loader(serial: str) -> tuple[str, str | None]:
+        proto = protos[serial]
+        if proto in rockusb_states:
+            return serial, None
+        if proto == "fastboot":
+            _emit(f"[{serial}] 设备处于 Fastboot 模式，正在重启回到 ADB...")
+            run_local_command(["fastboot", "-s", serial, "reboot"], timeout=30)
+
+            def _adb_ready() -> tuple[bool, None]:
+                adb_devices = run_local_command(["adb", "devices"], timeout=10)
+                states = {
+                    parts[0]: parts[1]
+                    for line in (adb_devices.stdout or "").splitlines()[1:]
+                    if len(parts := line.split()) >= 2
+                }
+                return bool(adb_devices.ok and states.get(serial) == "device"), None
+
+            ready, _ = poll_until(
+                _adb_ready, timeout=120, interval=2, monotonic=time.monotonic, sleep=time.sleep,
+            )
+            if not ready:
+                return serial, "Fastboot device did not return to ADB; enter Loader/MaskROM manually"
+        _emit(f"[{serial}] 正在执行 adb reboot loader，切换设备进入烧写模式...")
+        reboot = run_local_command(["adb", "-s", serial, "reboot", "loader"], timeout=30)
+        if not reboot.ok:
+            return serial, (reboot.stderr or reboot.stdout or "failed to enter loader").strip()
+        return serial, None
+
+    prep_errors: dict[str, str] = {}
+    with ThreadPoolExecutor(max_workers=min(len(serials), 4)) as pool:
+        for serial, err in pool.map(lambda s: _prepare_loader(s), serials):
+            if err:
+                prep_errors[serial] = err
+
+    def _flash_one(serial: str) -> dict[str, Any]:
+        if serial in prep_errors:
+            return {"device": serial, "success": False, "stage": "ENTER_LOADER", "error": prep_errors[serial]}
+        try:
+            _emit(f"[{serial}] 正在等待 RockUSB LocationID 就绪...")
+            location_id = _wait_until_single_loader(tool, serial=serial, require_location_id=True)
+            assert location_id
+            _emit(f"[{serial}] Loader 已就绪 (LocationID={location_id})，开始并行烧写: {firmware.name}")
+            burn_argv = [str(tool), "-s", location_id, "uf", str(firmware)]
+            completed = _run_with_output_stream(
+                burn_argv, timeout=1800,
+                on_output=lambda line, is_err, _s=serial: _emit(f"[{_s}] {line}", is_err),
+                use_pty=True,
+            )
+            clean_output = strip_ansi_codes(completed.output or "")
+            confirmed = completed.ok and not remote_work_unconfirmed(completed)
+            stage = "SUCCEEDED" if confirmed else "FLASHING"
+            error_text = "" if confirmed else (clean_output[-1000:] or "firmware flash failed")
+            if confirmed:
+                exited, exit_detail = _wait_for_worker_loader_exit(tool, serial)
+                if not exited:
+                    confirmed = False
+                    stage = "EXIT_LOADER"
+                    error_text = f"烧写后设备未退出 Loader 模式: {exit_detail}"
+            return {
+                "device": serial,
+                "location_id": location_id,
+                "success": confirmed,
+                "stage": stage,
+                "exit_code": completed.code,
+                "output": clean_output[-20000:],
+                "error": error_text,
+                **_unconfirmed_exit(completed),
+            }
+        except Exception as exc:
+            return {"device": serial, "success": False, "stage": "WAIT_LOADER", "error": str(exc)}
+
+    results_by_serial: dict[str, dict[str, Any]] = {}
+    with rockusb_flash_guard(), ThreadPoolExecutor(max_workers=min(len(serials), 4)) as pool:
+        futures = {pool.submit(_flash_one, s): s for s in serials}
+        for future in as_completed(futures):
+            row = future.result()
+            results_by_serial[row["device"]] = row
+
+    ordered_results = [results_by_serial[s] for s in serials]
+    all_ok = all(row.get("success") is True for row in ordered_results)
+    reconcile_devices = [
+        str(row["device"]) for row in ordered_results if row.get("remote_exit_confirmed") is False
+    ]
+    errors = [f"[{row['device']}] {row.get('error') or 'flash failed'}" for row in ordered_results if not row.get("success")]
+    return {
+        "device": ",".join(serials),
+        "devices": serials,
+        "success": all_ok,
+        "execution_mode": "parallel-rockusb",
+        "results": ordered_results,
+        "reconcile_devices": reconcile_devices,
+        **({"remote_exit_confirmed": False} if reconcile_devices else {}),
+        "exit_code": 0 if all_ok else next((int(r.get("exit_code") or 1) for r in ordered_results if not r.get("success")), 1),
+        "output": "\n".join(f"[{r['device']}] {'OK' if r.get('success') else r.get('error', 'FAILED')}" for r in ordered_results),
+        "error": "" if all_ok else "; ".join(errors),
+    }
 
 
 def flash_gsi(config: WorkerConfig, system_img: Path | None, vendor_img: Path | None,

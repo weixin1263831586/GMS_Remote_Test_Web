@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from foundation.aoa.calibration import mapping_options
 from foundation.aoa.hid_mode import profile_hid_options
@@ -291,19 +292,98 @@ def wait_for_boot_identity(device_ids: list[str], port: str, delay: int, command
     )
 
 
+def is_batch_snapshot(snapshot: dict | None) -> bool:
+    """Return True when ``snapshot`` carries per-device frozen recovery configs."""
+    return (
+        isinstance(snapshot, dict)
+        and bool(snapshot.get("batch"))
+        and isinstance(snapshot.get("per_device"), dict)
+    )
+
+
+def device_snapshot_for(snapshot: dict, device_id: str) -> dict:
+    """Resolve one device's recovery snapshot from either a single or batch snapshot."""
+    if not is_batch_snapshot(snapshot):
+        return snapshot
+    per_device = snapshot["per_device"]
+    if device_id in per_device:
+        return per_device[device_id]
+    serial = str(device_id).split(":", 1)[-1]
+    if serial in per_device:
+        return per_device[serial]
+    for key, value in per_device.items():
+        if str(key).split(":", 1)[-1] == serial:
+            return value
+    raise ValueError(f"missing frozen AOA recovery snapshot for device: {device_id}")
+
+
+def wait_for_boot_batch(snapshot: dict, devices: list[str], validate, probe, on_event=None,
+                        *, kick=None, boot_completed=None) -> dict[str, str]:
+    """Concurrently wait for all flashed devices to return on their frozen USB ports.
+
+    Returns a mapping of ``serial -> error`` for any device that failed to boot
+    while allowing healthy devices to proceed to Phase 1 AOA replay. Raises
+    ``RuntimeError`` only when every device in the batch failed to boot.
+    """
+    if len(devices) <= 1 and not is_batch_snapshot(snapshot):
+        wait_for_boot(snapshot, devices, validate, probe, on_event, kick=kick, boot_completed=boot_completed)
+        return {}
+
+    def _wait_one(device_id: str) -> tuple[str, str | None]:
+        serial = str(device_id).split(":", 1)[-1]
+        sub = device_snapshot_for(snapshot, device_id)
+
+        def _prefixed(event: dict) -> None:
+            if callable(on_event):
+                on_event({**event, "device": serial, "command": f"[{serial}] {event.get('command', '')}".strip()})
+
+        try:
+            wait_for_boot(sub, [device_id], validate, probe, _prefixed, kick=kick, boot_completed=boot_completed)
+            return serial, None
+        except Exception as exc:
+            return serial, str(exc)
+
+    boot_errors: dict[str, str] = {}
+    with ThreadPoolExecutor(max_workers=min(max(len(devices), 1), 4)) as pool:
+        futures = [pool.submit(_wait_one, dev) for dev in devices]
+        for future in as_completed(futures):
+            serial, err = future.result()
+            if err:
+                boot_errors[serial] = err
+    if boot_errors and len(boot_errors) >= len(devices):
+        combined = "; ".join(f"[{ser}] {err}" for ser, err in boot_errors.items())
+        raise RuntimeError(combined)
+    return boot_errors
+
+
 def validate_preflash(snapshot: dict, devices: list[str], validate, probe, *, firmware_sha256="") -> None:
-    recovery_options(snapshot)
-    require_firmware_digest(snapshot.get("firmware_compatibility"), firmware_sha256)
+    if len(devices) == 1 and not is_batch_snapshot(snapshot):
+        recovery_options(snapshot)
+        require_firmware_digest(snapshot.get("firmware_compatibility"), firmware_sha256)
+        validate()
+        serial = str(devices[0]).split(":", 1)[-1]
+        device = next((item for item in probe() if item["serial"] == serial), {})
+        if (not device or device.get("transport") == "adb_proxy"
+                or not same_physical_usb_port(
+                    snapshot["usb_port_path"], str((device.get("properties") or {}).get("usb") or ""),
+                )):
+            raise ValueError("physical USB identity changed before flash")
+        return
+    if not devices:
+        raise ValueError("firmware AOA recovery requires at least one device")
     validate()
-    if len(devices) != 1:
-        raise ValueError("firmware AOA recovery requires exactly one device")
-    serial = str(devices[0]).split(":", 1)[-1]
-    device = next((item for item in probe() if item["serial"] == serial), {})
-    if (not device or device.get("transport") == "adb_proxy"
-            or not same_physical_usb_port(
-                snapshot["usb_port_path"], str((device.get("properties") or {}).get("usb") or ""),
-            )):
-        raise ValueError("physical USB identity changed before flash")
+    attached = {item["serial"]: item for item in probe()}
+    for device_id in devices:
+        sub = device_snapshot_for(snapshot, device_id)
+        recovery_options(sub)
+        require_firmware_digest(sub.get("firmware_compatibility"), firmware_sha256)
+        serial = str(device_id).split(":", 1)[-1]
+        device = attached.get(serial) or {}
+        if (not device or device.get("transport") == "adb_proxy"
+                or not same_physical_usb_port(
+                    sub["usb_port_path"], str((device.get("properties") or {}).get("usb") or ""),
+                )):
+            raise ValueError(f"physical USB identity changed before flash: {serial}")
 
 
 def _recovery_needs_reconcile(aoa_result: dict, exc: BaseException | None = None) -> bool:
@@ -332,6 +412,12 @@ def _recovery_needs_reconcile(aoa_result: dict, exc: BaseException | None = None
 def recover_after_flash(flash_result: dict, snapshot: dict, devices: list[str],
                        validate, execute, on_event=None, *, suppress_adb_daemon=False,
                        suppress_adb_daemon_gate=None) -> dict:
+    if len(devices) > 1 or is_batch_snapshot(snapshot):
+        return _recover_after_flash_batch(
+            flash_result, snapshot, devices, validate, execute, on_event,
+            suppress_adb_daemon=suppress_adb_daemon,
+            suppress_adb_daemon_gate=suppress_adb_daemon_gate,
+        )
     if not flash_result.get("success"):
         return flash_result
     recovered = {}
@@ -361,6 +447,98 @@ def recover_after_flash(flash_result: dict, snapshot: dict, devices: list[str],
                 "error": error}
 
 
+def _recover_after_flash_batch(
+    flash_result: dict, snapshot: dict, devices: list[str],
+    validate, execute, on_event=None, *, suppress_adb_daemon=False,
+    suppress_adb_daemon_gate=None,
+) -> dict:
+    """Run barrier-synchronized parallel AOA recovery for every flashed device."""
+    rows = [dict(row) for row in (flash_result.get("results") or []) if isinstance(row, dict)]
+    by_serial = {str(row.get("device") or "").split(":", 1)[-1]: row for row in rows}
+    flash_reconcile: list[str] = [
+        str(d).split(":", 1)[-1]
+        for d in (flash_result.get("reconcile_devices") or [])
+        if d
+    ]
+    for serial_key, row in by_serial.items():
+        if row.get("remote_exit_confirmed") is False and serial_key and serial_key not in flash_reconcile:
+            flash_reconcile.append(serial_key)
+    flashed_devices = [
+        dev for dev in devices
+        if (by_serial.get(str(dev).split(":", 1)[-1]) or {}).get("success") is True
+    ]
+    if not flashed_devices:
+        return flash_result
+    per_device_options = {
+        dev: recovery_options(device_snapshot_for(snapshot, dev))
+        for dev in flashed_devices
+    }
+    options = {
+        "post_flash_recovery": snapshot,
+        "per_device_options": per_device_options,
+        "_validate_fencing": validate,
+        "suppress_adb_daemon": suppress_adb_daemon,
+        "suppress_adb_daemon_gate": suppress_adb_daemon_gate,
+    }
+    try:
+        recovered = execute("aoa_sequence", flashed_devices, options, progress_event_callback=on_event)
+    except Exception as exc:
+        reconcile_required = _recovery_needs_reconcile({}, exc) or bool(flash_reconcile)
+        aoa_reconcile = [str(d).split(":", 1)[-1] for d in flashed_devices] if _recovery_needs_reconcile({}, exc) else []
+        reconcile_devices = sorted(set([*flash_reconcile, *aoa_reconcile]))
+        for dev in flashed_devices:
+            serial = str(dev).split(":", 1)[-1]
+            if serial in by_serial:
+                by_serial[serial].update({
+                    "flash_success": True, "success": False,
+                    "stage": "AOA_RECOVERY_FAILED", "error": str(exc),
+                })
+        return {
+            **flash_result,
+            "success": False,
+            "flash_success": all(r.get("success") for r in (flash_result.get("results") or [])),
+            "stage": "AOA_RECOVERY_FAILED",
+            "reconcile_required": reconcile_required,
+            "reconcile_devices": reconcile_devices,
+            "results": rows,
+            "error": f"多设备 AOA 恢复失败：{exc}",
+        }
+    per_aoa = recovered.get("results") or {}
+    reconcile_devices: list[str] = [*flash_reconcile, *list(recovered.get("reconcile_devices") or [])]
+    errors: list[str] = []
+    for dev in flashed_devices:
+        serial = str(dev).split(":", 1)[-1]
+        dev_aoa = per_aoa.get(serial) or per_aoa.get(dev) or {}
+        row = by_serial.get(serial)
+        ok = dev_aoa.get("success") is True and dev_aoa.get("adb_recovered") is True
+        if row is not None:
+            row["flash_success"] = True
+            row["aoa_recovery"] = dev_aoa
+            if ok:
+                row["stage"] = "ADB_READY"
+            else:
+                replayed = bool(dev_aoa.get("replay_completed"))
+                row["stage"] = "REPLAY_DONE_ADB_UNAVAILABLE" if replayed else "AOA_RECOVERY_FAILED"
+                row["success"] = False
+                reason = recovery_failure_reason(dev_aoa, str(dev_aoa.get("error") or ""))
+                row["error"] = reason
+                errors.append(f"[{serial}] {reason}")
+                if _recovery_needs_reconcile(dev_aoa) and serial not in reconcile_devices:
+                    reconcile_devices.append(serial)
+    all_ok = bool(rows) and all(r.get("success") is True for r in rows)
+    return {
+        **flash_result,
+        "success": all_ok,
+        "flash_success": all(r.get("flash_success") or r.get("success") for r in rows),
+        "stage": "ADB_READY" if all_ok else "AOA_RECOVERY_FAILED",
+        "aoa_recovery": recovered,
+        "results": rows,
+        "reconcile_required": bool(reconcile_devices),
+        "reconcile_devices": sorted(set(reconcile_devices)),
+        "error": "" if all_ok else "; ".join(errors or [str(recovered.get("error") or "部分设备烧写或 AOA 恢复失败")]),
+    }
+
+
 def _physical_serial(devices, port, probe):
     if len(devices) != 1 or not port:
         raise ValueError("GSI AOA requires one frozen physical USB device")
@@ -379,6 +557,8 @@ def _read_fingerprint(serial, run, prop):
 
 def base_image_evidence(snapshot, payload, probe, run):
     """Observe the base fingerprint after successful fenced full-image recovery."""
+    if is_batch_snapshot(snapshot) or len(payload.get("devices") or []) > 1:
+        return None
     try:
         serial = _physical_serial(payload.get("devices", []), snapshot["usb_port_path"], probe)
         fingerprint = _read_fingerprint(serial, run, "ro.build.fingerprint")

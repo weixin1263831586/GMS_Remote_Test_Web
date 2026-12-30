@@ -95,24 +95,27 @@ def device_action_claim_payload(
 def operation_claim_payload(
     repository,
     worker_id: str,
-    device_id: str,
+    device_id: str | list[str],
     operation_id: str,
     owner_id: str,
     *,
     reservation_id: str = "",
     username: str = "",
 ) -> dict:
+    target_ids = [device_id] if isinstance(device_id, str) else list(device_id)
     if reservation_id:
         reservation = repository.get_reservation(reservation_id)
         if not reservation or reservation.get("status") != "active":
             raise ApiError.conflict("device reservation is missing or expired")
         if reservation.get("owner_id") != owner_id:
             raise ApiError.not_found("device reservation not found")
-        claim = repository.claims.active_claim(device_id)
         expected_source = f"reservation:{reservation_id}"
-        if not claim or claim.get("source_id") != expected_source:
-            raise ApiError.conflict("device reservation claim is missing or expired")
-        records = [claim]
+        records = []
+        for target_id in target_ids:
+            claim = repository.claims.active_claim(target_id)
+            if not claim or claim.get("source_id") != expected_source:
+                raise ApiError.conflict("device reservation claim is missing or expired")
+            records.append(claim)
         repository.protect_borrowed_claims(worker_id, records)
         claim_source = expected_source
         release_on_terminal = False
@@ -121,14 +124,14 @@ def operation_claim_payload(
             "claim_source_id": claim_source,
             "release_claim_on_terminal": release_on_terminal,
             "lease_tokens": repository.claim_fencing_tokens(
-                records, operation_id, device_ids={device_id}
+                records, operation_id, device_ids=set(target_ids)
             ),
         }
     claim_source = f"operation:{operation_id}"
     try:
         records = repository.acquire_device_operation_claim(
             worker_id,
-            [device_id],
+            target_ids,
             owner_id=owner_id,
             source_type="cluster-firmware",
             source_id=claim_source,
@@ -147,7 +150,7 @@ def operation_claim_payload(
         "claim_source_id": claim_source,
         "release_claim_on_terminal": True,
         "lease_tokens": repository.claim_fencing_tokens(
-            records, operation_id, device_ids={device_id}
+            records, operation_id, device_ids=set(target_ids)
         ),
         # Every row this acquire created (USB-port and ADB Proxy source
         # siblings included) is released on terminal; the fencing tokens stay

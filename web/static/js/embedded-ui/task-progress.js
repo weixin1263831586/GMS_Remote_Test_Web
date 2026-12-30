@@ -15,8 +15,10 @@
     }
     function elapsed(value) {
         if (!Number.isFinite(value) || value < 0) return '—';
-        const seconds = Math.floor(value);
-        return seconds < 60 ? seconds + ' 秒' : Math.floor(seconds / 60) + ' 分 ' + seconds % 60 + ' 秒';
+        if (typeof formatDuration === 'function') {
+            return formatDuration(value, {unit: 's', style: 'clock', fallback: '—'});
+        }
+        return window.GmsLiveClock ? window.GmsLiveClock.format(value) : '—';
     }
     window.GmsTaskProgress = Object.freeze({
         elapsed,
@@ -59,7 +61,7 @@
                         : window.GmsLiveClock.startMsFromElapsed(stage.elapsed_seconds);
                     if (Number.isFinite(startMs)) {
                         duration.dataset.liveElapsedStart = String(startMs);
-                        duration.dataset.liveElapsedFormat = 'cn';
+                        duration.dataset.liveElapsedFormat = 'clock';
                     }
                 }
                 row.append(duration, node('span', 'ui-status' + (tone ? ' ' + tone : ''), label));

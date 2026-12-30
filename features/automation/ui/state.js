@@ -247,7 +247,7 @@ function toast(message, type) {
     }, 4200);
 }
 function compactTime(value) {
-    return value ? formatLocalTimestamp(value) : '-';
+    return value ? formatLocalTimestamp(value, {fallback: '—'}) : '—';
 }
 function formatDevices(value, workerId = '') {
     if (!value) return '-';

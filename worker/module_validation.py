@@ -15,6 +15,8 @@ import logging
 import re
 from pathlib import Path
 
+from foundation.task_runtime.execution_spec import SUITE_CONFIG_EXTENSIONS
+
 
 logger = logging.getLogger("gms-worker")
 
@@ -25,7 +27,7 @@ _NO_MATCHED_MODULES_RE = re.compile(
 
 
 def list_suite_modules(suite_tools_path: str | Path) -> list[str]:
-    """列出套件的可用模块名（testcases/ 下的模块目录与 *.config 文件）。"""
+    """列出套件的可用模块名（testcases/ 下的模块目录与 *.config / *.configv2 文件）。"""
     testcases = Path(suite_tools_path).parent / "testcases"
     if not testcases.is_dir():
         return []
@@ -34,8 +36,12 @@ def list_suite_modules(suite_tools_path: str | Path) -> list[str]:
         for entry in testcases.iterdir():
             if entry.is_dir():
                 modules.add(entry.name)
-            elif entry.name.endswith(".config"):
-                modules.add(entry.name[: -len(".config")])
+                continue
+            lower = entry.name.lower()
+            for ext in SUITE_CONFIG_EXTENSIONS:
+                if lower.endswith(ext):
+                    modules.add(entry.name[: -len(ext)])
+                    break
     except OSError:
         return []
     return sorted(modules)
@@ -95,10 +101,16 @@ def validate_module_name(
 def detect_no_matched_modules(stdout: str) -> str | None:
     """从 tradefed stdout 识别 0 模块匹配错误，返回结构化错误信息。
 
-    未命中返回 None。识别 ``No matched tradefed modules``
-    并结构化透传，让任务失败原因直达 "module not found in suite"。
+    未命中返回 None。识别 ``No matched tradefed modules`` 并结构化透传，
+    让任务失败原因直达 "module not found in suite"。当 ats-console 执行
+    .configv2 / non-tradefed（Mobly）模块时，也会先打印 skippable 的
+    ``No matched tradefed modules`` 再继续运行并输出 ``RESULT DIRECTORY``，
+    此时不误判为模块不存在。
     """
-    match = _NO_MATCHED_MODULES_RE.search(str(stdout or ""))
+    text = str(stdout or "")
+    if "RESULT DIRECTORY" in text:
+        return None
+    match = _NO_MATCHED_MODULES_RE.search(text)
     if not match:
         return None
     requested = match.group(1).strip()

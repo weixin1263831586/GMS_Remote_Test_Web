@@ -462,3 +462,107 @@ class TestDropAoaResetsFrozenConstraints:
         assert constraints["aoa_requested"] is True
         assert constraints["aoa_profile"]
         assert constraints["test_type"] == "GTS"
+
+
+class TestMultiDeviceTestOnlyWorkflowWithDocUrl:
+    """回归：多设备 + 参考文档 URL + 纯测试工作流不得被截断或误阻固件来源。"""
+
+    MESSAGE = (
+        "用RK3588GMS3 RK3588GMS9这2台设备，"
+        "按照https://docs.partner.android.com/gms/testing/gts/gts-interactive#expandable-8"
+        "说明帮我测试GtsBetocqAqtTests"
+    )
+
+    def test_extracts_all_devices_and_real_module_without_url_pollution(self):
+        entities = wd.extract_workflow_entities(self.MESSAGE)
+        assert entities["device_serials"] == ["RK3588GMS3", "RK3588GMS9"]
+        assert entities["firmware_url"] == ""
+        assert entities["firmware_share_id"] == ""
+        assert entities["flash_requested"] is False
+        assert entities["test_type"] == "GTS-INTERACTIVE"
+        assert entities["test_module"] == "GtsBetocqAqtTests"
+        assert entities["test_case"] == ""
+
+    def test_test_only_workflow_skips_firmware_and_keeps_all_devices(self):
+        from features.assistant.workflow_execution import run_body_from_draft
+
+        entities = wd.extract_workflow_entities(self.MESSAGE)
+        draft = wd.build_workflow_draft(entities, {})
+        assert wd.firmware_mode(draft["firmware"]) == "skip"
+        assert draft["device"]["serials"] == ["RK3588GMS3", "RK3588GMS9"]
+        assert wd.draft_blocks(draft) == []
+
+        seen_devices = []
+        result = wd.preflight_draft(
+            draft,
+            share_lookup=lambda _sid: (_ for _ in ()).throw(AssertionError("should not check share")),
+            device_lookup=lambda serial, _w: seen_devices.append(serial) or {
+                "ok": True, "worker_id": "ats-worker-controller", "detail": "available",
+            },
+            suite_lookup=lambda test_type, worker_id: {
+                "ok": test_type == "GTS-INTERACTIVE" and worker_id == "ats-worker-controller",
+                "tools_path": "/opt/android-gts/tools",
+            },
+        )
+        assert seen_devices == ["RK3588GMS3", "RK3588GMS9"]
+        assert result["ready"] is True
+        assert draft["device"]["worker_id"] == "ats-worker-controller"
+        summary = wd.summarize_draft(draft, result)
+        assert "RK3588GMS3, RK3588GMS9" in summary
+        assert "skip（不烧写）" in summary
+
+        body = run_body_from_draft(draft, {})
+        assert body["devices"] == ["RK3588GMS3", "RK3588GMS9"]
+        assert body["test_plan"]["flash"] == {"mode": "skip"}
+        assert body["test_plan"]["test_type"] == "GTS-INTERACTIVE"
+        assert body["test_plan"]["test_module"] == "GtsBetocqAqtTests"
+
+    def test_multi_device_blocks_when_devices_span_different_workers(self):
+        entities = wd.extract_workflow_entities(self.MESSAGE)
+        draft = wd.build_workflow_draft(entities, {})
+        result = wd.preflight_draft(
+            draft,
+            device_lookup=lambda serial, _w: {
+                "ok": True,
+                "worker_id": "w1" if serial == "RK3588GMS3" else "w2",
+                "detail": "available",
+            },
+            suite_lookup=lambda _t, _w: {"ok": True},
+        )
+        assert result["ready"] is False
+        assert any("不同 Worker" in (b.get("reason") or "") for b in result["blocks"])
+
+    def test_plain_test_rules_fallback_also_keeps_both_devices_and_matches_gts_suite(self):
+        from features.assistant.intent import resolve
+        from features.assistant.plan_context import _score_suite
+
+        intent = resolve(self.MESSAGE, {})
+        assert intent.tool_name == "test_start"
+        assert intent.params["devices"] == ["RK3588GMS3", "RK3588GMS9"]
+        assert intent.params["test_type"] == "GTS-INTERACTIVE"
+        assert intent.params["test_module"] == "GtsBetocqAqtTests"
+        assert intent.params["test_case"] == ""
+        gts_score = _score_suite({"suite_type": "gts", "tools_path": "/opt/android-gts/tools"}, "GTS-INTERACTIVE", "GtsBetocqAqtTests")
+        cts_score = _score_suite({"suite_type": "cts", "tools_path": "/opt/android-cts/tools"}, "GTS-INTERACTIVE", "GtsBetocqAqtTests")
+        assert gts_score > cts_score
+
+    def test_multi_device_constraint_prevents_dropping_second_device(self):
+        entities = wd.extract_workflow_entities(self.MESSAGE)
+        constraints = wd.freeze_user_constraints(entities)
+        assert constraints["device_serials"] == ["RK3588GMS3", "RK3588GMS9"]
+        conflicts = wd.constraint_conflicts(
+            {"device_serials": ["RK3588GMS3"], "test_type": "GTS-INTERACTIVE", "test_module": "GtsBetocqAqtTests"},
+            constraints,
+        )
+        assert any("RK3588GMS9" in item for item in conflicts)
+
+    def test_explicit_flash_request_cannot_be_silently_skipped(self):
+        entities = wd.extract_workflow_entities("设备66df75a34ebde4a4 烧写固件并跑CTS测试")
+        constraints = wd.freeze_user_constraints(entities)
+        assert constraints["flash_requested"] is True
+        conflicts = wd.constraint_conflicts(
+            {"device_serials": ["66df75a34ebde4a4"], "test_type": "CTS"},
+            constraints,
+        )
+        assert any("烧写固件" in item for item in conflicts)
+

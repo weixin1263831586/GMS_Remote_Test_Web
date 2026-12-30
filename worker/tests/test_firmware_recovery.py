@@ -477,10 +477,10 @@ def test_aoa_recovery_flash_logs_suppress_completed_duplicates(tmp_path):
 
     assert format_aoa_recovery_log_line({
         "phase": "running", "index": 51, "total": 69, "command": "swipe 180 500 1200 180 100",
-    }) == "AOA running 51/69 swipe 180 500 1200 180 100"
+    }) is None
     assert format_aoa_recovery_log_line({
         "phase": "completed", "index": 51, "total": 69, "command": "swipe 180 500 1200 180 100",
-    }) is None
+    }) == "AOA completed 51/69 swipe 180 500 1200 180 100"
     assert format_aoa_recovery_log_line({
         "phase": "failed", "index": 52, "total": 69, "command": "sleep 1000",
     }) == "AOA failed 52/69 sleep 1000"
@@ -517,8 +517,8 @@ def test_aoa_recovery_flash_logs_suppress_completed_duplicates(tmp_path):
 
     aoa_lines = [line for line in emitted if line.startswith("AOA ")]
     assert aoa_lines == [
-        "AOA running 51/69 swipe 180 500 1200 180 100",
-        "AOA running 52/69 sleep 1000",
+        "AOA completed 51/69 swipe 180 500 1200 180 100",
+        "AOA completed 52/69 sleep 1000",
     ]
 
 

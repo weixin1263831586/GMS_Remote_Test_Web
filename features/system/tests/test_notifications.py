@@ -313,3 +313,15 @@ def test_explicit_dedupe_key_overrides_fuzzy_text_matching(tmp_path):
     assert distinct["id"] == "n-3"
     listing = store.list("alice", limit=10)
     assert len(listing["records"]) == 2
+
+
+def test_event_bus_listener_skips_worker_devices_changed_dedicated_channel(monkeypatch):
+    scheduled = []
+    monkeypatch.setattr(
+        notifications,
+        "_schedule_event_broadcast",
+        lambda event_type, payload: scheduled.append((event_type, payload)),
+    )
+    notifications._event_bus_listener("worker.devices_changed", {"worker_id": "w1"})
+    notifications._event_bus_listener("worker.updated", {"worker_id": "w1", "status": "online"})
+    assert scheduled == [("worker.updated", {"worker_id": "w1", "status": "online"})]

@@ -131,11 +131,14 @@ async function browseRemoteFileForGsiVendor() {
 }
 
 async function uploadGsiVendorBootToTestHost(file, imageLabel) {
-    const granted = await requestElevatedAccess(
-        `上传 ${imageLabel} 镜像到测试主机`
-    );
-    if (!granted) throw new Error('已取消管理员提权');
-    await apiCall('/api/terminal/open');
+    try {
+        await apiCall('/api/terminal/open', 'GET', null, {
+            elevationLabel: `上传 ${imageLabel} 镜像到测试主机`,
+        });
+    } catch (error) {
+        if (error?.elevationDeclined) throw new Error('已取消管理员提权');
+        throw error;
+    }
     const targetDir = getDefaultSuitesPath();
     const formData = new FormData();
     formData.append('file', file);
@@ -236,7 +239,7 @@ async function submitGsiBurn() {
                 await checkFirmwareAoaBeforeUpload(workerId, devices, aoaProfile, aoaWait, 'gsi', gki);
             }
             if (!ModalManager.isOpen('gsi-modal')) return;
-            const granted = await requestElevatedAccess('烧写GSI');
+            const granted = await window.GmsApi.requestElevation('烧写GSI');
             if (!granted || !ModalManager.isOpen('gsi-modal')) return;
             if (workerId !== resolveGsiWorkerId(aoaEnabled)
                     || JSON.stringify(devices) !== JSON.stringify(resolveGsiDevices())

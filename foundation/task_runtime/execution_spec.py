@@ -16,7 +16,8 @@ from typing import Any
 from foundation.tradefed.execution_options import validate_execution_options
 
 
-SUITE_MODULE_EXTENSIONS = (".apk", ".jar", ".config", ".xml")
+SUITE_CONFIG_EXTENSIONS = (".configv2", ".config")
+SUITE_MODULE_EXTENSIONS = (".apk", ".jar", ".configv2", ".config", ".xml")
 
 _VALID_TEST_TYPES = {"cts", "gsi", "gts", "gts-root", "gts-interactive", "sts", "vts", "apts"}
 _TEST_TYPE_ALIASES = {

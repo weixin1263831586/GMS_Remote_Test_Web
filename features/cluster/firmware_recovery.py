@@ -76,8 +76,8 @@ def freeze_firmware_recovery(
         if exc.status_code != 403:
             raise
         raise ApiError.forbidden("烧写后 AOA 恢复需要人工管理员会话，固件审批不包含 UI 操作") from exc
-    if len(devices) != 1:
-        raise ApiError.invalid_semantics("启用烧写后 AOA 恢复时，一次请选择一台设备")
+    if not devices:
+        raise ApiError.invalid_semantics("启用烧写后 AOA 恢复时，请至少选择一台设备")
     try:
         wait = int(boot_wait_seconds)
         if (isinstance(boot_wait_seconds, bool) or not isinstance(boot_wait_seconds, (str, int))
@@ -92,12 +92,6 @@ def freeze_firmware_recovery(
     )
     if base_cap_error:
         raise ApiError.conflict(base_cap_error)
-    device = repository.resolve_worker_device(worker_id, devices[0])
-    port = str(((device or {}).get("properties") or {}).get("usb") or "")
-    if not device or not port or device.get("transport") == "adb_proxy":
-        raise ApiError.conflict("AOA 恢复需要目标 Worker 的本地 USB 设备和已确认的物理端口")
-    if usbip_source_host_for_device(device["serial"]):
-        raise ApiError.conflict("USB/IP 源端烧写暂不支持自动接续 AOA；请取消勾选或使用 Worker 本地 USB")
     profile = next((p for p in profile_store().list_profiles(principal_owner_id(request), False)
                     if p["id"] == profile_id), None)
     if not profile:
@@ -116,44 +110,83 @@ def freeze_firmware_recovery(
         raise ApiError.conflict(per_cmd_error)
     from features.devices import replay_mapping_options
 
-    context = extract_device_aoa_context(device)
-    try:
-        context = target_firmware_context(profile.get("metadata") or {}, commands, context)
-        mappings = replay_mapping_options(profile.get("metadata") or {}, context,
-            principal_owner_id(request), options["aoa_hid_touch_mode"], commands=commands)
-        require_verified_recovery(commands, mappings, profile.get("metadata") or {})
-    except (ValueError, TypeError) as exc:
-        raise ApiError.invalid_semantics(str(exc)) from exc
-    if mappings["aoa_mapping_policy"] == "unsupported":
-        raise ApiError.conflict("目标设备显示/固件环境未匹配已验证标定，请重新采集目标环境后再烧写")
-    mapping_cap_error = check_worker_aoa_profile_capabilities(
-        caps, mappings=(mappings,), locale="zh",
-    )
-    if mapping_cap_error:
-        raise ApiError.conflict(mapping_cap_error)
-    if mappings.get("aoa_semantic_plan"):
-        from foundation.aoa.semantics import require_capture_capability
-
+    def _freeze_one(target_device: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        device = repository.resolve_worker_device(worker_id, target_device)
+        port = str(((device or {}).get("properties") or {}).get("usb") or "")
+        if not device or not port or device.get("transport") == "adb_proxy":
+            raise ApiError.conflict(f"AOA 恢复需要目标 Worker 的本地 USB 设备和已确认的物理端口（{target_device}）")
+        if usbip_source_host_for_device(device["serial"]):
+            raise ApiError.conflict(f"USB/IP 源端烧写暂不支持自动接续 AOA（{device['serial']}）；请取消勾选或使用 Worker 本地 USB")
+        context = extract_device_aoa_context(device)
         try:
-            require_capture_capability(mappings, caps, device["serial"], port)
-        except ValueError as exc:
-            raise ApiError.conflict(str(exc)) from exc
+            context = target_firmware_context(profile.get("metadata") or {}, commands, context)
+            mappings = replay_mapping_options(profile.get("metadata") or {}, context,
+                principal_owner_id(request), options["aoa_hid_touch_mode"], commands=commands)
+            require_verified_recovery(commands, mappings, profile.get("metadata") or {})
+        except (ValueError, TypeError) as exc:
+            raise ApiError.invalid_semantics(f"[{device['serial']}] {exc}") from exc
+        if mappings["aoa_mapping_policy"] == "unsupported":
+            raise ApiError.conflict(f"目标设备 {device['serial']} 显示/固件环境未匹配已验证标定，请重新采集目标环境后再烧写")
+        mapping_cap_error = check_worker_aoa_profile_capabilities(
+            caps, mappings=(mappings,), locale="zh",
+        )
+        if mapping_cap_error:
+            raise ApiError.conflict(mapping_cap_error)
+        if mappings.get("aoa_semantic_plan"):
+            if len(devices) > 1:
+                raise ApiError.conflict(
+                    "多设备并行烧写暂不支持语义观测型 AOA 配置，请改用标定坐标型 AOA 配置或单设备执行"
+                )
+            from foundation.aoa.semantics import require_capture_capability
+
+            try:
+                require_capture_capability(mappings, caps, device["serial"], port)
+            except ValueError as exc:
+                raise ApiError.conflict(str(exc)) from exc
+        snap = {
+            "profile_id": profile["id"], "profile_name": profile["name"],
+            "profile_revision": profile.get("revision", ""),
+            "commands": commands,
+            "commands_sha256": commands_digest(commands),
+            "metadata": profile.get("metadata") or {},
+            "wait_adb_seconds": max(1, int(profile.get("wait_adb_seconds") or 60)),
+            "boot_wait_seconds": wait, "usb_port_path": port,
+            # 标定记录随快照冻结（ADR 0026 流程：userdebug 标定 → 刷 user
+            # build → 匹配标定记录 → AOA HID 恢复）：烧写后设备无 ADB,无法
+            # 现场查询环境,必须在刷前把已验证 TouchMapping 一并冻结进快照。
+            # 无匹配记录时显式标记 unverified,回放结果不得当作已验证坐标。
+            "target_context": context,
+            "firmware_compatibility": firmware_compatibility(profile.get("metadata") or {}, commands),
+            "mapping_options": mappings,
+            "touch_mapping": mappings.get("aoa_touch_mapping"),
+        }
+        return device, snap
+
+    if len(devices) == 1:
+        _, single_snapshot = _freeze_one(devices[0])
+        return single_snapshot
+
+    per_device: dict[str, dict[str, Any]] = {}
+    first_snap: dict[str, Any] | None = None
+    for target_device in devices:
+        device, snap = _freeze_one(target_device)
+        per_device[device["id"]] = snap
+        if first_snap is None:
+            first_snap = snap
+    assert first_snap is not None
     return {
-        "profile_id": profile["id"], "profile_name": profile["name"],
-        "profile_revision": profile.get("revision", ""),
-        "commands": commands,
-        "commands_sha256": commands_digest(commands),
-        "metadata": profile.get("metadata") or {},
-        "wait_adb_seconds": max(1, int(profile.get("wait_adb_seconds") or 60)),
-        "boot_wait_seconds": wait, "usb_port_path": port,
-        # 标定记录随快照冻结（ADR 0026 流程：userdebug 标定 → 刷 user
-        # build → 匹配标定记录 → AOA HID 恢复）：烧写后设备无 ADB,无法
-        # 现场查询环境,必须在刷前把已验证 TouchMapping 一并冻结进快照。
-        # 无匹配记录时显式标记 unverified,回放结果不得当作已验证坐标。
-        "target_context": context,
-        "firmware_compatibility": firmware_compatibility(profile.get("metadata") or {}, commands),
-        "mapping_options": mappings,
-        "touch_mapping": mappings.get("aoa_touch_mapping"),
+        "batch": True,
+        "per_device": per_device,
+        "profile_id": first_snap["profile_id"],
+        "profile_name": first_snap["profile_name"],
+        "profile_revision": first_snap["profile_revision"],
+        "commands": first_snap["commands"],
+        "commands_sha256": first_snap["commands_sha256"],
+        "metadata": first_snap["metadata"],
+        "wait_adb_seconds": first_snap["wait_adb_seconds"],
+        "boot_wait_seconds": wait,
+        "firmware_compatibility": first_snap["firmware_compatibility"],
+        "mapping_options": first_snap["mapping_options"],
     }
 
 
@@ -222,31 +255,90 @@ def prepare_local_firmware_recovery(
     repository, worker_id = cluster.repository, cluster.config.local_worker_id
     snapshot = freeze_firmware_recovery(
         request, repository, worker_id, devices, profile_id, boot_wait_seconds)
-    device = repository.resolve_worker_device(worker_id, devices[0])
-    source = source_id
-    claim = repository.claims.active_claim(device["id"])
-    if not claim or claim["source_id"] != source or claim["owner_id"] != client_id:
-        raise ApiError.conflict("固件设备锁已变化，请刷新设备后重试")
-    # Extend this exact burn's claim to its physical port and aliases. Generic
-    # device actions still cannot borrow another operation's firmware claim.
-    extra_source = f"firmware-aoa:{claim['id']}"
-    aliases = [item for item in repository.alias_claim_targets(worker_id, device["id"])
-               if item["device_key"] != device["id"]]
-    acquired, extra = repository.claims.acquire(
-        aliases, owner_id=client_id, username=claim["username"], source_type="firmware",
-        source_id=extra_source, ttl_seconds=3600, parent_claim=claim, task_id=claim["task_id"])
-    if not acquired:
-        raise _port_claim_conflict(aliases, extra)
-    records = [claim, *extra]
-    return {"worker_id": worker_id, "device_id": device["id"], "snapshot": snapshot,
+    from .device_operations.execution import release_current_operation_claim
+
+    single = len(devices) == 1
+    device_ids: list[str] = []
+    all_tokens: list[dict[str, Any]] = []
+    per_device_tokens: dict[str, list[dict[str, Any]]] = {}
+    acquired_extras: list[tuple[str, str, list[dict[str, Any]]]] = []
+    first_claim_id = ""
+    try:
+        for target_device in devices:
+            device = repository.resolve_worker_device(worker_id, target_device)
+            claim = repository.claims.active_claim(device["id"])
+            if not claim or claim["source_id"] != source_id or claim["owner_id"] != client_id:
+                msg = (
+                    "固件设备锁已变化，请刷新设备后重试"
+                    if single
+                    else f"固件设备锁已变化（{target_device}），请刷新设备后重试"
+                )
+                raise ApiError.conflict(msg)
+            if not first_claim_id:
+                first_claim_id = claim["id"]
+            # Extend this exact burn's claim to its physical port and aliases. Generic
+            # device actions still cannot borrow another operation's firmware claim.
+            extra_source = f"firmware-aoa:{claim['id']}"
+            aliases = [
+                item for item in repository.alias_claim_targets(worker_id, device["id"])
+                if item["device_key"] != device["id"]
+            ]
+            acquired, extra = repository.claims.acquire(
+                aliases, owner_id=client_id, username=claim["username"], source_type="firmware",
+                source_id=extra_source, ttl_seconds=3600, parent_claim=claim, task_id=claim["task_id"],
+            )
+            if not acquired:
+                raise _port_claim_conflict(aliases, extra)
+            records = [claim, *extra]
+            tokens = repository.claim_fencing_tokens(records, claim["id"])
+            alias_tokens = [t for t in tokens if str(t.get("device_id") or "") != device["id"]]
+            acquired_extras.append((device["id"], extra_source, alias_tokens))
+            device_ids.append(device["id"])
+            per_device_tokens[device["id"]] = tokens
+            all_tokens.extend(tokens)
+    except Exception:
+        for _dev_id, extra_source, alias_tokens in acquired_extras:
+            if alias_tokens:
+                release_current_operation_claim(
+                    repository,
+                    {"claim_source_id": extra_source, "release_claim_fences": alias_tokens},
+                )
+        raise
+
+    if single:
+        return {
+            "worker_id": worker_id,
+            "device_id": device_ids[0],
+            "snapshot": snapshot,
             "owner_id": principal_owner_id(request),
-            "actor_id": principal_actor_id(request), "claim_source_id": source,
-            "extra_claim_source_id": extra_source,
-            "lease_tokens": repository.claim_fencing_tokens(records, claim["id"]),
-            "operation_id": f"firmware-aoa:{claim['id']}"}
+            "actor_id": principal_actor_id(request),
+            "claim_source_id": source_id,
+            "extra_claim_source_id": acquired_extras[0][1],
+            "lease_tokens": all_tokens,
+            "operation_id": f"firmware-aoa:{first_claim_id}",
+        }
+
+    return {
+        "batch": True,
+        "worker_id": worker_id,
+        "device_id": device_ids[0],
+        "devices": device_ids,
+        "snapshot": snapshot,
+        "owner_id": principal_owner_id(request),
+        "actor_id": principal_actor_id(request),
+        "claim_source_id": source_id,
+        "extra_claim_sources": acquired_extras,
+        "per_device_lease_tokens": per_device_tokens,
+        "lease_tokens": all_tokens,
+        "operation_id": f"firmware-aoa-batch:{first_claim_id}",
+    }
 
 
-def release_local_firmware_recovery(prepared: PreparedFirmwareRecovery | None) -> None:
+def release_local_firmware_recovery(
+    prepared: PreparedFirmwareRecovery | None,
+    *,
+    exclude_devices: set[str] | None = None,
+) -> None:
     """Release this burn's port aliases only while those leases are still current.
 
     The original firmware claim stays. A later claim that reused the alias
@@ -259,8 +351,25 @@ def release_local_firmware_recovery(prepared: PreparedFirmwareRecovery | None) -
 
     from .device_operations.execution import release_current_operation_claim
 
-    source = str(prepared.get("extra_claim_source_id") or "")
+    excluded = {str(dev).split(":", 1)[-1] for dev in (exclude_devices or ()) if dev}
+    if prepared.get("batch"):
+        for entry in prepared.get("extra_claim_sources") or []:
+            if len(entry) == 3:
+                dev_id, extra_source, alias_tokens = entry
+                if excluded and str(dev_id).split(":", 1)[-1] in excluded:
+                    continue
+            else:
+                extra_source, alias_tokens = entry
+            if extra_source and alias_tokens:
+                release_current_operation_claim(
+                    service().repository,
+                    {"claim_source_id": extra_source, "release_claim_fences": alias_tokens},
+                )
+        return
     device_id = str(prepared.get("device_id") or "")
+    if excluded and device_id.split(":", 1)[-1] in excluded:
+        return
+    source = str(prepared.get("extra_claim_source_id") or "")
     tokens = [
         token for token in (prepared.get("lease_tokens") or [])
         if isinstance(token, dict) and str(token.get("device_id") or "") != device_id
@@ -284,6 +393,12 @@ def validate_local_firmware_recovery(prepared: PreparedFirmwareRecovery | None) 
             fenced_local_payload(service().repository, prepared)
         except RuntimeError as exc:
             raise ApiError.conflict(str(exc)) from exc
+        if prepared.get("batch"):
+            per_device = (prepared.get("snapshot") or {}).get("per_device") or {}
+            for dev_id in prepared.get("devices") or []:
+                sub = per_device.get(dev_id) or {}
+                validate_local_firmware_identity(dev_id, str(sub.get("usb_port_path") or ""))
+            return
         validate_local_firmware_identity(prepared["device_id"], prepared["snapshot"]["usb_port_path"])
 
 
@@ -306,7 +421,10 @@ def refresh_post_burn_inventory(repository: ClusterRepository, worker_id: str) -
 
 
 async def run_local_firmware_recovery(
-    prepared: PreparedFirmwareRecovery, on_event: Callable[[dict[str, Any]], None] | None = None,
+    prepared: PreparedFirmwareRecovery,
+    on_event: Callable[[dict[str, Any]], None] | None = None,
+    *,
+    target_devices: list[str] | None = None,
 ) -> FirmwareRecoveryResult:
     """Continue the frozen burn claim, with a durable receipt before HID input."""
     from foundation.ports.cluster import get_cluster_service as service
@@ -316,18 +434,94 @@ async def run_local_firmware_recovery(
 
     repository = service().repository
     snapshot = prepared["snapshot"]
-    payload = {"action": "aoa_sequence", "devices": [prepared["device_id"]],
-               **profile_hid_options(snapshot.get("metadata")),
-               "aoa_commands": snapshot["commands"], "usb_port_path": snapshot["usb_port_path"],
-               "wait_adb_seconds": snapshot["wait_adb_seconds"],
-               "post_flash_recovery": snapshot, "lease_tokens": prepared["lease_tokens"],
-               "owner_id": prepared["owner_id"], "release_claim_on_terminal": False,
-               "claim_source_id": prepared["claim_source_id"]}
+    effective_snapshot = snapshot
+    if prepared.get("batch"):
+        from foundation.aoa.calibration import mapping_options as _mapping_options
+
+        all_devices = list(prepared.get("devices") or [])
+        if target_devices is not None:
+            allowed_serials = {str(dev).split(":", 1)[-1] for dev in target_devices if dev}
+            selected_devices = [
+                dev for dev in all_devices
+                if dev in target_devices or str(dev).split(":", 1)[-1] in allowed_serials
+            ]
+        else:
+            selected_devices = all_devices
+        if not selected_devices:
+            return {
+                "success": False,
+                "command_id": "",
+                "result": {"success": False, "results": {}},
+                "error": "无烧写成功设备，跳过 AOA 恢复",
+                "replay_completed": False,
+                "reconcile_required": False,
+                "reconcile_devices": [],
+            }
+        per_device_opts: dict[str, dict[str, Any]] = {}
+        for dev_id, sub in (snapshot.get("per_device") or {}).items():
+            if dev_id not in selected_devices:
+                continue
+            sub_hid = profile_hid_options(sub.get("metadata"))
+            sub_map = _mapping_options({**sub_hid, **(sub.get("mapping_options") or {})})
+            per_device_opts[dev_id] = {
+                "aoa_commands": sub["commands"],
+                "usb_port_path": sub["usb_port_path"],
+                **sub_hid,
+                **sub_map,
+                "wait_adb_seconds": sub["wait_adb_seconds"],
+                "aoa_metadata": sub.get("metadata") or {},
+                "post_flash_recovery": sub,
+            }
+        per_tokens = prepared.get("per_device_lease_tokens") or {}
+        selected_tokens = (
+            [tok for dev_id in selected_devices for tok in (per_tokens.get(dev_id) or [])]
+            if per_tokens
+            else list(prepared.get("lease_tokens") or [])
+        ) or list(prepared.get("lease_tokens") or [])
+        if len(selected_devices) == 1:
+            only_id = selected_devices[0]
+            only_sub = (snapshot.get("per_device") or {}).get(only_id) or snapshot
+            effective_snapshot = only_sub
+            payload = {
+                "action": "aoa_sequence",
+                "devices": [only_id],
+                **profile_hid_options(only_sub.get("metadata")),
+                "aoa_commands": only_sub["commands"],
+                "usb_port_path": only_sub["usb_port_path"],
+                "wait_adb_seconds": only_sub["wait_adb_seconds"],
+                "post_flash_recovery": only_sub,
+                "lease_tokens": selected_tokens,
+                "owner_id": prepared["owner_id"],
+                "release_claim_on_terminal": False,
+                "claim_source_id": prepared["claim_source_id"],
+            }
+        else:
+            payload = {
+                "action": "aoa_sequence",
+                "devices": selected_devices,
+                **profile_hid_options(snapshot.get("metadata")),
+                "aoa_commands": snapshot["commands"],
+                "wait_adb_seconds": snapshot["wait_adb_seconds"],
+                "post_flash_recovery": snapshot,
+                "per_device_options": per_device_opts,
+                "lease_tokens": selected_tokens,
+                "owner_id": prepared["owner_id"],
+                "release_claim_on_terminal": False,
+                "claim_source_id": prepared["claim_source_id"],
+            }
+    else:
+        payload = {"action": "aoa_sequence", "devices": [prepared["device_id"]],
+                   **profile_hid_options(snapshot.get("metadata")),
+                   "aoa_commands": snapshot["commands"], "usb_port_path": snapshot["usb_port_path"],
+                   "wait_adb_seconds": snapshot["wait_adb_seconds"],
+                   "post_flash_recovery": snapshot, "lease_tokens": prepared["lease_tokens"],
+                   "owner_id": prepared["owner_id"], "release_claim_on_terminal": False,
+                   "claim_source_id": prepared["claim_source_id"]}
     # 冻结在快照里的标定记录（可能为 None）：Worker 端 None → 按 unverified
     # 估算执行并在结果里如实标记；记录存在 → 坐标经映射动态转换。
     from foundation.aoa.calibration import mapping_options
 
-    payload.update(mapping_options({**payload, **(snapshot.get("mapping_options") or {})}))
+    payload.update(mapping_options({**payload, **(effective_snapshot.get("mapping_options") or {})}))
     from features.devices import validate_owned_semantic
 
     validate_owned_semantic(payload, prepared["owner_id"])
@@ -381,7 +575,8 @@ async def run_local_firmware_recovery(
     return {"success": success, "command_id": command["id"], "result": result,
             "error": "" if success else recovery_failure_reason(result, current.get("error") or ""),
             "replay_completed": result.get("replay_completed") is True,
-            "reconcile_required": reconcile_required}
+            "reconcile_required": reconcile_required,
+            "reconcile_devices": list(result.get("reconcile_devices") or [])}
 
 
 def freeze_manual_gsi_recovery(request, repository, worker_id, device_id, profile_id, boot_wait_seconds, gki):

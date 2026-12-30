@@ -85,7 +85,7 @@ function renderSystemModelCatalog(output, data) {
         state.dataset.modelState = provider.state || '';
         state.textContent = labels[provider.state] || provider.state || '未知';
         row.insertCell().append(state);
-        row.insertCell().textContent = provider.checked && Number.isFinite(provider.latency_ms) ? provider.latency_ms + ' ms' : '—';
+        row.insertCell().textContent = provider.checked && Number.isFinite(provider.latency_ms) ? formatLatencyMs(provider.latency_ms) : '—';
         const probe = document.createElement('button');
         probe.type = 'button';
         probe.className = 'btn-xxs';
@@ -141,7 +141,7 @@ function showConfigElevationPrompt(modalBody, generation) {
     unlock.className = 'btn-xxs';
     unlock.textContent = '验证管理员权限';
     unlock.addEventListener('click', async () => {
-        if (await requestElevatedAccess() && generation === systemConfigGeneration) {
+        if (await window.GmsApi.requestElevation('查看系统运行配置') && generation === systemConfigGeneration) {
             await loadSystemRuntimeConfig();
         }
     });

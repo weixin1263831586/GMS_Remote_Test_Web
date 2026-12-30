@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from lxml import html
 
-from features.gms.fetching import fetch_source
+from features.gms.fetching import fetch_partner_android, fetch_source
 from features.gms.models import FetchedDocument, SourceConfig
 from features.gms.parsers.downloads import parse_gms_downloads
 from features.gms.parsers.mainline import _filter_recent_mainline
@@ -45,7 +45,7 @@ class UpdateMonitorFailureTests(unittest.TestCase):
         ) as launch, self.assertRaisesRegex(RuntimeError, "Firefox.*HTTP 404|HTTP 404.*Firefox"):
             fetch_source(_Session(_Response(404)), source, 30)
         launch.assert_called_once_with(
-            source.url, reason=f"{source.name} HTTP 404"
+            fetch_partner_android.build_login_url(source.url), reason=f"{source.name} HTTP 404"
         )
 
     def test_auth_optional_source_404_does_not_launch_browser(self):

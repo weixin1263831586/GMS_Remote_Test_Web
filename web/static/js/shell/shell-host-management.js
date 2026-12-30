@@ -65,8 +65,7 @@
                 return false;
             }
             if (force) {
-                state.elevated = false;
-                state.elevatedUntil = null;
+                window.AuthElevation?.clearLocal();
             }
             if (state.elevated && state.currentUser) return true;
             // Recover a server grant created before this tab updated its local
@@ -75,18 +74,15 @@
             if (!force && state.currentUser) {
                 try {
                     const status = await fetchAuthStatus();
-                    if (status.authenticated && status.elevated) {
-                        _markElevated(status.elevated_until);
+                    if (window.AuthElevation?.syncFromStatus(status)) {
                         return true;
                     }
-                    state.elevated = false;
-                    state.elevatedUntil = null;
                 } catch (error) {
                     debugLog('[Elevation] status verification failed; protected request will verify it', error);
                 }
             }
             if (!terminalElevationPromise) {
-                terminalElevationPromise = requestElevatedAccess(actionLabel).finally(() => {
+                terminalElevationPromise = window.GmsApi.requestElevation(actionLabel).finally(() => {
                     terminalElevationPromise = null;
                 });
             }

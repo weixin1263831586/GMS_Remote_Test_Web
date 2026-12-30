@@ -623,60 +623,26 @@ switchLogTab(state.currentLogTab, {persist: false});
 let fileProgressRevision = 0;
 let fileProgressStartedAt = null;
 let fileProgressTaskKey = '';
-let fileProgressLastLabel = '';
 let fileProgressLastTone = 'active';
-let releaseFileProgressTimer = null;
 
 function _formatFileProgressElapsed(elapsedMs) {
     const totalSeconds = Math.max(0, Math.floor((Number(elapsedMs) || 0) / 1000));
-    const hours = Math.floor(totalSeconds / 3600);
-    const minutes = Math.floor((totalSeconds % 3600) / 60);
-    const seconds = totalSeconds % 60;
-    const pad = value => String(value).padStart(2, '0');
-    return hours > 0
-        ? `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
-        : `${pad(minutes)}:${pad(seconds)}`;
+    return formatDuration(totalSeconds, {unit: 's', style: 'clock', fallback: '00:00'});
 }
 
 function _formatFileProgressLabel(baseLabel, tone, elapsedMs) {
     if (!baseLabel || elapsedMs === null || elapsedMs === undefined) return baseLabel;
     const formatted = _formatFileProgressElapsed(elapsedMs);
-    if (tone === 'success') return `${baseLabel} · 耗时 ${formatted}`;
-    if (tone === 'warning' || tone === 'danger') return `${baseLabel} · 已用 ${formatted}`;
+    if (tone === 'success' || tone === 'warning' || tone === 'danger') return `${baseLabel} · 耗时 ${formatted}`;
     return `${baseLabel} · ${formatted}`;
 }
 
-function _stopFileProgressTimer() {
-    if (typeof releaseFileProgressTimer === 'function') {
-        const release = releaseFileProgressTimer;
-        releaseFileProgressTimer = null;
-        release();
-    }
-}
-
-function _startFileProgressTimer() {
-    if (releaseFileProgressTimer !== null) return;
-    if (typeof window.GmsResources?.interval !== 'function') {
-        console.warn('[logging] GmsResources.interval unavailable; file progress timer skipped');
-        return;
-    }
-    releaseFileProgressTimer = window.GmsResources.interval(() => {
-        if (fileProgressStartedAt === null || fileProgressLastTone !== 'active' || !fileProgressLastLabel) {
-            _stopFileProgressTimer();
-            return;
-        }
-        const info = document.getElementById('progress-info');
-        if (!info) {
-            _stopFileProgressTimer();
-            return;
-        }
-        const text = _formatFileProgressLabel(
-            fileProgressLastLabel,
-            'active',
-            Date.now() - fileProgressStartedAt,
-        );
-        info.title = info.textContent = text;
-    }, 1000);
+function _clearFileProgressClock(info) {
+    if (!info) return;
+    delete info.dataset.liveElapsedStart;
+    delete info.dataset.liveElapsedFormat;
+    delete info.dataset.liveElapsedPrefix;
+    window.GmsLiveClock?.sync();
 }
 
 function setFileProgress(percentage, label, tone = 'active', options = {}) {
@@ -690,11 +656,10 @@ function setFileProgress(percentage, label, tone = 'active', options = {}) {
     let elapsedMs = null;
 
     if (!baseLabel) {
-        _stopFileProgressTimer();
         fileProgressStartedAt = null;
         fileProgressTaskKey = '';
-        fileProgressLastLabel = '';
         fileProgressLastTone = 'active';
+        _clearFileProgressClock(info);
     } else if (tone === 'active') {
         const taskSwitched = Boolean(taskKey && fileProgressTaskKey && taskKey !== fileProgressTaskKey);
         if (fileProgressStartedAt === null || fileProgressLastTone !== 'active' || taskSwitched) {
@@ -703,25 +668,28 @@ function setFileProgress(percentage, label, tone = 'active', options = {}) {
         if (taskKey) {
             fileProgressTaskKey = taskKey;
         }
-        fileProgressLastLabel = baseLabel;
         fileProgressLastTone = 'active';
         elapsedMs = Date.now() - fileProgressStartedAt;
-        _startFileProgressTimer();
+        info.dataset.liveElapsedStart = String(fileProgressStartedAt);
+        info.dataset.liveElapsedFormat = 'clock';
+        info.dataset.liveElapsedPrefix = `${baseLabel} · `;
     } else {
-        _stopFileProgressTimer();
         if (fileProgressStartedAt !== null) {
             elapsedMs = Date.now() - fileProgressStartedAt;
         }
         fileProgressStartedAt = null;
         fileProgressTaskKey = '';
-        fileProgressLastLabel = baseLabel;
         fileProgressLastTone = tone;
+        _clearFileProgressClock(info);
     }
 
     const displayLabel = _formatFileProgressLabel(baseLabel, tone, elapsedMs);
     fill.style.width = value + '%';
     fill.dataset.tone = tone;
     info.title = info.textContent = displayLabel;
+    if (baseLabel && tone === 'active') {
+        window.GmsLiveClock?.sync();
+    }
     bar.setAttribute('aria-valuenow', String(value));
     document.getElementById('drop-zone')?.setAttribute('aria-disabled', String(Boolean(baseLabel) && tone === 'active'));
     return ++fileProgressRevision;

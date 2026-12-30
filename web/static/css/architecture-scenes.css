@@ -220,8 +220,12 @@
 .architecture-v2 .arch-scene-bottom-card tr:last-child :is(th,td){border-bottom:0}
 
 @media(min-width:1191px){
-  .architecture-v2 .arch-scene-panel{display:grid;grid-template-columns:minmax(0,1fr);flex:1}
-  .architecture-v2 .arch-scene-layout{grid-template-columns:minmax(0,1fr) 252px}
+  .architecture-v2 .arch-scene-panel{display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-height:0}
+  .architecture-v2 .arch-scene-layout{grid-template-columns:minmax(0,1fr) 252px;grid-template-rows:var(--scene-row-height,minmax(0,1fr));min-height:0}
+  .architecture-v2 .arch-scene-sidebar{min-height:0;max-height:100%;overflow:hidden}
+  .architecture-v2 .arch-scene-sidecard{overflow-y:auto;overscroll-behavior:contain}
+  .architecture-v2 .arch-scene-sidecard:first-child{flex:0 1 auto}
+  .architecture-v2 .arch-scene-sidecard:last-child{flex:1 1 0}
 }
 @media(max-width:1190px){
   .architecture-v2 .arch-scene-scroll{--scene-content-inset:24px}

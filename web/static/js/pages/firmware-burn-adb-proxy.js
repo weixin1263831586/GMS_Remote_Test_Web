@@ -1,6 +1,4 @@
 async function setupAdbPortForward() {
-    const granted = await requestElevatedAccess('管理ADB');
-    if (!granted) return;
     await openAdbProxyModal();
 }
 

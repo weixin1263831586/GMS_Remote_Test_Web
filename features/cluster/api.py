@@ -530,6 +530,14 @@ def _local_execute(command_type: str, payload: dict) -> dict:
     if command_type == "suite_action":
         config = LocalWorkerConfig(suite_roots=_suite_roots())
         return _exec_suite(config, payload)
+    if command_type == "host_preflight":
+        from foundation.config import settings
+        from foundation.ports.local_worker import (
+            run_host_preflight as _run_host_preflight,
+        )
+
+        config = LocalWorkerConfig(suite_roots=_suite_roots(), data_root=settings.data_root)
+        return _run_host_preflight(config, payload)
     if command_type == "file_browse":
         # 默认打开套件根目录（如 ~/GMS-Suite），未配置则回落主目录。
         default_dir = next(

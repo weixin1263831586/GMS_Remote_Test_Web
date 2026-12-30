@@ -109,15 +109,17 @@ def _extract_test_type(text: str) -> str:
 
 
 def _extract_module_and_case(text: str) -> tuple:
+    # 先剥离 URL（含 #anchor），避免将文档链接片段误判为 module#case。
+    cleaned = _URL_RE.sub(" ", text or "")
     module, case = "", ""
     m = None
-    hash_match = re.search(r"([A-Za-z0-9_./$-]+)#([A-Za-z0-9_./$-]+)", text)
+    hash_match = re.search(r"([A-Za-z0-9_./$-]+)#([A-Za-z0-9_./$-]+)", cleaned)
     if hash_match:
         module, case = hash_match.group(1), hash_match.group(2)
     if not module:
         m = re.search(
             r"(?:模块|module|跑|执行|测试)\s*(?:测试)?\s*[:：]?\s*([A-Za-z0-9_.-]*(?:TestCases|Tests|Test|Cases|_test)[A-Za-z0-9_.-]*)",
-            text,
+            cleaned,
             re.IGNORECASE,
         )
         if m:
@@ -125,13 +127,13 @@ def _extract_module_and_case(text: str) -> tuple:
     if not module and not m:
         m = re.search(
             r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]*(?:TestCases|Tests|Test|Cases|_test)[A-Za-z0-9_.-]*)(?![A-Za-z0-9_.-])",
-            text,
+            cleaned,
             re.IGNORECASE,
         )
         if m:
             module = m.group(1)
     if not case:
-        m = re.search(r"(?:\bcase\b|用例)\s*[:：]?\s*([A-Za-z0-9_.$-]+)", text, re.IGNORECASE)
+        m = re.search(r"(?:\bcase\b|用例)\s*[:：]?\s*([A-Za-z0-9_.$-]+)", cleaned, re.IGNORECASE)
         if m:
             case = m.group(1)
     return module, case
@@ -139,7 +141,12 @@ def _extract_module_and_case(text: str) -> tuple:
 
 # URL / IP / AOA 配置名等结构化实体先剥离，再从剩余文本识别设备序列号，
 # 避免把分享链接里的 host、share_id、download 等片段误认成设备 ID。
-_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+# 中文语境常无空格衔接（如 `https://.../gts-interactive#expandable-8说明...`），
+# 因此 URL 只吞并合法 ASCII URL 字符，在中文与全角标点处截断。
+_URL_RE = re.compile(
+    r"https?://[^\s\u4e00-\u9fff\u3000-\u303f\uff00-\uffef\"'“”‘’<>（）【】《》]+",
+    re.IGNORECASE,
+)
 _IP_TOKEN_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$")
 # 设备序列号候选的边界：CJK 与 ASCII 相邻处不构成 \b（如「设备66df…」），
 # 因此用显式字符类前后视断言代替 \b。
@@ -169,13 +176,26 @@ def _extract_device_ids(text: str) -> list[str]:
     ids = []
     for match in _SERIAL_TOKEN_RE.finditer(cleaned):
         token = match.group(0)
-        if not _looks_like_device_serial_with_context(cleaned, match.start(), token):
+        if not _looks_like_device_serial_with_context(cleaned, match.start(), match.end(), token):
             continue
         ids.append(token)
     return list(dict.fromkeys(ids))[:8]
 
 
-def _looks_like_device_serial_with_context(cleaned: str, start: int, token: str) -> bool:
+_DEVICE_CUE_PREFIX_RE = re.compile(
+    r"(?:设备|序列号|serial|sn)\s*[:：=]?\s*"
+    r"(?:[A-Za-z0-9_.:\-]+\s*(?:[,，、;；和与及&]|\s)\s*)*$",
+    re.IGNORECASE,
+)
+_DEVICE_CUE_SUFFIX_RE = re.compile(
+    r"^(?:\s*(?:[,，、;；和与及&]|\s)\s*[A-Za-z0-9_.:\-]+)*"
+    r"\s*(?:这\s*)?(?:\d+|两|二|三|四|五|六|七|八|几|多)?\s*台?\s*(?:等\s*)?"
+    r"(?:设备|序列号|serial|sn)(?![A-Za-z0-9_])",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_device_serial_with_context(cleaned: str, start: int, end: int, token: str) -> bool:
     """Serial-shaped tokens pass directly; generic tokens need a 设备/序列号 cue."""
     lowered = token.lower()
     if _IP_TOKEN_RE.match(token):
@@ -189,7 +209,8 @@ def _looks_like_device_serial_with_context(cleaned: str, start: int, token: str)
     if not (len(token) >= 8 and re.search(r"[A-Za-z]", token) and re.search(r"[0-9]", token)):
         return False
     prefix = cleaned[:start]
-    return bool(re.search(r"(?:设备|序列号|serial|sn)\s*[:：=]?\s*$", prefix, re.IGNORECASE))
+    suffix = cleaned[end:]
+    return bool(_DEVICE_CUE_PREFIX_RE.search(prefix) or _DEVICE_CUE_SUFFIX_RE.search(suffix))
 
 
 def _extract_device_keyword(text: str) -> str:

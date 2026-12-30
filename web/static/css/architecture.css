@@ -9,7 +9,7 @@
 .architecture-v2 .arch-pane{min-width:0}
 @media(min-width:1191px){
   .architecture-v2 main,.architecture-v2 .arch-pane:not([hidden]){
-    display:flex;flex-direction:column;flex:1;min-width:0
+    display:flex;flex-direction:column;flex:1;min-width:0;min-height:0
   }
   .architecture-v2 .arch-v2-bottom{flex:none}
 }

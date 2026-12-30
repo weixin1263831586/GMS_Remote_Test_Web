@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
@@ -13,7 +14,47 @@ from foundation.security import bearer_token
 
 from .authority import is_machine_principal
 from .request_security import authentication_required
-from .service import AUTH_COOKIE_NAME, auth_service
+from .service import AUTH_COOKIE_NAME, ELEVATION_MINUTES, auth_service
+
+
+def admin_sudo_mode_enabled() -> bool:
+    """Return True when admin accounts also require a live Sudo elevation window."""
+    raw = os.environ.get("GMS_ADMIN_SUDO_MODE", "1").strip().lower()
+    return raw not in {"0", "false", "off", "no"}
+
+
+def build_elevation_required_detail(
+    message: str = "Elevation required",
+    *,
+    action_label: str | None = None,
+    extra: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Build the single canonical elevation-challenge payload across HTTP, WS, and workflow layers."""
+    detail: dict[str, object] = {
+        "code": "elevation_required",
+        "message": message,
+        "elevation_required": True,
+        "elevation_ttl_minutes": ELEVATION_MINUTES,
+    }
+    if action_label:
+        detail["action_label"] = action_label
+    if extra:
+        detail.update(extra)
+    return detail
+
+
+def _raise_elevation_or_denied(
+    request: Request,
+    user: CurrentUser,
+    *,
+    message: str = "Elevation required",
+    action_label: str | None = None,
+) -> None:
+    """Emit a structured step-up challenge only for human browser sessions."""
+    if _identity_auth_method(request, user) == "session":
+        detail = build_elevation_required_detail(message, action_label=action_label)
+        raise HTTPException(status_code=403, detail=detail)
+    raise HTTPException(status_code=403, detail="Permission denied")
 
 
 def _has_bearer_scheme(authorization: str | None) -> bool:
@@ -347,13 +388,7 @@ def require_role(*roles: str):
         # that elevated session, otherwise the UI receives a plain
         # "Permission denied" after successful administrator verification.
         if "admin" in allowed:
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "message": "Elevation required",
-                    "elevation_required": True,
-                },
-            )
+            _raise_elevation_or_denied(request, user)
         raise HTTPException(status_code=403, detail="Permission denied")
 
     return dependency
@@ -396,12 +431,7 @@ def require_permission(permission: str):
             return user
         # Only browser sessions can acquire temporary administrator authority.
         # Machine/agent scope denials must remain terminal, not step-up requests.
-        if _identity_auth_method(request, user) == "session":
-            raise HTTPException(
-                status_code=403,
-                detail={"message": "Elevation required", "elevation_required": True},
-            )
-        raise HTTPException(status_code=403, detail="Permission denied")
+        _raise_elevation_or_denied(request, user)
 
     return dependency
 
@@ -434,7 +464,7 @@ def is_elevated(request: HTTPConnection, *, revalidate_session: bool = False) ->
             return False
     if user is None or _identity_auth_method(request, user) != "session":
         return False
-    if user.role == "admin":
+    if user.role == "admin" and not admin_sudo_mode_enabled():
         return True
     cached = getattr(request.state, "is_elevated", None)
     if not revalidate_session and cached is not None:
@@ -448,31 +478,27 @@ def is_elevated(request: HTTPConnection, *, revalidate_session: bool = False) ->
 
 
 def require_elevated_admin(request: Request) -> CurrentUser:
-    """Require a human admin or a live temporary admin grant."""
+    """Require a live elevated human session (admin Sudo window or temporary grant)."""
     user = require_authenticated_user(request)
     if not is_elevated(request):
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "message": "Elevation required",
-                "elevation_required": True,
-            },
-        )
+        _raise_elevation_or_denied(request, user)
     return user
 
 
 def require_account_admin(request: Request) -> CurrentUser:
     """Require an account whose own role is admin; temporary grants do not qualify.
 
-    Guards durable credential and account changes (users, Agent tokens).
+    Guards durable account and role management changes (users).
+    Checks account role BEFORE elevation freshness so non-admin users never
+    enter a futile elevation prompt loop.
     """
-    user = require_elevated_admin(request)
+    user = require_authenticated_user(request)
     if user.role != "admin":
         raise HTTPException(
             status_code=403,
             detail={"message": "Account administrator required"},
         )
-    return user
+    return require_elevated_admin(request)
 
 
 def require_elevated_admin_when_auth_required(request: Request) -> CurrentUser | None:

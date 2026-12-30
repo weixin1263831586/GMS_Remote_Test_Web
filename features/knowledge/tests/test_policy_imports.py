@@ -45,8 +45,9 @@ def test_general_ask_skips_restricted_imports(tmp_path, monkeypatch):
 
     monkeypatch.setattr(web_sources, 'index_path', lambda: tmp_path / 'external.sqlite3')
     store = KnowledgeStore(db_path=tmp_path / 'knowledge.sqlite3', attachment_dir=tmp_path / 'files')
+    space_id = store.default_space_id('owner-a', create=True)
     for title, source in [('Ordinary document', 'manual'), ('Restricted document', 'authorized_policy_import')]:
-        store.create_doc('owner-a', space_id='gms', title=title, content_md='Bluetooth', source=source)
+        store.create_doc('owner-a', space_id=space_id, title=title, content_md='Bluetooth', source=source)
     import json
 
     config = {"enabled": True, "primary_provider": "local", "providers": {
@@ -131,3 +132,31 @@ def test_route_change_invalidates_existing_owner_import_grant(tmp_path, monkeypa
     assert provider.approved_imports("owner") == {"doc": "digest"}
     config["primary_provider"] = "b"
     assert provider.approved_imports("owner") == {}
+
+
+def test_owner_import_grants_stored_in_knowledge_db_and_cleaned_on_delete(tmp_path, monkeypatch):
+    from features.knowledge import storage as kb_storage
+    from features.knowledge.storage import KnowledgeStore
+
+    monkeypatch.setattr(kb_storage, "model_catalog_fingerprint", lambda: "route-a")
+    monkeypatch.setattr(web_sources, "index_path", lambda: tmp_path / "missing-web.sqlite3")
+    store = KnowledgeStore(db_path=tmp_path / "knowledge.sqlite3", attachment_dir=tmp_path / "files")
+    space_id = store.default_space_id("owner-a", "gms")
+    doc = store.create_doc(
+        "owner-a",
+        space_id=space_id,
+        title="Policy Spec",
+        content_md="Bluetooth policy content.",
+        raw_content="Bluetooth policy content.",
+        source="authorized_policy_import",
+        source_file="policy.html",
+        tags=[policy_imports.IMPORT_TAG],
+    )
+    policy_imports.approve_policy_import("owner-a", doc, store=store)
+    assert doc["doc_id"] in store.registered_import_grants("owner-a")
+    assert doc["doc_id"] in policy_imports.approved_policy_imports("owner-a", store=store)
+    assert not (tmp_path / "missing-web.sqlite3").exists()
+
+    assert store.delete_node("owner-a", doc["node_id"]) is True
+    assert doc["doc_id"] not in store.registered_import_grants("owner-a")
+    assert policy_imports.approved_policy_imports("owner-a", store=store) == {}

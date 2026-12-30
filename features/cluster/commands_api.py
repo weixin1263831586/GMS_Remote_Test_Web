@@ -102,18 +102,36 @@ def synchronize_command(command: dict[str, Any]) -> None:
                             remote_exit_confirmed=True,
                         ),
                     )
-        if payload.get("release_claim_on_terminal") is True and not unconfirmed:
+        if payload.get("release_claim_on_terminal") is True:
             from .device_operations.execution import release_current_operation_claim
 
-            release_current_operation_claim(
-                service().repository,
-                payload,
-                status=(
-                    "released" if command.get("status") == "completed"
-                    else "cancelled" if command.get("status") == "cancelled"
-                    else "failed"
-                ),
+            release_status = (
+                "released" if command.get("status") == "completed"
+                else "cancelled" if command.get("status") == "cancelled"
+                else "failed"
             )
+            reconcile_devices = (
+                result_payload.get("reconcile_devices")
+                if isinstance(result_payload, dict)
+                else None
+            )
+            if not unconfirmed:
+                release_current_operation_claim(
+                    service().repository,
+                    payload,
+                    status=release_status,
+                )
+            elif (
+                isinstance(reconcile_devices, list)
+                and reconcile_devices
+                and len(payload.get("devices") or []) > 1
+            ):
+                release_current_operation_claim(
+                    service().repository,
+                    payload,
+                    status=release_status,
+                    exclude_devices={str(dev) for dev in reconcile_devices if dev},
+                )
     if command.get("job_id") and command.get("command_type") == "start_test" \
             and command.get("status") in {"completed", "failed", "cancelled"} and not unconfirmed:
         from .report_index import update_cluster_report_status
@@ -281,6 +299,8 @@ def _notify_start_test_result(command: dict[str, Any]) -> None:
     error = _clean_notification_text(str(command.get("error") or ""))
     if error:
         parts.append(_truncate_notification_text(error))
+    raw_run_id = str(request.get("automation_run_id") or "").strip()
+    automation_run_id = "" if raw_run_id.startswith("agent-op:") else raw_run_id
     level = {"completed": "success", "failed": "error"}.get(status, "warning")
     queue_notification(
         owner_id,
@@ -293,6 +313,7 @@ def _notify_start_test_result(command: dict[str, Any]) -> None:
             "worker_id": worker_id,
             "job_id": job_id,
             "cluster_job_id": job_id,
+            "automation_run_id": automation_run_id,
             "attempt_id": str(job.get("current_attempt_id") or ""),
             # A completed job can be inspected by report_id even after it has
             # left the first page of report history. Missing report artifacts

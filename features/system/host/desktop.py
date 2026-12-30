@@ -21,9 +21,10 @@ from features.auth import (
     require_elevated_admin,
     validate_websocket_request,
 )
+from features.system.host.clipboard import read_host_clipboard, write_host_clipboard
 from features.system.host.novnc_access import novnc_access_service
 from features.system.host.vnc import NOVNC_WEB_PORT, VNC_PORT, vnc_manager
-from features.system.models import VNCStartRequest
+from features.system.models import DesktopClipboardRequest, VNCStartRequest
 from foundation.config import config_manager
 from foundation.config.runtime_env import env_get
 from foundation.net.outbound_aiohttp import create_async_http_session
@@ -57,7 +58,7 @@ def _vnc_action_response(result: dict) -> JSONResponse:
 # 短暂缓存 VNC 状态；启动和停止操作会立即使缓存失效。
 _vnc_status_cache = TTLCache(10.0, max_entries=1)
 _NOVNC_ZH_CN_LOCALE = Path(__file__).with_name("novnc_zh_cn.json")
-_NOVNC_ASSET_VERSION = "20261211-embedded-lifecycle-v5"
+_NOVNC_ASSET_VERSION = "20261230-clipboard-bridge-v13"
 _NOVNC_HTTP_REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
 _NOVNC_MAX_BODY_BYTES = 8 * 1024 * 1024
 _NOVNC_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
@@ -143,17 +144,279 @@ _NOVNC_UI_VISIBILITY_BRIDGE = (
     b"      UI.inhibitReconnect = true;\n"
     b"      clearTimeout(UI.reconnectCallback);\n"
     b"      UI.reconnectCallback = null;\n"
+    b"      if (typeof window.__gmsCleanupClipboardTimers === 'function') {\n"
+    b"        try { window.__gmsCleanupClipboardTimers(); } catch (_) {}\n"
+    b"      }\n"
     b"      if (UI.rfb && typeof UI.disconnect === 'function') UI.disconnect();\n"
     b"    };\n"
     b"  }\n"
+    b"  let gmsPushWaiters = Object.create(null);\n"
+    b"  let gmsLastPushedText = null;\n"
+    b"  let gmsPendingLocalCopy = null;\n"
+    b"  const gmsWriteLocalClipboard = function (text) {\n"
+    b"    if (typeof text !== 'string' || !text) return;\n"
+    b"    gmsLastPushedText = text;\n"
+    b"    const box = document.getElementById('noVNC_clipboard_text');\n"
+    b"    if (box) box.value = text;\n"
+    b"    const fallbackCopy = function () {\n"
+    b"      const prev = document.activeElement;\n"
+    b"      const ta = document.createElement('textarea');\n"
+    b"      ta.value = text;\n"
+    b"      ta.setAttribute('readonly', '');\n"
+    b"      ta.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';\n"
+    b"      document.body.appendChild(ta);\n"
+    b"      ta.focus({preventScroll: true});\n"
+    b"      ta.select();\n"
+    b"      let copied = false;\n"
+    b"      try { copied = Boolean(document.execCommand('copy')); } catch (_) {}\n"
+    b"      document.body.removeChild(ta);\n"
+    b"      const target = (UI.rfb && UI.rfb._canvas) || prev;\n"
+    b"      if (target && typeof target.focus === 'function') {\n"
+    b"        try { target.focus({preventScroll: true}); } catch (_) {}\n"
+    b"      }\n"
+    b"      gmsPendingLocalCopy = copied ? null : text;\n"
+    b"    };\n"
+    b"    if (!document.hasFocus()) {\n"
+    b"      gmsPendingLocalCopy = text;\n"
+    b"      return;\n"
+    b"    }\n"
+    b"    if (window.isSecureContext && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {\n"
+    b"      gmsPendingLocalCopy = null;\n"
+    b"      navigator.clipboard.writeText(text).catch(fallbackCopy);\n"
+    b"      return;\n"
+    b"    }\n"
+    b"    fallbackCopy();\n"
+    b"  };\n"
     b"  window.addEventListener('message', function (event) {\n"
     b"    if (event.origin !== window.location.origin || event.source !== window.parent) return;\n"
-    b"    if (!event.data || event.data.type !== 'gms-novnc-visibility') return;\n"
-    b"    window.__gmsDesktopVisible = Boolean(event.data.visible);\n"
-    b"    if (UI.rfb && typeof UI.rfb._gmsSetVisible === 'function') {\n"
-    b"      UI.rfb._gmsSetVisible(window.__gmsDesktopVisible);\n"
+    b"    if (!event.data) return;\n"
+    b"    if (event.data.type === 'gms-novnc-visibility') {\n"
+    b"      window.__gmsDesktopVisible = Boolean(event.data.visible);\n"
+    b"      if (UI.rfb && typeof UI.rfb._gmsSetVisible === 'function') {\n"
+    b"        UI.rfb._gmsSetVisible(window.__gmsDesktopVisible);\n"
+    b"      }\n"
+    b"      return;\n"
+    b"    }\n"
+    b"    if (event.data.type === 'gms-novnc-clipboard-set' && typeof event.data.text === 'string') {\n"
+    b"      gmsLastPushedText = event.data.text;\n"
+    b"      if (UI.rfb && typeof UI.rfb.clipboardPasteFrom === 'function') {\n"
+    b"        UI.rfb.clipboardPasteFrom(event.data.text);\n"
+    b"      }\n"
+    b"      const box = document.getElementById('noVNC_clipboard_text');\n"
+    b"      if (box) box.value = event.data.text;\n"
+    b"      return;\n"
+    b"    }\n"
+    b"    if (event.data.type === 'gms-novnc-clipboard-push-ack' && event.data.reqId) {\n"
+    b"      const done = gmsPushWaiters[event.data.reqId];\n"
+    b"      if (done) {\n"
+    b"        delete gmsPushWaiters[event.data.reqId];\n"
+    b"        done();\n"
+    b"      }\n"
+    b"      return;\n"
+    b"    }\n"
+    b"    if (event.data.type === 'gms-novnc-clipboard-write-local' && typeof event.data.text === 'string') {\n"
+    b"      gmsWriteLocalClipboard(event.data.text);\n"
     b"    }\n"
     b"  });\n"
+    b"  if (window.frameElement && window.parent.location.origin === window.location.origin) {\n"
+    b"    let pullTimer = null;\n"
+    b"    let pullFollowupTimer = null;\n"
+    b"    let reqSeq = 0;\n"
+    b"    let ctrlDown = false;\n"
+    b"    let shiftDown = false;\n"
+    b"    let replayingPaste = false;\n"
+    b"    let pointerDownX = 0;\n"
+    b"    let pointerDownY = 0;\n"
+    b"    let lastContextMenuAt = 0;\n"
+    b"    window.__gmsCleanupClipboardTimers = function () {\n"
+    b"      clearTimeout(pullTimer);\n"
+    b"      clearTimeout(pullFollowupTimer);\n"
+    b"      pullTimer = null;\n"
+    b"      pullFollowupTimer = null;\n"
+    b"      Object.keys(gmsPushWaiters).forEach(function (id) {\n"
+    b"        const done = gmsPushWaiters[id];\n"
+    b"        delete gmsPushWaiters[id];\n"
+    b"        if (typeof done === 'function') done();\n"
+    b"      });\n"
+    b"    };\n"
+    b"    const pushText = function (text, waitAck) {\n"
+    b"      if (typeof text !== 'string' || !text) return Promise.resolve();\n"
+    b"      if (text === gmsLastPushedText && !waitAck) return Promise.resolve();\n"
+    b"      const changed = text !== gmsLastPushedText;\n"
+    b"      gmsLastPushedText = text;\n"
+    b"      if (UI.rfb && typeof UI.rfb.clipboardPasteFrom === 'function') {\n"
+    b"        try { UI.rfb.clipboardPasteFrom(text); } catch (_) {}\n"
+    b"      }\n"
+    b"      if (!waitAck) {\n"
+    b"        window.parent.postMessage({type: 'gms-novnc-clipboard-push', text}, window.location.origin);\n"
+    b"        return Promise.resolve();\n"
+    b"      }\n"
+    b"      const reqId = 'p' + (++reqSeq);\n"
+    b"      return new Promise(function (resolve) {\n"
+    b"        const timer = setTimeout(function () {\n"
+    b"          delete gmsPushWaiters[reqId];\n"
+    b"          resolve();\n"
+    b"        }, 450);\n"
+    b"        gmsPushWaiters[reqId] = function () {\n"
+    b"          clearTimeout(timer);\n"
+    b"          resolve();\n"
+    b"        };\n"
+    b"        window.parent.postMessage(\n"
+    b"          {type: 'gms-novnc-clipboard-push', text, reqId, force: changed},\n"
+    b"          window.location.origin\n"
+    b"        );\n"
+    b"      });\n"
+    b"    };\n"
+    b"    const sendRemoteKeyCombo = function (keysym, code, withCtrl, withShift, onDone) {\n"
+    b"      if (!UI.rfb || typeof UI.rfb.sendKey !== 'function') {\n"
+    b"        if (typeof onDone === 'function') onDone();\n"
+    b"        return;\n"
+    b"      }\n"
+    b"      const wantCtrl = Boolean(withCtrl);\n"
+    b"      const wantShift = Boolean(withShift);\n"
+    b"      replayingPaste = true;\n"
+    b"      if (wantCtrl) UI.rfb.sendKey(0xFFE3, 'ControlLeft', true);\n"
+    b"      if (wantShift) UI.rfb.sendKey(0xFFE1, 'ShiftLeft', true);\n"
+    b"      setTimeout(function () {\n"
+    b"        try {\n"
+    b"          UI.rfb.sendKey(keysym, code, true);\n"
+    b"        } catch (_) {}\n"
+    b"        setTimeout(function () {\n"
+    b"          try {\n"
+    b"            UI.rfb.sendKey(keysym, code, false);\n"
+    b"          } catch (_) {}\n"
+    b"          setTimeout(function () {\n"
+    b"            try {\n"
+    b"              if (wantShift && !shiftDown) UI.rfb.sendKey(0xFFE1, 'ShiftLeft', false);\n"
+    b"              if (wantCtrl && !ctrlDown) UI.rfb.sendKey(0xFFE3, 'ControlLeft', false);\n"
+    b"            } finally {\n"
+    b"              replayingPaste = false;\n"
+    b"              if (typeof onDone === 'function') onDone();\n"
+    b"            }\n"
+    b"          }, 15);\n"
+    b"        }, 20);\n"
+    b"      }, (wantCtrl || wantShift) ? 15 : 0);\n"
+    b"    };\n"
+    b"    const sendRemotePasteKeys = function (withShift) {\n"
+    b"      sendRemoteKeyCombo(withShift ? 0x0056 : 0x0076, 'KeyV', true, withShift);\n"
+    b"    };\n"
+    b"    const scheduleRemotePull = function (forceFirst, includePrimary, syncTerminalPrimary) {\n"
+    b"      const firstForce = forceFirst !== false;\n"
+    b"      const wantPrimary = Boolean(includePrimary);\n"
+    b"      const wantTerminalPrimary = Boolean(syncTerminalPrimary);\n"
+    b"      clearTimeout(pullTimer);\n"
+    b"      clearTimeout(pullFollowupTimer);\n"
+    b"      pullTimer = setTimeout(function () {\n"
+    b"        window.parent.postMessage({type: 'gms-novnc-clipboard-pull', force: firstForce, includePrimary: wantPrimary, syncTerminalPrimary: wantTerminalPrimary}, window.location.origin);\n"
+    b"      }, 90);\n"
+    b"      pullFollowupTimer = setTimeout(function () {\n"
+    b"        window.parent.postMessage({type: 'gms-novnc-clipboard-pull', force: false, includePrimary: wantPrimary, syncTerminalPrimary: wantTerminalPrimary}, window.location.origin);\n"
+    b"      }, 300);\n"
+    b"    };\n"
+    b"    const flushPendingLocalCopy = function () {\n"
+    b"      if (!gmsPendingLocalCopy || !document.hasFocus()) return false;\n"
+    b"      const pending = gmsPendingLocalCopy;\n"
+    b"      gmsPendingLocalCopy = null;\n"
+    b"      gmsWriteLocalClipboard(pending);\n"
+    b"      return true;\n"
+    b"    };\n"
+    b"    const syncLocalToRemote = function () {\n"
+    b"      if (flushPendingLocalCopy()) return;\n"
+    b"      if (!window.isSecureContext || !navigator.clipboard || typeof navigator.clipboard.readText !== 'function') return;\n"
+    b"      if (!document.hasFocus()) return;\n"
+    b"      navigator.clipboard.readText().then(function (text) {\n"
+    b"        if (typeof text === 'string' && text) pushText(text, false);\n"
+    b"      }).catch(function () {});\n"
+    b"    };\n"
+    b"    window.__gmsAttachClipboardBridge = function () {\n"
+    b"      if (!UI.rfb || UI.rfb.__gmsClipboardAttached) return;\n"
+    b"      UI.rfb.__gmsClipboardAttached = true;\n"
+    b"      UI.rfb.addEventListener('clipboard', function (ev) {\n"
+    b"        const text = ev && ev.detail && typeof ev.detail.text === 'string' ? ev.detail.text : '';\n"
+    b"        if (!text) return;\n"
+    b"        gmsWriteLocalClipboard(text);\n"
+    b"        window.parent.postMessage({type: 'gms-novnc-clipboard-remote', text}, window.location.origin);\n"
+    b"      });\n"
+    b"    };\n"
+    b"    if (UI.rfb) window.__gmsAttachClipboardBridge();\n"
+    b"    window.addEventListener('focus', syncLocalToRemote);\n"
+    b"    window.addEventListener('blur', function () { ctrlDown = false; shiftDown = false; });\n"
+    b"    window.addEventListener('pointerdown', function (ev) {\n"
+    b"      if (ev && ev.button === 0) {\n"
+    b"        pointerDownX = Number(ev.clientX) || 0;\n"
+    b"        pointerDownY = Number(ev.clientY) || 0;\n"
+    b"      }\n"
+    b"      setTimeout(syncLocalToRemote, 0);\n"
+    b"    }, true);\n"
+    b"    window.addEventListener('pointerup', function (ev) {\n"
+    b"      if (!ev || ev.button !== 0) return;\n"
+    b"      const dx = (Number(ev.clientX) || 0) - pointerDownX;\n"
+    b"      const dy = (Number(ev.clientY) || 0) - pointerDownY;\n"
+    b"      const isSelection = (Number(ev.detail) || 0) >= 2 || (dx * dx + dy * dy) >= 16;\n"
+    b"      const afterContextMenu = (Date.now() - lastContextMenuAt) < 10000;\n"
+    b"      if (isSelection || afterContextMenu) {\n"
+    b"        if (afterContextMenu) lastContextMenuAt = 0;\n"
+    b"        scheduleRemotePull(false, false, isSelection);\n"
+    b"      }\n"
+    b"    }, true);\n"
+    b"    window.addEventListener('contextmenu', function () {\n"
+    b"      lastContextMenuAt = Date.now();\n"
+    b"      syncLocalToRemote();\n"
+    b"    }, true);\n"
+    b"    window.addEventListener('mouseenter', syncLocalToRemote);\n"
+    b"    window.addEventListener('paste', function (ev) {\n"
+    b"      const text = ev && ev.clipboardData ? ev.clipboardData.getData('text/plain') : '';\n"
+    b"      if (text) pushText(text, false);\n"
+    b"    }, true);\n"
+    b"    window.addEventListener('keydown', function (ev) {\n"
+    b"      ctrlDown = Boolean(ev.ctrlKey);\n"
+    b"      shiftDown = Boolean(ev.shiftKey);\n"
+    b"      if (replayingPaste) return;\n"
+    b"      const isV = ev.code === 'KeyV' || ev.key === 'v' || ev.key === 'V';\n"
+    b"      const isInsert = ev.code === 'Insert' || ev.key === 'Insert';\n"
+    b"      const isC = ev.code === 'KeyC' || ev.key === 'c' || ev.key === 'C';\n"
+    b"      const isCopyOrCut = isC || ev.code === 'KeyX' || ev.key === 'x' || ev.key === 'X';\n"
+    b"      const isShiftInsertPaste = !ev.altKey && !ev.ctrlKey && !ev.metaKey && ev.shiftKey && isInsert;\n"
+    b"      if ((!ev.altKey && (ev.ctrlKey || ev.metaKey) && isV) || isShiftInsertPaste) {\n"
+    b"        if (UI.rfb && typeof UI.rfb.sendKey === 'function' && window.isSecureContext && navigator.clipboard && typeof navigator.clipboard.readText === 'function') {\n"
+    b"          const withShift = Boolean(ev.shiftKey);\n"
+    b"          ev.preventDefault();\n"
+    b"          ev.stopPropagation();\n"
+    b"          navigator.clipboard.readText().then(function (text) {\n"
+    b"            if (typeof text === 'string' && text) {\n"
+    b"              return pushText(text, true);\n"
+    b"            }\n"
+    b"          }).catch(function () {}).then(function () {\n"
+    b"            if (isShiftInsertPaste) {\n"
+    b"              sendRemoteKeyCombo(0xFF63, 'Insert', false, true);\n"
+    b"            } else {\n"
+    b"              sendRemotePasteKeys(withShift);\n"
+    b"            }\n"
+    b"          });\n"
+    b"          return;\n"
+    b"        }\n"
+    b"        syncLocalToRemote();\n"
+    b"      } else if (!ev.altKey && (ev.ctrlKey || ev.metaKey) && (isCopyOrCut || isInsert)) {\n"
+    b"        if (ev.shiftKey && isC && UI.rfb && typeof UI.rfb.sendKey === 'function') {\n"
+    b"          ev.preventDefault();\n"
+    b"          ev.stopPropagation();\n"
+    b"          sendRemoteKeyCombo(0x0043, 'KeyC', true, true, function () {\n"
+    b"            scheduleRemotePull(true, true);\n"
+    b"          });\n"
+    b"          return;\n"
+    b"        }\n"
+    b"        scheduleRemotePull(true, Boolean(ev.shiftKey || isInsert));\n"
+    b"      }\n"
+    b"    }, true);\n"
+    b"    window.addEventListener('keyup', function (ev) {\n"
+    b"      ctrlDown = Boolean(ev.ctrlKey);\n"
+    b"      shiftDown = Boolean(ev.shiftKey);\n"
+    b"      if (replayingPaste && (ev.key === 'Control' || ev.key === 'Shift' || ev.code === 'ControlLeft' || ev.code === 'ControlRight' || ev.code === 'ShiftLeft' || ev.code === 'ShiftRight')) {\n"
+    b"        ev.preventDefault();\n"
+    b"        ev.stopPropagation();\n"
+    b"      }\n"
+    b"    }, true);\n"
+    b"  }\n"
     b"}\n"
 )
 
@@ -289,6 +552,7 @@ def novnc_asset_override(path: str, body: bytes) -> bytes:
             b'UI.rfb.addEventListener("connect", UI.connectFinished);',
             b'UI.rfb.addEventListener("connect", function (ev) { '
             b'UI.connectFinished(ev); '
+            b'window.__gmsAttachClipboardBridge?.(); '
             b'window.__gmsReportNovncState?.("connected"); '
             b'if (window.__gmsDesktopVisible === false && UI.rfb && UI.rfb._gmsSetVisible) '
             b'{ UI.rfb._gmsSetVisible(false); } '
@@ -695,6 +959,63 @@ async def create_novnc_access(
         "expires_at": expires_at,
         "url": f"{entry_path}?{query}",
     }
+
+@router.get("/api/desktop/clipboard")
+async def get_desktop_clipboard(
+    worker_id: str = "",
+    include_primary: bool = False,
+    sync_terminal_primary: bool = False,
+    _admin: CurrentUser = Depends(require_elevated_admin),
+):
+    """读取主机桌面 X11/Wayland UTF-8 剪贴板，绕过旧版 x0vncserver 无剪贴板或 x11vnc 仅 Latin-1 限制。"""
+    try:
+        resolved_worker = _novnc_worker_scope(worker_id, validate_remote=True)
+        host, password, _ = _authorized_vnc_target(resolved_worker)
+    except _NovncWorkerUnavailableError as exc:
+        raise ApiError("DEPENDENCY_UNAVAILABLE", str(exc)) from exc
+    except ValueError as exc:
+        return error_response(str(exc), status_code=409)
+    result = await run_in_bulkhead(
+        "vnc",
+        read_host_clipboard,
+        vnc_manager.ssh_manager,
+        host,
+        password,
+        include_primary=include_primary,
+        sync_terminal_primary=sync_terminal_primary,
+        limit=6,
+    )
+    if result.get("success"):
+        result["worker_id"] = resolved_worker
+    return _vnc_action_response(result)
+
+
+@router.post("/api/desktop/clipboard")
+async def set_desktop_clipboard(
+    req: DesktopClipboardRequest,
+    _admin: CurrentUser = Depends(require_elevated_admin),
+):
+    """将 UTF-8 文本写入主机桌面 X11/Wayland 剪贴板。"""
+    try:
+        resolved_worker = _novnc_worker_scope(str(req.worker_id or ""), validate_remote=True)
+        host, password, _ = _authorized_vnc_target(resolved_worker)
+    except _NovncWorkerUnavailableError as exc:
+        raise ApiError("DEPENDENCY_UNAVAILABLE", str(exc)) from exc
+    except ValueError as exc:
+        return error_response(str(exc), status_code=409)
+    result = await run_in_bulkhead(
+        "vnc",
+        write_host_clipboard,
+        vnc_manager.ssh_manager,
+        host,
+        password,
+        req.text,
+        limit=6,
+    )
+    if result.get("success"):
+        result["worker_id"] = resolved_worker
+    return _vnc_action_response(result)
+
 
 @router.get("/api/desktop/vnc/status")
 async def get_desktop_vnc_status(

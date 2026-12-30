@@ -49,18 +49,25 @@ def parse_rockusb_ld_devices(output: str) -> list[dict[str, str]]:
     return devices
 
 
-def resolve_rockusb_target_location(output: str, serial: str = "") -> tuple[bool, str | None, bool]:
+def resolve_rockusb_target_location(
+    output: str,
+    serial: str = "",
+    *,
+    require_explicit_identity: bool = False,
+) -> tuple[bool, str | None, bool]:
     """Resolve whether ``upgrade_tool`` can safely target ``serial`` from ``ld`` output.
 
     Returns ``(ready, location_id, fatal_ambiguity)``:
-    - ``ready=True, location_id=<id>``: multiple RockUSB devices are connected, but
-      ``serial`` uniquely matches one ``Mode=Loader`` row with a valid ``LocationID``
-      so callers must pass ``-s <location_id>``.
+    - ``ready=True, location_id=<id>``: ``serial`` uniquely matches one ``Mode=Loader``
+      (or ``maskrom:<LocationID>``) row with a valid ``LocationID`` so callers must
+      pass ``-s <location_id>``.
     - ``ready=True, location_id=None``: single RockUSB device (``count == 1``) with
-      either a matching ``SerialNo`` or no conflicting ``SerialNo`` column.
-    - ``ready=False, fatal_ambiguity=True``: ``count > 1`` and the listing cannot
-      disambiguate by ``SerialNo`` (e.g. legacy ``ld`` without ``SerialNo=`` or
-      duplicate matching serials), so polling should fail closed immediately.
+      either a matching ``SerialNo`` or no conflicting ``SerialNo`` column (only when
+      ``require_explicit_identity=False``).
+    - ``ready=False, fatal_ambiguity=True``: the listing cannot safely disambiguate
+      by ``SerialNo`` (e.g. ``count > 1`` or ``require_explicit_identity=True`` with
+      legacy ``ld`` lacking ``SerialNo=``, or duplicate matching serials), so polling
+      must fail closed immediately.
     """
     clean = strip_ansi_codes(output or "")
     count = parse_rockusb_ld_count(clean)
@@ -86,15 +93,16 @@ def resolve_rockusb_target_location(output: str, serial: str = "") -> tuple[bool
         if len(loc_matches) > 1:
             return False, None, True
         if (
-            count == 1
+            not require_explicit_identity
+            and count == 1
             and len(devices) == 1
             and devices[0]["mode"] == "maskrom"
             and "-" in target_loc
         ):
             return True, devices[0]["location_id"] or None, False
-        return False, None, count > 1
+        return False, None, count > 1 or require_explicit_identity
 
-    if count == 1:
+    if count == 1 and not require_explicit_identity:
         if len(devices) == 1 and target:
             row_serial = devices[0]["serial"]
             if row_serial and row_serial != target:

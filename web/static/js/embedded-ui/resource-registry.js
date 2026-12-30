@@ -386,31 +386,15 @@
         serverOffsetMs = Math.abs(diff) >= 2000 ? diff : 0;
     }
 
-    function formatLiveElapsed(seconds, style = 'clock') {
+    function formatLiveElapsed(seconds) {
         const total = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
-        if (style === 'sec') return String(total);
-        if (style === 'ms') {
-            return total >= 60 ? `${Math.floor(total / 60)}m ${total % 60}s` : `${total}s`;
-        }
-        if (style === 'hms') {
-            const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
-            return [h ? `${h}h` : '', `${m}m`, `${s}s`].filter(Boolean).join(' ');
-        }
-        if (style === 'cn') {
-            return total < 60
-                ? `${total} 秒`
-                : `${Math.floor(total / 60)} 分 ${total % 60} 秒`;
-        }
-        if ((style === 'agent' || style === 'compact') && typeof window.formatDuration === 'function') {
-            return window.formatDuration(total, {unit: 's', style, fallback: ''});
+        if (typeof window.formatDuration === 'function') {
+            return window.formatDuration(total, {unit: 's', style: 'clock', fallback: '00:00'});
         }
         const hours = Math.floor(total / 3600);
         const mins = Math.floor((total % 3600) / 60);
         const secs = total % 60;
         const pad = n => String(n).padStart(2, '0');
-        if (style === 'clock_full') {
-            return (hours ? `${hours}:` : '') + `${pad(mins)}:${pad(secs)}`;
-        }
         if (hours > 0) return `${hours}h ${pad(mins)}m`;
         return `${pad(mins)}:${pad(secs)}`;
     }
@@ -439,7 +423,7 @@
             const startMs = Number(el.dataset.liveElapsedStart);
             if (!Number.isFinite(startMs)) continue;
             activeCount += 1;
-            const formatted = formatLiveElapsed((nowMs - startMs) / 1000, el.dataset.liveElapsedFormat || 'clock');
+            const formatted = formatLiveElapsed((nowMs - startMs) / 1000);
             if (!formatted) continue;
             const nextText = (el.dataset.liveElapsedPrefix || '') + formatted + (el.dataset.liveElapsedSuffix || '');
             if (el.textContent !== nextText) el.textContent = nextText;

@@ -203,8 +203,11 @@ body {
 
 .client-info-panel {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--ui-compact-list-line-gap);
     flex-shrink: 0;
+    min-width: 0;
+    width: 100%;
     padding: var(--ui-spacing-sm) 3px;
     margin-top: auto;
     border-top: 1px solid var(--border-color);

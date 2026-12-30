@@ -185,7 +185,7 @@ function vpnProxyRenderTrend(snapshot) {
     for (let i = 0; i <= divisions; i++) {
         const px = left + i * (right-left)/divisions;
         nodes.push(vpnProxyTrendElement('line', {x1:px,x2:px,y1:top,y2:bottom,class:'vpn-proxy-trend-gridline'}));
-        const clock = valid(end) ? formatLocalTimestamp(new Date((end-300+i*300/divisions)*1000), {precision:'time',fallback:'—'}).slice(0,5) : '—';
+        const clock = valid(end) ? formatLocalTimestamp(new Date((end-300+i*300/divisions)*1000), {precision:'hour_minute',fallback:'—'}) : '—';
         nodes.push(vpnProxyTrendElement('text', {x:px,y:height-5,'text-anchor':i===0?'start':i===divisions?'end':'middle'}, clock));
     }
     grid.replaceChildren(...nodes);
@@ -354,7 +354,7 @@ function vpnProxyRenderBandwidth(snapshot) {
     vpnProxyText('vpn-proxy-cpu', validMetric(resources?.cpu_percent) ? resources.cpu_percent.toFixed(1) + '%' : '—');
     vpnProxyText('vpn-proxy-memory', validMetric(resources?.memory_bytes) ? vpnProxyFormatBytes(resources.memory_bytes) : '—');
     vpnProxyText('vpn-proxy-probe', health?.state === 'failed' ? '探测失败' :
-        health?.state === 'ready' && validMetric(health.latency_ms) ? health.latency_ms + ' ms' : '—');
+        health?.state === 'ready' && validMetric(health.latency_ms) ? formatLatencyMs(health.latency_ms) : '—');
     const bandwidth = snapshot?.bandwidth;
     const valid = bandwidth?.state === 'ready';
     const rate = value => valid && typeof value === 'number' && Number.isFinite(value) && value >= 0

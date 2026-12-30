@@ -15,7 +15,13 @@ from fastapi.responses import (
     Response,
 )
 
-from features.auth import browser_actor_key, browser_session_page, get_authenticated_user, is_elevated
+from features.auth import (
+    browser_actor_key,
+    browser_session_page,
+    build_elevation_required_detail,
+    get_authenticated_user,
+    is_elevated,
+)
 from features.system import gms_assistant_proxy
 from features.system.agent_package import registry as agent_package_registry
 from features.system.api_catalog import build_api_catalog, format_catalog_help
@@ -575,11 +581,13 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
                 if message_type in {'terminal_input', 'terminal_resize'}:
                     close_websocket_terminal(websocket)
                     error = '管理员授权已失效，终端已关闭'
-                await websocket.send_json({
-                    'type': 'terminal_error',
-                    'error': error,
-                    'elevation_required': True,
-                })
+                await websocket.send_json(
+                    build_elevation_required_detail(
+                        error,
+                        action_label='主机终端交互',
+                        extra={'type': 'terminal_error', 'error': error},
+                    )
+                )
 
     except WebSocketDisconnect:
         logger.info(f"WebSocket client disconnected: {client_id}")

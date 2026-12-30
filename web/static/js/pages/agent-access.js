@@ -70,12 +70,6 @@ async function usersViewSwitch(view) {
     const sdkPanel = document.getElementById('sdk-config-panel');
     const mainView = document.getElementById('users-main-view');
     if (!agentPanel || !mainView) return;
-    if (view !== 'list' && !agentAccessIsAdmin() && !state.elevated) {
-        const granted = window.requestElevatedAccess
-            ? await window.requestElevatedAccess(view === 'sdk' ? '管理 SDK 配置' : '管理 Agent 接入')
-            : false;
-        if (!granted) return;
-    }
 
     const visible = view !== 'list';
     agentPanel.style.display = view === 'agent' ? 'flex' : 'none';
@@ -306,17 +300,17 @@ async function agentAccessCreateEnrollment() {
         submit.textContent = '生成中…';
     }
     try {
-        const granted = window.requestElevatedAccess
-            ? await window.requestElevatedAccess(`创建 Agent 配对码：${name}`)
-            : false;
-        if (!granted || sequence !== agentAccessCreateSequence || !ModalManager.isOpen('agent-access-create-modal')) return;
         const resp = await apiCall('/api/auth/agent-enrollment-codes', 'POST', {
             name,
             scopes,
             allowed_workers: workers,
             allowed_devices: devices,
             expires_days: days,
-        }, {silentToast: true});
+        }, {
+            silentToast: true,
+            elevationLabel: `创建 Agent 配对码：${name}`,
+            shouldRetry: () => sequence === agentAccessCreateSequence && ModalManager.isOpen('agent-access-create-modal'),
+        });
         if (sequence !== agentAccessCreateSequence || !ModalManager.isOpen('agent-access-create-modal')) return;
         const enrollment = resp.enrollment || {};
         const code = String(enrollment.code || '');
@@ -340,6 +334,7 @@ async function agentAccessCreateEnrollment() {
         document.querySelector('#agent-access-create-modal .modal-body').scrollTop = 0;
         document.getElementById('agent-access-copy-code')?.focus({preventScroll: true});
     } catch (error) {
+        if (error?.elevationDeclined) return;
         debugLog('[AgentAccess] enrollment failed:', error);
         showToast(`配对码创建失败：${error.message}`, 'error');
     } finally {
@@ -511,21 +506,22 @@ async function agentAccessRevoke(tokenId, button) {
             risks: ['该 Agent 将立即失去平台访问权。']}
     );
     if (!confirmed) return;
-    const granted = window.requestElevatedAccess
-        ? await window.requestElevatedAccess(`吊销 Agent Token：${token?.name || tokenId}`)
-        : false;
-    if (!granted) return;
     if (button) {
         button.disabled = true;
         button.textContent = '吊销中';
     }
     try {
-        await apiCall(`/api/auth/agent-tokens/${encodeURIComponent(tokenId)}`, 'DELETE', null, {silentToast: true});
+        await apiCall(`/api/auth/agent-tokens/${encodeURIComponent(tokenId)}`, 'DELETE', null, {
+            silentToast: true,
+            elevationLabel: `吊销 Agent Token：${token?.name || tokenId}`,
+        });
         showToast('Agent Token 已吊销', 'success');
         await agentAccessReload(undefined, {afterCurrent: true});
     } catch (error) {
-        debugLog('[AgentAccess] revoke failed:', error);
-        showToast(`吊销失败：${error.message}`, 'error');
+        if (!error?.elevationDeclined) {
+            debugLog('[AgentAccess] revoke failed:', error);
+            showToast(`吊销失败：${error.message}`, 'error');
+        }
         if (button) {
             button.disabled = false;
             button.textContent = '吊销';

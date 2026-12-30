@@ -623,7 +623,7 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("继续固件上传（管理员验证已过期）", firmware)
         elevation = read_text("web/static/js/pages/auth-elevation.js")
         self.assertIn(
-            "返回 false，让调用方重新走提权弹框",
+            "_clearLocalElevation();",
             elevation,
         )
 
@@ -638,9 +638,9 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("function _formatFileProgressElapsed", logging_js)
         self.assertIn("function _formatFileProgressLabel", logging_js)
         self.assertIn("耗时 ${formatted}", logging_js)
-        self.assertIn("已用 ${formatted}", logging_js)
         self.assertIn("{ taskKey: title }", logging_js)
-        self.assertIn("_stopFileProgressTimer();", logging_js)
+        self.assertIn("_clearFileProgressClock(info);", logging_js)
+        self.assertIn("info.dataset.liveElapsedStart", logging_js)
 
     def test_burn_session_silences_duplicate_usb_and_auto_refresh_logs(self):
         """烧写会话期间 devices_changed/自动刷新不重复打印；迁移日志是唯一叙述。
@@ -1104,18 +1104,18 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("label.textContent = '加载失败，请刷新重试';", automation_text)
         self.assertNotIn("clearTaskListLoading", automation_text)
 
-    def test_local_software_reconfigure_elevates_before_posting(self):
+    def test_local_software_reconfigure_elevates_via_unified_api(self):
         cluster_text = read_page_scripts("features/cluster/ui/page.html")
         function_text = cluster_text.split(
             "async function reconfigureLocalSoftware(button)",
             1,
         )[1].split("async function redeployWorker", 1)[0]
-        elevation = function_text.index("requestElevatedAccess")
-        submit = function_text.index(
-            "api('/api/cluster/workers/local/software/reconfigure'"
+        self.assertIn(
+            "api('/api/cluster/workers/local/software/reconfigure'",
+            function_text,
         )
-
-        self.assertLess(elevation, submit)
+        self.assertIn("elevation:'重新配置 Controller / Local Worker Software'", function_text)
+        self.assertNotIn("window.parent", function_text)
         self.assertIn("if (!state.authRequired)", read_all_frontend_js())
 
     def test_user_actions_reuse_shared_geometry_and_safe_event_binding(self):
@@ -1137,10 +1137,10 @@ class FrontendIntegrityTests(unittest.TestCase):
     def test_config_override_device_mutations_prompt_before_request(self):
         main_text = read_shell_bundle()
 
-        self.assertIn("dcfgRequireElevation('应用设备 RRO 配置覆盖')", main_text)
-        self.assertIn("dcfgRequireElevation('撤销设备 RRO 配置覆盖')", main_text)
-        self.assertIn("requestElevatedAccess(actionLabel, {allowAnonymousDev: true})", main_text)
-        self.assertIn("return apiCall(path + sep + qs", main_text)
+        self.assertIn("elevationLabel: '应用设备 RRO 配置覆盖'", main_text)
+        self.assertIn("elevationLabel: '撤销设备 RRO 配置覆盖'", main_text)
+        self.assertNotIn("allowAnonymousDev: true", main_text)
+        self.assertIn("return await apiCall(path + sep + qs", main_text)
         self.assertIn("`已配置 ${entryCount} 项；Overlay ${", main_text)
         self.assertNotIn("`已应用 ${entryCount", main_text)
 
@@ -1494,3 +1494,71 @@ class WorkspaceIdentityRegressions(unittest.TestCase):
             "modal 可见性只能由 ModalManager.open/close 控制（web/static/js/modal.js）：\n"
             + "\n".join(violations),
         )
+
+    def test_elevation_gateway_is_unified_across_shell_and_feature_uis(self):
+        # 1. Business JS in both web/static/js and features/ must never call
+        #    requestElevatedAccess directly; HTTP flows rely on apiCall/GmsApi.requestJson
+        #    403 interception, and non-HTTP flows (WebSocket/SSE/chunk upload) call
+        #    window.GmsApi.requestElevation.
+        direct_call_re = re.compile(
+            r"\b(?:window\.(?:parent\??\.)?)?requestElevatedAccess\s*\("
+        )
+        allowed_direct_owners = {
+            "web/static/js/pages/auth-elevation.js",
+            "web/static/js/browser-session.js",
+        }
+        gateway_violations: list[str] = []
+        for directory in ("web/static/js", "features"):
+            for path in sorted(Path(directory).rglob("*.js")):
+                rel = str(path)
+                if rel in allowed_direct_owners or "/tests/" in rel or rel.endswith("_test.js"):
+                    continue
+                text = read_text(rel)
+                for match in direct_call_re.finditer(text):
+                    line = text[: match.start()].count("\n") + 1
+                    gateway_violations.append(f"{rel}:{line}: {match.group(0)}")
+                if "allowAnonymousDev" in text:
+                    gateway_violations.append(f"{rel}: forbidden allowAnonymousDev flag")
+        self.assertEqual(
+            gateway_violations,
+            [],
+            "业务代码不得直接调用 requestElevatedAccess 或传 allowAnonymousDev，须统一经 GmsApi 网关：\\n"
+            + "\n".join(gateway_violations),
+        )
+
+        # 1b. api.js and browser-session.js share one 403 elevation challenge kernel,
+        #     and auth-elevation.js broadcasts elevation/reset across tabs.
+        self.assertIn("window.GmsApi.handleElevationChallenge(", read_text("web/static/js/api.js"))
+        self.assertIn("handleElevationChallenge(", read_text("web/static/js/browser-session.js"))
+        self.assertIn("gms_auth_elevation_sync", read_text("web/static/js/pages/auth-elevation.js"))
+
+        # 2. Only auth-elevation.js and state.js may mutate state.elevatedUntil or call _markElevated.
+        state_mutation_re = re.compile(r"\bstate\.elevatedUntil\s*=(?!=)|\b_markElevated\s*\(")
+        allowed_elevation_owners = {
+            "web/static/js/pages/auth-elevation.js",
+            "web/static/js/state.js",
+        }
+        state_violations: list[str] = []
+        for directory in ("web/static/js", "features"):
+            for path in sorted(Path(directory).rglob("*.js")):
+                rel = str(path)
+                if rel in allowed_elevation_owners or "/tests/" in rel:
+                    continue
+                text = read_text(rel)
+                for match in state_mutation_re.finditer(text):
+                    line = text[: match.start()].count("\n") + 1
+                    state_violations.append(f"{rel}:{line}: {match.group(0).strip()}")
+        self.assertEqual(
+            state_violations,
+            [],
+            "提权状态仅允许由 auth-elevation.js（window.AuthElevation）维护：\n"
+            + "\n".join(state_violations),
+        )
+
+        # 3. Elevate dialog ARIA contract must stay wired; sidebar elevation bar is removed.
+        elevate_html = read_text("web/shell/dialogs/elevate.html")
+        self.assertIn('aria-labelledby="elevate-modal-title"', elevate_html)
+        self.assertIn('aria-describedby="elevate-modal-desc"', elevate_html)
+        self.assertIn('form="elevate-form"', elevate_html)
+        sidebar_html = read_text("web/shell/components/sidebar.html")
+        self.assertNotIn('id="elevation-status-bar"', sidebar_html)

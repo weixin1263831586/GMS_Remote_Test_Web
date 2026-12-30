@@ -372,13 +372,13 @@
                     showToast('请用管理员会话刷新设备列表后再审核', 'warning');
                     return;
                 }
-                if (!await requestElevatedAccess(`审核释放设备 ${serialNo}`)) return;
                 let preview;
                 try {
                     preview = await apiCall('/api/devices/review-release', 'POST', {
                         ...payload, claim_id, claim_generation, preview_only: true,
-                    });
+                    }, { elevationLabel: `审核释放设备 ${serialNo}` });
                 } catch (error) {
+                    if (error?.elevationDeclined) return;
                     showToast(`获取关联资源失败: ${error.message}`, 'error');
                     await loadDevicesManagement();
                     return;
@@ -405,13 +405,12 @@
                     ]})) {
                 return;
             }
-            if (!review && !await requestElevatedAccess(`${label}设备 ${serialNo}`)) return;
-
             try {
                 const result = await apiCall(
                     review ? '/api/devices/review-release' : '/api/devices/force-release',
                     'POST',
-                    payload
+                    payload,
+                    { elevationLabel: `${label}设备 ${serialNo}` }
                 );
                 showToast(result.results?.find(item => item.device_id === serialNo)?.message || '设备占用锁已释放', 'success');
                 await loadDevicesManagement();
@@ -419,6 +418,7 @@
                     refreshDevices();
                 }
             } catch (error) {
+                if (error?.elevationDeclined) return;
                 showToast(`${label}设备失败: ${error.message}`, 'error');
                 if (error.status === 409) await loadDevicesManagement();
             }

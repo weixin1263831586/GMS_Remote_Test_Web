@@ -28,7 +28,14 @@ from foundation.security.redaction import redact_sensitive_text
 
 from .external.web_sources import WebKnowledgeProvider
 from .personal_semantic import _redacted_body, _revision, retrieve_personal_contexts
-from .policy_imports import IMPORT_TAG, _approved_content, content_hash, is_policy_import, policy_import_filter
+from .policy_imports import (
+    IMPORT_TAG,
+    _approved_content,
+    approved_policy_imports,
+    content_hash,
+    is_policy_import,
+    policy_import_filter,
+)
 from .storage import PUBLIC_KNOWLEDGE_OWNER
 
 
@@ -58,17 +65,16 @@ def personal_source(store, owner, *, space_id="", approved_only=False, catalog_h
     if shared and approved_only:
         raise ValueError("Public knowledge cannot contain restricted imports")
     source_id = "public_documents" if shared else "authorized_imports" if approved_only else "personal_documents"
-    provider = WebKnowledgeProvider()
 
     def authorized(doc):
         if not doc or (space_id and doc.get("space_id") != space_id):
             return False
         if approved_only:
-            grants = provider.approved_imports(owner, model_catalog_hash=catalog_hash)
+            grants = approved_policy_imports(owner, model_catalog_hash=catalog_hash, store=store)
             digest = grants.get(doc.get("doc_id"))
             return bool(catalog_hash and digest and is_policy_import(doc.get("tags"))
                         and _approved_content(doc, digest))
-        return not policy_import_filter(owner)(doc)
+        return not policy_import_filter(owner, store=store)(doc)
 
     def get(doc_id):
         doc = store.get_doc(owner, doc_id)
@@ -76,7 +82,7 @@ def personal_source(store, owner, *, space_id="", approved_only=False, catalog_h
 
     def revision(doc):
         if approved_only:
-            return provider.approved_imports(owner, model_catalog_hash=catalog_hash).get(doc["doc_id"], "")
+            return approved_policy_imports(owner, model_catalog_hash=catalog_hash, store=store).get(doc["doc_id"], "")
         return _revision(doc)
 
     def passage(doc, start):
@@ -204,14 +210,16 @@ def personal_source(store, owner, *, space_id="", approved_only=False, catalog_h
                              if current(hit) else [])
 
 
-def web_source(*, android_api_level=None, cdd_only=False, public_only=False):
+def web_source(*, android_api_level=None, cdd_only=False, public_only=False, allow_partner_docs=False):
     provider = WebKnowledgeProvider()
 
     def permitted(row):
         if not row or row["error"] or row["revision"] != row["current_revision"]:
             return False
         url = urlsplit(row["url"])
-        if url.scheme != "https" or url.hostname == "docs.partner.android.com":
+        if url.scheme != "https":
+            return False
+        if (public_only or not allow_partner_docs) and url.hostname == "docs.partner.android.com":
             return False
         if row["kind"] == "cdd":
             return (url.netloc == "source.android.com"

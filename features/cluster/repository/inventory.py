@@ -287,7 +287,7 @@ class ClusterInventoryRepositoryMixin:
         from foundation.devices.usb_classification import normalize_protocol_state
 
         rows = conn.execute(
-            "SELECT serial, state FROM cluster_worker_devices WHERE worker_id=?",
+            "SELECT serial, state FROM cluster_worker_devices WHERE worker_id=? AND state != 'offline'",
             (worker_id,),
         ).fetchall()
         # 归并业务占用态（available / allocated / busy -> adb），避免任务占机

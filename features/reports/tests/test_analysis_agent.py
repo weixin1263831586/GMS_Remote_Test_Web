@@ -422,6 +422,36 @@ class ReportAnalysisAgentTests(unittest.TestCase):
         self.assertEqual(len(result["analysis_sources"]["host_logs"]), 2)
         self.assertEqual(len(result["analysis_sources"]["device_logs"]), 2)
 
+    def test_xml_parser_and_analyzer_preserve_incomplete_modules_and_reasons(self):
+        from features.reports import ReportAnalyzer, XMLReportParser
+
+        incomplete_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<Result suite_name="GTS" suite_version="14_r3" build_version_release="17" devices="RK3588GMS3,RK3588GMS9">
+  <Build build_version_release="17" suite_version="14_r3" />
+  <Summary pass="0" failed="0" warning="0" modules_done="0" modules_total="1" />
+  <Module name="GtsBetocqAqtTests" abi="arm64-v8a" done="false" pass="0" total_tests="0">
+    <Reason message="ERROR[cause=MobileHarnessException: failed service account authentication]" />
+  </Module>
+</Result>
+"""
+        parsed = XMLReportParser().parse_content(incomplete_xml)
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed.total, 0)
+        self.assertEqual(parsed.modules_done, 0)
+        self.assertEqual(parsed.modules_total, 1)
+        self.assertEqual(len(parsed.module_errors), 1)
+        self.assertEqual(parsed.module_errors[0]["module"], "GtsBetocqAqtTests")
+        self.assertIn("failed service account authentication", parsed.module_errors[0]["reason"])
+
+        with TemporaryDirectory() as tmp:
+            xml_path = Path(tmp) / "test_result.xml"
+            xml_path.write_text(incomplete_xml, encoding="utf-8")
+            analyzed = ReportAnalyzer(temp_dir=tmp).analyze_file(str(xml_path))
+        self.assertIsNotNone(analyzed)
+        self.assertEqual(analyzed["summary"]["modules_done"], 0)
+        self.assertEqual(analyzed["summary"]["modules_total"], 1)
+        self.assertEqual(analyzed["summary"]["module_errors"][0]["module"], "GtsBetocqAqtTests")
+
 
 if __name__ == "__main__":
     unittest.main()

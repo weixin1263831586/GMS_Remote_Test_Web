@@ -6,8 +6,14 @@ from unittest.mock import Mock
 import pytest
 
 from foundation.aoa.profile import AOA_TOUCH_CALIBRATION_VERSION
-from worker import aoa_actions
+from worker import aoa_actions, aoa_usb
 from worker.aoa_usb import bind_usb, find_bound_device
+
+
+@pytest.fixture(autouse=True)
+def _isolate_sysfs_usb(monkeypatch, tmp_path):
+    """Prevent fake-device unit tests from reading live host xHCI sysfs topology."""
+    monkeypatch.setattr(aoa_usb, "_SYSFS_USB_DEVICES", tmp_path)
 
 
 def device(serial="ABC", bus=1, ports=(2, 3), accessory=False):

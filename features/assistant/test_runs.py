@@ -213,9 +213,8 @@ async def _monitor_agent_run(
                 _finish_run_state(session, "done", monitor_token=monitor_token)
             return
     except asyncio.CancelledError:
-        if _monitor_run_is_current(session, monitor_token):
-            _finish_run_state(session, "cancelled", monitor_token=monitor_token)
-            _append_step(session, "Agent 监控已停止", "warning", "用户取消了 Agent 后台监控")
+        # 用户主动取消已由 cancel_agent_session 同步落终态并清理锚点；
+        # 服务重启/关闭触发的 CancelledError 保留持久恢复锚点以便重启后续接监控。
         raise
     except Exception:
         if _monitor_run_is_current(session, monitor_token):

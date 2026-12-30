@@ -72,6 +72,7 @@ def detect_plan_action(text: str) -> str:
 def extract_workflow_entities(message: str) -> dict[str, Any]:
     """从一句话里提取设备/固件/AOA/测试实体，互不污染。"""
     from features.assistant.intent import (
+        _URL_RE,
         _extract_device_ids,
         _extract_module_and_case,
         _extract_retry_count,
@@ -80,10 +81,13 @@ def extract_workflow_entities(message: str) -> dict[str, Any]:
 
     text = message or ""
     aoa_hint = bool(_AOA_HINT_RE.search(text))
+    flash_hint = bool(_FLASH_HINT_RE.search(text))
+    share_id = _extract_share_id(text)
     entities: dict[str, Any] = {
         "device_serials": _extract_device_ids(text),
-        "firmware_share_id": _extract_share_id(text),
+        "firmware_share_id": share_id,
         "firmware_url": "",
+        "flash_requested": bool(flash_hint or share_id),
         "aoa_requested": aoa_hint,
         "aoa_profile": _extract_aoa_profile(text),
         "test_type": _extract_test_type(text),
@@ -95,9 +99,15 @@ def extract_workflow_entities(message: str) -> dict[str, Any]:
         "flash_only": bool(re.search(r"只\s*烧写|仅\s*烧写|不(跑|执行|做)测试", text, re.IGNORECASE)),
         "test_scope_full": bool(_FULL_SCOPE_RE.search(text)),
     }
-    url_match = _SHARE_URL_RE.search(text)
+    url_match = _URL_RE.search(text)
     if url_match:
-        entities["firmware_url"] = url_match.group(0)
+        candidate_url = url_match.group(0).rstrip(".,;)")
+        # 仅平台固件分享链接或烧写语境下的非文档 URL 视作固件来源，
+        # 防止参考文档链接污染 firmware_url 并触发误阻塞。
+        host = (urlparse(candidate_url).hostname or "").lower()
+        is_doc_host = host in {"docs.partner.android.com", "source.android.com", "developer.android.com"}
+        if share_id or (flash_hint and not is_doc_host):
+            entities["firmware_url"] = candidate_url
     module, case = _extract_module_and_case(text)
     entities["test_module"] = module
     entities["test_case"] = case
@@ -142,6 +152,44 @@ def _stated_test_scope(entities: dict[str, Any]) -> str:
     return "full" if entities.get("test_scope_full") else ""
 
 
+def draft_serials(draft: dict[str, Any]) -> list[str]:
+    """Return deduplicated non-empty device serials from a workflow draft."""
+    device = draft.get("device") or {}
+    serial = str(device.get("serial") or "").strip()
+    if "serial" in device and not serial:
+        return []
+    serials = [str(item).strip() for item in (device.get("serials") or []) if str(item).strip()]
+    if not serials and serial:
+        serials = [serial]
+    return list(dict.fromkeys(serials))
+
+
+_draft_serials = draft_serials
+
+
+def firmware_mode(firmware: dict[str, Any] | None) -> str:
+    """Return 'skip' when draft skips flashing, otherwise 'firmware'."""
+    cfg = firmware or {}
+    mode = str(cfg.get("mode") or "").strip().lower()
+    if mode:
+        return mode
+    if str(cfg.get("source") or "").strip().lower() == "skip":
+        return "skip"
+    return "firmware"
+
+
+def workflow_stage_label(draft: dict[str, Any]) -> str:
+    """Return a concise stage sequence label matching the enabled workflow stages."""
+    stages: list[str] = []
+    if firmware_mode(draft.get("firmware")) != "skip":
+        stages.append("烧写")
+    if (draft.get("aoa") or {}).get("mode") == "user_build_recovery":
+        stages.append("AOA")
+    if (draft.get("test") or {}).get("scope") != "skip":
+        stages.append("测试")
+    return " → ".join(stages) or "测试"
+
+
 def freeze_user_constraints(
     entities: dict[str, Any], previous: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -156,10 +204,18 @@ def freeze_user_constraints(
     update_draft 的规则级约束重置（constraint resets）处理，撤回后
     版本号仍然递增，保留变更历史供审计。
     """
-    serials = [str(item) for item in entities.get("device_serials") or []]
+    serials = list(dict.fromkeys(
+        str(item).strip() for item in (entities.get("device_serials") or []) if str(item).strip()
+    ))
     stated: dict[str, Any] = {
         "device_serial": serials[0] if serials else "",
+        "device_serials": serials,
         "firmware_share_id": str(entities.get("firmware_share_id") or ""),
+        "flash_requested": bool(
+            entities.get("flash_requested")
+            or entities.get("firmware_share_id")
+            or entities.get("flash_only")
+        ),
         "aoa_profile": str(entities.get("aoa_profile") or ""),
         "aoa_requested": bool(entities.get("aoa_requested")),
         "test_type": str(entities.get("test_type") or "").upper(),
@@ -171,11 +227,11 @@ def freeze_user_constraints(
     }
     constraints = {
         key: value for key, value in (previous or {}).items()
-        if key != "version" and value not in ("", False)
+        if key != "version" and value not in ("", False, [])
     }
     constraints.update({
         key: value for key, value in stated.items()
-        if value not in ("", False)
+        if value not in ("", False, [])
     })
     constraints["version"] = int((previous or {}).get("version") or 0) + 1
     return constraints
@@ -193,14 +249,20 @@ def constraint_conflicts(
     """
     draft = build_workflow_draft(entities)
     conflicts: list[str] = []
-    serial = str((draft.get("device") or {}).get("serial") or "")
-    stated_serial = str(constraints.get("device_serial") or "")
-    if stated_serial and serial != stated_serial:
-        conflicts.append(f"设备 {stated_serial}（不得自动替换或遗漏）")
+    draft_serials = _draft_serials(draft)
+    stated_serials = [
+        str(item).strip() for item in (constraints.get("device_serials") or []) if str(item).strip()
+    ]
+    if not stated_serials and constraints.get("device_serial"):
+        stated_serials = [str(constraints["device_serial"]).strip()]
+    if stated_serials and draft_serials != stated_serials:
+        conflicts.append(f"设备 {', '.join(stated_serials)}（不得自动替换或遗漏）")
     share_id = str((draft.get("firmware") or {}).get("share_id") or "")
     stated_share = str(constraints.get("firmware_share_id") or "")
     if stated_share and share_id != stated_share:
         conflicts.append(f"固件分享 {stated_share}（不得换成其他来源或遗漏）")
+    if constraints.get("flash_requested") and firmware_mode(draft.get("firmware")) == "skip":
+        conflicts.append("用户明确要求烧写固件（不得静默跳过烧写）")
     aoa = draft.get("aoa") or {}
     stated_profile = str(constraints.get("aoa_profile") or "")
     if stated_profile and str(aoa.get("profile") or "") != stated_profile:
@@ -238,7 +300,9 @@ def build_workflow_draft(
 ) -> dict[str, Any]:
     """把实体装配成带阻塞位的草案；worker_id 留待全局库存解析。"""
     workspace = workspace or {}
-    serials = [str(item) for item in entities.get("device_serials") or []]
+    serials = list(dict.fromkeys(
+        str(item).strip() for item in (entities.get("device_serials") or []) if str(item).strip()
+    ))
     test_type = str(entities.get("test_type") or "").upper()
     flash_only = bool(entities.get("flash_only"))
     share_id = str(entities.get("firmware_share_id") or "")
@@ -248,6 +312,15 @@ def build_workflow_draft(
     if not share_id and url:
         match = _SHARE_ID_RE.search(urlparse(url).path or "")
         share_id = match.group(1) if match else ""
+    flash_requested = (
+        bool(entities.get("flash_requested") or flash_only or share_id or url)
+        and not bool(entities.get("flash_skip"))
+    )
+    firmware_block = (
+        {"mode": "firmware", "source": "firmware_share", "share_id": share_id, "url": url}
+        if flash_requested
+        else {"mode": "skip", "source": "skip", "share_id": "", "url": ""}
+    )
     return {
         "intent": _WORKFLOW_INTENT,
         "device": {
@@ -255,11 +328,7 @@ def build_workflow_draft(
             "serials": serials,
             "worker_id": None,
         },
-        "firmware": {
-            "source": "firmware_share",
-            "share_id": share_id,
-            "url": url,
-        },
+        "firmware": firmware_block,
         "aoa": {
             # 用户提到 AOA 即启用恢复：缺配置名时由 draft_blocks 显式阻塞，
             # 绝不静默降级成 off（静默关闭会直接违背原始指令）。
@@ -356,14 +425,14 @@ def update_draft(draft: dict[str, Any], message: str) -> tuple[dict[str, Any], l
 
 def _entities_from_draft(draft: dict[str, Any]) -> dict[str, Any]:
     """从草案反向读出实体视图，供约束同步使用。"""
-    device = draft.get("device") or {}
     firmware = draft.get("firmware") or {}
     aoa = draft.get("aoa") or {}
     test = draft.get("test") or {}
-    serial = str(device.get("serial") or "")
+    serials = _draft_serials(draft)
     return {
-        "device_serials": [serial] if serial else [],
+        "device_serials": serials,
         "firmware_share_id": str(firmware.get("share_id") or ""),
+        "flash_requested": firmware_mode(firmware) != "skip",
         "aoa_profile": str(aoa.get("profile") or ""),
         "aoa_requested": aoa.get("mode") == "user_build_recovery",
         "test_type": str(test.get("type") or ""),
@@ -379,25 +448,25 @@ def _entities_from_draft(draft: dict[str, Any]) -> dict[str, Any]:
 def draft_blocks(draft: dict[str, Any]) -> list[dict[str, Any]]:
     """结构性缺失即阻塞：序列号、固件来源、AOA 配置名。"""
     blocks: list[dict[str, Any]] = []
-    device = draft.get("device") or {}
-    if not str(device.get("serial") or ""):
+    if not _draft_serials(draft):
         blocks.append({
             "stage": "device",
             "reason": "未识别到设备序列号。请用「设备 <序列号>」明确指定，系统不会自动替换成其他设备。",
         })
     firmware = draft.get("firmware") or {}
-    if not str(firmware.get("share_id") or "") and not str(firmware.get("url") or ""):
-        blocks.append({
-            "stage": "firmware",
-            "reason": "未识别到固件来源。请提供固件分享链接（/api/firmware-shares/<id>/download）。",
-        })
-    elif not str(firmware.get("share_id") or "") and str(firmware.get("url") or ""):
-        # 非 平台分享 链接的固件 URL 无法暂存与校验，明确拒绝而非静默通过预检。
-        blocks.append({
-            "stage": "firmware",
-            "reason": "固件来源必须是平台固件分享链接（/api/firmware-shares/<id>/download）；"
-                      "外部 URL 无法暂存与校验，请先在固件分享页上传。",
-        })
+    if firmware_mode(firmware) != "skip":
+        if not str(firmware.get("share_id") or "") and not str(firmware.get("url") or ""):
+            blocks.append({
+                "stage": "firmware",
+                "reason": "未识别到固件来源。请提供固件分享链接（/api/firmware-shares/<id>/download）。",
+            })
+        elif not str(firmware.get("share_id") or "") and str(firmware.get("url") or ""):
+            # 非 平台分享 链接的固件 URL 无法暂存与校验，明确拒绝而非静默通过预检。
+            blocks.append({
+                "stage": "firmware",
+                "reason": "固件来源必须是平台固件分享链接（/api/firmware-shares/<id>/download）；"
+                          "外部 URL 无法暂存与校验，请先在固件分享页上传。",
+            })
     aoa = draft.get("aoa") or {}
     if aoa.get("mode") == "user_build_recovery" and not str(aoa.get("profile") or ""):
         blocks.append({
@@ -420,11 +489,17 @@ def summarize_draft(draft: dict[str, Any], preflight: dict[str, Any] | None = No
     firmware = draft.get("firmware") or {}
     aoa = draft.get("aoa") or {}
     test = draft.get("test") or {}
+    serials = _draft_serials(draft)
+    firmware_label = (
+        "skip（不烧写）"
+        if firmware_mode(firmware) == "skip"
+        else f"firmware_share {firmware.get('share_id') or '未识别（阻塞）'}"
+    )
     lines = [
         f"已解析为多阶段工作流（计划 v{draft.get('plan_version', 1)}）：",
         f"- Worker: {device.get('worker_id') or '待全局设备库存解析'}",
-        f"- 设备: {device.get('serial') or '未识别（阻塞）'}",
-        f"- 固件: firmware_share {firmware.get('share_id') or '未识别（阻塞）'}",
+        f"- 设备: {', '.join(serials) if serials else '未识别（阻塞）'}",
+        f"- 固件: {firmware_label}",
         f"- AOA: {aoa.get('mode') or 'off'}" + (f" / {aoa.get('profile')}" if aoa.get("profile") else ""),
         f"- 测试: {test.get('type') or '未指定'} / 范围 {test.get('scope') or 'full'}",
     ]
@@ -472,10 +547,11 @@ def preflight_draft(
     aoa = draft.get("aoa") or {}
     test = draft.get("test") or {}
 
-    # 1. 固件来源：只认平台固件分享（受控来源）；URL-only 一律不可预检，
-    # 与 draft_blocks 同一语义（外部 URL 无法暂存与校验）。
+    # 1. 固件来源：skip 时跳过烧写；否则只认平台固件分享（受控来源）。
     share_id = str(firmware.get("share_id") or "")
-    if share_id and share_lookup:
+    if firmware_mode(firmware) == "skip":
+        checks.append({"stage": "firmware", "ok": True, "detail": "本次不烧写固件（skip）"})
+    elif share_id and share_lookup:
         record = share_lookup(share_id) or {}
         if record.get("ok"):
             checks.append({"stage": "firmware", "ok": True, "detail": record.get("detail", "分享有效")})
@@ -497,21 +573,36 @@ def preflight_draft(
     else:
         checks.append({"stage": "firmware", "ok": True, "detail": "待执行时暂存"})
 
-    # 2. 设备定位（跨 Worker，仅确认存在与占用，不替换设备）
-    serial = str(device.get("serial") or "")
-    if serial and device_lookup:
-        info = device_lookup(serial, device.get("worker_id")) or {}
-        if info.get("ok"):
-            resolved_worker = str(info.get("worker_id") or "")
-            if resolved_worker:
-                draft["device"]["worker_id"] = resolved_worker
-            checks.append({"stage": "device", "ok": True, "detail": info.get("detail", "设备已定位")})
+    # 2. 设备定位（跨 Worker，支持多台设备且必须位于同一 Worker）
+    serials = _draft_serials(draft)
+    if serials and device_lookup:
+        resolved_workers: list[str] = []
+        details: list[str] = []
+        device_errors: list[str] = []
+        requested_worker = device.get("worker_id")
+        for serial in serials:
+            info = device_lookup(serial, requested_worker) or {}
+            if info.get("ok"):
+                resolved_worker = str(info.get("worker_id") or "")
+                if resolved_worker:
+                    resolved_workers.append(resolved_worker)
+                details.append(f"{serial}: {info.get('detail', '设备已定位')}")
+            else:
+                device_errors.append(info.get("reason") or f"设备 {serial} 未在集群中定位到")
+        unique_workers = list(dict.fromkeys(w for w in resolved_workers if w))
+        if not device_errors and len(unique_workers) > 1:
+            device_errors.append(
+                f"所选多台设备分布在不同 Worker（{', '.join(unique_workers)}），"
+                "同一自动化任务要求所有设备位于同一 Worker"
+            )
+        if len(unique_workers) == 1:
+            draft["device"]["worker_id"] = unique_workers[0]
+        if not device_errors:
+            detail_text = details[0].split(": ", 1)[1] if len(serials) == 1 else "；".join(details)
+            checks.append({"stage": "device", "ok": True, "detail": detail_text})
         else:
-            checks.append({
-                "stage": "device", "ok": False,
-                "reason": info.get("reason") or f"设备 {serial} 未在集群中定位到",
-            })
-    elif not serial:
+            checks.append({"stage": "device", "ok": False, "reason": "；".join(device_errors)})
+    elif not serials:
         checks.append({"stage": "device", "ok": False, "reason": "未指定设备序列号"})
     else:
         checks.append({"stage": "device", "ok": True, "detail": "待执行时定位"})

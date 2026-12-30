@@ -931,3 +931,60 @@ def test_identical_attachments_of_two_accounts_do_not_share_access(personal_clie
         assert payload[:4] not in response.content
         assert "etag" not in response.headers and "content-range" not in response.headers
     assert len(created) == 1 and _released(created) == []
+
+
+def test_public_knowledge_semantic_index_and_tags_aggregation(personal_client, monkeypatch):
+    from features.knowledge.storage import PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE
+
+    client, store, _ = personal_client
+    store.ensure_default_spaces(PUBLIC_KNOWLEDGE_OWNER)
+    store.create_doc(
+        "owner", space_id=store.default_space_id("owner", "gms"),
+        title="private tagged", content_md="body", tags=["shared-tag", "private-only"],
+    )
+    store.create_doc(
+        PUBLIC_KNOWLEDGE_OWNER, space_id=PUBLIC_KNOWLEDGE_SPACE,
+        title="public tagged", content_md="public body", tags=["shared-tag", "public-only"],
+    )
+
+    all_tags = client.get("/api/knowledge/tags")
+    assert all_tags.status_code == 200
+    counts = {row["tag"]: row["count"] for row in all_tags.json()["data"]["tags"]}
+    assert counts == {"shared-tag": 2, "private-only": 1, "public-only": 1}
+
+    pub_tags = client.get("/api/knowledge/tags", params={"space_id": PUBLIC_KNOWLEDGE_SPACE})
+    assert pub_tags.status_code == 200
+    assert {row["tag"]: row["count"] for row in pub_tags.json()["data"]["tags"]} == {
+        "shared-tag": 1, "public-only": 1,
+    }
+
+    seen_owners = []
+
+    class FakeSemantic:
+        def __init__(self, _store, owner):
+            self.owner = owner
+
+        def status(self):
+            seen_owners.append(("status", self.owner))
+            return {"status": "ready", "indexed": 1, "total": 1, "coverage_complete": True}
+
+        def sync(self, batch_size=128):
+            seen_owners.append(("sync", self.owner, batch_size))
+            return {"status": "ready", "indexed": 1, "total": 1, "coverage_complete": True}
+
+    monkeypatch.setattr(api, "PersonalSemantic", FakeSemantic)
+    monkeypatch.setattr(api, "embedding_configuration_issue", lambda _source: None)
+
+    assert client.get("/api/knowledge/semantic-index", params={"space_id": PUBLIC_KNOWLEDGE_SPACE}).status_code == 200
+    assert client.get(
+        "/api/knowledge/semantic-index",
+        params={"space_id": PUBLIC_KNOWLEDGE_SPACE, "kind": "understanding", "approved_only": "true"},
+    ).status_code == 422
+    assert client.post("/api/knowledge/semantic-index", params={"space_id": PUBLIC_KNOWLEDGE_SPACE}).status_code == 403
+    assert client.post(
+        "/api/knowledge/semantic-index",
+        params={"space_id": PUBLIC_KNOWLEDGE_SPACE},
+        headers={"X-Role": "admin"},
+    ).status_code == 200
+    assert ("status", PUBLIC_KNOWLEDGE_OWNER) in seen_owners
+    assert ("sync", PUBLIC_KNOWLEDGE_OWNER, 128) in seen_owners

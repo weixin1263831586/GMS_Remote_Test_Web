@@ -466,10 +466,17 @@ def prepare_local_firmware_recovery(request: Request, client_id: str, devices: l
     return _prepare_local_firmware_recovery(request, client_id, devices, profile_id, boot_wait_seconds=boot_wait_seconds, source_id=source_id)
 
 
-def run_local_firmware_recovery(prepared: PreparedFirmwareRecovery, on_event: Callable[[dict[str, Any]], None] | None = None) -> Awaitable[FirmwareRecoveryResult]:
+def run_local_firmware_recovery(
+    prepared: PreparedFirmwareRecovery,
+    on_event: Callable[[dict[str, Any]], None] | None = None,
+    *,
+    target_devices: list[str] | None = None,
+) -> Awaitable[FirmwareRecoveryResult]:
     """Run a burn+AOA continuation via the registered cluster boundary."""
     if _run_local_firmware_recovery is None:
         raise RuntimeError("local firmware recovery is not configured")
+    if target_devices is not None:
+        return _run_local_firmware_recovery(prepared, on_event=on_event, target_devices=target_devices)
     return _run_local_firmware_recovery(prepared, on_event=on_event)
 
 
@@ -480,10 +487,16 @@ def validate_local_firmware_recovery(prepared: PreparedFirmwareRecovery | None) 
     return _validate_local_firmware_recovery(prepared)
 
 
-def release_local_firmware_recovery(prepared: PreparedFirmwareRecovery | None) -> None:
+def release_local_firmware_recovery(
+    prepared: PreparedFirmwareRecovery | None,
+    *,
+    exclude_devices: set[str] | None = None,
+) -> None:
     """Release a finished recovery via the registered cluster boundary."""
     if _release_local_firmware_recovery is None:
         raise RuntimeError("local firmware recovery is not configured")
+    if exclude_devices:
+        return _release_local_firmware_recovery(prepared, exclude_devices=exclude_devices)
     return _release_local_firmware_recovery(prepared)
 
 

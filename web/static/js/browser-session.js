@@ -365,6 +365,7 @@
             || (structured !== result ? structured : {});
         error.elevationRequired = response.status === 403
             && (detail?.elevation_required === true || error.details?.elevation_required === true);
+        error.actionLabel = detail?.action_label || error.details?.action_label || '';
         error.requestId = response.headers.get('X-Request-ID') || '';
         error.traceId = response.headers.get('X-Trace-ID') || '';
         return error;
@@ -391,12 +392,45 @@
             requireActiveRequest(signal);
             return granted;
         },
+        async handleElevationChallenge(error, {
+            elevation,
+            elevationLabel,
+            autoElevate = true,
+            retried = false,
+            background = false,
+            shouldRetry,
+            signal,
+            throwOnCancel = false,
+        } = {}) {
+            const owner = parent || window;
+            const shouldAutoElevate = autoElevate !== false && elevation !== false && !retried && !background;
+            if (!error?.elevationRequired || !shouldAutoElevate || typeof owner.requestElevatedAccess !== 'function') {
+                return false;
+            }
+            if (shouldRetry?.() === false) {
+                if (throwOnCancel) throw new DOMException('原操作已取消', 'AbortError');
+                return false;
+            }
+            const label = (typeof elevationLabel === 'string' && elevationLabel.trim())
+                || (typeof elevation === 'string' && elevation.trim())
+                || error.actionLabel
+                || '需要管理员权限执行此操作';
+            const granted = await window.GmsApi.requestElevation(label, signal);
+            if (granted && shouldRetry?.() === false) {
+                if (throwOnCancel) throw new DOMException('原操作已取消', 'AbortError');
+                return false;
+            }
+            if (!granted) {
+                error.elevationDeclined = true;
+            }
+            return Boolean(granted);
+        },
         isTemporarilyUnavailable(error) {
             return error?.name === 'TimeoutError' || error?.network
                 || ['DEPENDENCY_UNAVAILABLE', 'DEPENDENCY_TIMEOUT', 'UPSTREAM_FAILURE'].includes(error?.code);
         },
         // Page-scoped reads die on the next page switch instead of landing in a page already left; callers that must outlive a switch (identity, elevation) keep document scope by omitting `page`.
-        async requestJson(url, {timeoutMs, requireSuccess = false, elevation, shouldRetry, preserveUnauthorizedMessage = false, page, view, transport = window.GmsApi.requestRaw, ...init} = {}) {
+        async requestJson(url, {timeoutMs, requireSuccess = false, elevation, autoElevate = true, _elevationRetried = false, shouldRetry, preserveUnauthorizedMessage = false, page, view, transport = window.GmsApi.requestRaw, ...init} = {}) {
             if (page !== undefined) {
                 const lifecycle = window.GmsPageLifecycle;
                 const scopeSignal = view !== undefined && typeof lifecycle?.viewSignalFor === 'function'
@@ -423,17 +457,17 @@
             requireActiveRequest(init.signal);
             if (!response.ok || result?.success === false || (requireSuccess && result?.success !== true)) {
                 const error = responseError(response, result, 'HTTP ' + response.status);
-                const elevationOwner = parent || window;
-                if (error.elevationRequired && elevation && typeof elevationOwner.requestElevatedAccess === 'function') {
-                    if (shouldRetry?.() === false) {
-                        throw new DOMException('原操作已取消', 'AbortError');
-                    }
-                    const granted = await window.GmsApi.requestElevation(elevation, init.signal);
-                    if (granted && shouldRetry?.() === false) {
-                        throw new DOMException('原操作已取消', 'AbortError');
-                    }
-                    if (granted) return window.GmsApi.requestJson(url, {...init, requireSuccess, preserveUnauthorizedMessage, transport});
-                    error.elevationDeclined = true;
+                const retryAfterElevation = await window.GmsApi.handleElevationChallenge(error, {
+                    elevation,
+                    autoElevate,
+                    retried: _elevationRetried,
+                    background: Boolean(init.background),
+                    shouldRetry,
+                    signal: init.signal,
+                    throwOnCancel: true,
+                });
+                if (retryAfterElevation) {
+                    return window.GmsApi.requestJson(url, {...init, requireSuccess, preserveUnauthorizedMessage, transport, autoElevate: false, _elevationRetried: true});
                 }
                 if (response.status === 401 && !result?.need_password && !preserveUnauthorizedMessage) {
                     error.message = '登录状态已失效，请刷新后重新登录';

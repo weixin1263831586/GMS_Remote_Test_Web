@@ -6,6 +6,28 @@
 .tech-dialog--firmware-share-password #firmware-share-password-host {  color: var(--primary-light); }
 .tech-dialog--device-group .group-picklist { grid-column: 1 / -1; width: 100%; min-width: 0; max-height: 240px; overflow-y: auto; box-sizing: border-box; padding: var(--ui-spacing-md); background: var(--tech-input); border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); }
 .tech-dialog--device-aoa select.ui-control { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.tech-dialog--device-aoa .device-aoa-target-row { align-items: center; }
+.tech-dialog--device-aoa .device-aoa-target-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-spacing-sm); flex-wrap: wrap; min-width: 0; width: 100%; }
+.tech-dialog--device-aoa .device-aoa-target-box { grid-column: 1 / -1; width: 100%; min-width: 0; box-sizing: border-box; padding: var(--ui-spacing-sm); background: var(--tech-input); border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); }
+.tech-dialog--device-aoa .device-aoa-target-summary { font-size: var(--ui-type-size-compact); color: var(--text-secondary); }
+.tech-dialog--device-aoa .device-aoa-target-actions { display: flex; align-items: center; gap: var(--ui-spacing-xs); margin-left: auto; }
+.tech-dialog--device-aoa .device-aoa-picklist { max-height: 210px; overflow-y: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ui-spacing-xs); padding-right: 2px; }
+.tech-dialog--device-aoa .device-aoa-pick-item { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-xs); background: var(--tech-panel); cursor: pointer; font-size: var(--ui-type-size-small); color: var(--text-primary); min-width: 0; }
+.tech-dialog--device-aoa .device-aoa-pick-item:hover { border-color: var(--primary-color); background: var(--ui-nav-selected-bg); }
+.tech-dialog--device-aoa .device-aoa-pick-item:has(input:checked) { border-color: var(--primary-color); background: var(--ui-nav-selected-bg); }
+.tech-dialog--device-aoa .device-aoa-pick-item.is-disabled { opacity: 0.6; cursor: not-allowed; }
+.tech-dialog--device-aoa .device-aoa-pick-item.is-disabled:hover { border-color: var(--tech-edge-soft); background: var(--tech-panel); }
+.tech-dialog--device-aoa .device-aoa-pick-item input[type="checkbox"] { flex: none; margin: 0; }
+.tech-dialog--device-aoa .device-aoa-pick-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tech-dialog--device-aoa .device-aoa-pick-status { flex: none; max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ui-type-size-compact); color: var(--text-secondary); }
+.tech-dialog--device-aoa .device-aoa-pick-status.is-running { color: var(--primary-light); }
+.tech-dialog--device-aoa .device-aoa-pick-empty { padding: 8px 4px; font-size: var(--ui-type-size-compact); color: var(--text-secondary); }
+@media (max-width: 680px) {
+  .tech-dialog--device-aoa .device-aoa-picklist { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 440px) {
+  .tech-dialog--device-aoa .device-aoa-picklist { grid-template-columns: minmax(0, 1fr); }
+}
 /* Account choices first; keep help below as a quiet two-line note, not warning cards. */
 .tech-dialog--client-account-switch .client-account-switch-help {
   display: grid; gap: var(--ui-spacing-xs); margin-top: var(--ui-form-note-gap); padding-top: 10px;

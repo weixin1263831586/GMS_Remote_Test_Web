@@ -61,6 +61,109 @@ def require_worker_session(worker_id: str, session_id: str = '', generation: int
     _require_worker_session(worker_id, session_id, generation)
 
 
+def get_worker_snapshot(worker_id: str) -> dict[str, Any] | None:
+    """Return a read-only summary dict of one registered Worker."""
+    if not worker_id:
+        return None
+    worker = get_cluster_service().repository.get_worker(worker_id)
+    if not worker:
+        return None
+    return {
+        "id": worker.get("id"),
+        "status": worker.get("status"),
+        "disk_free_gb": worker.get("disk_free_gb"),
+        "disk_percent": worker.get("disk_percent"),
+        "running_jobs": worker.get("running_jobs"),
+    }
+
+
+async def run_host_preflight(
+    worker_id: str,
+    payload: dict[str, Any],
+    *,
+    actor_id: str = "",
+    timeout: float = 12,
+) -> dict[str, Any]:
+    """Execute read-only host/suite/device preflight probe on any local or remote Worker."""
+    return await run_worker_command(
+        worker_id, "host_preflight", payload, timeout=timeout, actor_id=actor_id
+    )
+
+
+def read_job_live_progress(
+    job_id: str,
+    *,
+    owner_id: str = "",
+    is_admin: bool = False,
+    limit: int = 40,
+) -> dict[str, Any]:
+    """Return redacted recent live log lines for an owner-accessible Cluster job."""
+    if not job_id:
+        return {"total_lines": 0, "recent_lines": []}
+    repo = get_cluster_service().repository
+    job = repo.get_job(job_id)
+    if not job:
+        return {"total_lines": 0, "recent_lines": []}
+    job_owner = str(job.get("owner_id") or "")
+    if not is_admin and (not owner_id or job_owner != owner_id):
+        return {"total_lines": 0, "recent_lines": []}
+    from foundation.security.redaction import redact_sensitive_text
+
+    total, rows = repo.test_log_snapshot(job_id, limit=max(1, min(int(limit), 100)), tail=True)
+    lines = [
+        redact_sensitive_text(str(item.get("message") or "").strip())[:280]
+        for item in rows
+        if str(item.get("message") or "").strip()
+    ]
+    return {"total_lines": total, "recent_lines": lines}
+
+
+def read_job_log_tail(
+    job_id: str,
+    filename: str = "stdout.log",
+    *,
+    owner_id: str = "",
+    is_admin: bool = False,
+    max_bytes: int = 8192,
+) -> str:
+    """Read a bounded, redacted tail of one owner-accessible Cluster job log."""
+    if filename not in {"stdout.log", "stderr.log"} or not job_id:
+        return ""
+    repo = get_cluster_service().repository
+    job = repo.get_job(job_id)
+    if not job:
+        return ""
+    job_owner = str(job.get("owner_id") or "")
+    if not is_admin and (not owner_id or job_owner != owner_id):
+        return ""
+    artifacts = [
+        item for item in repo.list_artifacts(job_id)
+        if item.get("filename") == filename and item.get("relative_path")
+    ]
+    if not artifacts:
+        return ""
+    from foundation.security.redaction import redact_sensitive_text
+    from foundation.storage.file_safety import open_regular_file
+
+    from .artifacts_api import _artifact_root
+
+    root = _artifact_root().resolve()
+    artifact = artifacts[-1]
+    path = (root / str(artifact["relative_path"])).resolve()
+    if not path.is_relative_to(root):
+        return ""
+    bounded = max(256, min(int(max_bytes), 32768))
+    try:
+        with open_regular_file(path) as handle:
+            handle.seek(0, 2)
+            size = handle.tell()
+            handle.seek(max(0, size - bounded))
+            raw = handle.read(bounded)
+    except OSError:
+        return ""
+    return redact_sensitive_text(raw.decode("utf-8", errors="replace"))
+
+
 def _port_aoa_playback_control(
     control_id: str, worker_id: str, owner_id: str, actor_id: str, action: str,
 ) -> Awaitable[dict[str, Any]]:

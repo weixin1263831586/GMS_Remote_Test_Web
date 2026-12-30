@@ -8,8 +8,26 @@ import re
 import sqlite3
 from pathlib import Path
 
+from .external import web_sources as _web_sources
 from .external.web_sources import WebKnowledgeProvider
 from .storage import POLICY_IMPORT_SOURCE, POLICY_IMPORT_TAG, KnowledgeStore
+
+
+_legacy_provider_cache: tuple[Path, WebKnowledgeProvider] | None = None
+
+
+def _legacy_web_provider() -> WebKnowledgeProvider | None:
+    """Return a cached legacy WebKnowledgeProvider only when the legacy DB file exists."""
+    global _legacy_provider_cache
+    path = _web_sources.index_path()
+    if not path.is_file():
+        return None
+    cached = _legacy_provider_cache
+    if cached is not None and cached[0] == path:
+        return cached[1]
+    instance = WebKnowledgeProvider(path)
+    _legacy_provider_cache = (path, instance)
+    return instance
 
 
 IMPORT_TAG = POLICY_IMPORT_TAG
@@ -36,9 +54,37 @@ def is_policy_import(tags):
     return IMPORT_TAG in {str(part).strip() for part in parts}
 
 
-def policy_import_filter(owner_id):
+def registered_policy_imports(owner_id, *, provider=None, store=None):
+    if provider is not None:
+        return provider.registered_imports(owner_id)
+    ids = set((store or KnowledgeStore()).registered_import_grants(owner_id))
+    # Preserve read compatibility for pre-migration grants still stored in web_documents.sqlite3.
+    try:
+        legacy = _legacy_web_provider()
+        if legacy is not None:
+            ids.update(legacy.registered_imports(owner_id))
+    except (OSError, sqlite3.Error, ValueError, TypeError):
+        pass
+    return ids
+
+
+def approved_policy_imports(owner_id, *, model_catalog_hash=None, provider=None, store=None):
+    if provider is not None:
+        return provider.approved_imports(owner_id, model_catalog_hash=model_catalog_hash)
+    grants = {}
+    try:
+        legacy = _legacy_web_provider()
+        if legacy is not None:
+            grants.update(legacy.approved_imports(owner_id, model_catalog_hash=model_catalog_hash))
+    except (OSError, sqlite3.Error, ValueError, TypeError):
+        pass
+    grants.update((store or KnowledgeStore()).approved_import_grants(owner_id, model_catalog_hash=model_catalog_hash))
+    return grants
+
+
+def policy_import_filter(owner_id, *, store=None):
     """Exclude restricted documents from general-purpose model prompts."""
-    protected_ids = WebKnowledgeProvider().registered_imports(owner_id)
+    protected_ids = registered_policy_imports(owner_id, store=store)
 
     def excluded(doc):
         return (doc.get('source') == POLICY_IMPORT_SOURCE
@@ -48,16 +94,22 @@ def policy_import_filter(owner_id):
     return excluded
 
 
-def approve_policy_import(owner_id, doc, *, model_catalog_hash=None, provider=None):
+def approve_policy_import(owner_id, doc, *, model_catalog_hash=None, provider=None, store=None):
     if not doc.get('doc_id') or Path(str(doc.get('source_file') or '')).suffix.lower() not in IMPORT_SUFFIXES:
         raise ValueError('Only PDF/HTML imports can be approved')
-    (provider or WebKnowledgeProvider()).approve_import(
-        owner_id, doc['doc_id'], content_hash(doc), model_catalog_hash=model_catalog_hash,
+    digest = content_hash(doc)
+    if provider is not None:
+        provider.approve_import(owner_id, doc['doc_id'], digest, model_catalog_hash=model_catalog_hash)
+        return
+    (store or KnowledgeStore()).approve_import_grant(
+        owner_id, doc['doc_id'], digest, model_catalog_hash=model_catalog_hash,
     )
 
 
 def recall_owner_policy_imports(owner_id, query, *, model_catalog_hash=None, provider=None, store=None):
-    grants = (provider or WebKnowledgeProvider()).approved_imports(owner_id, model_catalog_hash=model_catalog_hash)
+    grants = approved_policy_imports(
+        owner_id, model_catalog_hash=model_catalog_hash, provider=provider, store=store,
+    )
     if not grants:
         return None
     terms = [term.casefold() for term in re.findall(r'[\w.-]{3,}', query)[:24]]
@@ -97,9 +149,9 @@ def recall_owner_policy_imports(owner_id, query, *, model_catalog_hash=None, pro
             'items': items, 'reason': 'Owner-approved document revision; original authority and applicability unverified'}
 
 
-def owner_policy_imports_current(owner_id, items, model_catalog_hash):
-    grants = WebKnowledgeProvider().approved_imports(owner_id, model_catalog_hash=model_catalog_hash)
-    store = KnowledgeStore()
+def owner_policy_imports_current(owner_id, items, model_catalog_hash, *, store=None):
+    store = store or KnowledgeStore()
+    grants = approved_policy_imports(owner_id, model_catalog_hash=model_catalog_hash, store=store)
     try:
         for item in items:
             _, _, doc_id, _ = item['reference'].split(':')

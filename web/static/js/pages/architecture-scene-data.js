@@ -582,9 +582,9 @@ window.ArchitectureSceneData = Object.freeze({
    ['M1072 242 V310','report','收敛结论通知',1072,276,{segment:0,side:'right'}]],
   legend:[['access','向导与触发'],['control','固定状态机'],['worker','构建与 ATS'],['channel','准备与烧写'],['resource','独立收敛引擎'],['external','三路通知回写']],
   boundary:[
-   '自动工坊由三步向导驱动固定阶段状态机（非可视化 DAG）；定时仅支持 PlanSchedule（manual / interval / daily / weekly，不支持 Cron 表达式）；构建产物经 SFTP/HTTP 暂存于 Controller 本地 artifact-stage（非 CAS）。',
-   '标准 ATS 内置有界自动 RetryPolicy（0-5 次跳过编译烧写）且 analyzing 仅调用 /api/reports/analyze；基线 Diff 零回归门禁与外部 Agent 唤醒属于独立 Convergence 引擎。',
-   '通知器（notifier.py）支持邮件摘要 + Gerrit Verified +1/-1 + Redmine 仅追加 notes 备注（不改工单状态）。'],
+   '三步向导驱动固定阶段状态机（非可视化 DAG）；定时仅支持 PlanSchedule（manual / interval / daily / weekly，无 Cron），构建产物暂存于本地 artifact-stage（非 CAS）。',
+   '标准 ATS 内置 0-5 次有界 RetryPolicy，analyzing 仅调 /api/reports/analyze；基线 Diff 零回归门禁归独立 Convergence 引擎。',
+   'notifier.py 支持邮件摘要、Gerrit Verified +1/-1，以及 Redmine 仅追加 notes 备注（不改工单状态）。'],
   cards:[
    ['固定状态机流水线','access',[
     ['01 向导/计划','三步向导配置，支持日/周/间隔定时与 Gerrit 触发'],
@@ -650,23 +650,23 @@ window.ArchitectureSceneData = Object.freeze({
    ['M1072 242 V310','report','只读结论输出',1072,276,{segment:0,side:'right'}]],
   legend:[['access','监控与背景知识'],['control','网关与落库层'],['worker','Redmine 后台 Worker'],['channel','预检与门禁复核'],['resource','读时投影视图'],['external','只读结论边界']],
   boundary:[
-   'DiagnosisReadModel（foundation/diagnosis/read_model.py）是纯函数、serve-time 读时投影，绝不落库；落库对象为 Redmine IssueResult（独立后台分析 Worker + per-owner AI Execution Ledger）与 Controller 侧测试报告诊断收据。',
-   '按 run_id 异步追踪；监控恢复复用原任务步骤，查询完成不等于分析完成；Wiki / CDD 仅作 background，owner 授权 PDF / HTML 不进入公共索引。',
-   '诊断链路严格只读，仅产出固定七节 DiagnosisReadModel 与 suggested_reply（结论与建议（非执行）），不自动提单、不推送 Gerrit、不触发复测，设备操作须另行授权。'],
+   'DiagnosisReadModel 为纯函数 serve-time 读时投影（绝不落库）；落库对象为 Redmine IssueResult（后台 Worker + AI Execution Ledger）与报告诊断收据。',
+   '按 run_id 异步追踪，查询完成不等于分析完成；Wiki / CDD 仅作 background，owner 授权 PDF / HTML 不进入公共索引。',
+   '链路严格只读，仅输出七节 DiagnosisReadModel 与 suggested_reply（结论与建议（非执行））；设备操作须另行授权。'],
   cards:[
    ['异步诊断与双生产路径','access',[
     ['01 异步追踪','按 run_id 发起与轮询，监控恢复复用原任务步骤'],
-    ['02 双生产方','Redmine 独立后台 Worker（非设备执行 Worker）+ 报告诊断收据'],
-    ['03 门禁落库','Version Match + Evidence Gate + Claim Review 后落库原始结果'],
-    ['04 读时投影','消费时纯函数实时投影（serve-time、不落库）为七节 DiagnosisReadModel']]],
+    ['02 双生产方','Redmine 后台 Worker（非设备 Worker）+ 报告收据'],
+    ['03 门禁落库','经 Version Match / Evidence Gate / Claim Review 落库'],
+    ['04 读时投影','消费时纯函数 serve-time 投影七节 DiagnosisReadModel']]],
    ['核心边界与组件','worker',[
-    ['Controller / 工具网关','kkagent / CLI 持 Service Token 接入，受权限与审计约束'],
-    ['AI Execution Ledger','位于 features/redmine 业务层（per-owner SQLite），防并发重复与追踪 unknown'],
-    ['DiagnosisReadModel','统一固定七节只读投影，供报告页与 Redmine 页诊断结果消费'],
+    ['Controller 网关','kkagent / CLI 持 Service Token 接入，受权限与审计约束'],
+    ['Execution Ledger','features/redmine per-owner SQLite，追踪 unknown'],
+    ['ReadModel','统一固定七节只读投影，供报告与 Redmine 诊断结果消费'],
     ['suggested_reply','仅输出建议回复与证据引用，不执行写操作']]],
    ['严格只读与知识约束','risk',[
     ['非执行终态','不自动提 Redmine、不推 Gerrit、不触发复测'],
-    ['背景知识降权','Wiki / CDD 仅为 background，不得替代原始日志事实'],
+    ['背景知识降权','Wiki / CDD 仅为 background，不替代原始日志事实'],
     ['私有文档隔离','owner 授权 PDF / HTML 严禁进入公共索引'],
     ['写操作另行授权','任何设备或代码写操作须另行授权确认']]]]},
 
@@ -715,9 +715,9 @@ window.ArchitectureSceneData = Object.freeze({
    ['M1072 242 V310','command','工具协同',1072,276,{segment:0,side:'right'}]],
   legend:[['access','采集与对话入口'],['channel','公共知识库'],['resource','私有隔离库'],['control','门禁与 Retrieval'],['external','引用生成'],['worker','受控 CLI']],
   boundary:[
-   '受控采集直接写入公共/私有双库存储（无状态 foundation/retrieval 不负责入库）；查询必先经权限门禁注入 owner_id，由 Retrieval 联合召回双库并在内部完成 RRF（fuse_rankings）融合后输出至回答生成。',
-   '公共知识库仅管理员可维护；owner 授权导入文档严格隔离于私有库，不进入公共索引；外部 Wiki / CDD 命中仅为 background。',
-   '本地 Embedding / Rerank 为可选增强，默认降级 FTS + CJK 子串；私有/敏感 RAG 锁定 local_rag，助理工具规划通过 kkagent headless 桥接；证据不足时禁止编造引用。'],
+   '受控采集直写公共/私有双库（无状态 Retrieval 不负责入库）；查询先过权限门禁注入 owner_id，双库召回后内部 RRF（fuse_rankings）融合。',
+   '公共知识库仅管理员可维护；owner 授权文档仅入私有库、不进入公共索引；外部 Wiki / CDD 仅作 background。',
+   '默认 FTS + CJK 降级，本地向量为可选增强；私有 RAG 锁定 local_rag，证据不足时禁止编造引用。'],
   cards:[
    ['存储、鉴权与融合链路','access',[
     ['01 双库入库','采集直接写入公共库（管理员）与私有库（按 owner_id）'],
@@ -783,25 +783,25 @@ window.ArchitectureSceneData = Object.freeze({
    ['M1072 242 V310','report','日志快照脱敏',1072,276,{segment:0,side:'right'}]],
   legend:[['access','业务与 kkagent'],['control','TaskProfile / 熔断'],['worker','内网本地 LLM'],['channel','外部 Provider'],['resource','无状态观测'],['external','快照脱敏边界']],
   boundary:[
-   'foundation/ai/gateway.py 是纯无状态网关，仅返回内存 GatewayResponse（status / fallback_used / latency_ms）并输出 [ai.gateway] 日志与 /api/config/ai status_snapshot，不写 SQLite 账本（业务 AI Execution Ledger 由上层诊断模块维护）。',
-   '以 TaskProfile 为路由核心：local_rag / private_vision 强制 local_only=True（校验 loopback/RFC1918 且 allow_failover=False）；容错依赖 ProviderCircuitBreaker（TTLCache，失败 3 次熔断 30s）。',
-   '本地 Embedding / Rerank 位于 foundation/retrieval/semantic.py；网关无 TPM 配额、无出站 Prompt 脱敏、无提示注入拦截、无 Token 成本中心。'],
+   'foundation/ai/gateway.py 为无状态网关，仅返回 GatewayResponse 并输出 [ai.gateway] 日志与 status_snapshot，不写 SQLite 账本。',
+   'local_rag / private_vision 强制 local_only=True（校验内网且禁故障转移）；容错依赖 ProviderCircuitBreaker（失败 3 次熔断 30s）。',
+   'Embedding / Rerank 归属 foundation/retrieval；网关无 TPM 配额、出站脱敏、注入拦截与成本中心。'],
   cards:[
    ['TaskProfile 与熔断机制','access',[
-    ['5 类 Profile','default_text / local_rag / private_vision / structured_json / deep_reasoning'],
-    ['local_only 锁定','校验 loopback / RFC1918 地址，强制 allow_failover=False'],
+    ['5 类 Profile','default_text / local_rag / private_vision / json / reasoning'],
+    ['local_only 锁定','校验 loopback / RFC1918，强制 allow_failover=False'],
     ['熔断器','ProviderCircuitBreaker（TTLCache）失败 3 次熔断 30s'],
-    ['主备切换','仅非 local_only 任务按 primary → fallback_providers 切换']]],
+    ['主备切换','仅非 local_only 任务按 primary → fallback 切换']]],
    ['无状态分层与归属','worker',[
-    ['无状态网关','返回 GatewayResponse、打 [ai.gateway] 日志并暴露 status_snapshot'],
-    ['上层业务账本','AI Execution Ledger 属于 features/redmine，foundation 不反向依赖 features'],
-    ['Retrieval 独立','本地 Embedding / Rerank 位于 foundation/retrieval/semantic.py'],
-    ['kkagent 适配','features/kkagent/ 承载管理接口与 headless 适配层']]],
+    ['无状态网关','返回 GatewayResponse、打日志并暴露 status_snapshot'],
+    ['上层业务账本','AI Execution Ledger 归属 features/redmine，不反向依赖'],
+    ['Retrieval 独立','本地 Embedding / Rerank 位于 foundation/retrieval'],
+    ['kkagent 适配','features/kkagent 承载管理接口与 headless 适配']]],
    ['未实现能力明确划界','risk',[
-    ['无 TPM 配额','当前未实现按用户/场景的 TPM 与并发配额限流'],
-    ['无注入拦截','未内置通用 Prompt 注入拦截防火墙与出站 Prompt 改写'],
-    ['无成本中心','未提供按模型单价计费的 Token 成本核算中心'],
-    ['内网兜底','敏感数据安全依靠 local_only 强校验与日志快照脱敏']]]]},
+    ['无 TPM 配额','未实现按用户/场景的 TPM 与并发配额限流'],
+    ['无注入拦截','未内置通用 Prompt 注入防火墙与出站改写'],
+    ['无成本中心','未提供按模型单价计费的 Token 成本核算'],
+    ['内网兜底','敏感安全依靠 local_only 强校验与日志快照脱敏']]]]},
 
  'radar-apk': {
   w:1200,h:520,
@@ -913,23 +913,23 @@ window.ArchitectureSceneData = Object.freeze({
    ['M1072 242 V310','report','人工核验更新',1072,276,{segment:0,side:'right'}]],
   legend:[['access','原生结果与基线'],['control','前端 Diff 与查阅'],['channel','Controller 索引'],['worker','独立收敛聚类'],['resource','人工复测对比'],['external','独立 Redmine 建单']],
   boundary:[
-   '套件浏览器 BCompare 失败报告对比直接按 workerId + suitePath 读取 Worker 原生 results/<session>/test_result_failures_suite.html（非 Controller 已登记报告索引）。',
-   '主链为交互式双报告对比 → 复制摘要 → 人工复测再对比；Controller 报告索引（报告管理与单次诊断）、convergence_analysis.py 堆栈聚类与 internal_issue_creator 手动建单均为并行独立模块，非 Diff 自动下游。',
-   '当前未实现报告页一键提单、Gerrit ↔ Redmine 双向状态绑定与复测自动结单，所有外部写操作均需人工显式确认。'],
+   '套件浏览器 BCompare 直接按 workerId + suitePath 读取 Worker 原生 test_result_failures_suite.html（非 Controller 报告索引）。',
+   '主链为双报告对比 → 复制摘要 → 人工复测；Controller 索引、convergence_analysis 聚类与手动建单均为并行独立模块。',
+   '未实现报告页一键提单、Gerrit ↔ Redmine 双向状态绑定与复测自动结单，外部写操作须人工确认。'],
   cards:[
    ['报告对比页真实能力','access',[
-    ['01 原生源读取','直接解析 Worker 原生 results/<dir>/test_result_failures_suite.html'],
-    ['02 精确对齐','按 ${abi}|${module}|${testName} 逐项对齐并分类 fixed/added/persisted'],
+    ['01 原生源读取','直接解析 Worker 原生 test_result_failures_suite.html'],
+    ['02 精确对齐','按 abi|module|testName 对齐 fixed / added / persisted'],
     ['03 互换基线','支持一键互换左右基准与目标 Session'],
     ['04 复制摘要','一键复制结构化差异摘要供排查与人工贴单']]],
    ['并行独立模块归属','worker',[
     ['Controller 索引','支撑报告管理页浏览筛选与单次 AI 失败诊断'],
-    ['堆栈聚类','位于 convergence_analysis.py，服务自动工坊独立收敛'],
-    ['内部建单','create_issue 位于 features/redmine/cases 独立案例工作台'],
+    ['堆栈聚类','位于 convergence_analysis.py，服务自动工坊收敛'],
+    ['内部建单','create_issue 位于 features/redmine/cases 独立工作台'],
     ['复测闭环','工程师手动发起定向复测并再次比对新旧报告']]],
    ['未实现能力明确划界','risk',[
     ['无一键提单','报告对比页不直接调用 Redmine 创建/关联工单'],
-    ['无双向绑定','未实现 Gerrit Change 与 Redmine 状态自动双向同步'],
+    ['无双向绑定','未实现 Gerrit 与 Redmine 状态自动双向同步'],
     ['无自动结单','复测通过后不自动关闭 Redmine 缺陷单'],
-    ['凭据隔离','外部系统写操作使用个人加密凭据并须显式确认']]]]}
+    ['凭据隔离','外部写操作使用个人加密凭据并须显式确认']]]]}
 });

@@ -15,6 +15,8 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from features.auth import (
+    authentication_required,
+    is_elevated,
     require_agent_scope,
     require_elevated_admin,
     require_permission,
@@ -32,7 +34,11 @@ from .external import (
     federated_search,
     federated_status,
 )
+from .external.web_fetch import PartnerAuthRequiredError
 from .external.web_sources import API_TO_ANDROID, WebKnowledgeProvider, serialize_clause
+
+
+_DEFAULT_WEB_PROVIDER_CLS = WebKnowledgeProvider
 
 
 def _federated_provider(source_id: str):
@@ -40,6 +46,13 @@ def _federated_provider(source_id: str):
     from .external import federated_service
 
     return federated_service().provider(source_id)
+
+
+def _web_knowledge_provider() -> WebKnowledgeProvider:
+    """复用联邦单例中的 web_documents provider；测试替换 WebKnowledgeProvider 时尊重替换。"""
+    if WebKnowledgeProvider is not _DEFAULT_WEB_PROVIDER_CLS:
+        return WebKnowledgeProvider()
+    return _federated_provider("web_documents") or WebKnowledgeProvider()
 
 
 logger = logging.getLogger(__name__)
@@ -112,7 +125,7 @@ async def search_external(request: Request, payload: ExternalSearchRequest):
         if not match or int(match.group(3) or 0) > 30000:
             return error_response('读取格式：context:POL-引用|偏移 或 section:POL-引用|偏移', 422)
         mode, token, offset = match.groups()
-        result = WebKnowledgeProvider().read_cdd_scope(
+        result = _web_knowledge_provider().read_cdd_scope(
             token, mode=mode, offset=int(offset or 0), limit=payload.limit,
             android_api_level=payload.android_api_level, include_documents=not payload.cdd_only,
         )
@@ -124,7 +137,7 @@ async def search_external(request: Request, payload: ExternalSearchRequest):
     if query.startswith('POL-') or query.startswith('compare:'):
         if payload.sources and 'web_documents' not in payload.sources:
             return error_response('请求的来源不包含外部网页', 422)
-        provider = _federated_provider("web_documents") if payload.cdd_only else WebKnowledgeProvider()
+        provider = _federated_provider("web_documents") if payload.cdd_only else _web_knowledge_provider()
         if provider is None:
             return success_response(data={"results": [], "sources_status": []})
         if query.startswith('POL-'):
@@ -250,7 +263,15 @@ class WebSourceRequest(BaseModel):
 
 def _initial_sync(provider, source_id):
     try:
-        return provider.sync(source_id)
+        return provider.sync(source_id, allow_auto_login=True)
+    except PartnerAuthRequiredError as exc:
+        logger.warning('Web knowledge initial sync requires Partner auth (opened=%s)', exc.browser_opened)
+        return {
+            'source_id': source_id,
+            'status': 'error',
+            'error_code': 'partner_auth_required',
+            'browser_opened': exc.browser_opened,
+        }
     except Exception as exc:
         logger.warning('Web knowledge initial synchronization failed: %s', type(exc).__name__)
         return {'source_id': source_id, 'status': 'error'}
@@ -258,15 +279,19 @@ def _initial_sync(provider, source_id):
 @router.get("/web-sources")
 @handle_api_errors
 def list_web_sources(request: Request):
-    require_elevated_admin(request)
-    return success_response(data={"sources": WebKnowledgeProvider().list_sources()})
+    require_permission("knowledge.read")(request)
+    can_manage = not authentication_required() or is_elevated(request)
+    return success_response(data={
+        "sources": _web_knowledge_provider().list_sources(),
+        "can_manage": can_manage,
+    })
 
 
 @router.post("/web-sources")
 @handle_api_errors
 def create_web_source(request: Request, payload: WebSourceRequest):
     require_elevated_admin(request)
-    provider = WebKnowledgeProvider()
+    provider = _web_knowledge_provider()
     try:
         source_id = provider.save_url(**payload.model_dump())
     except (ValueError, sqlite3.IntegrityError):
@@ -279,7 +304,7 @@ def create_web_source(request: Request, payload: WebSourceRequest):
 @handle_api_errors
 def update_web_source(request: Request, source_id: str, payload: WebSourceRequest):
     require_elevated_admin(request)
-    provider = WebKnowledgeProvider()
+    provider = _web_knowledge_provider()
     try:
         provider.save_url(source_id=source_id, **payload.model_dump())
     except (ValueError, sqlite3.IntegrityError):
@@ -293,7 +318,7 @@ def update_web_source(request: Request, source_id: str, payload: WebSourceReques
 @handle_api_errors
 def delete_web_source(request: Request, source_id: str):
     require_elevated_admin(request)
-    WebKnowledgeProvider().delete(source_id)
+    _web_knowledge_provider().delete(source_id)
     return success_response(data={"id": source_id})
 
 
@@ -302,7 +327,17 @@ def delete_web_source(request: Request, source_id: str):
 def sync_web_source(request: Request, source_id: str):
     require_elevated_admin(request)
     try:
-        data = WebKnowledgeProvider().sync(source_id)
+        data = _web_knowledge_provider().sync(source_id, allow_auto_login=True)
+    except PartnerAuthRequiredError as exc:
+        hint = (
+            "已在主机桌面 Firefox 打开登录页，正在跳转主机桌面，请完成 Google Partner 登录后重试同步"
+            if exc.browser_opened
+            else "Partner 登录态已失效，正在跳转主机桌面，请在 Firefox 完成 Google 登录后重试同步"
+        )
+        return ApiError.dependency_unavailable(
+            hint,
+            details={"partner_auth_required": True, "browser_opened": exc.browser_opened},
+        ).to_response()
     except Exception as exc:
         logger.warning("Web knowledge synchronization failed: %s", type(exc).__name__)
         return ApiError.dependency_unavailable("知识源同步失败；请检查网址、访问权限和文档格式，已有索引未覆盖").to_response()
@@ -313,7 +348,7 @@ def sync_web_source(request: Request, source_id: str):
 @handle_api_errors
 def semantic_index_status(request: Request, source_id: str):
     require_elevated_admin(request)
-    provider = WebKnowledgeProvider()
+    provider = _web_knowledge_provider()
     kind = provider.semantic_kind(source_id)
     result = {**provider.semantic_status(source_id), **provider.semantic_schedule_status(source_id, web_kind=kind)}
     from .external import cdd_intelligence
@@ -331,7 +366,7 @@ def semantic_index_status(request: Request, source_id: str):
 def sync_semantic_index(request: Request, source_id: str, batch_size: int = Query(128, ge=1, le=128)):
     require_elevated_admin(request)
     try:
-        result = WebKnowledgeProvider().sync_semantic(source_id, batch_size=batch_size)
+        result = _web_knowledge_provider().sync_semantic(source_id, batch_size=batch_size)
     except Exception as exc:
         logger.warning("Local semantic index synchronization failed: %s", type(exc).__name__)
         return ApiError.dependency_unavailable("本地语义索引未完成，请检查模型配置和网页知识来源").to_response()
@@ -345,7 +380,7 @@ def wiki_semantic_status(request: Request):
     provider = _federated_provider("android_internals")
     result = (provider.semantic_status() if provider is not None
               else {"status": "unavailable", "indexed": 0, "total": 0})
-    result = {**result, **WebKnowledgeProvider().semantic_schedule_status("android_internals", wiki=True)}
+    result = {**result, **_web_knowledge_provider().semantic_schedule_status("android_internals", wiki=True)}
     from .service import wiki_document_understanding
 
     try:
@@ -390,5 +425,5 @@ def update_partner_policy_grant(request: Request, payload: PartnerGrantRequest):
     user = require_elevated_admin(request)
     if payload.enabled:
         return error_response('当前扫描来源无法验证账号访问权限，请导入有权使用的规范文件', 409)
-    WebKnowledgeProvider().revoke_partner_grant(user.resource_owner_id)
+    _web_knowledge_provider().revoke_partner_grant(user.resource_owner_id)
     return success_response(data={'enabled': False, 'available': False})

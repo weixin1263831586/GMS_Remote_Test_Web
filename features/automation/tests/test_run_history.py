@@ -73,11 +73,33 @@ def test_filters_search_literal_text_and_include_actual_running_and_failure_stat
     ({'summary': {'total': 10, 'pass': 9, 'fail': 1}}, 'failed'),
     ({'summary': {'total': 10, 'fail': 0}}, 'incomplete'),
     ({'summary': {'total': 10, 'pass': 5, 'fail': 0}}, 'incomplete'),
+    ({'summary': {'total': 10, 'pass': 10, 'fail': 0, 'modules_done': 1, 'modules_total': 2}}, 'incomplete'),
+    ({'summary': {'total': 10, 'pass': 10, 'fail': 0, 'modules_done': 2, 'modules_total': 2}}, 'passed'),
     ({'summary': {'total': True, 'pass': -1, 'fail': 'bad'}}, None),
     ({'response': {'data': {'summary': {'total': '2', 'pass': '1', 'failed': '1'}}}}, 'failed'),
 ])
 def test_report_snapshot_requires_explicit_consistent_counts(payload, outcome):
     assert report_snapshot(payload).get('outcome') == outcome
+
+
+def test_report_snapshot_preserves_incomplete_module_counts_and_error():
+    snap = report_snapshot({
+        'summary': {
+            'total': 0,
+            'pass': 0,
+            'fail': 0,
+            'modules_done': 0,
+            'modules_total': 1,
+            'module_errors': [
+                {'module': 'GtsBetocqAqtTests', 'reason': 'service account authentication failed'},
+            ],
+        },
+    })
+    assert snap['outcome'] == 'incomplete'
+    assert snap['counts_complete'] is False
+    assert snap['modules_done'] == 0
+    assert snap['modules_total'] == 1
+    assert snap['module_error'] == 'GtsBetocqAqtTests: service account authentication failed'
 
 
 def test_report_filter_is_applied_before_page_limit_and_unknown_is_not_passed(store):

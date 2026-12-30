@@ -100,7 +100,7 @@ button:where(
     .table-detail-link, .critical-text-button, .ui-compact-list-copy,
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
-    .ui-multi-select-trigger, select > button
+    .ui-multi-select-trigger, .job-ats-badge, select > button
 )),
 a:where(.btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger):not([hidden]) {
     box-sizing: border-box;
@@ -144,7 +144,7 @@ button:where(
     .table-detail-link, .critical-text-button, .ui-compact-list-copy,
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
-    .ui-multi-select-trigger, select > button
+    .ui-multi-select-trigger, .job-ats-badge, select > button
 )),
 button:where(.ui-segmented .btn-xs, .ui-pagination button):not(:where([hidden], :has(> :not(.ui-icon, .test-action-icon, .reboot-icon)))),
 a:where(.btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger):not(:where([hidden], :has(> :not(.ui-icon, .test-action-icon, .reboot-icon)))) {
@@ -171,7 +171,7 @@ button:where(
     .table-detail-link, .critical-text-button, .ui-compact-list-copy,
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
-    .ui-multi-select-trigger, select > button
+    .ui-multi-select-trigger, .job-ats-badge, select > button
 )):has(> :is(.ui-icon, .test-action-icon, .reboot-icon)) > :is(.ui-icon, .test-action-icon, .reboot-icon),
 button:where(.ui-segmented .btn-xs, .ui-pagination button):not(:where([hidden], :has(> :not(.ui-icon, .test-action-icon, .reboot-icon)))):has(> :is(.ui-icon, .test-action-icon, .reboot-icon)) > :is(.ui-icon, .test-action-icon, .reboot-icon) {
     flex: none;
@@ -198,7 +198,7 @@ button:where(
     .table-detail-link, .critical-text-button, .ui-compact-list-copy,
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
-    .ui-multi-select-trigger, select > button
+    .ui-multi-select-trigger, .job-ats-badge, select > button
 )),
 a:where(.btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger):not(:where(:has(> *), [hidden])) {
     --ui-action-content-block-start: 2px;
@@ -220,7 +220,7 @@ button:where(
     .table-detail-link, .critical-text-button, .ui-compact-list-copy,
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
-    .ui-multi-select-trigger, select > button
+    .ui-multi-select-trigger, .job-ats-badge, select > button
 )):hover:not(:disabled),
 a:where(.btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger):not([hidden]):hover {
     background: var(--lighter-bg);
@@ -265,7 +265,7 @@ button:where(
     .table-detail-link, .critical-text-button, .ui-compact-list-copy,
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
-    .ui-multi-select-trigger, select > button
+    .ui-multi-select-trigger, .job-ats-badge, select > button
 )):disabled {
     opacity: var(--ui-disabled-opacity);
     cursor: not-allowed;
@@ -288,7 +288,7 @@ button:where(
     .table-detail-link, .critical-text-button, .ui-compact-list-copy,
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
-    .ui-multi-select-trigger, select > button
+    .ui-multi-select-trigger, .job-ats-badge, select > button
 )),
     a:where(.btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger):not([hidden]) { min-height: var(--ui-touch-target-height); }
     button:is(.btn-danger,.danger,.warn) { min-height: var(--ui-touch-target-danger-height); }
@@ -304,7 +304,7 @@ button:where(
         .ui-pagination button, .ui-sidebar-entry, .device-sort, .audit-disk-sort-button,
         .table-detail-link, .critical-text-button, .ui-compact-list-copy, .page-stat-card,
         .worker-dot, .report-import-choice, .agent-token-scope-link, .tools-category-name,
-        .btn-act, .modal-window-header-actions button, .ui-multi-select-trigger, select > button
+        .btn-act, .modal-window-header-actions button, .ui-multi-select-trigger, .job-ats-badge, select > button
     )) {
         min-height: var(--ui-touch-target-height);
     }

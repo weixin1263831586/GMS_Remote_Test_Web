@@ -2,6 +2,7 @@ from foundation.auth.constants import AGENT_ROLE, ROLE_PERMISSIONS, CurrentUser
 
 from .access import (
     IdentityContext,
+    build_elevation_required_detail,
     ensure_agent_device_allowed,
     ensure_agent_worker_allowed,
     get_authenticated_user,
@@ -79,6 +80,7 @@ __all__ = [
     "automation_required_capabilities",
     "browser_actor_key",
     "browser_session_page",
+    "build_elevation_required_detail",
     "csrf_rejection_reason",
     "ensure_agent_device_allowed",
     "ensure_agent_worker_allowed",

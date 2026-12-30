@@ -34,7 +34,7 @@
             return payload.data || payload;
         } catch (error) {
             error.message = error.elevationDeclined ? '已取消管理员验证'
-                : error.elevationRequired ? '此操作需要管理员验证，请从系统主页面发起提权'
+                : error.elevationRequired ? '管理员验证未完成，请重试'
                 : friendlyError(error.message);
             throw error;
         }

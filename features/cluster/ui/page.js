@@ -11,6 +11,7 @@ window.GmsResources.listen(document, 'click', event=>{
  else if(action==='fingerprint-archive')fingerprintArchive(button.dataset.archiveKey||'');
  else if(action==='warm-archive')warmArchive(button.dataset.archiveKey||'');
  else if(action==='show-job')showJob(jobId);
+ else if(action==='open-job-ats')openJobAtsById(jobId,button.dataset.runId||'');
  else if(action==='cancel-job')cancelJob(jobId);
  else if(action==='delete-job')deleteJob(jobId);
  else if(action==='open-job-report-file')openClusterJobReportFile(selectedClusterJob,button.dataset.artifactId||'',button.dataset.filename||'test_result_failures_suite.html');

@@ -52,29 +52,89 @@ function closeUsernameDetectModal() {
 
 let _elevationExpiryTimer = null;
 const _MAX_ELEVATION_TIMER_MS = 0x7fffffff;
+const _ELEVATION_SYNC_CHANNEL = 'gms_auth_elevation';
+const _ELEVATION_STORAGE_KEY = 'gms_auth_elevation_sync';
+
+let _elevationBroadcastChannel = null;
+
+function _publishElevationSync(type, elevatedUntil = null) {
+    const payload = { type, elevatedUntil: elevatedUntil || null, ts: Date.now() };
+    try {
+        _elevationBroadcastChannel?.postMessage(payload);
+    } catch (_) {
+        // Ignore cross-tab channel errors in restricted contexts.
+    }
+    try {
+        window.localStorage?.setItem(_ELEVATION_STORAGE_KEY, JSON.stringify(payload));
+    } catch (_) {
+        // Ignore storage quota or privacy-mode errors.
+    }
+}
+
+function _applyRemoteElevationSync(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    if (payload.type === 'elevated' && payload.elevatedUntil) {
+        _markElevated(payload.elevatedUntil, { broadcast: false });
+    } else if (payload.type === 'cleared') {
+        _clearLocalElevation({ broadcast: false });
+    }
+}
+
+function _initElevationCrossTabSync() {
+    if (typeof window.BroadcastChannel === 'function') {
+        try {
+            _elevationBroadcastChannel = new window.BroadcastChannel(_ELEVATION_SYNC_CHANNEL);
+            _elevationBroadcastChannel.onmessage = (event) => _applyRemoteElevationSync(event?.data);
+        } catch (_) {
+            _elevationBroadcastChannel = null;
+        }
+    }
+    window.GmsResources?.listen?.(window, 'storage', (event) => {
+        if (event.key !== _ELEVATION_STORAGE_KEY || !event.newValue) return;
+        try {
+            _applyRemoteElevationSync(JSON.parse(event.newValue));
+        } catch (_) {
+            // Ignore malformed storage payloads.
+        }
+    });
+}
+_initElevationCrossTabSync();
 
 function _clearElevationExpiryTimer() {
     _elevationExpiryTimer?.();
     _elevationExpiryTimer = null;
 }
 
-function _markElevated(elevatedUntilIso) {
+function _clearLocalElevation({ broadcast = false } = {}) {
+    _clearElevationExpiryTimer();
+    state.elevated = false;
+    state.elevatedUntil = null;
+    if (broadcast) _publishElevationSync('cleared');
+}
+
+function _syncElevationFromStatus(status) {
+    if (status && status.authenticated && status.elevated) {
+        _markElevated(status.elevated_until, { broadcast: false });
+        return true;
+    }
+    _clearLocalElevation({ broadcast: false });
+    return false;
+}
+
+function _markElevated(elevatedUntilIso, { broadcast = false } = {}) {
     state.elevated = true;
     state.elevatedUntil = elevatedUntilIso || null;
     _clearElevationExpiryTimer();
     if (elevatedUntilIso) {
         const expiresAt = new Date(elevatedUntilIso).getTime();
         if (!Number.isFinite(expiresAt)) {
-            state.elevated = false;
-            state.elevatedUntil = null;
+            _clearLocalElevation({ broadcast: false });
             return;
         }
         const scheduleExpiry = () => {
             const remaining = expiresAt - Date.now();
             if (remaining <= 0) {
-                _elevationExpiryTimer = null;
-                state.elevated = false;
-                state.elevatedUntil = null;
+                _clearLocalElevation({ broadcast: false });
                 debugLog('[Elevation] expired, admin elevation cleared');
                 return;
             }
@@ -87,6 +147,29 @@ function _markElevated(elevatedUntilIso) {
             );
         };
         scheduleExpiry();
+    }
+    if (broadcast) _publishElevationSync('elevated', state.elevatedUntil);
+}
+
+async function resetElevatedAccess() {
+    try {
+        const response = await window.GmsApi.requestRaw('/api/auth/elevation/reset', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}'
+        });
+        if (!response.ok) {
+            const result = await response.json().catch(() => ({}));
+            showToast(result.error || result.message || '退出提权失败', 'error');
+            return false;
+        }
+        _clearLocalElevation({ broadcast: true });
+        showToast('已退出临时提权 / Sudo 模式', 'info');
+        return true;
+    } catch (error) {
+        showToast(error?.message || '退出提权失败', 'error');
+        return false;
     }
 }
 
@@ -103,22 +186,19 @@ async function requestElevatedAccess(actionLabel = '需要管理员权限', opti
     if (!state.authRequired) {
         if (options.allowAnonymousDev) return true;
     }
-    if (state.elevated || state.currentUser?.role === 'admin') {
+    if (state.elevated) {
         try {
             const status = await fetchAuthStatus();
             state.defaultAdminUsername = String(status.default_admin_username || '').trim();
-            if (status.authenticated && status.elevated) {
-                _markElevated(status.elevated_until);
+            if (_syncElevationFromStatus(status)) {
                 debugLog('[Elevation] server confirmed the active elevation');
                 return true;
             }
-            state.elevated = false;
-            state.elevatedUntil = null;
         } catch (error) {
-            // 状态检查失败不能假定仍有提权（fail-open 会掩盖提权过期，
-            // 导致烧写分片全部 403）。返回 false，让调用方重新走提权弹框。
-            debugLog('[Elevation] could not verify the active elevation', error);
-            return false;
+            // 状态检查失败不能假定仍有提权，也不能直接返回 false 当作用户取消：
+            // 清空本地状态并继续走提权弹框，让用户重新验证。
+            debugLog('[Elevation] could not verify active elevation, falling back to modal', error);
+            _clearLocalElevation();
         }
     }
     if (state.authRequired && !state.currentUser) {
@@ -160,7 +240,7 @@ async function requestElevatedAccess(actionLabel = '需要管理员权限', opti
 
     _elevationRequestPromise = new Promise(resolve => {
         const onGranted = (elevatedUntilIso) => {
-            _markElevated(elevatedUntilIso);
+            _markElevated(elevatedUntilIso, { broadcast: true });
             ModalManager.close('elevate-modal');
             resolve(true);
         };
@@ -252,6 +332,15 @@ function cancelElevate() {
         ModalManager.close('elevate-modal');
     }
 }
+
+window.AuthElevation = Object.freeze({
+    request: requestElevatedAccess,
+    reset: resetElevatedAccess,
+    syncFromStatus: _syncElevationFromStatus,
+    clearLocal: _clearLocalElevation,
+    isElevated: () => Boolean(state.elevated),
+});
+window.resetElevatedAccess = resetElevatedAccess;
 
 function handleUsernameDetectKeyPress(event) {
     if (event.key === 'Enter') {

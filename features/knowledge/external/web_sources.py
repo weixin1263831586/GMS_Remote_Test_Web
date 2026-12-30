@@ -8,7 +8,7 @@ import uuid
 from contextlib import closing, contextmanager
 from datetime import timedelta
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from foundation.ai import model_catalog_fingerprint
 from foundation.config import config_manager, settings
@@ -187,8 +187,10 @@ class WebKnowledgeProvider:
             return {}
 
     def save_url(self, *, url, name='', enabled=None, source_id=None, authorized_for_ai_processing=False):
-        """Infer public document metadata; unknown sources require explicit content-use approval."""
-        url, name = url.strip(), name.strip()
+        """Infer document metadata; non-AOSP sources require explicit content-use approval."""
+        raw_url, name = url.strip(), name.strip()
+        parts = urlsplit(raw_url)
+        url = urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, '')) if parts.fragment else raw_url
         host = validate_url(url)
         path = urlsplit(url).path
         if not source_id and host.lower().rstrip('.') == 'github.com' and re.match(
@@ -301,7 +303,7 @@ class WebKnowledgeProvider:
             db.execute("DELETE FROM cdd_insights WHERE source_id=?", (source_id,))
             db.execute("DELETE FROM sources WHERE id=?", (source_id,))
 
-    def sync(self, source_id):
+    def sync(self, source_id, *, allow_auto_login: bool = False):
         if not re.fullmatch(r'[0-9a-f]{32}', source_id):
             raise ValueError('Invalid source identity')
         lock_path = self._path().parent / 'sync-locks' / (source_id + '.lock')
@@ -309,11 +311,11 @@ class WebKnowledgeProvider:
         if descriptor is None:
             return {'source_id': source_id, 'status': 'in_progress', 'coalesced': True}
         try:
-            return self._sync(source_id)
+            return self._sync(source_id, allow_auto_login=allow_auto_login)
         finally:
             release_sync_lock(descriptor)
 
-    def _sync(self, source_id):
+    def _sync(self, source_id, *, allow_auto_login: bool = False):
         with self._db() as db:
             row = db.execute("SELECT * FROM sources WHERE id=? AND enabled=1", (source_id,)).fetchone()
         if row is None:
@@ -330,9 +332,13 @@ class WebKnowledgeProvider:
                     (source_id, row["revision"]),
                 ).fetchone()
             rebuild = not layout or layout["layout"] != WEB_INDEX_LAYOUT
-            body, etag, modified = fetch_html(
-                row["url"], etag="" if rebuild else row["etag"],
-                modified="" if rebuild else row["modified"])
+            fetch_kwargs = {
+                "etag": "" if rebuild else row["etag"],
+                "modified": "" if rebuild else row["modified"],
+            }
+            if allow_auto_login:
+                fetch_kwargs["allow_auto_login"] = True
+            body, etag, modified = fetch_html(row["url"], **fetch_kwargs)
             if rebuild and body is None:
                 raise ValueError("Current parser layout requires a full document fetch")
             revision = document_revision(body) if body is not None else row["revision"]

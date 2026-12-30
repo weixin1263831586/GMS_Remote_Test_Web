@@ -185,6 +185,40 @@ class ExternalApiTests(unittest.TestCase):
             resp = self.client.get("/android-internals/status")
         self.assertEqual(resp.status_code, 403)
 
+    def test_web_sources_list_is_readable_with_can_manage_flag(self):
+        provider = SimpleNamespace(list_sources=lambda: [{"id": "s1", "name": "CDD"}])
+        with patch.object(external_api, "require_permission", return_value=_allow), patch.object(
+            external_api, "authentication_required", return_value=True
+        ), patch.object(external_api, "is_elevated", return_value=False), patch.object(
+            external_api, "_federated_provider", return_value=provider
+        ):
+            resp = self.client.get("/external/web-sources")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["data"], {"sources": [{"id": "s1", "name": "CDD"}], "can_manage": False})
+
+        with patch.object(external_api, "require_permission", return_value=_allow), patch.object(
+            external_api, "authentication_required", return_value=True
+        ), patch.object(external_api, "is_elevated", return_value=True), patch.object(
+            external_api, "_federated_provider", return_value=provider
+        ):
+            resp = self.client.get("/external/web-sources")
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.json()["data"]["can_manage"])
+
+    def test_context_query_reuses_federated_web_provider_singleton(self):
+        token = "POL-0123456789abcdef01234567"
+        calls = []
+        provider = SimpleNamespace(
+            read_cdd_scope=lambda tok, **kwargs: (calls.append((tok, kwargs)) or {"results": [], "next_offset": None})
+        )
+        with patch.object(external_api, "require_permission", return_value=_allow), patch.object(
+            external_api, "_federated_provider", return_value=provider
+        ), patch.object(external_api, "federated_status", return_value=[]):
+            resp = self.client.post("/external/search", json={"query": f"context:{token}"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], token)
+
 
 def _allow(_request):
     return SimpleNamespace(role="user")

@@ -37,10 +37,12 @@ abc                                   Android ADB Interface
             }),
             ("2207:0006", "18d1:4d00"),
         )
-        self.assertEqual(
-            configured_usbip_vid_pids({}),
-            ("2207:0006", "18d1:4d00", "2207:351a", "2207:350e"),
-        )
+        from foundation.devices.usb_classification import DEFAULT_ANDROID_USBIP_VID_PIDS
+
+        defaults = configured_usbip_vid_pids({})
+        self.assertEqual(defaults, DEFAULT_ANDROID_USBIP_VID_PIDS)
+        for required in ("2207:0006", "18d1:4d00", "2207:351a", "2207:350e", "2207:350b"):
+            self.assertIn(required, defaults)
 
     def test_protocol_parsers_include_recovery_and_vendor_fastboot_label(self):
         adb_output = (

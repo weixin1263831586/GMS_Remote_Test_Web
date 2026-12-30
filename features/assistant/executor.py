@@ -86,6 +86,11 @@ class ActionExecutor(DomainQueryHandlersMixin):
             "security_audit_logs": self._query_security_audit_logs,
             "devices_wifi": self._connect_wifi,
             "workspace_quick_snapshot": self._query_workspace_quick_snapshot,
+            "test_preflight_check": self._query_test_preflight_check,
+            "automation_run_diagnose": self._query_automation_run_diagnose,
+            "automation_run_retry": self._exec_automation_run_retry,
+            "automation_retry_failed_cases": self._exec_automation_retry_failed_cases,
+            "device_prepare_screen": self._exec_device_prepare_screen,
             "assistant_preferences_get": self._query_owner_preferences,
             "assistant_preferences_set": self._update_owner_preferences,
         }

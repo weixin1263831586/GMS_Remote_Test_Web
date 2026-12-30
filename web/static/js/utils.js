@@ -21,6 +21,14 @@ function parseTimestampMillis(value) {
     return Date.parse(normalized);
 }
 
+function _fmtTimestampParts(day, hm, sec, precision) {
+    if (precision === 'date') return day;
+    if (precision === 'short_datetime') return day.slice(5) + ' ' + hm;
+    if (precision === 'hour_minute') return hm;
+    const clock = precision === 'minute' ? hm : hm + ':' + sec;
+    return precision === 'time' ? clock : day + ' ' + clock;
+}
+
 // Offset-aware instants use browser time unless a schedule zone is given; offset-free wall text is display-only, never instant math.
 function formatLocalTimestamp(value, {precision = 'second', timeZone, fallback} = {}) {
     if (value == null || value === '') return fallback ?? '';
@@ -29,11 +37,7 @@ function formatLocalTimestamp(value, {precision = 'second', timeZone, fallback} 
     if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return precision === 'time' ? invalid() : raw;
     const normalized = normalizeTimestampInput(raw);
     const naive = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2})(?:\.\d+)?)?$/.exec(normalized);
-    if (naive) {
-        const clock = naive[2] + (precision === 'minute' ? '' : ':' + (naive[3] || '00'));
-        if (precision === 'date') return naive[1];
-        return precision === 'time' ? clock : naive[1] + ' ' + clock;
-    }
+    if (naive) return _fmtTimestampParts(naive[1], naive[2], naive[3] || '00', precision);
     const date = new Date(parseTimestampMillis(value));
     if (!Number.isFinite(date.getTime())) return invalid();
     const options = {year: 'numeric', month: '2-digit', day: '2-digit',
@@ -44,10 +48,7 @@ function formatLocalTimestamp(value, {precision = 'second', timeZone, fallback} 
         parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', options)
             .formatToParts(date).map(part => [part.type, part.value]));
     } catch (_) { return invalid(); }
-    const day = parts.year + '-' + parts.month + '-' + parts.day;
-    const clock = parts.hour + ':' + parts.minute + (precision === 'minute' ? '' : ':' + parts.second);
-    if (precision === 'date') return day;
-    return precision === 'time' ? clock : day + ' ' + clock;
+    return _fmtTimestampParts(`${parts.year}-${parts.month}-${parts.day}`, `${parts.hour}:${parts.minute}`, parts.second, precision);
 }
 
 function debounce(func, wait) {
@@ -67,13 +68,7 @@ function normalizeApiTextError(text) {
     return message;
 }
 
-const HTML_ENTITIES = Object.freeze({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#039;'
-});
+const HTML_ENTITIES = Object.freeze({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'});
 
 // Only presentation is normalized; report/suite execution types stay intact.
 function suiteTypeColorKey(value) {
@@ -126,9 +121,11 @@ function escapeHtml(text) {
     return String(text).replace(/[&<>"']/g, char => HTML_ENTITIES[char]);
 }
 
-// 数据区加载占位（.loading-orbit，样式见 loading-orbit.css）；stage=true 时固定视口居中。
 function loadingOrbitHtml(text, stage) {
-    return `<div class="loading-orbit${stage ? ' loading-orbit--stage' : ''}" role="status" aria-label="${escapeHtml(text)}"><div class="loading-orbit-bar" aria-hidden="true"></div><div class="loading-orbit-cards" aria-hidden="true"><div class="loading-orbit-card"></div><div class="loading-orbit-card"></div><div class="loading-orbit-card"></div><div class="loading-orbit-card"></div></div><div class="loading-orbit-panels" aria-hidden="true"><div class="loading-orbit-panel"></div><div class="loading-orbit-panel"></div></div><span class="loading-orbit-text">${escapeHtml(text)}</span></div>`;
+    const t = escapeHtml(text);
+    const c = '<div class="loading-orbit-card"></div>'.repeat(4);
+    const p = '<div class="loading-orbit-panel"></div>'.repeat(2);
+    return `<div class="loading-orbit${stage ? ' loading-orbit--stage' : ''}" role="status" aria-label="${t}"><div class="loading-orbit-bar" aria-hidden="true"></div><div class="loading-orbit-cards" aria-hidden="true">${c}</div><div class="loading-orbit-panels" aria-hidden="true">${p}</div><span class="loading-orbit-text">${t}</span></div>`;
 }
 
 // 幂等更新已有动画容器文案，避免重复刷新重播；返回是否新注入。
@@ -157,43 +154,49 @@ mountDeclaredLoadingOrbits();
 
 function formatBytes(bytes, hideIfZero = false) {
     if (hideIfZero && (!bytes || bytes === '0')) return '';
-    const numBytes = parseInt(bytes, 10) || 0;
-    if (numBytes <= 0) return '0 B';
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.min(Math.floor(Math.log(numBytes) / Math.log(1024)), sizes.length - 1);
-    return parseFloat((numBytes / Math.pow(1024, i)).toFixed(2)) + ' ' + sizes[i];
+    const n = parseInt(bytes, 10) || 0;
+    if (n <= 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    const i = Math.min(Math.floor(Math.log(n) / Math.log(1024)), 4);
+    return parseFloat((n / 1024 ** i).toFixed(2)) + ' ' + units[i];
 }
 
 function formatBinaryBytes(value, {decimals = 1, fallback = '-', maxUnitIndex = 4} = {}) {
-    if (value === null || value === undefined || value === '') return fallback;
-    const count = Number(value);
-    if (!Number.isFinite(count) || count < 0) return fallback;
-    if (count === 0) return '0 B';
+    if (value == null || value === '') return fallback;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0) return fallback;
+    if (n === 0) return '0 B';
     const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-    const cap = Math.min(Math.max(0, maxUnitIndex), units.length - 1);
-    const scale = Math.min(Math.floor(Math.log(count) / Math.log(1024)), cap);
-    return (count / Math.pow(1024, scale)).toFixed(scale === 0 ? 0 : decimals) + ' ' + units[scale];
+    const i = Math.min(Math.floor(Math.log(n) / Math.log(1024)), Math.min(Math.max(0, maxUnitIndex), 4));
+    return (n / 1024 ** i).toFixed(i === 0 ? 0 : decimals) + ' ' + units[i];
 }
 
-function formatDuration(v, {unit = 's', style = 'compact', fallback = ''} = {}) {
-    const n = Number(unit === 'ms' ? v || 0 : v);
-    if (style === 'ms' || unit === 'ms') {
-        if (!Number.isFinite(n) || n < 0) return fallback || '—';
-        if (n < 1000) return `${Math.round(n)} ms`;
-        const s = Math.round(n / 1000), m = Math.floor(s / 60);
-        return s < 60 ? `${s.toLocaleString('zh-CN')} 秒` : `${m.toLocaleString('zh-CN')} 分 ${s % 60} 秒`;
-    }
-    if (style === 'agent') {
-        if (!Number.isFinite(n) || n < 0) return fallback;
-        if (n > 0 && n < 1) return '不足 1 秒';
-        if (n < 60) return `${Math.round(n)} 秒`;
-        const total = Math.round(n);
-        const m = Math.floor(total / 60), r = total % 60;
-        return r ? `${m} 分 ${r} 秒` : `${m} 分钟`;
-    }
-    const s = Math.max(0, Math.floor(Number.isFinite(n) ? n : 0));
-    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
-    return d ? `${d}天${h ? `${h}小时` : ''}` : h ? `${h}小时${m ? `${m}分钟` : ''}` : m ? `${m}分钟` : `${s}秒`;
+function formatLatencyMs(value, {fallback = '—'} = {}) {
+    if (value == null || value === '') return fallback;
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? `${Math.round(n).toLocaleString('zh-CN')} ms` : fallback;
+}
+
+function formatDuration(v, {unit = 's', style = 'clock', fallback = ''} = {}) {
+    if (v == null || v === '') return fallback;
+    const raw = Number(v);
+    if (!Number.isFinite(raw) || raw < 0) return fallback;
+    if (style === 'ms' && unit === 'ms' && raw < 1000) return formatLatencyMs(raw, {fallback: fallback || '—'});
+    const total = Math.max(0, Math.floor(unit === 'ms' ? raw / 1000 : raw));
+    const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+    const pad = n => String(n).padStart(2, '0');
+    return h > 0 ? `${h}h ${pad(m)}m` : `${pad(m)}:${pad(s)}`;
+}
+
+function formatRelativeTime(value, {fallback = '—'} = {}) {
+    if (!value || value === '-' || value === '—') return fallback;
+    const stamp = parseTimestampMillis(value);
+    if (!Number.isFinite(stamp)) return fallback;
+    const diff = Math.max(0, Date.now() - stamp);
+    if (diff < 60000) return '刚刚';
+    if (diff < 3600000) return `${Math.floor(diff / 60000)}分钟前`;
+    if (diff < 86400000) return `${Math.floor(diff / 3600000)}小时前`;
+    return formatLocalTimestamp(new Date(stamp), {precision: 'short_datetime', fallback});
 }
 
 function triggerDownload(url, filename, isBlobUrl = false) {
@@ -221,16 +224,14 @@ function copyTextToClipboard(text) {
 }
 
 function copyTextViaExecCommand(value) {
-    const textArea = document.createElement('textarea');
-    textArea.value = value;
-    Object.assign(textArea.style, {
-        position: 'fixed', left: '0', top: '0', width: '1px', height: '1px', opacity: '0', pointerEvents: 'none'
-    });
-    document.body.appendChild(textArea);
-    textArea.focus();
-    textArea.select();
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
     let copied = false;
-    try { copied = document.execCommand('copy'); } finally { document.body.removeChild(textArea); }
+    try { copied = document.execCommand('copy'); } finally { ta.remove(); }
     if (!copied) throw new Error('浏览器未允许复制，请手动复制');
     return value;
 }
@@ -308,18 +309,10 @@ function colorWithAlpha(color, alpha) {
     return `rgba(${d[0]}, ${d[1]}, ${d[2]}, ${clamped})`;
 }
 
-window.debounce = debounce;
-window.normalizeApiTextError = normalizeApiTextError;
-window.escapeHtml = escapeHtml;
-window.formatBytes = formatBytes;
-window.triggerDownload = triggerDownload;
-window.copyTextToClipboard = copyTextToClipboard;
+Object.assign(window, {debounce, normalizeApiTextError, escapeHtml, formatBytes, triggerDownload, copyTextToClipboard});
 window.GmsThemeColor = Object.freeze({
-    read: readThemeToken,
-    resolve: resolveThemeColor,
-    withAlpha: colorWithAlpha,
-    validate: (tokens = []) => tokens.forEach(resolveThemeColor),
-    invalidate: invalidateThemeColorCache,
+    read: readThemeToken, resolve: resolveThemeColor, withAlpha: colorWithAlpha,
+    validate: (tokens = []) => tokens.forEach(resolveThemeColor), invalidate: invalidateThemeColorCache,
 });
 
 // Keep the operation icon and restore the idle markup after a request.

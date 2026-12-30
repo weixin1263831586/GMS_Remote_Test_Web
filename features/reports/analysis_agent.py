@@ -464,28 +464,4 @@ class ReportAnalysisAgent:
         return "UNKNOWN"
 
     def _report_to_dict(self, report: TestReport) -> dict[str, Any]:
-        return {
-            "summary": {
-                "total": report.total,
-                "pass": report.pass_count,
-                "fail": report.fail_count,
-                "pass_rate": report.pass_rate,
-            },
-            "details": {
-                "test_type": report.test_type,
-                "device": report.device,
-                "suite_version": report.suite_version,
-                "android_version": report.android_version,
-                "start_time": report.start_time,
-            },
-            "failures": [
-                {
-                    "name": failure.name,
-                    "reason": failure.reason,
-                    "module": failure.module,
-                    "stack_trace": failure.stack_trace,
-                    "raw_log": failure.raw_log,
-                }
-                for failure in report.failures
-            ],
-        }
+        return report.to_api_dict()

@@ -171,7 +171,12 @@ def _current_operation_leases(
 
 
 def release_current_operation_claim(
-    repository, payload: dict, *, status: str = "released", whole_source: bool = False,
+    repository,
+    payload: dict,
+    *,
+    status: str = "released",
+    whole_source: bool = False,
+    exclude_devices: set[str] | None = None,
 ) -> None:
     """Release this operation only while its recorded leases are still current.
 
@@ -183,6 +188,11 @@ def release_current_operation_claim(
     source device). Only those recorded rows are released, atomically and
     nothing else; a malformed entry refuses the whole release.
 
+    When ``exclude_devices`` is provided on a multi-device batch, only leases
+    not belonging to ``exclude_devices`` are released; leases belonging to
+    ``exclude_devices`` are isolated for review instead of holding healthy
+    sibling devices hostage.
+
     ``release_lease_tokens`` predates that field and only ever held the
     single-worker primary tokens, so a command carrying it keeps the older
     rules: the write is scoped to the primary's Worker, ``whole_source``
@@ -191,6 +201,47 @@ def release_current_operation_claim(
     """
     source = str(payload.get("claim_source_id") or "")
     if not source:
+        return
+    excluded_serials = {str(dev).split(":", 1)[-1] for dev in (exclude_devices or ()) if dev}
+    if excluded_serials:
+        tokens = (
+            payload.get("release_claim_fences")
+            if "release_claim_fences" in payload
+            else payload.get("release_lease_tokens", payload.get("lease_tokens"))
+        )
+        recorded = _current_operation_leases(
+            repository,
+            source,
+            tokens,
+            strict_tokens="release_claim_fences" in payload,
+            tolerate_borrowed="release_claim_fences" not in payload and "release_lease_tokens" not in payload,
+        )
+        if not recorded:
+            return
+        excluded_keys: set[str] = set()
+        for dev_key, _lease_id, _gen in recorded:
+            if dev_key.split(":", 1)[-1] in excluded_serials:
+                excluded_keys.add(dev_key)
+                if ":" in dev_key and hasattr(repository, "alias_claim_targets"):
+                    worker_id = dev_key.split(":", 1)[0]
+                    try:
+                        for alias in repository.alias_claim_targets(worker_id, dev_key):
+                            alias_key = str((alias or {}).get("device_key") or "")
+                            if alias_key:
+                                excluded_keys.add(alias_key)
+                    except Exception:
+                        pass
+        to_isolate = [row for row in recorded if row[0] in excluded_keys]
+        to_release = [row for row in recorded if row[0] not in excluded_keys]
+        if to_isolate and hasattr(repository.claims, "isolate_recorded_group"):
+            repository.claims.isolate_recorded_group(
+                to_isolate,
+                reason="Partial batch failure; device recovery not confirmed",
+            )
+        for dev_key, lease_id, generation in to_release:
+            repository.claims.release_lease_if_current(
+                dev_key, lease_id, generation, source, status=status,
+            )
         return
     if "release_claim_fences" in payload:
         recorded = _current_operation_leases(

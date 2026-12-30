@@ -89,7 +89,7 @@ function testPlanScheduleLabel(schedule) {
 }
 
 function testPlanLocalTime(value, zone) {
-    return formatLocalTimestamp(value, {timeZone: zone, fallback: '-'});
+    return formatLocalTimestamp(value, {timeZone: zone, fallback: '—'});
 }
 
 const selectedPlanIds = new Set();

@@ -13,9 +13,9 @@ function updateReportAnalysisElapsed() {
     const clock = $('report-analysis-activity-time');
     if (!clock) return;
     const elapsedSec = Math.max(0, ((window.GmsLiveClock ? window.GmsLiveClock.now() : Date.now()) - reportAnalysisActivityStarted) / 1000);
-    const formatted = window.GmsLiveClock
-        ? window.GmsLiveClock.format(elapsedSec, 'clock_full')
-        : `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(Math.floor(elapsedSec) % 60).padStart(2, '0')}`;
+    const formatted = typeof formatDuration === 'function'
+        ? formatDuration(elapsedSec, {unit: 's', style: 'clock', fallback: '00:00'})
+        : (window.GmsLiveClock ? window.GmsLiveClock.format(elapsedSec) : '00:00');
     clock.textContent = '已等待 ' + formatted;
 }
 
@@ -100,7 +100,7 @@ function resumeReportAnalysisClock() {
     const clock = $('report-analysis-activity-time');
     if (clock && reportAnalysisActivityStarted > 0) {
         clock.dataset.liveElapsedStart = String(reportAnalysisActivityStarted);
-        clock.dataset.liveElapsedFormat = 'clock_full';
+        clock.dataset.liveElapsedFormat = 'clock';
         clock.dataset.liveElapsedPrefix = '已等待 ';
     }
     updateReportAnalysisElapsed();

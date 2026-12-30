@@ -27,6 +27,7 @@ from foundation.net.websocket_registry import notification_owners, send_to_owner
 from foundation.observability.events import (
     EVENT_DEVICE_LOCK_CHANGED,
     EVENT_WORKER_AVAILABILITY_CHANGED,
+    EVENT_WORKER_DEVICES_CHANGED,
     EVENT_WORKER_UPDATED,
     event_bus,
 )
@@ -354,6 +355,9 @@ def _event_bus_listener(event_type: str, payload: dict[str, Any]) -> None:
     thread has no event loop.  The bridge therefore schedules onto the loop
     captured by the application lifespan.
     """
+    if event_type == EVENT_WORKER_DEVICES_CHANGED:
+        # Routed through bootstrap/lifecycle.py's owner-scoped devices_changed queue.
+        return
     _schedule_event_broadcast(event_type, dict(payload))
 
 

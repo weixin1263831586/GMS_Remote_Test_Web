@@ -157,6 +157,9 @@ async def cleanup_sessions() -> None:
         for sid, _owner_id in stale_sessions:
             removed = _agent_sessions.pop(sid)
             removed.update(status="cancelled", active_run=None, discarded=True)
+            from features.assistant import planning_recovery
+
+            planning_recovery.release_session_bridge(removed)
     for sid, owner_id in stale_sessions:
         cancel_monitor_task(sid)
         from features.assistant.project_agent import cancel_project_turn
@@ -424,8 +427,10 @@ def delete_session(session_id: str, client_id: str, owner_id: str):
         return ApiError.dependency_unavailable("会话暂未删除，请重试").to_response()
     session.update(status="cancelled", active_run=None, discarded=True)
     cancel_monitor_task(session_id)
+    from features.assistant import planning_recovery
     from features.assistant.project_agent import cancel_project_turn
 
     cancel_project_turn(session_id)
+    planning_recovery.release_session_bridge(session)
     _agent_sessions.pop(session_id, None)
     return success_response({"session_id": session_id}, "Agent session deleted")

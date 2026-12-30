@@ -47,12 +47,16 @@ from features.assistant.session_registry import (
 from features.assistant.workflow_draft import (
     detect_plan_action,
     draft_blocks,
+    draft_serials,
+    firmware_mode,
     preflight_draft,
     summarize_draft,
     update_draft,
+    workflow_stage_label,
 )
+from features.auth import build_elevation_required_detail
 from foundation.ports.cluster import worker_devices
-from foundation.task_runtime.execution_spec import suite_type_for_test
+from foundation.task_runtime.execution_spec import normalize_test_type, suite_type_for_test
 from foundation.task_runtime.tasks import finish_keyed_task
 from foundation.web.error_model import record_internal_error
 
@@ -132,7 +136,11 @@ def workflow_run_progress(run: dict[str, Any]) -> dict[str, Any]:
 
 
 def update_workflow_run_step(
-    session: dict[str, Any], run_id: str, run: dict[str, Any]
+    session: dict[str, Any],
+    run_id: str,
+    run: dict[str, Any],
+    *,
+    live_digest: str = "",
 ) -> bool:
     """就地更新「创建 ATS 工作流」步骤的实时进展，供步骤面板轮询展示。
 
@@ -172,10 +180,16 @@ def update_workflow_run_step(
         step_status = "running"
     detail = f"Run {run_id} · 当前阶段：{label}（{status or 'unknown'}）"
     progress = workflow_run_progress(run)
+    if live_digest:
+        progress["live_digest"] = live_digest
+        detail += f" · 实时进展：{live_digest}"
     if progress["error"]:
         detail += f"；原因：{progress['error']}"
     previous = (step.get("data") or {}).get("progress") or {}
-    changed = any(previous.get(key) != progress[key] for key in ("status", "current_stage", "error"))
+    changed = any(
+        previous.get(key) != progress.get(key)
+        for key in ("status", "current_stage", "error", "live_digest")
+    )
     update_step(session, step, step_status, detail,
                 {**(step.get("data") or {}), "status": status, "progress": progress},
                 persist=changed)
@@ -289,10 +303,15 @@ def workflow_preflight_lookups(
             # 预检 reason 会回显给 Agent：SSH/网络细节只进日志。
             logger.warning("[Agent] suite lookup failed during preflight", exc_info=True)
             return {"ok": False, "reason": "测试套件查询暂不可用（远程访问失败）"}
-        requested_suite = suite_type_for_test(test_type)
+        requested_plan = normalize_test_type(test_type)
+        # 与 automation/service.py 对齐：APTS 匹配已安装的 apts 套件，
+        # GTS-ROOT / GTS-INTERACTIVE 匹配已安装的 gts 套件（绝不把 apts
+        # 套件误当成 gts 套件冻结进 GTS-INTERACTIVE 草案）。
+        requested_suite = "apts" if requested_plan == "apts" else suite_type_for_test(test_type)
         matched = [
             suite for suite in suites
-            if suite_type_for_test(suite.get("test_type") or suite.get("suite_type") or "") == requested_suite
+            if suite.get("available", True)
+            and normalize_test_type(suite.get("suite_type") or suite.get("test_type") or "") == requested_suite
         ]
         if matched:
             suite = matched[0]
@@ -436,14 +455,15 @@ def workflow_permission_block(
     if not missing:
         return None
     labels = "、".join(_WORKFLOW_CAPABILITY_LABELS.get(name, name) for name in missing)
-    return {
-        "stage": "permission",
-        "ok": False,
-        "reason": (
-            f"当前账号缺少工作流所需权限：{labels}。"
-            "完成管理员提权（重新验证管理员凭据）后重试，或联系管理员为账号授予相应能力。"
-        ),
-    }
+    reason = (
+        f"当前账号缺少工作流所需权限：{labels}。"
+        "完成管理员提权（重新验证管理员凭据）后重试，或联系管理员为账号授予相应能力。"
+    )
+    return build_elevation_required_detail(
+        reason,
+        action_label="执行自动化工作流",
+        extra={"stage": "permission", "ok": False, "reason": reason},
+    )
 
 
 def run_body_from_draft(draft: dict[str, Any], workspace: dict[str, Any]) -> dict[str, Any]:
@@ -452,10 +472,16 @@ def run_body_from_draft(draft: dict[str, Any], workspace: dict[str, Any]) -> dic
     firmware = draft.get("firmware") or {}
     aoa = draft.get("aoa") or {}
     test = draft.get("test") or {}
+    serials = draft_serials(draft)
     worker_id = str(device.get("worker_id") or workspace.get("worker_id") or "")
     flash_only = (str(test.get("scope") or "") == "skip")
+    flash_plan = (
+        {"mode": "skip"}
+        if firmware_mode(firmware) == "skip"
+        else {"mode": "firmware", "firmware_share_id": firmware.get("share_id") or ""}
+    )
     test_plan: dict[str, Any] = {
-        "flash": {"mode": "firmware", "firmware_share_id": firmware.get("share_id") or ""},
+        "flash": flash_plan,
     }
     if flash_only:
         # 纯烧写/纯 AOA：显式 test_mode=skip（orchestrator 在固件校验通过后
@@ -495,7 +521,7 @@ def run_body_from_draft(draft: dict[str, Any], workspace: dict[str, Any]) -> dic
     return {
         "source_type": "assistant_chat",
         "source_key": str(draft.get("operation_id") or ""),
-        "devices": [device.get("serial") or ""],
+        "devices": serials,
         "test_plan": test_plan,
     }
 
@@ -590,12 +616,13 @@ async def execute_workflow_plan(
     }
     draft["status"] = "submitted"
     _save_session_anchor(session)
+    stage_label = workflow_stage_label(draft)
     _append_step(
         session, WORKFLOW_CREATE_STEP_TITLE, "running",
         (
             f"Run {run.get('id')}（Wi-Fi → 测试 → Retry，状态机推进由自动工坊执行）"
             if plain_test else
-            f"Run {run.get('id')}（烧写 → AOA → 测试，状态机推进由自动工坊执行）"
+            f"Run {run.get('id')}（{stage_label}，状态机推进由自动工坊执行）"
         ),
         {"automation_run_id": run.get("id"), "status": run.get("status"),
          "progress": workflow_run_progress(run)},
@@ -629,6 +656,8 @@ async def monitor_workflow_run(
     status = ""
     run: dict[str, Any] | None = None
     active = session.setdefault("active_run", {})
+    poll_tick = 0
+    last_live_digest = ""
     try:
         while True:
             if not _monitor_run_is_current(session, monitor_token):
@@ -655,7 +684,28 @@ async def monitor_workflow_run(
                 })
                 _save_session_anchor(session)
             status = str(run.get("status") or "")
-            if update_workflow_run_step(session, run_id, run):
+            if status in {"testing", "test_running"} and run.get("cluster_job_id"):
+                if poll_tick % 3 == 0:
+                    try:
+                        from features.assistant.execution_diagnosis import extract_live_progress_digest
+                        from features.cluster import read_job_live_progress
+
+                        live = await asyncio.to_thread(
+                            read_job_live_progress,
+                            str(run["cluster_job_id"]),
+                            owner_id=str(session.get("owner_id") or ""),
+                            is_admin=False,
+                            limit=30,
+                        )
+                        digest = extract_live_progress_digest(live.get("recent_lines") or [])
+                        if digest:
+                            last_live_digest = digest
+                    except Exception:
+                        pass
+            else:
+                last_live_digest = ""
+            poll_tick += 1
+            if update_workflow_run_step(session, run_id, run, live_digest=last_live_digest):
                 _save_session_anchor(session)
             if status in AUTOMATION_TERMINAL_STATUSES:
                 # ATS owns automatic retries. A terminal parent is NOT the
@@ -696,16 +746,57 @@ async def monitor_workflow_run(
             summary = json.loads(run.get("test_summary_json") or "{}")
         except (TypeError, ValueError):
             summary = {}
-        test_failed = status == "completed" and summary.get("outcome") == "failed"
+        if not isinstance(summary, dict):
+            summary = {}
+        outcome = str(summary.get("outcome") or "").strip().lower()
+        modules_done = summary.get("modules_done")
+        modules_total = summary.get("modules_total")
+        modules_incomplete = (
+            isinstance(modules_total, int)
+            and not isinstance(modules_total, bool)
+            and modules_total > 0
+            and (
+                not isinstance(modules_done, int)
+                or isinstance(modules_done, bool)
+                or modules_done < modules_total
+            )
+        )
+        module_error = str(summary.get("module_error") or "").strip()
+        test_failed = status == "completed" and outcome == "failed"
+        test_incomplete = (
+            status == "completed"
+            and not test_failed
+            and (outcome == "incomplete" or modules_incomplete or bool(module_error))
+        )
         failed = status not in ("completed", "cancelled") or test_failed
+        warned = cancelled or test_incomplete
+        incomplete_detail = ""
+        if test_incomplete:
+            module_progress = (
+                f"（已完成 {modules_done if isinstance(modules_done, int) and not isinstance(modules_done, bool) else 0}/{modules_total} 个模块）"
+                if modules_incomplete else ""
+            )
+            incomplete_detail = f"；测试结果不完整{module_progress}"
+            if module_error:
+                incomplete_detail += f"；模块异常：{module_error}"
+        terminal_step_status = "warning" if warned else ("error" if failed else "done")
+        terminal_step_data = {
+            "automation_run_id": run_id,
+            "status": status,
+            "progress": workflow_run_progress(run),
+            "report_timestamp": run.get("report_timestamp") or "",
+        }
+        if outcome:
+            terminal_step_data["outcome"] = outcome
+        if module_error:
+            terminal_step_data["module_error"] = module_error
         _append_step(
-            session, "ATS 工作流结束", "warning" if cancelled else ("error" if failed else "done"),
+            session, "ATS 工作流结束", terminal_step_status,
             f"Run {run_id} → {status}"
             + (f"，报告 {run.get('report_timestamp')}" if run.get("report_timestamp") else "")
+            + incomplete_detail
             + (f"；原因：{run['error']}" if run.get("error") else ""),
-            {"automation_run_id": run_id, "status": status,
-             "progress": workflow_run_progress(run),
-             "report_timestamp": run.get("report_timestamp") or ""},
+            terminal_step_data,
         )
         if run.get("report_timestamp"):
             workspace = session.setdefault("workspace_context", {})
@@ -716,27 +807,102 @@ async def monitor_workflow_run(
             })
             _save_session_anchor(session)
         _finish_run_state(
-            session, "warning" if cancelled else ("error" if failed else "done"),
+            session, terminal_step_status,
             monitor_token=monitor_token,
         )
         closing_hint = (
-            "可在自动工坊页查看时间线。" if not failed and not cancelled
+            "可在自动工坊页查看时间线。" if not failed and not warned
             else "Run 已取消，可在自动工坊页确认设备与任务状态。"
             if cancelled
+            else "可在自动工坊页或报告管理中查看未完成原因与详情。"
+            if test_incomplete
             else "可在自动工坊页查看失败原因或发起 retry。"
         )
+        if test_incomplete:
+            module_progress = (
+                f"（已完成 {modules_done if isinstance(modules_done, int) and not isinstance(modules_done, bool) else 0}/{modules_total} 个模块）"
+                if modules_incomplete else ""
+            )
+            closing_text = (
+                f"工作流 {run_id} 流程已结束（{status}），但测试结果不完整{module_progress}。"
+                + (f"模块异常：{module_error}。" if module_error else "")
+                + (f"原因：{run['error']}。" if run.get("error") else "")
+                + closing_hint
+            )
+        else:
+            closing_text = (
+                f"工作流 {run_id} 已结束：{status}。"
+                + ("测试报告结果为失败。" if test_failed else "")
+                + (f"原因：{run['error']}。" if run.get("error") else "")
+                + closing_hint
+            )
+        auto_diagnosis: dict[str, Any] = {}
+        if failed or test_incomplete:
+            try:
+                from features.assistant.execution_diagnosis import (
+                    diagnose_automation_run_data,
+                    format_auto_diagnosis_note,
+                )
+
+                owner_id = str(session.get("owner_id") or "")
+                diag = await asyncio.to_thread(
+                    diagnose_automation_run_data,
+                    run_id,
+                    owner_id=owner_id,
+                    is_admin=False,
+                    cluster_job_id=str(run.get("cluster_job_id") or ""),
+                )
+                if not diag.get("found") and run.get("created_by"):
+                    # Fallback for admin sessions inspecting another owner's run:
+                    # recheck authenticated role rather than elevating implicitly.
+                    from features.auth import get_authenticated_user
+
+                    principal = get_authenticated_user(request_shim)
+                    if principal is not None and principal.role == "admin":
+                        diag = await asyncio.to_thread(
+                            diagnose_automation_run_data,
+                            run_id,
+                            owner_id=owner_id,
+                            is_admin=True,
+                            cluster_job_id=str(run.get("cluster_job_id") or ""),
+                        )
+                note = format_auto_diagnosis_note(diag)
+                if note:
+                    closing_text += note
+                    auto_diagnosis = {
+                        "findings": diag.get("findings") or [],
+                        "log_excerpt": diag.get("log_excerpt") or [],
+                    }
+            except Exception:
+                logger.debug("[Agent] auto-diagnosis skipped for run %s", run_id, exc_info=True)
+        message_data: dict[str, Any] = {"automation_run_id": run_id, "status": status}
+        if outcome:
+            message_data["outcome"] = outcome
+        if module_error:
+            message_data["module_error"] = module_error
+        if auto_diagnosis:
+            message_data["diagnosis"] = auto_diagnosis
+        if failed or test_incomplete:
+            from features.assistant.run_actions import build_post_run_quick_actions
+
+            failed_count = summary.get("failed") if isinstance(summary.get("failed"), int) else 0
+            message_data["quick_actions"] = build_post_run_quick_actions(
+                run_id=run_id,
+                status=status,
+                report_timestamp=str(run.get("report_timestamp") or ""),
+                failed_count=failed_count,
+                test_incomplete=test_incomplete,
+                can_retry_failed_cases=bool(summary.get("retry_dir")),
+            )
         _append_message(
             session, "assistant",
-            f"工作流 {run_id} 已结束：{status}。"
-            + ("测试报告结果为失败。" if test_failed else "")
-            + (f"原因：{run['error']}。" if run.get("error") else "")
-            + closing_hint,
-            data={"automation_run_id": run_id, "status": status},
+            closing_text,
+            data=message_data,
         )
     except asyncio.CancelledError:
-        if _monitor_run_is_current(session, monitor_token):
-            _finish_run_state(session, "cancelled", monitor_token=monitor_token)
-            _append_step(session, "Agent 监控已停止", "warning", "用户取消了工作流监控；Run 本身未取消，可在自动工坊页停止")
+        # 用户主动取消已由 cancel_agent_session 同步落终态并清理锚点；
+        # 服务重启/关闭触发的 CancelledError 必须保留持久恢复锚点，重启后由
+        # restore_session 自动续接监控，不得误判为用户取消或覆盖为 cancelled。
         raise
     except Exception:
         if _monitor_run_is_current(session, monitor_token):

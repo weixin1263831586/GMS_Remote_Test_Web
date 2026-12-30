@@ -195,11 +195,10 @@
             <div class="ui-panel-heading ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider ats-run-header" role="toolbar" aria-label="任务操作">
                 <div class="stage-title-block"><strong id="workflow-pane-events-title">任务详情</strong><span id="ats-run-status" class="ui-status"></span></div>
                 <nav id="ats-run-stepper" class="ats-run-stepper" aria-label="流水线阶段进度" hidden></nav>
-                <div class="ui-toolbar-actions"><div class="ui-action-group" id="ats-run-actions"></div><button type="button" data-click="refreshSelectedEvents" data-busy-size="plain">刷新任务</button><button type="button" id="ats-run-back" class="primary" data-click="switchWorkflowPane" data-a0="runs" data-busy-size="long">返回任务列表</button></div>
+                <div class="ui-toolbar-actions"><div id="events-source-strip" class="ats-run-source-inline" hidden></div><div class="ui-action-group" id="ats-run-actions"></div><button type="button" data-click="refreshSelectedEvents" data-busy-size="plain">刷新任务</button><button type="button" id="ats-run-back" class="primary" data-click="switchWorkflowPane" data-a0="runs" data-busy-size="long">返回任务列表</button></div>
             </div>
             <div class="ui-workspace-stack ats-run-overview">
                 <div id="task-detail-summary" class="ui-panel-frame ui-task-detail-summary ui-workspace-toolbar" role="group" aria-label="任务基本信息"><div id="ats-run-summary-fields" class="ui-detail-strip" tabindex="0" aria-label="任务基本信息（可横向滚动）"></div></div>
-                <div id="events-source-strip" class="ui-workspace-toolbar ui-workspace-divider" hidden></div>
                 <div id="events-related-alerts" class="ui-workspace-toolbar ui-workspace-divider" hidden></div>
             </div>
             <div id="ats-run-tabbar" class="workspace-header workspace-header--content ats-run-tabbar" tabindex="0" aria-label="任务视图和日志操作（可横向滚动）"><nav id="ats-run-tabs" class="workspace-tabs" role="tablist" aria-label="任务运行视图">
@@ -232,6 +231,7 @@
                             <div id="trace-dispatch-commands" class="ats-command-list"><div class="ui-empty-state ui-empty-state--compact">正在加载下发指令…</div></div>
                         </div>
                     </section>
+                    <div id="trace-prep-strip" class="ui-workspace-panel ats-prep-strip" hidden></div>
                     <div class="ats-trace-cards">
                         <section class="ui-workspace-panel">
                             <div class="ui-panel-heading"><strong>提交 (Gerrit)</strong></div>
@@ -302,12 +302,13 @@
             </section>
             <section id="ats-run-view-report" class="ats-run-view ats-run-scroll" role="tabpanel" aria-labelledby="ats-run-tab-report" hidden>
                 <div id="ats-run-report-empty" class="ats-run-report-empty" hidden></div>
+                <div id="ats-run-live-banner" class="ats-live-banner" hidden></div>
                 <section id="ats-run-progress-section" class="ui-workspace-panel">
                     <div class="ui-panel-heading"><strong>模块与准备进度</strong><span id="ats-run-progress-note" class="ui-meta" hidden></span></div>
                     <div id="automation-live-progress" aria-live="polite"></div>
                 </section>
                 <section id="ats-run-report-section" class="ui-workspace-panel">
-                    <div class="ui-panel-heading"><strong>测试报告与分析</strong></div>
+                    <div class="ui-panel-heading"><strong>测试报告与分析</strong><div id="ats-run-report-actions" class="ui-action-group" hidden></div></div>
                     <div id="trace-report" class="ats-trace-fields"><div class="ui-empty-state">尚未生成报告。</div></div>
                 </section>
             </section>

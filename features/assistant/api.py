@@ -81,6 +81,7 @@ from features.assistant.workflow_draft import (
     draft_blocks,
     extract_workflow_entities,
     summarize_draft,
+    workflow_stage_label,
 )
 from features.assistant.workflow_execution import (
     WORKFLOW_PLAN_TYPE as _WORKFLOW_PLAN_TYPE,
@@ -378,7 +379,12 @@ async def _run_agent_chat(request: Request, req: AgentChatRequest, session: dict
             resp = gen_response(tool_result)
             _append_message(session, "assistant", resp.content, kind=resp.kind, data=resp.to_message_data(), private_params=params)
             session["pending_plan"] = None
-            session["status"] = "monitoring" if (session.get("active_run") or {}).get("redmine_run_id") else "idle"
+            active_run = session.get("active_run") or {}
+            session["status"] = (
+                "monitoring"
+                if active_run.get("redmine_run_id") or active_run.get("automation_run_id")
+                else "idle"
+            )
         elif pending_plan.get("type") == "test_execution":
             # 确认提交状态机在 test_runs：同一计划只提交一次。
             result, repeat_hint = await submit_pending_plan_once(
@@ -499,7 +505,7 @@ async def _run_agent_chat(request: Request, req: AgentChatRequest, session: dict
         session["status"] = "planning"
         _append_step(
             session, "生成工作流计划", "done",
-            "已解析为 烧写 → AOA → 测试 多阶段工作流",
+            f"已解析为 {workflow_stage_label(draft)} 多阶段工作流",
             {"plan": draft, "preflight": preflight},
         )
         _append_message(
@@ -556,7 +562,12 @@ async def _run_agent_chat(request: Request, req: AgentChatRequest, session: dict
         resp = gen_response(tool_result)
         _append_message(session, "assistant", resp.content, kind=resp.kind, data=resp.to_message_data(), private_params=params)
         if not _discard_stale_pending_plan(session):
-            session["status"] = "monitoring" if (session.get("active_run") or {}).get("redmine_run_id") else "idle"
+            active_run = session.get("active_run") or {}
+            session["status"] = (
+                "monitoring"
+                if active_run.get("redmine_run_id") or active_run.get("automation_run_id")
+                else "idle"
+            )
         return _finish_agent_chat(session)
 
     intent = resolve_intent(message, session)

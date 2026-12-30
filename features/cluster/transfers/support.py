@@ -36,6 +36,49 @@ def require_export_read(
             ensure_agent_device_allowed(request, serial)
 
 
+def worker_devices(
+    worker_id: str,
+    devices: str,
+    operation: str,
+    reservation_id: str = "",
+    automation_run_id: str = "",
+    *,
+    require_local_usb: bool = False,
+    allowed_states: Iterable[str] | None = None,
+) -> list[str]:
+    requested = list(dict.fromkeys(item.strip() for item in devices.split(",") if item.strip()))
+    if not requested:
+        raise ApiError.malformed_request(f"cluster {operation} requires at least one device")
+    known = {item["id"]: item for item in service().repository.list_devices(worker_id)}
+    reservation = service().repository.get_reservation(reservation_id) if reservation_id else None
+    reserved_ids = (
+        {item["id"] for item in reservation.get("devices") or []}
+        if (
+            reservation
+            and reservation.get("status") == "active"
+            and reservation.get("worker_id") == worker_id
+            and (not automation_run_id or reservation.get("source_id") == automation_run_id)
+        )
+        else set()
+    )
+    allowed = set(allowed_states) if allowed_states else {"available"}
+    resolved: list[str] = []
+    for raw in requested:
+        device_id = raw if raw.startswith(f"{worker_id}:") else f"{worker_id}:{raw}"
+        device = known.get(device_id)
+        if not device:
+            raise ApiError.conflict(f"device is not available on worker: {raw}")
+        if device.get("state") not in allowed and device_id not in reserved_ids:
+            raise ApiError.conflict(f"device is not available on worker: {raw}")
+        if require_local_usb and device.get("transport") == "adb_proxy":
+            raise ApiError.conflict(
+                f"cluster {operation} requires a device attached by local USB",
+                next_actions=({"action": "Target the source Worker holding the physical USB connection"},),
+            )
+        resolved.append(device_id)
+    return resolved
+
+
 def worker_device(
     worker_id: str,
     devices: str,
@@ -49,36 +92,21 @@ def worker_device(
     requested = [item.strip() for item in devices.split(",") if item.strip()]
     if len(requested) != 1:
         raise ApiError.malformed_request(f"cluster {operation} requires exactly one device")
-    device_id = requested[0] if requested[0].startswith(f"{worker_id}:") else f"{worker_id}:{requested[0]}"
-    device = next(
-        (item for item in service().repository.list_devices(worker_id) if item["id"] == device_id),
-        None,
-    )
-    if not device:
-        raise ApiError.conflict("device is not available on worker")
-    reservation = service().repository.get_reservation(reservation_id) if reservation_id else None
-    reserved_for_request = bool(
-        reservation
-        and reservation.get("status") == "active"
-        and reservation.get("worker_id") == worker_id
-        and (not automation_run_id or reservation.get("source_id") == automation_run_id)
-        and device_id in {item["id"] for item in reservation.get("devices") or []}
-    )
-    allowed = set(allowed_states) if allowed_states else {"available"}
-    if device.get("state") not in allowed and not reserved_for_request:
-        raise ApiError.conflict("device is not available on worker")
-    if require_local_usb and device.get("transport") == "adb_proxy":
-        raise ApiError.conflict(
-            f"cluster {operation} requires a device attached by local USB",
-            next_actions=({"action": "Target the source Worker holding the physical USB connection"},),
-        )
-    return device_id
+    return worker_devices(
+        worker_id,
+        requested[0],
+        operation,
+        reservation_id,
+        automation_run_id,
+        require_local_usb=require_local_usb,
+        allowed_states=allowed_states,
+    )[0]
 
 
 def operation_claim_for_request(
     request: Request,
     worker_id: str,
-    device_id: str,
+    device_id: str | list[str],
     operation_id: str,
     *,
     reservation_id: str = "",

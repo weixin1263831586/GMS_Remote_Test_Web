@@ -294,7 +294,7 @@ class RuntimeAutomationWizardBindingTests(RuntimeUiHarness):
                 });
             }""")
             panel = page.locator('#automation-preflight')
-            expect(panel.locator('[data-preflight-metrics]')).to_have_text('耗时 18 秒 · 25%')
+            expect(panel.locator('[data-preflight-metrics]')).to_have_text('耗时 00:18 · 25%')
             expect(panel.get_by_role('progressbar')).to_have_attribute('aria-valuenow', '25')
             expect(panel.locator('[data-task-stage="patch"]')).to_contain_text('检查中')
             expect(panel.locator('[data-task-stage="receipt"]')).to_contain_text('等待')

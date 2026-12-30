@@ -25,6 +25,39 @@ from .models import TERMINAL_STATUSES
 RESULT_OUTCOMES = frozenset({'passed', 'failed', 'incomplete', 'unknown'})
 
 
+def _extract_non_negative_int(source: dict[str, Any], *aliases: str) -> int | None:
+    value = next((source[key] for key in aliases if key in source), None)
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return None
+    try:
+        number = int(value)
+    except ValueError:
+        return None
+    return number if number >= 0 else None
+
+
+def _extract_module_error_summary(summary: dict[str, Any]) -> str:
+    raw_single = summary.get('module_error')
+    if isinstance(raw_single, str) and raw_single.strip():
+        return ' '.join(raw_single.split())[:300]
+    raw_list = summary.get('module_errors')
+    if not isinstance(raw_list, list):
+        return ''
+    for item in raw_list:
+        if isinstance(item, dict):
+            module = str(item.get('module') or '').strip()
+            reason = ' '.join(str(item.get('reason') or '').split())
+            if module and reason:
+                return f'{module}: {reason}'[:300]
+            if reason:
+                return reason[:300]
+            if module:
+                return f'{module}: module did not finish'[:300]
+        elif isinstance(item, str) and item.strip():
+            return ' '.join(item.split())[:300]
+    return ''
+
+
 def report_snapshot(payload: Any) -> dict[str, Any]:
     """Keep explicit report counts; execution completion never implies a pass."""
     if not isinstance(payload, dict):
@@ -39,32 +72,41 @@ def report_snapshot(payload: Any) -> dict[str, Any]:
     for target, aliases in {
         'total': ('total',), 'passed': ('pass', 'passed'), 'failed': ('failed', 'fail'),
     }.items():
-        value = next((summary[key] for key in aliases if key in summary), None)
-        if isinstance(value, bool) or not isinstance(value, (int, str)):
-            continue
-        try:
-            number = int(value)
-        except ValueError:
-            continue
-        if number >= 0:
+        number = _extract_non_negative_int(summary, *aliases)
+        if number is not None:
             counts[target] = number
     if not counts:
         return {}
+    module_counts: dict[str, int] = {}
+    for target in ('modules_done', 'modules_total'):
+        number = _extract_non_negative_int(summary, target)
+        if number is not None:
+            module_counts[target] = number
+    module_error = _extract_module_error_summary(summary)
+    modules_incomplete = (
+        'modules_total' in module_counts
+        and module_counts['modules_total'] > 0
+        and module_counts.get('modules_done', -1) < module_counts['modules_total']
+    ) or bool(module_error)
     complete = (
         all(key in counts for key in ('total', 'passed', 'failed'))
         and counts['total'] > 0
         and counts['passed'] + counts['failed'] == counts['total']
+        and not modules_incomplete
     )
     outcome = 'failed' if counts.get('failed', 0) > 0 else 'incomplete'
     if complete and counts['failed'] == 0:
         outcome = 'passed'
     details = payload.get('details')
     details = details if isinstance(details, dict) else {}
-    return {
-        **counts, 'outcome': outcome, 'counts_complete': complete,
+    snapshot: dict[str, Any] = {
+        **counts, **module_counts, 'outcome': outcome, 'counts_complete': complete,
         **{key: str(details[key])[:256] for key in ('suite_version', 'android_version')
            if details.get(key)},
     }
+    if module_error:
+        snapshot['module_error'] = module_error
+    return snapshot
 
 
 def encode_run_cursor(run: dict[str, Any]) -> str:

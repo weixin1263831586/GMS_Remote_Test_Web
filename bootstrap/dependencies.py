@@ -183,6 +183,11 @@ def register_local_worker_port() -> None:
 
         return wc.update_runtime_config(updates)
 
+    def _run_host_preflight(config, payload):
+        import worker.preflight_probe as pp
+
+        return pp.run_host_preflight(config, payload)
+
     configure_local_worker_port(
         aoa_capabilities=_aoa_capabilities,
         probe_devices=_probe_devices,
@@ -195,6 +200,7 @@ def register_local_worker_port() -> None:
         import_suite_report=_import_suite_report,
         read_runtime_config=_read_runtime_config,
         update_runtime_config=_update_runtime_config,
+        run_host_preflight=_run_host_preflight,
     )
 
 

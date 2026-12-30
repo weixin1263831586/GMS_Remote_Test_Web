@@ -6,6 +6,7 @@ from pathlib import Path
 
 from foundation.devices.usb_classification import (
     ROCKUSB_HEALTHY_FUNCTION_PIDS,
+    invalidate_maskrom_cache,
     is_maskrom_synthetic_id,
     is_rockusb_flash_active,
     is_rockusb_loader_usb,
@@ -186,7 +187,7 @@ def test_rockusb_flash_guard_suppresses_upgrade_tool_ld_probe(monkeypatch) -> No
         called["count"] += 1
         raise AssertionError("upgrade_tool ld must not run while rockusb_flash_guard is active")
 
-    monkeypatch.setattr(mod.subprocess, "run", _boom)
+    monkeypatch.setattr(mod, "run_local_command", _boom)
     monkeypatch.setattr(mod.shutil, "which", lambda _name: "/usr/bin/upgrade_tool")
     assert is_rockusb_flash_active() is False
     with rockusb_flash_guard():
@@ -316,3 +317,260 @@ def test_usbip_device_flash_protocols_supports_maskrom_synthetic_id(monkeypatch)
     )
     protocols = usbip_transport.device_flash_protocols(object(), ["maskrom:205", "maskrom:999"])
     assert protocols == {"maskrom:205": "rockusb-maskrom", "maskrom:999": ""}
+
+
+def test_rockusb_loader_pids_cover_rk3588_and_serialless_maskrom_without_product(tmp_path: Path) -> None:
+    default_pids = rockusb_loader_vid_pids({})
+    for expected in ("350b", "350a", "350c", "350d", "330c", "320c"):
+        assert expected in default_pids
+
+    # Hardware-key RK3588 MaskROM often exposes neither iSerial nor iProduct.
+    _write_usb_node(tmp_path, "1-8", vendor="2207", product="350b")
+    found = probe_sysfs_usb_devices(
+        known_serials=set(),
+        sysfs_root=tmp_path,
+        include_maskrom_without_serial=True,
+        maskrom_probe=lambda: [],
+    )
+    assert len(found) == 1
+    assert found[0]["serial"] == "maskrom:1-8"
+    assert found[0]["state"] == "rockusb-maskrom"
+
+
+def test_probe_maskrom_upgrade_tool_uses_bundled_binary_and_skips_empty_cache(monkeypatch) -> None:
+    import foundation.devices.usb_classification as mod
+    from foundation.proc.command_result import CommandResult
+
+    invalidate_maskrom_cache()
+    responses = [
+        CommandResult(stdout="Did not find any rockusb device, please plug device in!\n", stderr="", code=0),
+        CommandResult(
+            stdout="List of rockusb connected(1)\nDevNo=1\tVid=0x2207,Pid=0x350b,LocationID=108\tMode=Maskrom\n",
+            stderr="",
+            code=0,
+        ),
+    ]
+    calls = {"count": 0}
+
+    def _fake_run(argv, timeout=3.0):
+        assert argv[0].endswith("tools/upgrade_tool")
+        assert argv[1:] == ["ld"]
+        res = responses[min(calls["count"], len(responses) - 1)]
+        calls["count"] += 1
+        return res
+
+    monkeypatch.setattr(mod, "run_local_command", _fake_run)
+    # First probe returns empty — must NOT poison the 10s cache.
+    assert probe_maskrom_upgrade_tool(cache_ttl=10.0) == []
+    # Second probe immediately observes the newly enumerated MaskROM device.
+    second = probe_maskrom_upgrade_tool(cache_ttl=10.0)
+    assert calls["count"] == 2
+    assert second == [{"location_id": "108", "mode": "maskrom", "serial": ""}]
+    # Positive result IS cached within TTL until invalidated.
+    assert probe_maskrom_upgrade_tool(cache_ttl=10.0) == second
+    assert calls["count"] == 2
+    invalidate_maskrom_cache()
+
+
+def test_controller_and_worker_snapshots_prefer_sysfs_rockusb_over_ghost_adb(monkeypatch) -> None:
+    from features.devices.manager import DeviceManager
+    from worker import device_actions as worker_actions
+
+    class _LocalCfg:
+        def load_config(self):
+            return {"ubuntu_host": ""}
+
+    mgr = DeviceManager(config_manager=_LocalCfg())
+    monkeypatch.setattr("features.devices.manager.is_local_execution_channel", lambda *_a, **_kw: True)
+    monkeypatch.setattr(mgr, "get_connected_devices", lambda force_refresh=False: ["RK3588_GHOST"])
+    monkeypatch.setattr(mgr, "get_fastboot_devices", lambda: [])
+    monkeypatch.setattr(
+        mgr,
+        "get_local_usb_sysfs_devices",
+        lambda exclude_serials=None: [
+            {"serial": "RK3588_GHOST", "state": "rockusb-loader", "transport": "local_usb", "properties": {}},
+        ],
+    )
+    assert mgr.get_protocol_snapshot() == {"RK3588_GHOST": "rockusb-loader"}
+
+    monkeypatch.setattr(worker_actions, "_adb_daemon_suppressed", lambda: False)
+    monkeypatch.setattr(
+        worker_actions,
+        "_run",
+        lambda argv, env=None: (
+            "List of devices attached\nRK3588_GHOST\tdevice usb:1-3\n"
+            if argv[:2] == ["adb", "devices"]
+            else ""
+        ),
+    )
+    monkeypatch.setattr(
+        worker_actions,
+        "_probe_usb_only_devices",
+        lambda _known: [
+            {
+                "serial": "RK3588_GHOST",
+                "transport": "local_usb",
+                "state": "rockusb-loader",
+                "properties": {"usb": "1-3", "protocol": "rockusb-loader"},
+            }
+        ],
+    )
+    monkeypatch.setattr(worker_actions, "_remember_adb_probes", lambda _devs: None)
+    probed = worker_actions.probe_devices(include_details=False, check_liveness=False)
+    by_serial = {item["serial"]: item for item in probed}
+    assert by_serial["RK3588_GHOST"]["state"] == "rockusb-loader"
+
+
+def test_usb_monitor_check_until_stable_exits_early_after_confirmed_diff() -> None:
+    calls = {"count": 0}
+
+    def getter():
+        calls["count"] += 1
+        return {"DEV1": "rockusb-loader"}
+
+    events = []
+    monitor = USBMonitor(
+        device_getter=getter,
+        on_snapshot_changed=lambda snap, diff: events.append((snap, diff)),
+        use_udev=False,
+        debounce_count=2,
+        min_check_interval=0.0,
+    )
+    monitor._running = True
+    monitor._current_snapshot = {"DEV1": "adb"}
+    monitor._check_until_stable(attempts=5, delay=0.01)
+
+    assert len(events) == 1
+    assert events[0][1]["state_changed"] == {"DEV1": {"from": "adb", "to": "rockusb-loader"}}
+    # Confirmed on 2nd observation and exited early instead of running all 5 attempts.
+    assert calls["count"] == 2
+
+
+def test_usb_monitor_check_until_stable_bypasses_min_check_interval() -> None:
+    calls = {"count": 0}
+
+    def getter():
+        calls["count"] += 1
+        return {"DEV_LOADER": "rockusb-loader"}
+
+    events = []
+    monitor = USBMonitor(
+        device_getter=getter,
+        on_snapshot_changed=lambda snap, diff: events.append((snap, diff)),
+        use_udev=False,
+        debounce_count=2,
+        min_check_interval=10.0,
+    )
+    monitor._running = True
+    monitor._current_snapshot = {}
+    # Simulate a check that just happened (within min_check_interval=10s).
+    import time
+
+    monitor._last_check_time = time.monotonic()
+    monitor._check_until_stable(attempts=3, delay=0.01)
+
+    assert len(events) == 1
+    assert events[0][0] == {"DEV_LOADER": "rockusb-loader"}
+    assert calls["count"] == 2
+
+
+def test_probe_sysfs_distinguishes_serial_maskrom_and_serialless_loader(tmp_path: Path) -> None:
+    # MaskROM with serial + product marker must report rockusb-maskrom.
+    _write_usb_node(
+        tmp_path, "1-7", vendor="2207", product="350b",
+        serial="SN_MASKROM", product_name="MaskROM",
+    )
+    # Serial-less Loader device must report rockusb-loader when upgrade_tool says Mode=Loader.
+    _write_usb_node(
+        tmp_path, "1-8", vendor="2207", product="350e",
+        product_name="USB download gadget",
+    )
+    found = probe_sysfs_usb_devices(
+        known_serials=(),
+        sysfs_root=tmp_path,
+        include_maskrom_without_serial=True,
+        maskrom_probe=lambda: [{"location_id": "108", "mode": "loader", "serial": ""}],
+    )
+    by_serial = {item["serial"]: item for item in found}
+    assert by_serial["SN_MASKROM"]["state"] == "rockusb-maskrom"
+    assert by_serial["SN_MASKROM"]["properties"]["protocol"] == "rockusb-maskrom"
+    assert by_serial["maskrom:108"]["state"] == "rockusb-loader"
+    assert by_serial["maskrom:108"]["properties"]["protocol"] == "rockusb-loader"
+
+
+def test_worker_device_snapshot_excludes_offline_rows() -> None:
+    import sqlite3
+
+    from features.cluster.repository.inventory import ClusterInventoryRepositoryMixin
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE cluster_worker_devices (worker_id TEXT, serial TEXT, state TEXT)"
+    )
+    conn.executemany(
+        "INSERT INTO cluster_worker_devices VALUES (?, ?, ?)",
+        [
+            ("w1", "OLD_OFFLINE", "offline"),
+            ("w1", "LIVE_LOADER", "rockusb-loader"),
+            ("w1", "LIVE_ADB", "available"),
+        ],
+    )
+    snapshot = ClusterInventoryRepositoryMixin._worker_device_snapshot(conn, "w1")
+    assert snapshot == {"LIVE_LOADER": "rockusb-loader", "LIVE_ADB": "adb"}
+
+
+def test_legacy_config_usbip_vid_pids_never_drops_builtin_rockusb_loader_pids() -> None:
+    legacy_cfg = {"usbip_vid_pids": ["2207:0006", "18d1:4d00", "2207:351a", "2207:350e"]}
+    pids = rockusb_loader_vid_pids(legacy_cfg)
+    assert "350b" in pids  # RK3588
+    assert "350a" in pids  # RK3568
+    assert "351a" in pids
+    assert "350e" in pids
+    assert "0006" not in pids
+
+
+def test_usb_monitor_check_until_stable_confirms_late_loader_on_last_attempt() -> None:
+    # Device only appears in Loader on the 5th (final) attempt; extra debounce
+    # confirmation probe must confirm it instead of stranding at counter=1.
+    observations = [{}, {}, {}, {}, {"RK3588_LATE": "rockusb-loader"}, {"RK3588_LATE": "rockusb-loader"}]
+    calls = {"index": 0}
+
+    def getter():
+        idx = min(calls["index"], len(observations) - 1)
+        calls["index"] += 1
+        return observations[idx]
+
+    events = []
+    monitor = USBMonitor(
+        device_getter=getter,
+        on_snapshot_changed=lambda snap, diff: events.append((snap, diff)),
+        use_udev=False,
+        debounce_count=2,
+        min_check_interval=0.0,
+    )
+    monitor._running = True
+    monitor._current_snapshot = {}
+    monitor._check_until_stable(attempts=5, delay=0.01)
+
+    assert len(events) == 1
+    assert events[0][0] == {"RK3588_LATE": "rockusb-loader"}
+    assert events[0][1]["connected"] == ["RK3588_LATE"]
+
+
+def test_management_merge_protocols_allows_sysfs_loader_override_over_adb_ghost() -> None:
+    from features.devices import management_api
+
+    devices, protocols = management_api._merge_device_protocols(
+        ["RK3588_GHOST", "RK3588_OK"],
+        [],
+        [
+            {"serial": "RK3588_GHOST", "state": "rockusb-loader"},
+            {"serial": "RK3588_OK", "state": "usb_only"},
+            {"serial": "maskrom:1d", "state": "rockusb-maskrom"},
+        ],
+    )
+    assert protocols["RK3588_GHOST"] == "rockusb-loader"
+    assert protocols["RK3588_OK"] == "adb"
+    assert protocols["maskrom:1d"] == "rockusb-maskrom"
+    assert set(devices) == {"RK3588_GHOST", "RK3588_OK", "maskrom:1d"}

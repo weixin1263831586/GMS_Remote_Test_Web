@@ -4,8 +4,6 @@ async function setupUsbipForward() {
 
     if (btn.disabled) return;
     debugLog('[setupUsbipForward] Called, state.usbipConnected =', state.usbipConnected);
-    const granted = await requestElevatedAccess('管理USB/IP设备接入');
-    if (!granted) return;
     await openUsbipAttachModal();
 }
 

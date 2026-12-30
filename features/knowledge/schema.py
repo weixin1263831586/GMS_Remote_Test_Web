@@ -9,7 +9,7 @@ KNOWLEDGE_REQUIRED_TABLES = frozenset({
     "knowledge_spaces", "knowledge_nodes", "knowledge_docs", "knowledge_tags",
     "knowledge_doc_tags", "knowledge_attachments", "knowledge_links",
     "knowledge_fts", "knowledge_doc_versions", "knowledge_structure", "knowledge_document_artifacts",
-    "knowledge_import_receipts",
+    "knowledge_import_receipts", "knowledge_owner_import_grants",
 })
 
 
@@ -119,6 +119,19 @@ def initialize_knowledge_schema(conn: sqlite3.Connection) -> None:
             import_status TEXT NOT NULL,
             policy_import INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS knowledge_owner_import_grants (
+            owner_id TEXT NOT NULL,
+            doc_id TEXT NOT NULL,
+            content_hash TEXT NOT NULL,
+            model_catalog_hash TEXT NOT NULL,
+            approved_at TEXT NOT NULL,
+            PRIMARY KEY(owner_id, doc_id)
+        );
+        CREATE TRIGGER IF NOT EXISTS knowledge_owner_import_grants_delete
+            AFTER DELETE ON knowledge_docs
+            BEGIN
+                DELETE FROM knowledge_owner_import_grants WHERE owner_id=old.user_id AND doc_id=old.doc_id;
+            END;
         CREATE TRIGGER IF NOT EXISTS knowledge_document_artifacts_delete
             AFTER DELETE ON knowledge_docs
             BEGIN

@@ -187,7 +187,7 @@
                         const pages = measured ? (phase === 'ocr_retry'
                             ? ` · 第 ${Math.min(completed + 1, total)}/${total} 页` : ` · ${completed}/${total} 页`)
                             : Number.isInteger(total) && total > 0 ? ` · 共 ${total} 页` : '';
-                        const time = `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`;
+                        const time = formatDuration(elapsed, {unit: 's', style: 'clock', fallback: '00:00'});
                         const showElapsed = phase !== 'uploading' && phase !== 'complete' && !(measured && phase !== 'ocr_retry');
                         const value = phase === 'uploading' ? (progress.stagePercent ?? 0) + '%'
                             : phase === 'complete' ? '100%'

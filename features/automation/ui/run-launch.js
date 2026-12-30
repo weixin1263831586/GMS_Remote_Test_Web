@@ -592,9 +592,11 @@ function jumpToPreflightFailure(stageId) {
         const label = (lower.includes('gerrit') || lower.includes('补丁'))
             ? '授权 Gerrit 补丁编译'
             : '授权 GSI 分区烧写 / Bootloader 变更';
-        if (typeof window.requestElevatedAccess === 'function') {
-            window.requestElevatedAccess(label).then(granted => {
+        if (typeof window.GmsApi?.requestElevation === 'function') {
+            window.GmsApi.requestElevation(label).then(granted => {
                 if (granted) toast('管理员提权已生效，请点击「重新预检」');
+            }).catch(() => {
+                toast(`${label}需要临时管理员提权`);
             });
             return;
         }
@@ -650,7 +652,7 @@ function renderPreflightTask(task) {
             : NaN;
         if (Number.isFinite(startMs)) {
             metrics.dataset.liveElapsedStart = String(startMs);
-            metrics.dataset.liveElapsedFormat = 'cn';
+            metrics.dataset.liveElapsedFormat = 'clock';
             metrics.dataset.liveElapsedPrefix = '耗时 ';
             metrics.dataset.liveElapsedSuffix = percent;
         } else {

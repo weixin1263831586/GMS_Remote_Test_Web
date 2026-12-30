@@ -592,7 +592,8 @@ def create_app(services: AppServices | None = None) -> FastAPI:
             'no-referrer' if suite_html_preview else 'same-origin'
         )
         response.headers['Permissions-Policy'] = (
-            'camera=(), microphone=(), geolocation=(), payment=(), usb=(self)'
+            'camera=(), microphone=(), geolocation=(), payment=(), usb=(self), '
+            'clipboard-read=(self), clipboard-write=(self)'
         )
         # script-src 已无 'unsafe-inline'：全部 inline 事件处理器迁移为
         # act-bridge 事件委托（web/static/js/shell/act-bridge.js），全部

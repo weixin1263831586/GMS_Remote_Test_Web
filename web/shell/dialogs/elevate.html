@@ -1,11 +1,11 @@
-<div id="elevate-modal" class="modal" role="dialog" aria-modal="true">
+<div id="elevate-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="elevate-modal-title" aria-describedby="elevate-modal-desc">
         <div class="modal-content modal-s tech-dialog tech-dialog--elevate">{% include 'components/modal-perimeter.html' %}
             <div class="modal-header tech-dialog-header">
-                <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#shield"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">管理员验证</span></div>
+                <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#shield"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span id="elevate-modal-title" class="modal-title">管理员验证</span></div>
                 <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="cancelElevate">&times;</button>
             {% include 'components/modal-header-rule.html' %}</div>
             <div class="modal-body">
-<p class="tech-intro">请验证管理员身份以继续当前操作。</p>
+<p id="elevate-modal-desc" class="tech-intro">请验证管理员身份以继续当前高危操作。</p>
                 <form id="elevate-form" data-submit="submitElevateForm" data-prevent autocomplete="off">
                     <section class="tech-form-section tech-form-section--elevate tech-aligned-fields" aria-label="身份验证"><div class="modal-form-row tech-structured-row tech-field-card">
                         <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#settings"></use></svg></span>
@@ -21,21 +21,21 @@
                         <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#lock"></use></svg></span>
                         <label for="elevate-password">管理员密码:</label>
                         <div class="password-input-wrap">
-                            <input type="password" id="elevate-password" placeholder="管理员密码" data-keypress="submitElevateForm" data-key="Enter" data-prevent autocomplete="current-password" />
+                            <input type="password" id="elevate-password" placeholder="管理员密码" autocomplete="current-password" />
                             <button type="button" class="password-visibility-toggle" data-click="togglePasswordVisibility" data-r0="el" aria-controls="elevate-password" aria-label="显示密码" title="显示密码"></button>
                         </div>
                     </div></section>
                 </form>
                 <div class="modal-ssh-info">
-                    <small>该操作需要管理员权限。验证通过后在当前会话期间执行同类操作无需重复输入，会话过期后需重新验证。</small>
+                    <small>验证通过后将授予固定 30 分钟的临时管理员 / Sudo 权限（覆盖全站高危管理操作，不做滑动续期），并自动轮换会话令牌；到期后自动恢复普通权限。</small>
                 </div>
                 <div id="elevate-message" class="auth-message" role="status" aria-live="polite"></div>
 
             </div>
 
 <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
-                    <button class="btn-xxs" data-click="cancelElevate" data-busy-size="short">取消</button>
-                    <button class="btn-xxs btn-primary" data-click="submitElevateForm" data-busy-size="short">提权</button>
+                    <button type="button" class="btn-xxs" data-click="cancelElevate" data-busy-size="short">取消</button>
+                    <button type="submit" form="elevate-form" class="btn-xxs btn-primary" data-busy-size="short">提权</button>
                 </div>
 </div>
     </div>

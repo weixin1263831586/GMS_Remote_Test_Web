@@ -6,7 +6,12 @@ import re
 import shlex
 from typing import Any
 
-from foundation.task_runtime.execution_spec import SUITE_MODULE_EXTENSIONS as MODULE_EXTENSIONS
+from foundation.task_runtime.execution_spec import (
+    SUITE_CONFIG_EXTENSIONS,
+)
+from foundation.task_runtime.execution_spec import (
+    SUITE_MODULE_EXTENSIONS as MODULE_EXTENSIONS,
+)
 
 from . import runtime
 from .suite_helpers import get_available_test_suites
@@ -186,7 +191,7 @@ def _dedupe_module_results(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             grouped[key] = {**item, "files": [file_info]}
             continue
         existing.setdefault("files", []).append(file_info)
-        if str(item.get("file_name") or "").lower().endswith(".config"):
+        if str(item.get("file_name") or "").lower().endswith(SUITE_CONFIG_EXTENSIONS):
             existing["file_name"] = item.get("file_name")
             existing["path"] = item.get("path")
             existing["relative_path"] = item.get("relative_path")

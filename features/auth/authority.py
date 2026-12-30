@@ -89,9 +89,14 @@ class AutomationCapabilityError(MachineAuthorityError):
 
     def to_api_error(self) -> ApiError:
         """One authorization error for HTTP and durable task failure results."""
+        from .access import build_elevation_required_detail
+
         return ApiError.forbidden(
             "当前操作需要管理员临时授权",
-            details={"elevation_required": True, "missing_capabilities": self.missing},
+            details=build_elevation_required_detail(
+                "当前操作需要管理员临时授权",
+                extra={"missing_capabilities": self.missing},
+            ),
             next_actions=({"action": "使用管理员凭据临时提权，或请管理员授予所需权限"},),
         )
 

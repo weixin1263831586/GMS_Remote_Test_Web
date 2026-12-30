@@ -83,7 +83,7 @@ def test_monitor_tracks_real_activity_and_preserves_attempt_phase():
     ]
     rendered = analysis._activity_summary(active, events)
     assert "第 3 次尝试 · 结论复核" in rendered
-    assert "当前工具：SDK 搜索 · 已等待" in rendered
+    assert "当前工具：SDK 搜索 · 已等待 00:" in rendered
     assert "最近活动：" in rendered
     saved = active["last_analysis_activity"]
     another_poll = analysis._activity_summary(active, [])

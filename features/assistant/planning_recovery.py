@@ -10,11 +10,13 @@ import uuid
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 from features.assistant import kkagent_bridge, native_runtime
 from features.assistant.session_log import _append_message, _append_step, update_step
 from features.assistant.session_registry import _now_iso
 from foundation.config import settings
+from foundation.config.runtime_env import env_get
 from foundation.storage.database import connect_sqlite
 
 
@@ -48,6 +50,43 @@ class PlanningState:
     pending_call: dict | None = None
     report_actions: list[dict] = field(default_factory=list)
     successful_retrievals: set[str] = field(default_factory=set)
+    last_sent_observation_count: int = 0
+
+
+def resolve_assistant_backend() -> tuple[str, str, Any]:
+    """Return ``(backend_mode, unavailable_detail, infer_fn)`` consistently across entrypoints."""
+    backend_pref = env_get("GMS_ASSISTANT_BACKEND", "").strip().lower()
+    kkagent_enabled = env_get("GMS_ASSISTANT_KKAGENT_ENABLED", "1").lower() not in {"0", "false", "off"}
+    valid_backends = {"", "auto", "kkagent", "native", "rules"}
+    if backend_pref not in valid_backends:
+        return "rules", f"未知的 GMS_ASSISTANT_BACKEND 配置：{backend_pref}", None
+    if backend_pref == "rules" or (not backend_pref and not kkagent_enabled):
+        return "rules", "模型驱动已禁用，使用规则路由", None
+    prefer_native = env_get("GMS_ASSISTANT_PREFER_NATIVE", "0").strip().lower() in {"1", "true", "yes", "on"}
+    native_ready = (
+        backend_pref in {"", "auto", "native"}
+        and native_runtime.native_available()
+    )
+    if prefer_native and backend_pref in {"", "auto"} and native_ready:
+        return "native_ai", "", native_runtime.run_native_turn
+    kkagent_ready = (
+        backend_pref in {"", "auto", "kkagent"}
+        and kkagent_enabled
+        and bool(kkagent_bridge.availability()["available"])
+    )
+    if kkagent_ready:
+        return "kkagent", "", kkagent_bridge.run_turn
+    if native_ready:
+        return "native_ai", "", native_runtime.run_native_turn
+    if backend_pref == "native":
+        detail = "本地模型不可用"
+    elif backend_pref == "auto" and not kkagent_enabled:
+        detail = "本地模型不可用（kkagent 已禁用）"
+    elif backend_pref == "kkagent" and not kkagent_enabled:
+        detail = "kkagent 已禁用"
+    else:
+        detail = "kkagent 未安装"
+    return "rules", detail, None
 
 
 # Keep operational state out of the JSON session/history payload, while also
@@ -90,6 +129,7 @@ def _deserialize_state(raw: str) -> PlanningState:
         pending_call=payload.get("pending_call"),
         report_actions=list(payload.get("report_actions") or []),
         successful_retrievals=set(payload.get("successful_retrievals") or []),
+        last_sent_observation_count=int(payload.get("last_sent_observation_count") or 0),
     )
 
 
@@ -217,10 +257,24 @@ def finish_progress(session: dict, state: PlanningState, status: str, detail: st
     progress(session, state, status, detail)
 
 
-async def infer(session: dict, state: PlanningState, context: str, parse_decision):
+def release_session_bridge(session: dict[str, Any] | None) -> None:
+    """Release transient kkagent/native bridge session state when a Web session ends."""
+    if not isinstance(session, dict):
+        return
+    bridge = session.pop("kkagent_bridge", None)
+    if isinstance(bridge, dict):
+        native_sid = str(bridge.get("native_session_id") or "")
+        if native_sid:
+            native_runtime.clear_native_session(native_sid)
+
+
+async def infer(session: dict, state: PlanningState, context: Any, parse_decision):
     bridge = session.setdefault("kkagent_bridge", {})
-    use_native = not kkagent_bridge.availability()["available"] and native_runtime.native_available()
-    backend_mode = "native_ai" if use_native else "kkagent"
+    backend_mode, detail_err, runner = resolve_assistant_backend()
+    if runner is None:
+        from foundation.agent_runtime.turn_contract import AgentTurnResult
+
+        return AgentTurnResult(ok=False, error=detail_err or "模型不可用", error_code="unavailable"), None
     retry_code = ""
     while True:
         detail = _AUTOMATIC_RETRY_DETAILS.get(retry_code) or f"正在规划第 {state.rounds + 1} 步，等待模型响应"
@@ -228,14 +282,21 @@ async def infer(session: dict, state: PlanningState, context: str, parse_decisio
         session["agent_backend"] = {"mode": backend_mode, "state": "retrying" if retry_code else "thinking"}
         instruction = ("\n\n上一条响应无法解析。请只输出一个符合协议的 JSON 对象，省略 Markdown 围栏和前后文字。"
                        if retry_code == "invalid_response" else "")
-        runner = native_runtime.run_native_turn if use_native else kkagent_bridge.run_turn
-        result = await runner(
-            state.message + instruction, session_id=str(bridge.get("kkagent_session_id") or ""),
-            context=context, timeout_seconds=MODEL_TIMEOUT_SECONDS,
-            stop=lambda: session.get("status") == "cancelled",
-        )
+        sid_key = "native_session_id" if backend_mode == "native_ai" else "kkagent_session_id"
+        sid = str(bridge.get(sid_key) or "")
+        resumed = bool(sid and state.rounds > 0 and not retry_code)
+        resolved_context = context(resumed) if callable(context) else str(context)
+        call_kwargs: dict[str, Any] = {
+            "session_id": sid,
+            "context": resolved_context,
+            "timeout_seconds": MODEL_TIMEOUT_SECONDS,
+            "stop": lambda: session.get("status") == "cancelled",
+        }
+        if backend_mode == "native_ai":
+            call_kwargs["resumed"] = resumed
+        result = await runner(state.message + instruction, **call_kwargs)
         if result.session_id:
-            bridge["kkagent_session_id"] = result.session_id
+            bridge[sid_key] = result.session_id
         if session.get("status") == "cancelled":
             return result, None
         if result.ok:
@@ -245,10 +306,13 @@ async def infer(session: dict, state: PlanningState, context: str, parse_decisio
                 result = replace(result, ok=False, text="", error="模型返回的规划格式无效",
                                  error_code="invalid_response")
             else:
+                state.last_sent_observation_count = len(state.observations)
                 progress(session, state, "running", "模型已响应，正在处理规划结果")
                 return result, decision
         if result.error_code in _FRESH_SESSION_ERRORS:
-            bridge.pop("kkagent_session_id", None)
+            old_sid = str(bridge.pop(sid_key, "") or "")
+            if backend_mode == "native_ai" and old_sid:
+                native_runtime.clear_native_session(old_sid)
         if result.error_code not in _AUTOMATIC_RETRY_DETAILS or state.automatic_retry_used:
             return result, None
         # Retry inference only. Controller tool dispatch remains outside this loop.

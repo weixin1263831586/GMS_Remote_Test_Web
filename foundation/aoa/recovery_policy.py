@@ -308,18 +308,18 @@ def require_partition_recovery_identity(declaration, *, base_sha256, hashes, gki
 
 
 def format_aoa_recovery_log_line(event) -> str | None:
-    """Format one AOA recovery log line while suppressing per-step completion duplicates.
+    """Format one AOA recovery log line while suppressing per-step running duplicates.
 
-    Active, diagnostic, waiting and failure phases (`running`, `checking`,
+    Completion, diagnostic, waiting and failure phases (`completed`, `checking`,
     `verifying`, `waiting_boot`, `reconnecting`, `paused`, `resumed`,
-    `skipped`, `failed`, `cancelled`) emit so operators see live progress or
-    where execution stalled, while `completed` echoes are skipped to avoid
-    two near-identical lines per step.
+    `skipped`, `failed`, `cancelled`) emit so operators see confirmed step
+    progress or where execution stalled, while `running` echoes are skipped to
+    avoid two near-identical lines per step.
     """
     if not isinstance(event, dict):
         return None
     phase = str(event.get("phase") or "").strip()
-    if phase == "completed":
+    if phase == "running":
         return None
     index = event.get("index", 0)
     total = event.get("total", 0)

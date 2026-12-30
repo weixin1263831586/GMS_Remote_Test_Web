@@ -157,28 +157,4 @@ class ReportAnalyzer:
 
     def _report_to_dict(self, report: TestReport) -> dict:
         """将报告对象转换为 API 字典。"""
-        return {
-            'summary': {
-                'total': report.total,
-                'pass': report.pass_count,
-                'fail': report.fail_count,
-                'pass_rate': report.pass_rate
-            },
-            'details': {
-                'test_type': report.test_type,
-                'device': report.device,
-                'suite_version': report.suite_version,
-                'android_version': report.android_version,
-                'start_time': report.start_time
-            },
-            'failures': [
-                {
-                    'name': f.name,
-                    'reason': f.reason,
-                    'module': f.module,
-                    'stack_trace': f.stack_trace,
-                    'raw_log': f.raw_log
-                }
-                for f in report.failures
-            ]
-        }
+        return report.to_api_dict()

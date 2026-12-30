@@ -541,9 +541,11 @@ function workspaceDeviceStatus(device) {
     if (['online', 'available', 'device'].includes(status)) {
         if (device.protocol === 'usb_only') return 'usb_only';
         if (device.protocol === 'fastboot') return 'fastboot';
-        if (device.protocol === 'rockusb-loader' || device.protocol === 'rockusb-maskrom') return 'loader';
+        if (device.protocol === 'rockusb-maskrom' || device.protocol === 'maskrom') return 'maskrom';
+        if (device.protocol === 'rockusb-loader' || device.protocol === 'loader' || device.protocol === 'rockusb') return 'loader';
     }
-    if (['rockusb-loader', 'rockusb-maskrom', 'loader', 'maskrom'].includes(status)) return 'loader';
+    if (['rockusb-maskrom', 'maskrom'].includes(status)) return 'maskrom';
+    if (['rockusb-loader', 'loader', 'rockusb'].includes(status)) return 'loader';
     return status === 'device' ? 'online' : status;
 }
 
@@ -575,7 +577,7 @@ function isSelectableWorkspaceDevice(device) {
         // CTS、重启和烧写仍用各自执行谓词，不继承这里的放宽。
         return !device.locked && device.transport !== 'adb_proxy';
     }
-    if (status === 'loader') {
+    if (status === 'loader' || status === 'maskrom') {
         // Loader/MaskROM 设备由本机或远端 Worker 固件烧写链路直接处理（跳过 reboot loader）。
         return !device.locked && device.transport !== 'adb_proxy';
     }
@@ -587,7 +589,7 @@ function isSelectableBurnStateDevice(device) {
     if (device.transport === 'adb_proxy') return false;
     const status = workspaceDeviceStatus(device);
     // Loader/MaskROM 设备直接进入 upgrade_tool uf（本机与 Worker 均可直接烧写）。
-    if (status === 'loader') {
+    if (status === 'loader' || status === 'maskrom') {
         return !device.locked;
     }
     // Fastboot 设备烧写前由后端 fastboot reboot 回 ADB 再进 Loader，目前仅本机直连放行。
@@ -598,11 +600,11 @@ function isSelectableBurnStateDevice(device) {
 
 function isSelectableRebootDevice(device) {
     if (isSelectableTestDevice(device)) return true;
-    // 停在 Fastboot/Fastbootd 或 Rockusb Loader 的设备均支持重启：
-    // Fastboot 走 fastboot reboot，Loader 走 upgrade_tool rd（后端校验单台 Loader）；
+    // 停在 Fastboot/Fastbootd 或 Rockusb Loader/MaskROM 的设备均支持重启：
+    // Fastboot 走 fastboot reboot，Loader/MaskROM 走 upgrade_tool rd（后端校验单台设备）；
     // ADB Proxy 远程设备没有本地 USB 通道，不允许在 Fastboot/Loader 态重启。
     const status = workspaceDeviceStatus(device);
-    return (status === 'fastboot' || status === 'loader')
+    return (status === 'fastboot' || status === 'loader' || status === 'maskrom')
         && !device.locked
         && device.transport !== 'adb_proxy';
 }

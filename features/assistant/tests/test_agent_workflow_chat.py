@@ -358,11 +358,15 @@ def test_suite_lookup_selects_installed_gts_for_interactive_plan(monkeypatch):
 
     def list_suites(context):
         assert context["worker_id"] == "w1"
-        return [{"suite_type": "gts", "tools_path": "/suite/android-gts/tools"}]
+        return [
+            {"suite_type": "apts", "tools_path": "/suite/android-apts-go/tools", "available": True},
+            {"suite_type": "gts", "tools_path": "/suite/android-gts/tools", "available": True},
+        ]
 
     monkeypatch.setattr("features.assistant.workflow_execution._list_suites", list_suites)
     suite_lookup = workflow_preflight_lookups({}, "u1")["suite_lookup"]
     assert suite_lookup("GTS-INTERACTIVE", "w1")["tools_path"] == "/suite/android-gts/tools"
+    assert suite_lookup("APTS", "w1")["tools_path"] == "/suite/android-apts-go/tools"
     assert not suite_lookup("VTS", "w1")["ok"]
 
 
@@ -520,3 +524,71 @@ def test_execution_readiness_reuses_ats_authoritative_preflight(monkeypatch):
     degraded = workflow_execution_readiness_block(draft, {}, request)
     assert degraded is not None
     assert "暂不可用" in degraded["reason"]
+
+
+def test_multidevice_gts_interactive_workflow_end_to_end_elevation_and_real_ats_preflight(monkeypatch):
+    """端到端验证：普通用户阻塞带 elevation_required → 管理员提权重新规划 → 真实 AutomationService.preflight 全绿。"""
+    from types import SimpleNamespace
+
+    from features.assistant.workflow_draft import build_workflow_draft, extract_workflow_entities
+    from features.assistant.workflow_execution import refresh_workflow_preflight
+    from features.automation import AutomationService
+    from tests.support.cluster_doubles import service_double
+
+    message = (
+        "用RK3588GMS3 RK3588GMS9这2台设备，"
+        "按照https://docs.partner.android.com/gms/testing/gts/gts-interactive#expandable-8"
+        "说明帮我测试GtsBetocqAqtTests"
+    )
+    entities = extract_workflow_entities(message)
+    draft = build_workflow_draft(entities, {"worker_id": "ats-worker-controller", "scope_mode": "single"})
+    session = {"workspace_context": {"worker_id": "ats-worker-controller"}, "owner_id": "u1"}
+
+    # 1. 普通用户未提权：权限阻塞且暴露 elevation_required=True 供界面一键提权。
+    unprivileged = _plain_user_request(monkeypatch, elevated=False)
+    blocked = refresh_workflow_preflight(session, draft, request=unprivileged)
+    assert blocked["ready"] is False
+    assert blocked["blocks"][0]["stage"] == "permission"
+    assert blocked["blocks"][0]["elevation_required"] is True
+
+    # 2. 提权后（或 device_operator）：走真实 AutomationService.preflight，
+    #    正确选出 android-gts（忽略排在前面的 android-apts-go）并放行双设备纯测试。
+    suites = [
+        {"worker_id": "ats-worker-controller", "suite_type": "apts", "suite_key": "apts:go",
+         "tools_path": "/home/hcq/GMS-Suite/android-apts-go/android-apts-go/tools", "available": True},
+        {"worker_id": "ats-worker-controller", "suite_type": "gts", "suite_key": "gts:14-r3",
+         "tools_path": "/home/hcq/GMS-Suite/android-gts-14-R3/android-gts/tools", "available": True},
+    ]
+    devices = [
+        {"id": "ats-worker-controller:RK3588GMS3", "serial": "RK3588GMS3",
+         "worker_id": "ats-worker-controller", "state": "available", "transport": "usb", "claimed": False},
+        {"id": "ats-worker-controller:RK3588GMS9", "serial": "RK3588GMS9",
+         "worker_id": "ats-worker-controller", "state": "available", "transport": "usb", "claimed": False},
+    ]
+    cluster = service_double(
+        effective_enabled=True,
+        config=SimpleNamespace(local_worker_id="ats-worker-controller"),
+        repository=SimpleNamespace(
+            list_suites=lambda worker_id="": suites,
+            list_devices=lambda worker_id="": devices,
+        ),
+        list_workers=lambda: [{"id": "ats-worker-controller", "status": "online", "admissible": True}],
+        has_command_agent=lambda _w: True,
+    )
+    ats = AutomationService.__new__(AutomationService)
+    ats._cluster_provider = lambda: cluster
+
+    monkeypatch.setattr("features.cluster.get_cluster_service", lambda: cluster)
+    monkeypatch.setattr("features.assistant.workflow_execution._list_suites", lambda _ctx: suites)
+    monkeypatch.setattr("features.automation.get_automation_service", lambda: ats)
+
+    elevated = _plain_user_request(monkeypatch, elevated=True)
+    ready = refresh_workflow_preflight(session, draft, request=elevated)
+    assert ready["ready"] is True, ready
+    assert draft["device"]["worker_id"] == "ats-worker-controller"
+    assert draft["device"]["serials"] == ["RK3588GMS3", "RK3588GMS9"]
+    assert draft["firmware"]["mode"] == "skip"
+    assert draft["test"]["type"] == "GTS-INTERACTIVE"
+    assert draft["test"]["module"] == "GtsBetocqAqtTests"
+    assert draft["test"]["test_suite"] == "/home/hcq/GMS-Suite/android-gts-14-R3/android-gts/tools"
+

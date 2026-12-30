@@ -168,6 +168,8 @@ class ModelGateway:
                 messages=messages,
                 max_tokens=output_budget(provider_cfg, eff_max_tokens),
                 system_prompt=request.system_prompt,
+                tools=request.tools,
+                tool_choice=request.tool_choice,
                 timeout=eff_timeout,
                 max_retries=eff_retries,
                 thinking_policy=eff_thinking,
@@ -184,6 +186,7 @@ class ModelGateway:
                 return {
                     "success": True,
                     "text": completion.text,
+                    "tool_calls": completion.tool_calls,
                     "status": completion.state,
                     "status_code": completion.status_code,
                     "truncated": completion.truncated,
@@ -205,6 +208,7 @@ class ModelGateway:
         response = GatewayResponse(
             success=bool(chain.get("success")),
             text=str(chain.get("text") or ""),
+            tool_calls=tuple(chain.get("tool_calls") or ()),
             provider=str(chain.get("provider") or ""),
             model=str(chain.get("model") or ""),
             profile=profile.name,

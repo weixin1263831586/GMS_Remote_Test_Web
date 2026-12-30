@@ -34,6 +34,7 @@ _prepare_suite_export: Callable[[Any, dict[str, Any]], tuple[Path, bool]] | None
 _import_suite_report: Callable[[Any, Path, str, str], dict[str, Any]] | None = None
 _read_runtime_config: Callable[[], dict[str, Any]] | None = None
 _update_runtime_config: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+_run_host_preflight: Callable[[Any, dict[str, Any]], dict[str, Any]] | None = None
 
 
 def configure_local_worker_port(
@@ -49,12 +50,13 @@ def configure_local_worker_port(
     import_suite_report: Callable[[Any, Path, str, str], dict[str, Any]] | None = None,
     read_runtime_config: Callable[[], dict[str, Any]] | None = None,
     update_runtime_config: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    run_host_preflight: Callable[[Any, dict[str, Any]], dict[str, Any]] | None = None,
 ) -> None:
     """Register same-host Worker delegators from the composition root."""
     global _aoa_capabilities, _probe_devices, _execute_device_action, _browse_directory
     global _scan_suite_roots, _tradefed_launcher_families, _execute_suite_action
     global _prepare_suite_export, _import_suite_report
-    global _read_runtime_config, _update_runtime_config
+    global _read_runtime_config, _update_runtime_config, _run_host_preflight
     if aoa_capabilities is not None:
         _aoa_capabilities = aoa_capabilities
     if probe_devices is not None:
@@ -77,6 +79,8 @@ def configure_local_worker_port(
         _read_runtime_config = read_runtime_config
     if update_runtime_config is not None:
         _update_runtime_config = update_runtime_config
+    if run_host_preflight is not None:
+        _run_host_preflight = run_host_preflight
 
 
 def _require(fn: Any, name: str) -> Any:
@@ -118,6 +122,10 @@ def tradefed_launcher_families(roots: list[Path]) -> set[str]:
 
 def execute_suite_action(config: Any, payload: dict[str, Any]) -> dict[str, Any]:
     return _require(_execute_suite_action, "execute_suite_action")(config, payload)
+
+
+def run_host_preflight(config: Any, payload: dict[str, Any]) -> dict[str, Any]:
+    return _require(_run_host_preflight, "run_host_preflight")(config, payload)
 
 
 def prepare_suite_export(config: Any, payload: dict[str, Any]) -> tuple[Path, bool]:

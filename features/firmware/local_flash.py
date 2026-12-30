@@ -19,6 +19,7 @@ from foundation.devices.firmware_flash_policy import (
     confirm_upgrade_tool_stage_output,
     is_rockusb_ld_empty,
     parse_single_rockusb_location,
+    resolve_rockusb_target_location,
 )
 from foundation.net.remote_execution import (
     begin_remote_execution,
@@ -82,6 +83,186 @@ async def _wait_erase_rockusb_exit(ssh, tool: str, *, timeout: float = 180) -> t
     return False, detail
 
 
+async def _wait_parallel_rockusb_location(
+    ssh, tool: str, device: str, *, timeout: float = 90, interval: float = 1.5,
+) -> tuple[bool, str | None, str]:
+    """Poll ``upgrade_tool ld`` until ``device`` uniquely resolves a LocationID."""
+    last_output = ""
+    fatal_error = ""
+
+    async def _probe() -> tuple[bool, str | None]:
+        nonlocal last_output, fatal_error
+        probe = await asyncio.to_thread(
+            runtime.ssh_manager.execute_command, ssh, f"{tool} ld", timeout=8,
+        )
+        last_output = strip_ansi_codes(probe.stdout or probe.stderr or "").strip()
+        if not probe.ok:
+            return False, None
+        ready, location_id, fatal_ambiguity = resolve_rockusb_target_location(
+            probe.stdout or "", serial=device, require_explicit_identity=True,
+        )
+        if fatal_ambiguity:
+            fatal_error = (
+                f"多设备并行烧写需要 upgrade_tool ld 输出 SerialNo 以精确绑定 LocationID，"
+                f"当前列表存在歧义（已 fail-closed 中止）: {last_output[-400:]}"
+            )
+            return True, None
+        if ready and location_id:
+            return True, location_id
+        return False, None
+
+    ok, location_id = await poll_until_async(_probe, timeout=timeout, interval=interval)
+    if fatal_error:
+        return False, None, fatal_error
+    if ok and location_id:
+        return True, location_id, last_output
+    return False, None, last_output
+
+
+async def _run_parallel_local_firmware_batch(
+    *, ssh, devices: list[str], protocols: dict[str, str], suite_dir: str,
+    remote_tool: str, remote_firmware: str, client_id: str,
+    authorize: Callable[[], None],
+    task_id: str = "",
+    task_generation: int | None = None,
+    max_concurrency: int = 4,
+) -> tuple[list[dict], str | None]:
+    """Flash multiple local USB devices concurrently using ``upgrade_tool -s <LocationID>``."""
+    from foundation.devices.usb_classification import (
+        is_maskrom_synthetic_id,
+        rockusb_flash_guard,
+    )
+
+    tool = f"cd {shlex.quote(suite_dir)} && {shlex.quote(remote_tool)}"
+    sem = asyncio.Semaphore(max(1, min(max_concurrency, len(devices))))
+
+    async def _enter_loader(device: str) -> dict | None:
+        try:
+            authorize()
+        except ApiError as exc:
+            return {"device": device, "success": False, "stage": "EXECUTION_LEASE", "error": exc.message}
+        is_maskrom = is_maskrom_synthetic_id(device) or protocols.get(device) == "rockusb-maskrom"
+        if is_maskrom or protocols.get(device) == "rockusb-loader":
+            return None
+        lock_status = device_lock_manager.get_lock_status(device) or {}
+        loader_execution = begin_remote_execution(
+            "firmware_enter_loader",
+            claim_id=str(lock_status.get("lease_id") or ""),
+            claim_generation=lock_status.get("generation"),
+            task_id=task_id,
+            task_generation=task_generation,
+            source_id=str(lock_status.get("source_id") or ""),
+        )
+        reboot = await asyncio.to_thread(
+            runtime.ssh_manager.execute_command, ssh,
+            f"adb -s {shlex.quote(device)} reboot loader", timeout=10,
+        )
+        loader_execution = observe_remote_execution(loader_execution, reboot)
+        if remote_work_unconfirmed(reboot) or not reboot.ok:
+            return {
+                "device": device, "success": False,
+                "stage": "ENTER_LOADER", "exit_code": reboot.code,
+                "error": (reboot.stderr or reboot.stdout or "").strip(),
+                "retain_lock": remote_work_unconfirmed(reboot),
+                "timed_out": bool(reboot.timed_out),
+                **public_remote_execution(loader_execution),
+            }
+        return None
+
+    async def _flash_one(device: str, enter_failure: dict | None) -> dict:
+        if enter_failure is not None:
+            return enter_failure
+        async with sem:
+            try:
+                authorize()
+            except ApiError as exc:
+                return {"device": device, "success": False, "stage": "EXECUTION_LEASE", "error": exc.message}
+            is_maskrom = is_maskrom_synthetic_id(device) or protocols.get(device) == "rockusb-maskrom"
+            ready, location_id, detail = await _wait_parallel_rockusb_location(ssh, tool, device)
+            if not ready or not location_id:
+                return {
+                    "device": device, "success": False, "stage": "WAIT_LOADER",
+                    "error": detail or f"未能解析设备 {device} 的唯一 RockUSB LocationID，已中止烧写",
+                    "loader_output": detail[-1000:],
+                }
+            lock_status = device_lock_manager.get_lock_status(device) or {}
+            output_buffer: list[str] = []
+
+            async def on_line(
+                line: str, log_type: str, *, _device=device, _buffer=output_buffer,
+            ) -> None:
+                clean = strip_ansi_codes(line).strip()
+                if not clean:
+                    return
+                _buffer.append(clean)
+                if runtime.global_state is not None and has_notification_target(runtime.global_state, client_id):
+                    with contextlib.suppress(Exception):
+                        await runtime.safe_websocket_send(client_id, {
+                            "type": "log_update", "log": f"[{_device}] {clean}",
+                            "log_type": log_type,
+                        })
+
+            try:
+                authorize()
+            except ApiError as exc:
+                return {"device": device, "success": False, "stage": "EXECUTION_LEASE", "error": exc.message}
+
+            await on_line(f"LocationID={location_id} 已锁定，开始并行烧写固件", "info")
+            burn_execution = begin_remote_execution(
+                "firmware_burn",
+                claim_id=str(lock_status.get("lease_id") or ""),
+                claim_generation=lock_status.get("generation"),
+                task_id=task_id,
+                task_generation=task_generation,
+                source_id=str(lock_status.get("source_id") or ""),
+            )
+            burn = await ssh_executor.run_stream(
+                ssh, f"{tool} -s {shlex.quote(location_id)} uf {shlex.quote(remote_firmware)}",
+                on_line, timeout=1800, get_pty=True,
+            )
+            burn_execution = observe_remote_execution(burn_execution, burn)
+            output = "\n".join(output_buffer)
+            if remote_work_unconfirmed(burn) or burn.code != 0:
+                return {
+                    "device": device, "location_id": location_id, "success": False,
+                    "stage": "FLASHING", "exit_code": burn.code,
+                    "error": (output or burn.stderr or "未确认固件烧写成功")[-20000:],
+                    "retain_lock": remote_work_unconfirmed(burn),
+                    "timed_out": bool(burn.timed_out),
+                    **public_remote_execution(burn_execution),
+                }
+            if not is_maskrom:
+                exited_loader, loader_detail = await wait_for_rockusb_loader_exit(
+                    ssh, device, timeout=180, interval=2,
+                )
+                if not exited_loader:
+                    return {
+                        "device": device, "location_id": location_id, "success": False,
+                        "stage": "VERIFY", "exit_code": burn.code,
+                        "error": "烧写命令返回成功但设备仍停留在 Loader",
+                        "loader_output": loader_detail[-1000:],
+                        "output": output[-20000:],
+                    }
+            return {
+                "device": device, "location_id": location_id, "success": True,
+                "stage": "SUCCEEDED", "exit_code": burn.code,
+                "output": output[-20000:],
+                **public_remote_execution(burn_execution),
+            }
+
+    with rockusb_flash_guard():
+        enter_failures = await asyncio.gather(*(_enter_loader(dev) for dev in devices))
+        results = list(await asyncio.gather(
+            *(_flash_one(dev, fail) for dev, fail in zip(devices, enter_failures))
+        ))
+
+    failed = [item for item in results if not item.get("success")]
+    error_summary = "; ".join(
+        f"[{item['device']}] {item.get('error') or 'burn failed'}" for item in failed
+    ) if failed else None
+    return results, error_summary
+
+
 async def run_local_firmware_batch(
     *, ssh, devices: list[str], protocols: dict[str, str], suite_dir: str,
     remote_tool: str, remote_firmware: str, client_id: str,
@@ -89,13 +270,22 @@ async def run_local_firmware_batch(
     task_id: str = "",
     task_generation: int | None = None,
     erase_flash: bool = False,
+    parallel: bool = False,
 ) -> tuple[list[dict], str | None]:
     """Flash local devices safely as a verified batch.
 
-    ``upgrade_tool uf`` has no serial selector. Only one selected device is
-    therefore put in Loader at a time; this prevents a second board from being
-    reported successful when the tool actually operated on the first loader.
+    When ``parallel=True`` and multiple devices are selected (without erase),
+    dispatches concurrent ``upgrade_tool -s <LocationID> uf`` streams after
+    uniquely disambiguating each target's RockUSB ``LocationID`` via ``ld``.
+    Otherwise runs ``serial-per-device`` for single-device or legacy callers.
     """
+    if parallel and len(devices) > 1 and not erase_flash:
+        return await _run_parallel_local_firmware_batch(
+            ssh=ssh, devices=devices, protocols=protocols, suite_dir=suite_dir,
+            remote_tool=remote_tool, remote_firmware=remote_firmware,
+            client_id=client_id, authorize=authorize, task_id=task_id,
+            task_generation=task_generation,
+        )
     from foundation.devices.usb_classification import (
         is_maskrom_synthetic_id,
         parse_maskrom_synthetic_id,
@@ -384,11 +574,66 @@ async def recover_after_burn(prepared: PreparedFirmwareRecovery, client_id: str,
         if line:
             asyncio.run_coroutine_threadsafe(emit(line), loop)
 
+    flashed_devices: list[str] | None = None
+    if prepared.get("batch") or len(results) > 1:
+        flashed_devices = [
+            str(row.get("device") or "")
+            for row in results
+            if row.get("success") is True and row.get("device")
+        ]
+        if not flashed_devices:
+            return {
+                "success": False,
+                "error": "无烧写成功设备，跳过 AOA 恢复",
+                "reconcile_required": False,
+                "reconcile_devices": [],
+                "replay_completed": False,
+            }
+
     try:
-        recovery = await run_local_firmware_recovery(prepared, report)
+        recovery = (
+            await run_local_firmware_recovery(prepared, report, target_devices=flashed_devices)
+            if flashed_devices is not None
+            else await run_local_firmware_recovery(prepared, report)
+        )
     except Exception as exc:
         recovery = {"success": False, "error": str(exc), "reconcile_required": True,
                     "replay_completed": False}
+    if prepared.get("batch") or len(results) > 1:
+        per_aoa = ((recovery.get("result") or {}).get("results") or {}) if isinstance(recovery.get("result"), dict) else {}
+        reconcile_devices: list[str] = list(recovery.get("reconcile_devices") or [])
+        errors: list[str] = []
+        for row in results:
+            if not row.get("success"):
+                continue
+            serial = str(row.get("device") or "").split(":", 1)[-1]
+            dev_aoa = per_aoa.get(serial) or per_aoa.get(row.get("device")) or recovery
+            dev_ok = dev_aoa.get("success") is True and dev_aoa.get("adb_recovered", recovery.get("success")) is True
+            stage, replayed = classify_post_burn_aoa_stage({**dev_aoa, "success": dev_ok})
+            row.update({"flash_success": True, "aoa_recovery": dev_aoa, "stage": stage})
+            if not dev_ok:
+                detail = format_post_burn_aoa_failure(
+                    str(dev_aoa.get("error") or recovery.get("error") or "AOA recovery failed"),
+                    replay_completed=replayed,
+                )
+                row["success"] = False
+                row["error"] = detail
+                errors.append(f"[{serial}] {detail}")
+                if dev_aoa.get("reconcile_required") and serial not in reconcile_devices:
+                    reconcile_devices.append(serial)
+        if recovery.get("success") and not errors:
+            return {**recovery, "reconcile_devices": []}
+        combined = "; ".join(errors) or str(recovery.get("error") or "部分设备 AOA 恢复未完成")
+        await runtime.safe_websocket_send(client_id, {
+            "type": "firmware_burn_complete",
+            "devices": list(prepared.get("devices") or [r.get("device") for r in results]),
+            "success": False, "flash_success": True, "error": combined, "results": results,
+        })
+        runtime.store_notification(client_id, "固件已烧写，部分设备 AOA 恢复未完成", combined[:500],
+                                   "error", "firmware", {"results": results})
+        return {**recovery, "success": False, "error": combined,
+                "reconcile_required": bool(reconcile_devices) or bool(recovery.get("reconcile_required")),
+                "reconcile_devices": sorted(set(reconcile_devices))}
     stage, replayed = classify_post_burn_aoa_stage(recovery)
     results[0].update({"flash_success": True, "aoa_recovery": recovery, "stage": stage})
     if recovery["success"]:

@@ -324,9 +324,21 @@ async def probe(request: Request, body: dict[str, Any]):
 
 @router.post("/recover")
 async def recover(request: Request, body: dict[str, Any]):
-    """执行 Profile（或内联 commands）并等待 ADB 恢复。"""
+    """执行 Profile（或内联 commands）并等待 ADB 恢复；支持单设备或多设备并行派发。"""
     require_human_principal(request)
-    _payload(body, "worker_id", "device")
+    worker_id = str(body.get("worker_id") or "").strip()
+    if not worker_id:
+        raise ApiError.malformed_request("worker_id is required")
+    raw_devices = body.get("devices")
+    if raw_devices is not None:
+        if not isinstance(raw_devices, list):
+            raise ApiError.malformed_request("devices must be a list")
+        devices = list(dict.fromkeys(str(item).strip() for item in raw_devices if str(item).strip()))
+    else:
+        single = str(body.get("device") or "").strip()
+        devices = [single] if single else []
+    if not devices:
+        raise ApiError.malformed_request("device or devices is required")
     commands = body.get("commands")
     explicit_wait = body.get("wait_adb_seconds") is not None
     wait_adb_seconds = _int_or_422(body, "wait_adb_seconds")
@@ -348,9 +360,14 @@ async def recover(request: Request, body: dict[str, Any]):
     except (ValueError, TypeError, AttributeError) as exc:
         raise ApiError.invalid_semantics(str(exc)) from exc
     semantic = bool(isinstance(metadata, dict) and metadata.get("semantic_template"))
-    payload = {
-        "worker_id": str(body["worker_id"]),
-        "devices": [str(body["device"])],
+    has_pointer_commands = any(
+        c.kind in {"click", "longClick", "swipe"}
+        for c in aoa_profile.parse_profile_commands(commands)
+    )
+    owner_id = principal_owner_id(request)
+    base_control_id = str(body.get("playback_control_id") or "").strip()
+    base_payload = {
+        "worker_id": worker_id,
         "action": "aoa_sequence",
         "aoa_commands": commands,
         **hid_options,
@@ -358,23 +375,71 @@ async def recover(request: Request, body: dict[str, Any]):
         # after 画面断言与 USB 清理决定，不再以 ADB 恢复为前置验收；
         # 普通回放保持"至少等待 1 秒 ADB 恢复"的原有最终验收。
         "wait_adb_seconds": wait_adb_seconds if semantic else max(wait_adb_seconds, 1),
-        "playback_control_id": str(body.get("playback_control_id") or ""),
     }
-    try:
-        payload.update(replay_mapping_options(metadata,
-            trusted_target_context(str(body["worker_id"]), str(body["device"])),
-            principal_owner_id(request), hid_options["aoa_hid_touch_mode"], commands=commands))
-    except (ValueError, TypeError) as exc:
-        raise ApiError.invalid_semantics(str(exc)) from exc
-    if (payload.get("aoa_mapping_policy") == "unsupported"
-            and any(c.kind in {"click", "longClick", "swipe"}
-                    for c in aoa_profile.parse_profile_commands(commands))):
+    prepared: list[tuple[str, dict[str, Any]]] = []
+    unverified: list[str] = []
+    for idx, device in enumerate(devices):
+        control_id = (
+            f"{base_control_id[:56]}-{idx + 1}"
+            if (base_control_id and len(devices) > 1)
+            else base_control_id
+        )
+        device_payload = {
+            **base_payload,
+            "devices": [device],
+            "playback_control_id": control_id,
+        }
+        try:
+            device_payload.update(replay_mapping_options(
+                metadata,
+                trusted_target_context(worker_id, device),
+                owner_id,
+                hid_options["aoa_hid_touch_mode"],
+                commands=commands,
+            ))
+        except (ValueError, TypeError) as exc:
+            raise ApiError.invalid_semantics(str(exc)) from exc
+        if device_payload.get("aoa_mapping_policy") == "unsupported" and has_pointer_commands:
+            unverified.append(device)
+        prepared.append((device, device_payload))
+    if unverified:
+        message = (
+            "目标环境未匹配已验证映射，请采集目标设备环境并重新标定"
+            if len(devices) == 1
+            else f"设备 {', '.join(unverified)} 未匹配已验证映射，请采集目标设备环境并重新标定"
+        )
         raise ApiError.conflict(
-            "目标环境未匹配已验证映射，请采集目标设备环境并重新标定",
-            details={"reason": "aoa_mapping_not_verified"},
+            message,
+            details={"reason": "aoa_mapping_not_verified", "devices": unverified},
             next_actions=({"action": "在目标设备上重新采集环境并完成触摸标定"},),
         )
-    return await cluster_port.submit_device_action(request, payload)
+    if len(prepared) == 1:
+        return await cluster_port.submit_device_action(request, prepared[0][1])
+
+    results: list[dict[str, Any]] = []
+    first_error: ApiError | None = None
+    for device, device_payload in prepared:
+        try:
+            submitted = await cluster_port.submit_device_action(request, device_payload)
+            entry = submitted if isinstance(submitted, dict) else {"accepted": True}
+            results.append({"device": device, **entry})
+        except ApiError as exc:
+            if first_error is None:
+                first_error = exc
+            results.append({
+                "device": device,
+                "accepted": False,
+                "success": False,
+                "error": exc.message,
+                "details": exc.details,
+            })
+    if not any(item.get("accepted") or item.get("success") for item in results) and first_error is not None:
+        raise first_error
+    return {
+        "success": True,
+        "accepted": any(bool(item.get("accepted")) for item in results),
+        "results": results,
+    }
 
 
 @router.get("/record/presets")

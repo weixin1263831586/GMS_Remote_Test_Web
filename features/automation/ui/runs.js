@@ -140,7 +140,13 @@ function renderTestOutcome(run) {
     const label = labels[outcome] || (TERMINAL_STATUSES.has(run.status) || run.report_timestamp ? '结果待确认' : '等待结果');
     const counts = Number.isInteger(summary.failed) && Number.isInteger(summary.total)
         ? ` · 失败 ${summary.failed} / ${summary.total}` : '';
-    return `<span class="test-outcome ${outcome}" title="执行状态与用例结果分别统计；计数来自归档报告">${esc(label + counts)}</span>`;
+    const modules = Number.isInteger(summary.modules_total) && summary.modules_total > 0
+        && (!Number.isInteger(summary.modules_done) || summary.modules_done < summary.modules_total)
+        ? ` · 模块 ${Number.isInteger(summary.modules_done) ? summary.modules_done : 0}/${summary.modules_total}` : '';
+    const title = summary.module_error
+        ? `模块异常：${summary.module_error}`
+        : '执行状态与用例结果分别统计；计数来自归档报告';
+    return `<span class="test-outcome ${outcome}" title="${esc(title)}">${esc(label + counts + modules)}</span>`;
 }
 
 function resetRunHistoryPage(view) {
