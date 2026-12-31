@@ -198,7 +198,7 @@ async function loadDetail(id) {
             radarTd(tr,radar.categories[item.category]||item.category);
             const kind=element('td');
             kind.append(element('span',radarKinds[item.change_type]||'变更',
-                'radar-pill ui-status '+({added:'is-success', modified:'is-warning', removed:'is-danger'}[item.change_type]||'')));
+                'radar-pill ui-status '+(window.GmsStatusSemantics?window.GmsStatusSemantics.changeToneClass(item.change_type):'')));
             tr.append(kind);
             const summary=radarRecordSummary(item);
             radarTd(tr,summary.title,'radar-record-title');

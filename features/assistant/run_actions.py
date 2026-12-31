@@ -76,6 +76,12 @@ def build_post_run_quick_actions(
             "action": "automation_run_diagnose",
             "params": {"run_id": run_id},
         })
+    if failed_count > 0 or test_incomplete or status not in {"completed", "cancelled"}:
+        actions.append({
+            "label": "生成 kkagent 排障交接包",
+            "action": "assistant_kkagent_handoff",
+            "params": {"run_id": run_id},
+        })
     return actions
 
 
@@ -111,7 +117,9 @@ def _load_owned_source_run(
     tool_name: str,
     owner_id: str,
     is_admin: bool,
+    is_unprivileged_admin: bool = False,
 ) -> tuple[Any, dict[str, Any] | None, ToolResult | None]:
+    from features.auth import build_elevation_required_detail
     from features.automation import get_automation_service
 
     if not run_id:
@@ -131,6 +139,18 @@ def _load_owned_source_run(
             formatted_text=f"未找到自动工坊运行记录：{run_id}。",
         )
     if not is_admin and str(existing.get("created_by") or "") != owner_id:
+        if is_unprivileged_admin:
+            detail = build_elevation_required_detail(
+                "管理员跨用户重跑需先完成提权验证",
+                action_label="跨用户重跑流水线",
+            )
+            return service, None, ToolResult(
+                success=False,
+                tool_name=tool_name,
+                data={"status_code": 403, **detail},
+                error="管理员跨用户重跑需先完成提权验证",
+                formatted_text="权限不足：管理员操作他人流水线需先完成提权验证（Sudo Mode）。",
+            )
         return service, None, ToolResult(
             success=False,
             tool_name=tool_name,
@@ -151,7 +171,11 @@ async def run_automation_retry_tool(
     principal = require_authenticated_user(request)
     owner_id = str(principal.resource_owner_id or owner_id_from_request(request) or "")
     elevated = bool(is_elevated(request))
-    is_admin = principal.role == "admin" or elevated
+    # Sudo Mode: is_elevated(request) already honors admin_sudo_mode_enabled()
+    # (returns True for role=="admin" when Sudo Mode is off, and requires a live
+    # elevation grant when Sudo Mode is on).
+    is_admin = elevated
+    is_unprivileged_admin = principal.role == "admin" and not elevated
 
     workspace = session.get("workspace_context") or {}
     run_id = str(
@@ -167,6 +191,7 @@ async def run_automation_retry_tool(
         tool_name="automation_run_retry",
         owner_id=owner_id,
         is_admin=is_admin,
+        is_unprivileged_admin=is_unprivileged_admin,
     )
     if err is not None:
         return err
@@ -206,7 +231,8 @@ async def run_automation_retry_failed_cases_tool(
     principal = require_authenticated_user(request)
     owner_id = str(principal.resource_owner_id or owner_id_from_request(request) or "")
     elevated = bool(is_elevated(request))
-    is_admin = principal.role == "admin" or elevated
+    is_admin = elevated
+    is_unprivileged_admin = principal.role == "admin" and not elevated
 
     workspace = session.get("workspace_context") or {}
     run_id = str(
@@ -222,6 +248,7 @@ async def run_automation_retry_failed_cases_tool(
         tool_name="automation_retry_failed_cases",
         owner_id=owner_id,
         is_admin=is_admin,
+        is_unprivileged_admin=is_unprivileged_admin,
     )
     if err is not None or existing is None:
         return err  # type: ignore[return-value]

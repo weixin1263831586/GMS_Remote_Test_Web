@@ -65,7 +65,7 @@ async function readRuns(signal) {
             resumedChild && (!TERMINAL_STATUSES.has(resumedChild.status) || resumedChild.status === 'completed')
         );
         const resumeBadge = resumeOrigin
-            ? `<span class="badge ui-status info task-resume-tag" title="${esc(`续跑自 ${resumeOrigin.source_run_id} · 跳过：${(resumeOrigin.skipped_stages || []).join('、') || '无'}`)}">续跑 · ${esc(resumeOrigin.stage_label || resumeOrigin.target_stage)}</span>`
+            ? `<span class="badge ui-status ${window.GmsStatusSemantics ? window.GmsStatusSemantics.toneClass('info') : 'is-info'} task-resume-tag" title="${esc(`续跑自 ${resumeOrigin.source_run_id} · 跳过：${(resumeOrigin.skipped_stages || []).join('、') || '无'}`)}">续跑 · ${esc(resumeOrigin.stage_label || resumeOrigin.target_stage)}</span>`
             : resumedChild
                 ? `<button type="button" class="btn-xs task-resumed-jump" data-click="loadEvents" data-a0="${esc(resumedChild.id)}" title="${esc(`已由 ${resumedChild.id} 继续执行（${statusLabel(resumedChild.status)}），点击查看续跑任务`)}" data-busy-size="plain">已续跑 ↗</button>`
                 : '';

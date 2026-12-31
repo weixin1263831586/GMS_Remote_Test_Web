@@ -152,6 +152,8 @@ class RuntimeDeviceReadinessTests(RuntimeUiHarness):
         page = self.new_page()
         devices = [
             {'device_id': '41386579624e37ef', 'status': 'online', 'protocol': 'adb'},
+            {'device_id': '0000000000000000', 'status': 'loader', 'protocol': 'rockusb-loader',
+             'locked': True, 'locked_by': 'other-user'},
             {'device_id': 'RK3588GMS3', 'status': 'online', 'protocol': 'usb_only',
              'locked': True, 'locked_by': 'other-user'},
             {'device_id': '66df75a34ebde4a4', 'status': 'online', 'protocol': 'usb_only',
@@ -173,19 +175,25 @@ class RuntimeDeviceReadinessTests(RuntimeUiHarness):
                         return [...document.querySelectorAll('#device-list-left .device-item')]
                             .map(card => {
                                 const id = card.querySelector('.device-id');
+                                const wrap = card.querySelector('.device-statuses');
                                 const status = card.querySelector('.device-status');
                                 const label = status.querySelector('.device-status-text');
+                                const occ = card.querySelector('.device-occupancy');
                                 const b = card.getBoundingClientRect();
                                 const i = id.getBoundingClientRect();
-                                const s = status.getBoundingClientRect();
+                                const w = wrap.getBoundingClientRect();
                                 return {
                                     serial: id.textContent,
                                     fullSerial: id.scrollWidth <= id.clientWidth + 1,
-                                    separated: i.right <= s.left + 1,
-                                    contained: s.right <= b.right + 1,
+                                    separated: i.right <= w.left + 1,
+                                    contained: w.right <= b.right + 1,
                                     fullStatus: status.title === label.textContent,
-                                    lockHint: !card.classList.contains('locked') ||
-                                        status.title.includes('已占用'),
+                                    lockBadge: !card.classList.contains('locked') || (
+                                        occ !== null &&
+                                        occ.textContent === '已占用' &&
+                                        occ.dataset.tone === 'warning' &&
+                                        occ.scrollWidth <= occ.clientWidth + 1
+                                    ),
                                     height: b.height === 24,
                                 };
                             });
@@ -194,9 +202,15 @@ class RuntimeDeviceReadinessTests(RuntimeUiHarness):
                     for card in result:
                         self.assertTrue(all(value for key, value in card.items()
                                             if key != 'serial'), card)
+            loader_locked = page.locator('.device-item[data-device-id="0000000000000000"]')
+            expect(loader_locked.locator('.device-status')).to_have_text('Loader')
+            expect(loader_locked.locator('.device-status')).to_have_attribute('data-tone', 'info')
+            expect(loader_locked.locator('.device-occupancy')).to_have_text('已占用')
+            expect(loader_locked.locator('.device-occupancy')).to_have_attribute('data-tone', 'warning')
             locked = page.locator('.device-item[data-device-id="RK3588GMS3"]')
             expect(locked.locator('.device-status')).to_have_attribute(
-                'title', 'USB-HID / AOA（待验证） · 已占用')
+                'title', 'USB-HID / AOA（待验证）')
+            expect(locked.locator('.device-occupancy')).to_have_text('已占用')
             expect(locked.locator('input')).to_be_disabled()
             locked.click()
             self.assertEqual(page.evaluate('Array.from(state.selectedDevices)'), [])

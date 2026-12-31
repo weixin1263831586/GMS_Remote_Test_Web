@@ -161,6 +161,7 @@ body {
     position: relative;
     width: var(--ui-control-height-icon);
     height: var(--ui-control-height-icon);
+    min-height: var(--ui-control-height-icon);
     border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-control);
     background: var(--darker-bg);
@@ -169,6 +170,7 @@ body {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    line-height: 1;
     flex-shrink: 0;
 
 }
@@ -233,7 +235,9 @@ body {
        so the sidebar info row aligns with its icon buttons. */
     display: inline-flex;
     align-items: center;
+    height: var(--ui-control-height-dense);
     min-height: var(--ui-control-height-dense);
+    line-height: 1;
     white-space: nowrap;
     margin: 0;
     padding: 0;
@@ -1168,16 +1172,32 @@ body {
     align-items: center;
     min-width: 0;
 }
-.device-item > .device-status {
+.device-statuses {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ui-spacing-xs);
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+}
+.device-item > .device-status,
+.device-statuses > .device-status {
     min-width: 0;
     overflow: hidden;
     justify-content: flex-start;
 }
-.device-item > .device-status > .ui-icon { flex: none; }
+.device-statuses > .device-occupancy {
+    flex: none;
+}
+.device-item > .device-status > .ui-icon,
+.device-statuses > :is(.device-status, .device-occupancy) > .ui-icon { flex: none; }
 .device-status-text {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.device-occupancy-text {
     white-space: nowrap;
 }
 

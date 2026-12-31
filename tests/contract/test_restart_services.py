@@ -326,6 +326,7 @@ def test_restart_updates_installed_tls_paths_before_stopping_services(tmp_path):
     assert f"--ssl-certfile {project}/configs/secrets/certs/gms-local.crt" in updated
     assert "--port 5001" in updated
     assert "Restart=always" in updated
+    assert "KillMode=process" in updated
     assert "-m bootstrap.server app:app" in updated
     backups = list(unit.parent.glob("gms-web-app.service.pre-canonical-tls-*"))
     assert len(backups) == 1
@@ -333,6 +334,29 @@ def test_restart_updates_installed_tls_paths_before_stopping_services(tmp_path):
     assert calls.index("daemon-reload") < calls.index("stop gms-redmine-daily-brief-worker.service")
     assert not (project / "configs/certs").is_symlink()
     assert not (project / "configs/config.json").is_symlink()
+
+
+def test_installer_and_updater_enforce_controller_kill_mode_process(tmp_path):
+    installer = (ROOT / "install.sh").read_text(encoding="utf-8")
+    assert "KillMode=process" in installer.split("install_systemd_service()", 1)[1].split("install_local_worker_service()", 1)[0]
+
+    unit = tmp_path / "gms-web-app.service"
+    original = (
+        "[Service]\n"
+        "ExecStart=/usr/bin/python3 -m bootstrap.server app:app --port 5001\n"
+        "Restart=always\n"
+    )
+    unit.write_text(original, encoding="utf-8")
+    command = [
+        sys.executable, str(ROOT / "scripts/deployment/update_systemd_tls.py"),
+        "--project-root", str(tmp_path), "--unit", str(unit),
+        "--entrypoint", "controller", "--ensure-kill-mode-process",
+    ]
+    assert subprocess.run(command, capture_output=True, timeout=10).returncode == 3
+    assert subprocess.run([*command, "--apply"], capture_output=True, timeout=10).returncode == 0
+    assert "Restart=always\nKillMode=process\n" in unit.read_text(encoding="utf-8")
+    # Idempotent on repeated check.
+    assert subprocess.run(command, capture_output=True, timeout=10).returncode == 0
 
 
 @pytest.mark.parametrize("service_case", ["unit_update_fails", "unit_reload_fails"])

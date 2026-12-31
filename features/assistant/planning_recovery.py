@@ -13,11 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from features.assistant import kkagent_bridge, native_runtime
+from features.assistant.runtime_store import (
+    default_runtime_db_path,
+    get_runtime_store,
+)
 from features.assistant.session_log import _append_message, _append_step, update_step
 from features.assistant.session_registry import _now_iso
-from foundation.config import settings
 from foundation.config.runtime_env import env_get
-from foundation.storage.database import connect_sqlite
 
 
 MODEL_TIMEOUT_SECONDS = 120
@@ -60,9 +62,9 @@ def resolve_assistant_backend() -> tuple[str, str, Any]:
     valid_backends = {"", "auto", "kkagent", "native", "rules"}
     if backend_pref not in valid_backends:
         return "rules", f"未知的 GMS_ASSISTANT_BACKEND 配置：{backend_pref}", None
-    if backend_pref == "rules" or (not backend_pref and not kkagent_enabled):
+    prefer_native = env_get("GMS_ASSISTANT_PREFER_NATIVE", "1").strip().lower() in {"1", "true", "yes", "on"}
+    if backend_pref == "rules" or (not backend_pref and not kkagent_enabled and not prefer_native):
         return "rules", "模型驱动已禁用，使用规则路由", None
-    prefer_native = env_get("GMS_ASSISTANT_PREFER_NATIVE", "0").strip().lower() in {"1", "true", "yes", "on"}
     native_ready = (
         backend_pref in {"", "auto", "native"}
         and native_runtime.native_available()
@@ -80,7 +82,7 @@ def resolve_assistant_backend() -> tuple[str, str, Any]:
         return "native_ai", "", native_runtime.run_native_turn
     if backend_pref == "native":
         detail = "本地模型不可用"
-    elif backend_pref == "auto" and not kkagent_enabled:
+    elif backend_pref in {"", "auto"} and not kkagent_enabled:
         detail = "本地模型不可用（kkagent 已禁用）"
     elif backend_pref == "kkagent" and not kkagent_enabled:
         detail = "kkagent 已禁用"
@@ -89,26 +91,33 @@ def resolve_assistant_backend() -> tuple[str, str, Any]:
     return "rules", detail, None
 
 
+def resolve_fallback_backend(primary_mode: str) -> tuple[str, Any] | None:
+    """Return an alternate model backend when ``GMS_ASSISTANT_BACKEND`` allows auto fallback."""
+    backend_pref = env_get("GMS_ASSISTANT_BACKEND", "").strip().lower()
+    if backend_pref not in {"", "auto"}:
+        return None
+    kkagent_enabled = env_get("GMS_ASSISTANT_KKAGENT_ENABLED", "1").lower() not in {"0", "false", "off"}
+    prefer_native = env_get("GMS_ASSISTANT_PREFER_NATIVE", "1").strip().lower() in {"1", "true", "yes", "on"}
+    if primary_mode == "native_ai":
+        if kkagent_enabled and bool(kkagent_bridge.availability()["available"]):
+            return "kkagent", kkagent_bridge.run_turn
+        return None
+    if primary_mode == "kkagent":
+        # Respect explicit native opt-out (GMS_ASSISTANT_PREFER_NATIVE=0) unless
+        # the caller explicitly requested automatic cross-engine failover.
+        if (backend_pref == "auto" or prefer_native) and native_runtime.native_available():
+            return "native_ai", native_runtime.run_native_turn
+        return None
+    return None
+
+
 # Keep operational state out of the JSON session/history payload, while also
 # persisting checkpoints to SQLite so retries/elevations survive process restarts.
 _checkpoints: dict[str, tuple[str, float, str, dict, PlanningState]] = {}
 
 
 def _checkpoint_db_path() -> Path:
-    return settings.data_root / "assistant" / "assistant_checkpoints.sqlite3"
-
-
-def _ensure_checkpoint_table(conn) -> None:
-    conn.execute(
-        """CREATE TABLE IF NOT EXISTS assistant_planning_checkpoints (
-            session_id TEXT PRIMARY KEY,
-            retry_id TEXT NOT NULL,
-            expires_at REAL NOT NULL,
-            owner_id TEXT NOT NULL,
-            workspace_json TEXT NOT NULL,
-            state_json TEXT NOT NULL
-        )"""
-    )
+    return default_runtime_db_path()
 
 
 def _serialize_state(state: PlanningState) -> str:
@@ -142,25 +151,14 @@ def _persist_checkpoint(
     state: PlanningState,
 ) -> None:
     try:
-        with connect_sqlite(_checkpoint_db_path(), immediate=True) as conn:
-            _ensure_checkpoint_table(conn)
-            conn.execute(
-                "DELETE FROM assistant_planning_checkpoints WHERE expires_at <= ?",
-                (time.time(),),
-            )
-            conn.execute(
-                """INSERT OR REPLACE INTO assistant_planning_checkpoints
-                   (session_id, retry_id, expires_at, owner_id, workspace_json, state_json)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                (
-                    session_id,
-                    retry_id,
-                    expires_at_wall,
-                    owner_id,
-                    json.dumps(workspace_context, ensure_ascii=False, sort_keys=True),
-                    _serialize_state(state),
-                ),
-            )
+        get_runtime_store(_checkpoint_db_path()).save_checkpoint(
+            session_id,
+            retry_id,
+            expires_at_wall,
+            owner_id,
+            json.dumps(workspace_context, ensure_ascii=False, sort_keys=True),
+            _serialize_state(state),
+        )
     except Exception:
         logger.warning(
             "[AssistantRecovery] failed to persist planning checkpoint for session %s",
@@ -174,22 +172,17 @@ def _load_persisted_checkpoint(session_id: str) -> tuple[str, float, str, dict, 
     if not path.exists():
         return None
     try:
-        with connect_sqlite(path) as conn:
-            _ensure_checkpoint_table(conn)
-            row = conn.execute(
-                """SELECT retry_id, expires_at, owner_id, workspace_json, state_json
-                   FROM assistant_planning_checkpoints WHERE session_id = ?""",
-                (session_id,),
-            ).fetchone()
-        if not row:
+        loaded = get_runtime_store(path).load_checkpoint(session_id)
+        if not loaded:
             return None
-        remaining = float(row[1]) - time.time()
+        retry_id, expires_at_wall, owner_id, workspace_raw, state_raw = loaded
+        remaining = expires_at_wall - time.time()
         return (
-            str(row[0]),
+            retry_id,
             time.monotonic() + remaining,
-            str(row[2]),
-            json.loads(row[3]),
-            _deserialize_state(row[4]),
+            owner_id,
+            json.loads(workspace_raw),
+            _deserialize_state(state_raw),
         )
     except Exception:
         logger.warning(
@@ -205,12 +198,7 @@ def _delete_persisted_checkpoint(session_id: str) -> None:
     if not path.exists():
         return
     try:
-        with connect_sqlite(path, immediate=True) as conn:
-            _ensure_checkpoint_table(conn)
-            conn.execute(
-                "DELETE FROM assistant_planning_checkpoints WHERE session_id = ?",
-                (session_id,),
-            )
+        get_runtime_store(path).delete_checkpoint(session_id)
     except Exception:
         logger.warning(
             "[AssistantRecovery] failed to delete persisted planning checkpoint for session %s",
@@ -276,15 +264,26 @@ async def infer(session: dict, state: PlanningState, context: Any, parse_decisio
 
         return AgentTurnResult(ok=False, error=detail_err or "模型不可用", error_code="unavailable"), None
     retry_code = ""
+    fallback_used = False
+    fallback_from = ""
     while True:
-        detail = _AUTOMATIC_RETRY_DETAILS.get(retry_code) or f"正在规划第 {state.rounds + 1} 步，等待模型响应"
+        if fallback_from:
+            detail = f"主引擎 {fallback_from} 异常，已自动切换至 {backend_mode} 继续规划第 {state.rounds + 1} 步"
+        else:
+            detail = _AUTOMATIC_RETRY_DETAILS.get(retry_code) or f"正在规划第 {state.rounds + 1} 步，等待模型响应"
         progress(session, state, "running", detail, waiting=True)
-        session["agent_backend"] = {"mode": backend_mode, "state": "retrying" if retry_code else "thinking"}
+        backend_meta: dict[str, Any] = {
+            "mode": backend_mode,
+            "state": "fallback" if fallback_from else ("retrying" if retry_code else "thinking"),
+        }
+        if fallback_from:
+            backend_meta["fallback_from"] = fallback_from
+        session["agent_backend"] = backend_meta
         instruction = ("\n\n上一条响应无法解析。请只输出一个符合协议的 JSON 对象，省略 Markdown 围栏和前后文字。"
                        if retry_code == "invalid_response" else "")
         sid_key = "native_session_id" if backend_mode == "native_ai" else "kkagent_session_id"
         sid = str(bridge.get(sid_key) or "")
-        resumed = bool(sid and state.rounds > 0 and not retry_code)
+        resumed = bool(sid and state.rounds > 0 and not retry_code and not fallback_from)
         resolved_context = context(resumed) if callable(context) else str(context)
         call_kwargs: dict[str, Any] = {
             "session_id": sid,
@@ -313,11 +312,20 @@ async def infer(session: dict, state: PlanningState, context: Any, parse_decisio
             old_sid = str(bridge.pop(sid_key, "") or "")
             if backend_mode == "native_ai" and old_sid:
                 native_runtime.clear_native_session(old_sid)
-        if result.error_code not in _AUTOMATIC_RETRY_DETAILS or state.automatic_retry_used:
-            return result, None
-        # Retry inference only. Controller tool dispatch remains outside this loop.
-        state.automatic_retry_used = True
-        retry_code = result.error_code
+        if result.error_code in _AUTOMATIC_RETRY_DETAILS and not state.automatic_retry_used:
+            # Retry inference only. Controller tool dispatch remains outside this loop.
+            state.automatic_retry_used = True
+            retry_code = result.error_code
+            continue
+        if not fallback_used and result.error_code != "cancelled":
+            alternate = resolve_fallback_backend(backend_mode)
+            if alternate is not None:
+                fallback_from = backend_mode
+                backend_mode, runner = alternate
+                fallback_used = True
+                retry_code = ""
+                continue
+        return result, None
 
 
 def _checkpoint(session: dict, state: PlanningState) -> str:
@@ -346,12 +354,24 @@ def _checkpoint(session: dict, state: PlanningState) -> str:
     return retry_id
 
 
+def _active_backend_mode(session: dict[str, Any]) -> str:
+    mode = str(((session.get("agent_backend") or {}).get("mode")) or "").strip()
+    if mode:
+        return mode
+    resolved_mode, _, _ = resolve_assistant_backend()
+    return resolved_mode
+
+
 def pause_for_elevation(session: dict, state: PlanningState, tool_name: str, tool_label: str, params: dict) -> None:
     state.pending_call = {"type": "call", "tool": tool_name, "params": deepcopy(params)}
     retry_id = _checkpoint(session, state)
     session["status"] = "awaiting_authorization"
     session["agent_retry"]["elevation_required"] = True
-    session["agent_backend"] = {"mode": "kkagent", "state": "awaiting_authorization", "detail": "等待管理员临时授权"}
+    session["agent_backend"] = {
+        "mode": _active_backend_mode(session),
+        "state": "awaiting_authorization",
+        "detail": "等待管理员临时授权",
+    }
     finish_progress(session, state, "warning", f"「{tool_label}」需要管理员临时授权，授权后继续本轮规划")
     _append_message(
         session, "assistant", f"「{tool_label}」需要管理员临时授权。点击下方按钮完成认证后，将继续查询并生成资源选择。",
@@ -360,7 +380,11 @@ def pause_for_elevation(session: dict, state: PlanningState, tool_name: str, too
 
 
 def fail(session: dict, state: PlanningState, detail: str, error_code: str = "failed", *, fallback_answer: str = "") -> None:
-    session["agent_backend"] = {"mode": "kkagent", "state": "timeout" if error_code in {"timeout", "llm_timeout"} else "failed", "detail": detail}
+    session["agent_backend"] = {
+        "mode": _active_backend_mode(session),
+        "state": "timeout" if error_code in {"timeout", "llm_timeout"} else "failed",
+        "detail": detail,
+    }
     if fallback_answer:
         finish_progress(session, state, "warning", detail)
         _append_message(session, "assistant", fallback_answer)

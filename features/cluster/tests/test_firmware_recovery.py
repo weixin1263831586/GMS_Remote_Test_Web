@@ -78,7 +78,8 @@ class FirmwareRecoveryTests(ClusterApiHardeningFixture, unittest.TestCase):
         with patch.object(self.repo, "create_command", wraps=self.repo.create_command) as create:
             response = self.client.post("/api/cluster/firmware/stage", data={
                 "worker_id": "worker-246", "devices": "ABC", "aoa_profile_id": "profile-1"},
-                files={"firmware_file": ("update.img", b"different-firmware")})
+                files={"firmware_file": ("update.img", b"different-firmware")},
+                headers={"X-Test-Elevated": "1"})
         assert response.status_code == 409, response.text
         assert "SHA-256" in response.json()["error"]
         create.assert_not_called()
@@ -88,7 +89,8 @@ class FirmwareRecoveryTests(ClusterApiHardeningFixture, unittest.TestCase):
         self.prepare_verified_touch()
         response = self.client.post("/api/cluster/firmware/stage", data={
             "worker_id": "worker-246", "devices": "ABC", "aoa_profile_id": "profile-1"},
-            files={"firmware_file": ("update.img", b"firmware")})
+            files={"firmware_file": ("update.img", b"firmware")},
+            headers={"X-Test-Elevated": "1"})
         assert response.status_code == 200, response.text
         command = self.repo.get_command(response.json()["command_id"])
         assert command["payload"]["sha256"] == command["payload"]["aoa_recovery"]["firmware_compatibility"]["sha256"]
@@ -144,14 +146,16 @@ class FirmwareRecoveryTests(ClusterApiHardeningFixture, unittest.TestCase):
     def test_automation_digest_field_is_checked_without_a_manual_profile(self):
         response = self.client.post("/api/cluster/firmware/stage", data={
             "worker_id": "worker-246", "devices": "ABC", "aoa_firmware_sha256": "a" * 64},
-            files={"firmware_file": ("update.img", b"firmware")})
+            files={"firmware_file": ("update.img", b"firmware")},
+            headers={"X-Test-Elevated": "1"})
         assert response.status_code == 409, response.text
         assert not self.repo.claims.list_active()
 
     def test_expected_artifact_digest_is_checked_before_dispatch(self):
         response = self.client.post("/api/cluster/firmware/stage", data={
             "worker_id": "worker-246", "devices": "ABC", "expected_sha256": "a" * 64},
-            files={"firmware_file": ("update.img", b"firmware")})
+            files={"firmware_file": ("update.img", b"firmware")},
+            headers={"X-Test-Elevated": "1"})
         assert response.status_code == 409, response.text
         assert not self.repo.claims.list_active()
 
@@ -201,7 +205,8 @@ class FirmwareRecoveryTests(ClusterApiHardeningFixture, unittest.TestCase):
     def test_staged_remote_command_contains_frozen_profile_and_original_fence(self):
         staged = self.client.post("/api/cluster/firmware/stage", data={
             "worker_id": "worker-246", "devices": "ABC", "aoa_profile_id": "profile-1",
-            "aoa_boot_wait_seconds": "30"}, files={"firmware_file": ("update.img", b"firmware")})
+            "aoa_boot_wait_seconds": "30"}, files={"firmware_file": ("update.img", b"firmware")},
+            headers={"X-Test-Elevated": "1"})
         assert staged.status_code == 200, staged.text
         command = self.repo.get_command(staged.json()["command_id"])
         payload = command["payload"]

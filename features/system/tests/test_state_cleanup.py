@@ -47,3 +47,22 @@ def test_unparsable_last_seen_is_removed_and_logs_cleared() -> None:
     state.cleanup_old_user_states()
 
     assert 'broken' not in state.user_states
+
+
+def test_firmware_upload_progress_drops_malformed_and_caps_total_entries(monkeypatch) -> None:
+    import time
+
+    import features.system.state as state_mod
+
+    monkeypatch.setattr(state_mod, 'FIRMWARE_UPLOAD_PROGRESS_MAX_ENTRIES', 2)
+    now = time.time()
+    state = GlobalState()
+    state.firmware_upload_progress['malformed-list'] = [{'progress': 10}]
+    state.firmware_upload_progress['c-oldest'] = {'progress': 10, 'timestamp': now - 30}
+    state.firmware_upload_progress['c-mid'] = {'progress': 50, 'timestamp': now - 20}
+    state.firmware_upload_progress['c-newest'] = {'progress': 90, 'timestamp': now - 10}
+    state.firmware_upload_progress['c-expired'] = {'progress': 20, 'timestamp': now - 3600}
+
+    state.cleanup_old_user_states()
+
+    assert list(state.firmware_upload_progress.keys()) == ['c-mid', 'c-newest']

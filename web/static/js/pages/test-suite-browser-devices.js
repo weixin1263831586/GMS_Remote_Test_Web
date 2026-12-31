@@ -188,6 +188,9 @@ function buildDeviceItemEl({
         sourceStatus.textContent = `USB/IP · ${usbipSource}`;
         info.appendChild(sourceStatus);
     }
+    const statusesWrap = document.createElement('div');
+    statusesWrap.className = 'device-statuses';
+
     const statusEl = document.createElement('span');
     statusEl.className = 'device-status';
     const statusLower = String(status || '').toLowerCase();
@@ -203,37 +206,53 @@ function buildDeviceItemEl({
         ? 'USB-HID / AOA（待验证）'
         : statusLower === 'unresponsive'
         ? 'ADB 无响应'
-        : isLocked ? '已分配'
+        : isLocked && !['online', 'available', 'offline', 'absent'].includes(statusLower) ? '已分配'
         : ['online', 'available'].includes(statusLower) ? 'ADB 已连接'
         : statusLower === 'offline' || statusLower === 'absent' ? '已断开'
         : '状态待确认';
-    statusEl.textContent = isLocked && displayStatus !== '已分配'
-        ? `${displayStatus} · 已占用`
-        : displayStatus;
-    const statusIcon = isLocked ? 'lock'
+    const semantics = window.GmsStatusSemantics;
+    const stateMeta = semantics ? semantics.deviceMeta(displayStatus === '已分配' ? 'allocated' : statusLower) : null;
+    const statusIcon = stateMeta ? stateMeta.icon
         : statusLower === 'fastboot' ? 'bolt'
         : (statusLower === 'loader' || statusLower === 'maskrom') ? 'chip'
         : ['online', 'available'].includes(statusLower) ? 'check'
+        : statusLower === 'unresponsive' ? 'error'
+        : statusLower === 'unauthorized' ? 'lock'
+        : statusLower === 'usb_only' ? 'plug'
         : ['offline', 'absent'].includes(statusLower) ? 'close'
-        : 'warning';
-    const statusTone = isLocked ? 'warning'
+        : displayStatus === '已分配' ? 'lock'
+        : 'info';
+    const statusTone = stateMeta ? stateMeta.tone
         : ['online', 'available'].includes(statusLower) ? 'success'
-        : statusLower === 'maskrom' ? 'warning'
         : ['fastboot', 'loader'].includes(statusLower) ? 'info'
-        : ['offline', 'absent'].includes(statusLower) ? 'neutral'
-        : 'warning';
-    const fullStatus = statusEl.textContent;
-    statusEl.title = fullStatus;
+        : statusLower === 'unresponsive' ? 'danger'
+        : ['maskrom', 'usb_only', 'unauthorized'].includes(statusLower) || displayStatus === '已分配' ? 'warning'
+        : 'neutral';
+    statusEl.title = displayStatus;
     statusEl.innerHTML = GmsUi.icon(statusIcon);
     const statusText = document.createElement('span');
     statusText.className = 'device-status-text';
-    statusText.textContent = fullStatus;
+    statusText.textContent = displayStatus;
     statusEl.appendChild(statusText);
     statusEl.dataset.tone = statusTone;
+    statusesWrap.appendChild(statusEl);
+
+    if (isLocked && displayStatus !== '已分配') {
+        const occupancyEl = document.createElement('span');
+        occupancyEl.className = 'device-occupancy';
+        occupancyEl.dataset.tone = 'warning';
+        occupancyEl.title = lockedBy ? `已被 ${lockedBy} 占用` : '已占用';
+        occupancyEl.innerHTML = GmsUi.icon('lock');
+        const occupancyText = document.createElement('span');
+        occupancyText.className = 'device-occupancy-text';
+        occupancyText.textContent = '已占用';
+        occupancyEl.appendChild(occupancyText);
+        statusesWrap.appendChild(occupancyEl);
+    }
 
     div.appendChild(checkbox);
     div.appendChild(info);
-    div.appendChild(statusEl);
+    div.appendChild(statusesWrap);
     return div;
 }
 

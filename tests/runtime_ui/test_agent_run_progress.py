@@ -174,14 +174,23 @@ class RuntimeAgentRunProgressTests(RuntimeUiHarness):
                 };
                 try {
                     invalidateAgentRequests();
+                    const cancelBtn = document.getElementById('agent-cancel-btn');
+                    const idleDisabled = Boolean(cancelBtn && cancelBtn.disabled && !cancelBtn.classList.contains('btn-danger-quiet'));
                     renderAgentSession(running);
+                    const activeEnabled = Boolean(cancelBtn && !cancelBtn.disabled && cancelBtn.classList.contains('btn-danger-quiet'));
                     const pending = fetchAgentSession();
                     await fetchAgentSession();
                     await cancelAgentSession();
                     release();
                     await pending;
                     const card = document.querySelector('#agent-steps .agent-step:last-child');
+                    const cancelledDisabled = Boolean(cancelBtn && cancelBtn.disabled && !cancelBtn.classList.contains('btn-danger-quiet'));
+                    const unwindingCancelledDisabled = !isAgentSessionCancellable({...cancelled, agent_thinking: true, agent_image_busy: true});
                     return {singleFlight: pollCalls === 1,
+                        idleDisabled,
+                        activeEnabled,
+                        cancelledDisabled,
+                        unwindingCancelledDisabled,
                         cancelled: agentCurrentSession.status === 'cancelled',
                         terminal: card.dataset.status === 'warning' && card.textContent.includes('已取消本轮规划'),
                         noPolling: agentPollTimer === null};

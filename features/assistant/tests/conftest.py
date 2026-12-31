@@ -10,6 +10,7 @@ from foundation.task_runtime.registry import TaskRegistry
 def isolate_planning_model(monkeypatch):
     # Reset per test even if a preceding test explicitly enables the model.
     monkeypatch.setenv("GMS_ASSISTANT_KKAGENT_ENABLED", "0")
+    monkeypatch.setenv("GMS_ASSISTANT_PREFER_NATIVE", "0")
 
 
 @pytest.fixture(autouse=True)

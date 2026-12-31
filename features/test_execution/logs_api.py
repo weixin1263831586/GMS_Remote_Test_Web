@@ -4,7 +4,7 @@ import asyncio
 import logging
 from pathlib import Path
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.background import BackgroundTask
 
@@ -14,6 +14,7 @@ from features.auth import (
 )
 from features.devices import get_or_create_user_state, update_user_state_field
 from foundation.observability.timestamps import local_clock
+from foundation.web.assistant_tools import assistant_tool
 from foundation.web.error_model import ApiError
 from foundation.web.errors import handle_api_errors
 from foundation.web.responses import error_response, success_response
@@ -173,3 +174,44 @@ async def list_test_logs(request: Request):
         is_admin=is_admin,
     )
     return JSONResponse(content=result)
+
+
+@router.get("/api/test/logs/slice")
+@assistant_tool(
+    name="test_logs_slice",
+    category="test",
+    description="分页或按关键字切片检索超大型测试日志（不整文件读入上下文）",
+    keywords=["日志切片", "日志分页", "搜索日志", "log slice", "失败日志检索"],
+    response_type="detail",
+    executor_module="features.test_execution.api",
+)
+@handle_api_errors
+async def slice_test_logs(
+    request: Request,
+    log_id: str = Query("", description="由 list_test_logs 返回的日志 ID；留空取当前最近日志"),
+    offset: int = Query(0, ge=0, description="匹配行起始偏移量"),
+    limit: int = Query(120, ge=1, le=200, description="单页返回最大行数（上限 200）"),
+    query: str = Query("", max_length=256, description="可选关键字过滤（忽略大小写）"),
+    tail: bool = Query(False, description="是否从末尾截取最近匹配行"),
+):
+    """Return a bounded line-numbered slice from a saved test log without loading the full file."""
+    owner_id, is_admin = _request_log_scope(request)
+    fallback_path = ""
+    if not log_id:
+        user_state = get_or_create_user_state(owner_id)
+        fallback_path = str(user_state.get("log_file") or "")
+    try:
+        payload = await asyncio.to_thread(
+            test_logs_manager.slice_log_file,
+            log_id=log_id,
+            fallback_file_path=fallback_path,
+            offset=offset,
+            limit=limit,
+            query=query,
+            tail=tail,
+            owner_id=owner_id,
+            is_admin=is_admin,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        raise ApiError.not_found(str(exc) or "Log file not found") from exc
+    return JSONResponse(content=payload)

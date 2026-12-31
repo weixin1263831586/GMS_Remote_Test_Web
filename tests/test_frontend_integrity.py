@@ -228,17 +228,19 @@ class FrontendIntegrityTests(unittest.TestCase):
 
     def test_cluster_dashboard_excludes_offline_devices_from_distribution(self):
         cluster_page = read_page_scripts("features/cluster/ui/page.html")
-        names_start = cluster_page.index("const dashStateNames=")
-        names_end = cluster_page.index(";", names_start)
+        semantics = read_text("web/static/js/shell/status-semantics.js")
+        dash_states_start = semantics.index("const CLUSTER_DASH_STATES =")
+        dash_states_end = semantics.index("]);", dash_states_start)
 
         self.assertIn(
             "const dashboardDevices=state.devices.filter(d=>d.state!=='offline')",
             cluster_page,
         )
-        self.assertNotIn("offline:'离线'", cluster_page[names_start:names_end])
+        self.assertNotIn("'offline'", semantics[dash_states_start:dash_states_end])
+        self.assertIn("window.GmsStatusSemantics?.CLUSTER_DASH_STATES", cluster_page)
         # 设备分布由环形图改为按 Worker 堆叠条，仍必须排除离线设备。
         self.assertIn(
-            "const active=state.devices.filter(d=>d.state!=='offline')",
+            "String(d.state||'').toLowerCase()!=='offline'",
             cluster_page,
         )
         self.assertIn(

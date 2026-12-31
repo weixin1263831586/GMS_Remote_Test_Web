@@ -89,3 +89,26 @@ def test_run_host_preflight_verifies_configv2_containment_and_redacts_key(tmp_pa
     })
     assert escaped["suite_module"]["checked"] is False
     assert "outside Worker suite roots" in escaped["suite_module"]["error"]
+
+
+def test_parse_device_preflight_output_extracts_root_fingerprint_and_scanned_aps():
+    sample = "\n".join([
+        "GMS_BUILD_TYPE=user",
+        "GMS_DEBUGGABLE=1",
+        "GMS_ADBD_UID=2000",
+        "GMS_ADB_ROOT=0",
+        "GMS_FINGERPRINT=rockchip/rk3588_a17/rk3588_a17:17/CP2A.260605.016/202610:user/release-keys",
+        "GMS_VBMETA_STATE=locked",
+        "GMS_SDK=37",
+        "GMS_POWER=mWakefulness=Awake",
+        "GMS_WIFI_SCAN=aa:bb:cc:dd:ee:01  5805  -48  1.2  betocq-5g-dfs-ap  [WPA2-PSK]|aa:bb:cc:dd:ee:02  5745  -42  1.2  betocq-5g-ap  [WPA2-PSK]",
+    ])
+    parsed = parse_device_preflight_output("RK3588GMS9", sample)
+    assert parsed["adbd_uid"] == "2000"
+    assert parsed["adb_root"] == "0"
+    assert parsed["vbmeta_state"] == "locked"
+    assert parsed["fingerprint"].endswith(":user/release-keys")
+    assert parsed["wifi_scanned_aps"] == [
+        {"ssid": "betocq-5g-dfs-ap", "freq_mhz": 5805},
+        {"ssid": "betocq-5g-ap", "freq_mhz": 5745},
+    ]

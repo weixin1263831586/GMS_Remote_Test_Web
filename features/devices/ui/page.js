@@ -82,7 +82,10 @@
         // 裸 tty 名（临时节点），tooltip 保留完整提示，端口卡矮一行。
         const unstable = port.identity_stable === false;
         const value = element('span', 'mono', port.by_id || port.port_key);
-        const badge = element('span', `identity-badge ui-status ${unstable ? 'unstable is-danger' : 'is-success'}`,
+        const toneCls = window.GmsStatusSemantics
+            ? window.GmsStatusSemantics.verificationToneClass(unstable ? 'unstable' : 'verified')
+            : '';
+        const badge = element('span', `identity-badge ui-status${unstable ? ' unstable' : ''}${toneCls ? ' ' + toneCls : ''}`,
             unstable ? '临时节点' : '稳定');
         badge.title = unstable
             ? '只有易变的 tty 名称，重插后可能指向不同硬件，不能持久绑定'
@@ -146,7 +149,10 @@
             const card = element('article', `port-card${session ? ' selected' : ''}`);
             const head = element('div', 'port-card-head');
             head.append(element('div', 'port-title', portTitle(port)));
-            head.append(element('span', `port-state ui-status ${port.online ? 'online is-success' : 'is-danger'}`, port.online ? '在线' : '离线'));
+            const portTone = window.GmsStatusSemantics
+                ? window.GmsStatusSemantics.deviceToneClass(port.online ? 'online' : 'offline')
+                : (port.online ? 'is-success' : '');
+            head.append(element('span', `port-state ui-status ${port.online ? 'online' : 'offline'} ${portTone}`.trim(), port.online ? '在线' : '离线'));
             card.append(head);
 
             const meta = element('div', 'port-meta');
@@ -454,7 +460,11 @@
     }
 
     function socketStatusClassName(className) {
-        return `socket-status status-pill ui-status ${className} ${className === 'online' ? 'is-success' : className === 'waiting' ? 'is-warning' : 'is-danger'}`;
+        const sem = window.GmsStatusSemantics;
+        const tone = sem
+            ? (className === 'waiting' ? sem.toneClass('warning') : sem.deviceToneClass(className))
+            : (className === 'online' ? 'is-success' : className === 'waiting' ? 'is-warning' : '');
+        return `socket-status status-pill ui-status ${className}${tone ? ` ${tone}` : ''}`;
     }
 
     function syncConsoleToolbar() {

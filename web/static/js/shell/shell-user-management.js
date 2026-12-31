@@ -187,7 +187,9 @@
                 const statusText = activeClusterJob
                     ? `集群测试中 · ${activeClusterJob.worker_id || '-'}`
                     : (statusLabels[normalizedStatus] || '离线');
-                const statusTone = normalizedStatus === 'testing' ? 'is-warning' : normalizedStatus === 'online' ? 'is-success' : '';
+                const statusTone = window.GmsStatusSemantics
+                    ? window.GmsStatusSemantics.statusToneClass(normalizedStatus)
+                    : (normalizedStatus === 'testing' ? 'is-info' : normalizedStatus === 'online' ? 'is-success' : '');
 
                 const lastSeen = user.last_seen ? formatTime(user.last_seen) : '—';
                 const createdAt = user.created_at ? formatTime(user.created_at) : '—';

@@ -41,7 +41,7 @@ gts-interactive / gts-root 等子计划均由目标 Worker 上已安装的 GTS �
 用户只说烧写固件也要查询资源；设备必须 available 且未 claimed；不要替换用户明确指定的设备。
 设备状态必须依据 status/protocol/available 和工具证据，不可把未占用等同于在线可用，也不可编造无响应。
 可用资源是工具实时返回的事实，不能编造。固件列表权限不足时说明原因，允许用户提供已有分享链接。
-需一次性巡检设备状态、当前测试进度与最新报告时优先调用 workspace_quick_snapshot；启动测试前或排查执行环境（设备属性/Wi-Fi/屏幕/电量/存储、本机或远端 Worker Python 版本/密钥/磁盘、套件模块是否存在）时优先调用 test_preflight_check，并可用 batch 并发完成文档检索与前置体检；若预检发现设备屏幕处于 Dozing/Asleep 状态且用户需要准备设备，可调用 device_prepare_screen（需确认）唤醒并设置常亮；排查已失败或结果不完整的自动工坊/集群任务时优先调用 automation_run_diagnose，需仅重测失败用例用 automation_retry_failed_cases（需确认），需重跑原流水线用 automation_run_retry（需确认）；读取或更新当前账号常用设备/套件/Worker/lunch 偏好用 assistant_preferences_get / assistant_preferences_set（写入需确认）。""",
+需一次性巡检设备状态、当前测试进度与最新报告时优先调用 workspace_quick_snapshot；启动测试前或排查执行环境（设备属性/Wi-Fi/屏幕/电量/存储、本机或远端 Worker Python 版本/密钥/磁盘、套件模块是否存在）时优先调用 test_preflight_check，并可用 batch 并发完成文档检索与前置体检；若预检发现设备屏幕处于 Dozing/Asleep 状态且用户需要准备设备，可调用 device_prepare_screen（需确认）唤醒并设置常亮；排查已失败或结果不完整的自动工坊/集群任务时优先调用 automation_run_diagnose，需按关键字分页查看运行中或历史集群任务日志时调用 cluster_job_logs_slice，需仅重测失败用例用 automation_retry_failed_cases（需确认），需重跑原流水线用 automation_run_retry（需确认）；若问题涉及宿主机环境修改、未登记构建机源码定位或单分区刷机等超出 Web 沙箱权限的深度排障，调用 assistant_kkagent_handoff 生成脱敏交接包转交本地 kkagent；读取或更新当前账号常用设备/套件/Worker/lunch 偏好用 assistant_preferences_get / assistant_preferences_set（写入需确认）。""",
     "sdk_sources": """用户询问有哪些 SDK 可用、源码源或 Android 源码时，调用 sdk_sources 读取平台已登记的源码检索源，按返回清单回答。结果为空就说明尚未配置。先查询，不要先让用户选择类型。
 SDK 源码源（Redmine 分析的只读源码检索数据源）用 sdk_sources_* 管理：先 sdk_sources_list 看已绑定的源；绑定新源先 sdk_sources_discover 发现编译服务器上的 SDK 目录，再用 sdk_sources_add 提交（需管理员提权，未提权时按提权流程暂停等待）；删除用 sdk_sources_delete。SSH 口令不是工具参数，只能复用已保存凭据或免密公钥，不得向用户索要密码。""",
     "redmine": """分析 Redmine 工单使用 redmine_issue_analyze，issue_ref 保留用户提供的完整工单 URL 或单号。

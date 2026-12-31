@@ -61,7 +61,11 @@
     };
     let criticalGerritRequest = 0;
     const criticalFilterIds = ['critical_year', 'critical_month', 'critical_version', 'critical_kind'];
-    const gerritStatusTone = status => ({merged:'is-success',partial:'is-warning',open:'is-info',missing:'is-danger'})[status] || '';
+    const gerritStatusTone = status => (
+      window.GmsStatusSemantics
+        ? window.GmsStatusSemantics.gerritToneClass(status)
+        : ({merged:'is-success',partial:'is-warning',open:'is-warning',missing:'is-danger'})[status] || ''
+    );
     const GERRIT_LABELS = {merged: '已合入', partial: '部分合入', open: '评审中', missing: '未合入', unknown: '未能核对'};
     const criticalFilters = window.GmsMultiSelectFilters.create({
       id: 'critical-filter-panel', onChange: () => setGerritFilter(),

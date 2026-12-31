@@ -520,6 +520,49 @@ async def test_native_runtime_parallel_tool_calls_auto_group_into_batch_and_fall
         native_runtime.clear_native_session(sid)
 
 
+@pytest.mark.asyncio
+async def test_native_runtime_persists_across_cache_clear_and_preserves_backend_mode(tmp_path, monkeypatch):
+    from features.assistant import native_runtime
+
+    monkeypatch.setattr(native_runtime, "default_runtime_db_path", lambda: tmp_path / "rt.sqlite3")
+    monkeypatch.setattr(recovery, "_checkpoint_db_path", lambda: tmp_path / "rt.sqlite3")
+    monkeypatch.setattr(native_runtime, "native_available", lambda: True)
+    monkeypatch.setenv("GMS_ASSISTANT_BACKEND", "native")
+
+    seen = []
+
+    class FakeGateway:
+        def complete(self, req):
+            seen.append(list(req.messages or []))
+            return SimpleNamespace(
+                success=True, status="completed",
+                text='{"type":"call","tool":"devices_list","params":{}}',
+                tool_calls=(), error="", stopped=False,
+            )
+
+    monkeypatch.setattr(native_runtime, "get_model_gateway", lambda: FakeGateway())
+    sid = "native-restart-persist"
+    try:
+        r1 = await native_runtime.run_native_turn("查设备", session_id=sid, context="{}", resumed=False)
+        assert r1.ok
+        # Simulate Controller restart wiping in-memory TTLCache while SqliteStore retains session.
+        native_runtime._native_sessions.invalidate(sid)
+        assert native_runtime._native_sessions.get(sid) is None
+        r2 = await native_runtime.run_native_turn("继续", session_id=sid, context='{"step":2}', resumed=True)
+        assert r2.ok
+        assert len(seen[1]) == 4  # system + user1 + assistant1 + delta user2 restored from SQLite
+
+        state = recovery.PlanningState(message="查设备")
+        session = {"session_id": "s-native-mode", "owner_id": "alice", "steps": [], "messages": [],
+                   "agent_backend": {"mode": "native_ai", "state": "thinking"}}
+        recovery.pause_for_elevation(session, state, "burn_firmware_async", "异步烧写", {})
+        assert session["agent_backend"]["mode"] == "native_ai"
+        recovery.fail(session, state, "超时", error_code="timeout")
+        assert session["agent_backend"]["mode"] == "native_ai"
+    finally:
+        native_runtime.clear_native_session(sid)
+
+
 def test_environment_advisories_and_failed_cases_subset_retry(monkeypatch):
     from features.assistant.preflight import evaluate_environment_advisories
     from features.assistant.run_actions import (
@@ -649,6 +692,80 @@ async def test_device_prepare_screen_and_retry_tools_enforce_confirm_and_ownersh
 
 
 @pytest.mark.asyncio
+async def test_automation_retry_tools_enforce_sudo_mode_for_cross_owner_admin(monkeypatch):
+    from features.assistant.run_actions import (
+        run_automation_retry_failed_cases_tool,
+        run_automation_retry_tool,
+    )
+    from features.auth import CurrentUser
+
+    class FakeATS:
+        def get_run(self, run_id):
+            return {
+                "id": run_id,
+                "created_by": "alice",
+                "status": "test_failed",
+                "worker_id": "w1",
+                "devices_json": json.dumps(["DEV1"]),
+                "test_plan_json": json.dumps({"test_type": "GTS", "test_suite": "/suites/gts/tools"}),
+                "test_summary_json": json.dumps({"retry_dir": "2026.12.31_09.00.00_0001"}),
+            }
+
+        def retry_run(self, run_id, **_kwargs):
+            return {"id": "ats_admin_retry_1", "status": "queued"}
+
+        def create_run(self, _req_body, **_kwargs):
+            return {"id": "ats_admin_subset_1", "status": "queued"}
+
+    monkeypatch.setattr("features.automation.get_automation_service", lambda: FakeATS())
+    monkeypatch.setattr("features.assistant.session_registry.start_monitor_task", lambda _sid, coro: coro.close())
+
+    admin_user = CurrentUser(id="admin", username="admin", role="admin")
+    unprivileged_admin_req = SimpleNamespace(
+        state=SimpleNamespace(current_user=admin_user, auth_method="session", is_elevated=False),
+        headers={},
+        cookies={},
+        client=SimpleNamespace(host="127.0.0.1"),
+    )
+    elevated_admin_req = SimpleNamespace(
+        state=SimpleNamespace(current_user=admin_user, auth_method="session", is_elevated=True),
+        headers={},
+        cookies={},
+        client=SimpleNamespace(host="127.0.0.1"),
+    )
+    monkeypatch.setenv("GMS_ADMIN_SUDO_MODE", "1")
+
+    # Un-elevated admin in Sudo Mode must be rejected with an elevation_required challenge.
+    for fn in (run_automation_retry_tool, run_automation_retry_failed_cases_tool):
+        denied = await fn(
+            {"session_id": "s-admin", "owner_id": "admin", "workspace_context": {}},
+            unprivileged_admin_req,
+            {"run_id": "ats_alice_1"},
+        )
+        assert denied.success is False
+        assert denied.data.get("status_code") == 403
+        assert denied.data.get("elevation_required") is True
+        assert denied.data.get("code") == "elevation_required"
+
+    # Elevated admin succeeds on both full retry and failed-case subset retry.
+    ok_full = await run_automation_retry_tool(
+        {"session_id": "s-admin", "owner_id": "admin", "workspace_context": {}},
+        elevated_admin_req,
+        {"run_id": "ats_alice_1"},
+    )
+    assert ok_full.success is True
+    assert ok_full.data["run_id"] == "ats_admin_retry_1"
+
+    ok_subset = await run_automation_retry_failed_cases_tool(
+        {"session_id": "s-admin", "owner_id": "admin", "workspace_context": {}},
+        elevated_admin_req,
+        {"run_id": "ats_alice_1"},
+    )
+    assert ok_subset.success is True
+    assert ok_subset.data["run_id"] == "ats_admin_subset_1"
+
+
+@pytest.mark.asyncio
 async def test_confirmed_automation_run_retry_keeps_monitoring_status(monkeypatch):
     from features.assistant import api as assistant_api
     from features.assistant.api import AgentChatRequest
@@ -725,5 +842,187 @@ async def test_preflight_advisory_uses_flagged_device_debuggable_and_prepare_scr
     )
     assert res.success is False
     assert "worker is not online" in res.formatted_text
+
+
+def test_resolve_assistant_backend_prefers_native_by_default_and_honors_opt_out(monkeypatch):
+    monkeypatch.delenv("GMS_ASSISTANT_BACKEND", raising=False)
+    monkeypatch.delenv("GMS_ASSISTANT_PREFER_NATIVE", raising=False)
+    monkeypatch.setenv("GMS_ASSISTANT_KKAGENT_ENABLED", "1")
+    monkeypatch.setattr(pa.native_runtime, "native_available", lambda: True)
+    monkeypatch.setattr(pa.kkagent_bridge, "availability", lambda: {"available": True})
+
+    mode, detail, fn = recovery.resolve_assistant_backend()
+    assert mode == "native_ai"
+    assert detail == ""
+    assert fn is pa.native_runtime.run_native_turn
+
+    monkeypatch.setenv("GMS_ASSISTANT_PREFER_NATIVE", "0")
+    mode_kk, _, fn_kk = recovery.resolve_assistant_backend()
+    assert mode_kk == "kkagent"
+    assert fn_kk is pa.kkagent_bridge.run_turn
+
+
+def test_declarative_router_tools_auto_discovered():
+    from features.assistant.tools import registry
+
+    slice_tool = registry.get("test_logs_slice")
+    assert slice_tool is not None
+    assert slice_tool.method == "GET"
+    assert slice_tool.api_path == "/api/test/logs/slice"
+    assert slice_tool.is_readonly is True
+    assert {p["name"] for p in slice_tool.params} >= {"log_id", "offset", "limit", "query", "tail"}
+
+    burn_tool = registry.get("burn_firmware_async")
+    assert burn_tool is not None
+    assert burn_tool.method == "POST"
+    assert burn_tool.api_path == "/api/burn/firmware/async"
+    assert burn_tool.is_dangerous is True
+    assert burn_tool.requires_confirm is True
+
+    preflight_tool = registry.get("cluster_firmware_preflight")
+    assert preflight_tool is not None
+    assert preflight_tool.method == "POST"
+    assert preflight_tool.api_path == "/api/cluster/firmware/preflight"
+
+    stage_tool = registry.get("cluster_firmware_stage")
+    assert stage_tool is not None
+    assert stage_tool.method == "POST"
+    assert stage_tool.api_path == "/api/cluster/firmware/stage"
+    assert "firmware_file" not in {p["name"] for p in stage_tool.params}
+
+    job_slice_tool = registry.get("cluster_job_logs_slice")
+    assert job_slice_tool is not None
+    assert job_slice_tool.method == "GET"
+    assert job_slice_tool.api_path == "/api/cluster/jobs/{job_id}/logs/slice"
+    assert {p["name"] for p in job_slice_tool.params} >= {"job_id", "offset", "limit", "query", "tail"}
+
+    ops_events = registry.get("ops_events_list")
+    assert ops_events is not None
+    assert {p["name"] for p in ops_events.params} >= {"status", "limit"}
+    ops_cleanup = registry.get("ops_disk_cleanup")
+    assert ops_cleanup is not None
+    assert {p["name"] for p in ops_cleanup.params} >= {"dry_run", "include_stage", "stage_max_age_days"}
+
+
+def test_betocq_preflight_advisories_cover_unverified_user_root_and_scanned_dfs():
+    from features.assistant.preflight import evaluate_environment_advisories
+
+    advisories = evaluate_environment_advisories(
+        test_type="gts-interactive",
+        test_module="GtsBetocqAqtTests",
+        device_checks=[
+            {
+                "serial": "RK3588GMS3",
+                "build_type": "user",
+                "debuggable": "1",
+                "adbd_uid": "2000",
+                "adb_root": "0",
+                "wifi_ssid": "",
+                "wifi_freq_mhz": None,
+                "wifi_scanned_aps": [
+                    {"ssid": "betocq-5g-dfs-ap", "freq_mhz": 5805},
+                    {"ssid": "betocq-5g-ap", "freq_mhz": 5745},
+                ],
+            },
+        ],
+        host_runtime={},
+    )
+    by_id = {a["rule_id"]: a["message"] for a in advisories}
+    assert "betocq_userdebug_build" in by_id
+    assert "vendor_boot-debug.img" in by_id["betocq_userdebug_build"]
+    assert "betocq_dfs_ap_frequency" in by_id
+    assert "5805 MHz" in by_id["betocq_dfs_ap_frequency"]
+
+
+def test_diagnosis_and_live_digest_cover_unrooted_concurrency_and_mobly():
+    from features.assistant.execution_diagnosis import (
+        classify_execution_diagnostics,
+        extract_live_progress_digest,
+    )
+
+    findings = classify_execution_diagnostics(
+        log_tail=(
+            "betocq.constants.UnrootedDeviceError: The test only can run on rooted device.\n"
+            "Concurrency mode: 3 is not expected. something is wrong with the firmware"
+        ),
+    )
+    categories = {f["category"] for f in findings}
+    assert {"unrooted_device", "wifi_concurrency_firmware"} <= categories
+
+    digest = extract_live_progress_digest([
+        "plain line",
+        "Mobly: test_bt_2g_wifi_coex 51/100 PASS",
+    ])
+    assert "test_bt_2g_wifi_coex 51/100 PASS" in digest
+
+
+@pytest.mark.asyncio
+async def test_planning_recovery_infer_auto_falls_back_from_native_to_kkagent(monkeypatch):
+    monkeypatch.delenv("GMS_ASSISTANT_BACKEND", raising=False)
+    monkeypatch.setenv("GMS_ASSISTANT_PREFER_NATIVE", "1")
+    monkeypatch.setenv("GMS_ASSISTANT_KKAGENT_ENABLED", "1")
+    monkeypatch.setattr(pa.native_runtime, "native_available", lambda: True)
+    monkeypatch.setattr(pa.kkagent_bridge, "availability", lambda: {"available": True})
+
+    async def failing_native(*_args, **_kwargs):
+        return AgentTurnResult(ok=False, error="upstream 503", error_code="provider_error")
+
+    async def healthy_kkagent(*_args, **_kwargs):
+        return AgentTurnResult(ok=True, text='{"type":"answer","text":"已通过备援引擎完成"}', session_id="kk-fb")
+
+    monkeypatch.setattr(pa.native_runtime, "run_native_turn", failing_native)
+    monkeypatch.setattr(pa.kkagent_bridge, "run_turn", healthy_kkagent)
+
+    session = {"session_id": "s-fallback", "owner_id": "alice", "steps": [], "messages": []}
+    state = recovery.PlanningState("检查设备状态")
+    result, decision = await recovery.infer(session, state, "{}", pa._parse)
+    assert result.ok is True
+    assert decision == {"type": "answer", "text": "已通过备援引擎完成"}
+    assert session["agent_backend"]["mode"] == "kkagent"
+    assert session["agent_backend"]["fallback_from"] == "native_ai"
+
+
+def test_kkagent_handoff_bundle_and_legacy_deprecation_headers(monkeypatch):
+    from features.assistant.handoff import build_kkagent_handoff
+    from features.assistant.run_actions import build_post_run_quick_actions
+    from foundation.web.legacy_deprecation import legacy_hit_snapshot, record_legacy_hit
+
+    monkeypatch.setattr(
+        "features.assistant.handoff.diagnose_automation_run_data",
+        lambda run_id, **_kw: {
+            "found": True,
+            "run_id": run_id,
+            "cluster_job_id": "job-123",
+            "status": "test_failed",
+            "worker_id": "ats-worker-controller",
+            "error": "UnrootedDeviceError",
+            "module_error": "",
+            "report_timestamp": "2026.12.31_09.31.33.929_4595",
+            "findings": [{"category": "unrooted_device", "summary": "无 root", "action": "刷 vendor_boot-debug.img"}],
+            "log_excerpt": ["UnrootedDeviceError token=secret123456"],
+        },
+    )
+    bundle = build_kkagent_handoff(
+        {
+            "session_id": "sess-1",
+            "owner_id": "alice",
+            "workspace_context": {"worker_id": "ats-worker-controller"},
+            "messages": [{"role": "user", "content": "测试 GtsBetocqAqtTests"}],
+        },
+        run_id="ats_1",
+        owner_id="alice",
+    )
+    assert bundle["run_id"] == "ats_1"
+    assert bundle["cluster_job_id"] == "job-123"
+    assert "gms-rt-automation-run --run-id ats_1 --json" in bundle["suggested_commands"]
+    assert "vendor_boot-debug.img" in bundle["prompt_text"]
+
+    actions = build_post_run_quick_actions(run_id="ats_1", status="test_failed", failed_count=2)
+    assert any(a.get("action") == "assistant_kkagent_handoff" for a in actions)
+
+    before = legacy_hit_snapshot()["total_hits"]
+    successor = record_legacy_hit("POST", "/api/burn/firmware/async")
+    assert successor == "/api/cluster/firmware/stage"
+    assert legacy_hit_snapshot()["total_hits"] == before + 1
 
 

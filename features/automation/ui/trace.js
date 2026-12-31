@@ -142,9 +142,10 @@ function renderDispatchOverview(run, data) {
     ].join('') || '<div class="ui-empty-state ui-empty-state--compact">无构建与测试配置。</div>';
 
     const statusBadge = status => {
-        if (status === 'dispatched') return '<span class="ui-status ok">已下发</span>';
-        if (status === 'skipped') return '<span class="ui-status muted">已跳过</span>';
-        return '<span class="ui-status primary">待下发（预估）</span>';
+        const sem = window.GmsStatusSemantics;
+        if (status === 'dispatched') return `<span class="ui-status ${sem ? sem.verificationToneClass('dispatched') : 'is-success'}">已下发</span>`;
+        if (status === 'skipped') return `<span class="ui-status ${sem ? sem.verificationToneClass('skipped') : ''}">已跳过</span>`;
+        return `<span class="ui-status ${sem ? sem.verificationToneClass('planned') : 'is-info'}">待下发（预估）</span>`;
     };
     const copyIconSvg = '<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#copy"></use></svg>';
     cmdsEl.innerHTML = commands.length ? commands.map(item => {

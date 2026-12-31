@@ -93,6 +93,12 @@
     "methods": [
       "GET"
     ],
+    "path": "/api/agent/sessions/{session_id}/handoff"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
     "path": "/api/agent/sessions/{session_id}/images/{image_id}"
   },
   {
@@ -904,6 +910,12 @@
       "POST"
     ],
     "path": "/api/cluster/jobs/{job_id}/events"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/cluster/jobs/{job_id}/logs/slice"
   },
   {
     "methods": [
@@ -3544,6 +3556,12 @@
       "POST"
     ],
     "path": "/api/test/logs/save"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/test/logs/slice"
   },
   {
     "methods": [

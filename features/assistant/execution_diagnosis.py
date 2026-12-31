@@ -73,6 +73,24 @@ _DIAGNOSIS_RULES: tuple[tuple[str, re.Pattern[str], str, str], ...] = (
         "先确认 Worker 稳定在线及设备当前状态（是否残留子进程），确认干净后再重跑。",
     ),
     (
+        "unrooted_device",
+        re.compile(
+            r"UnrootedDeviceError|adbd cannot run as root in production builds|only can run on rooted device",
+            re.IGNORECASE,
+        ),
+        "设备不具备 adb root 权限（user 量产固件未合入调试 root 能力）",
+        "若用于开发调测请刷入 userdebug 固件；若用于提交 Partner Approvals 认证，请刷入同源 USER 固件并替换 vendor_boot-debug.img，确认 ro.build.fingerprint 为 user/release-keys 且 adb root → uid=0 后发起全量重跑（不要 retry 旧指纹报告）。",
+    ),
+    (
+        "wifi_concurrency_firmware",
+        re.compile(
+            r"Concurrency mode:\s*\d+\s*is not expected|MCC_2G_P2P_5G_STA|something is wrong with the firmware",
+            re.IGNORECASE,
+        ),
+        "设备 Wi-Fi 固件/配置在 DFS/DBS STA + P2P 并发场景下信道组合不符预期（非测试环境配置问题）",
+        "检查设备 /vendor/etc/wifi/p2p_supplicant_overlay.conf（p2p_no_go_freq 是否屏蔽了 DFS 信道）与 Android Wifi 配置 config_wifiEnableStaDfsChannelForPeerNetwork；建议使用「kkagent 排障交接包」在构建机源码侧深度定位或转交 Wi-Fi 固件团队。",
+    ),
+    (
         "network_timeout",
         re.compile(
             r"UnknownHostException|SocketTimeoutException|ConnectException|Failed to fetch business logic",
@@ -88,6 +106,8 @@ _LIVE_PROGRESS_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b\d+/\d+\s+modules\s+completed\b", re.IGNORECASE),
     re.compile(r"(?:PASSED|FAILED|Total Tests)\s*:\s*\d+", re.IGNORECASE),
     re.compile(r"Aborting all tests[^\n]*", re.IGNORECASE),
+    re.compile(r"\btest_[a-z0-9_]+\b.*(?:\b(?:PASS|FAIL|SKIP|ERROR)\b|\b\d+/\d+\b)", re.IGNORECASE),
+    re.compile(r"(?:consecutively failed|Low success rate|BetoCqFunctionGroupTest|setup_class)[^\n]*", re.IGNORECASE),
     re.compile(r"(?:Start running test|Running module|Installing|Command \[\d+\] started)[^\n]*", re.IGNORECASE),
 )
 
@@ -126,6 +146,9 @@ def _extract_error_lines(log_tail: str, *, limit: int = 6) -> list[str]:
         "5G DFS AP",
         "module not found",
         "No space left",
+        "UnrootedDeviceError",
+        "Concurrency mode:",
+        "Low success rate",
         "⚠️ 模块未完成",
         "❌",
         "Caused by:",

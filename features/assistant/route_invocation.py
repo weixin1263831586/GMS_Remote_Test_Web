@@ -54,6 +54,7 @@ def get_model_by_tool() -> dict[str, type]:
             PlanEnabledRequest,
             TestPlanRequest,
         )
+        from features.cluster import FirmwareRecoveryPreflight
         from features.devices import (
             ADBForwardStartRequest,
             ADBForwardStopRequest,
@@ -123,6 +124,7 @@ def get_model_by_tool() -> dict[str, type]:
             "convergence_session_cancel": ConvergenceReasonRequest,
             "ops_kill_switch_set": KillSwitchRequest,
             "ops_disk_cleanup": DiskCleanupRequest,
+            "cluster_firmware_preflight": FirmwareRecoveryPreflight,
         }
     return _MODEL_BY_TOOL
 
@@ -263,6 +265,7 @@ _TOOL_PAGES = {
 
 UNSUPPORTED_DIRECT_TOOLS = {
     "apk_upload",
+    "architecture",
     "terminal_push",
     "test_logs_stream",
     "system_websocket_{client_id}",
@@ -270,6 +273,58 @@ UNSUPPORTED_DIRECT_TOOLS = {
     "burn_gsi",
 }
 _UNSUPPORTED_DIRECT_TOOLS = UNSUPPORTED_DIRECT_TOOLS
+
+# Assistant-internal virtual handlers that intentionally have no mounted HTTP route.
+# Every other entry in ``ActionExecutor._handlers`` must map to a live FastAPI route
+# so ``enforce_handler_route_dependencies`` runs its route/endpoint auth guards.
+VIRTUAL_HANDLER_TOOLS = frozenset({
+    "agent_capabilities",
+    "assistant_kkagent_handoff",
+    "assistant_preferences_get",
+    "assistant_preferences_set",
+    "automation_retry_failed_cases",
+    "automation_run_diagnose",
+    "device_prepare_screen",
+    "test_preflight_check",
+    "workspace_quick_snapshot",
+})
+
+
+def unsupported_direct_tool_result(tool: AgentTool) -> ToolResult:
+    """Return a guided page/workflow redirect for tools that cannot run directly."""
+    if tool.name == "architecture":
+        return ToolResult(
+            success=False,
+            tool_name=tool.name,
+            formatted_text="「查看系统架构图」为交互式架构视图页面，请打开架构页面查看。",
+            page="architecture",
+            quick_actions=[{"label": "打开架构图", "page": "architecture"}],
+            error="该工具不支持 Agent 直接执行",
+        )
+    if tool.name in {"burn_firmware", "burn_gsi"}:
+        return ToolResult(
+            success=False,
+            tool_name=tool.name,
+            formatted_text=(
+                f"「{tool.display_name}」本地文件上传烧写需在设备页补充镜像文件；"
+                "若已有服务端固件路径/Transfer ID 可调用异步烧写，或通过自动工坊（ATS）工作流发起。"
+            ),
+            page="devices",
+            quick_actions=[
+                {"label": "打开设备烧写页", "page": "devices"},
+                {"label": "打开自动工坊", "page": "automation"},
+            ],
+            error="该工具不支持 Agent 直接执行",
+        )
+    page = _TOOL_PAGES.get(tool.category, "api-docs")
+    return ToolResult(
+        success=False,
+        tool_name=tool.name,
+        formatted_text=f"「{tool.display_name}」需要在对应页面补充文件或交互参数，请打开页面操作。",
+        page=page,
+        quick_actions=[{"label": "打开页面", "page": page}],
+        error="该工具不支持 Agent 直接执行",
+    )
 
 
 async def _run_route_dependencies(route: Any, request: Any) -> None:
@@ -282,6 +337,93 @@ async def _run_route_dependencies(route: Any, request: Any) -> None:
         resolved = dependency(request)
         if inspect.isawaitable(resolved):
             await resolved
+
+
+async def _run_endpoint_auth_dependencies(route: Any, request: Any) -> None:
+    """Enforce parameter-level ``Depends(dep)`` request guards declared on a route endpoint."""
+    endpoint = getattr(route, "endpoint", None)
+    if endpoint is None or request is None:
+        return
+    try:
+        signature = cached_signature(endpoint)
+    except (TypeError, ValueError):
+        return
+    for parameter in signature.parameters.values():
+        default = parameter.default
+        if (
+            default is inspect.Parameter.empty
+            or not default.__class__.__module__.startswith("fastapi.params")
+            or default.__class__.__name__ != "Depends"
+        ):
+            continue
+        dependency = getattr(default, "dependency", None)
+        if not callable(dependency):
+            continue
+        try:
+            dep_sig = inspect.signature(dependency)
+        except (TypeError, ValueError):
+            continue
+        positional = [
+            p for p in dep_sig.parameters.values()
+            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        ]
+        if len(positional) != 1:
+            continue
+        resolved = dependency(request)
+        if inspect.isawaitable(resolved):
+            await resolved
+
+
+async def enforce_handler_route_dependencies(tool: AgentTool, request: Any) -> None:
+    """Enforce FastAPI route & endpoint auth guards before invoking a handwritten handler."""
+    if tool.name in VIRTUAL_HANDLER_TOOLS:
+        return
+    api_path = getattr(tool, "api_path", "") or ""
+    method = (getattr(tool, "method", "") or "GET").upper()
+    if not api_path or method == "WEBSOCKET":
+        return
+
+    from foundation.web.routing_introspection import flatten_app_routes
+
+    app = _request_app(request)
+    if app is not None:
+        routes = flatten_app_routes(app)
+    else:
+        routes = _get_global_app_routes()
+
+    if routes is not None:
+        for route in routes:
+            if getattr(route, "path", "") != api_path:
+                continue
+            if method not in (getattr(route, "methods", None) or set()):
+                continue
+            await _run_route_dependencies(route, request)
+            await _run_endpoint_auth_dependencies(route, request)
+            return
+        raise ApiError.not_found(
+            f"No registered route guards matched {method} {api_path}; refusing handler invocation"
+        )
+
+    # Isolated unit tests without an assembled app: fall back to executor_ref's module router.
+    ref = getattr(tool, "executor_ref", "") or ""
+    if ":" in ref:
+        module_path, func_name = ref.rsplit(":", 1)
+        module = importlib.import_module(module_path)
+        func = getattr(module, func_name)
+        await enforce_route_dependencies(module, func, request, api_path=api_path, method=method)
+
+
+def _request_app(request: Any) -> Any:
+    """Safely extract ``request.app`` without failing on Starlette scopes lacking ``'app'``."""
+    if request is None:
+        return None
+    scope = getattr(request, "scope", None)
+    if isinstance(scope, dict):
+        return scope.get("app")
+    try:
+        return getattr(request, "app", None)
+    except KeyError:
+        return None
 
 
 async def enforce_route_dependencies(
@@ -308,7 +450,7 @@ async def enforce_route_dependencies(
     from foundation.web.routing_introspection import flatten_app_routes
 
     if request is not None:
-        app = getattr(request, "app", None)
+        app = _request_app(request)
         if app is not None:
             routes = flatten_app_routes(app)
             if api_path:
@@ -336,7 +478,7 @@ async def enforce_route_dependencies(
     # 薄包装 executor_ref本身可能未挂路由；api_path 给出时，
     # 无 app 上下文也可用全局装配 app 做"该路径注册的端点守卫"匹配——
     # 路径+方法唯一确定路由，包装函数与实现函数共享同一 HTTP 守卫。
-    if api_path and (request is None or getattr(request, "app", None) is None):
+    if api_path and _request_app(request) is None:
         global_routes = _get_global_app_routes()
         if global_routes is not None:
             wanted_method = (method or "GET").upper()
@@ -392,15 +534,7 @@ async def call_router_function(
     if guard_path and guard_method.upper() == "WEBSOCKET":
         guard_path = ""
     if tool.name in _UNSUPPORTED_DIRECT_TOOLS:
-        page = _TOOL_PAGES.get(tool.category, "api-docs")
-        return ToolResult(
-            success=False,
-            tool_name=tool.name,
-            formatted_text=f"「{tool.display_name}」需要在对应页面补充文件或交互参数，请打开页面操作。",
-            page=page,
-            quick_actions=[{"label": "打开页面", "page": page}],
-            error="该工具不支持 Agent 直接执行",
-        )
+        return unsupported_direct_tool_result(tool)
 
     ref = tool.executor_ref
     if ":" not in ref:

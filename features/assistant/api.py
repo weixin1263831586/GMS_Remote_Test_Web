@@ -1,11 +1,12 @@
 """Conversation Agent router for guided GMS Remote Test workflows."""
 
+import asyncio
 import logging
 import re
 import uuid
 from typing import Any, Literal
 
-from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -259,7 +260,6 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
         if len(req.images) > 3:
             return error_response("每次最多发送 3 张图片", 400)
 
-    require_human_principal_when_auth_required(request)
     client_id = get_client_id_from_request(request)
     owner_id = owner_id_from_request(request)
     session = await _get_or_create_session(req.session_id, client_id, owner_id)
@@ -268,23 +268,44 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
     quota_error = _assistant_turn_slots.acquire(owner_id)
     if quota_error:
         return error_response(quota_error, 429)
-    from features.assistant.turn_task import release_assistant_turn, start_assistant_turn
+    from features.assistant.turn_task import (
+        release_assistant_turn,
+        start_assistant_turn,
+        turn_owner,
+    )
+
+    slot_bound_to_turn = False
+    slot_released = False
+
+    def _release_slot_once() -> None:
+        nonlocal slot_released
+        if not slot_released:
+            slot_released = True
+            _assistant_turn_slots.release(owner_id)
 
     try:
-        start_assistant_turn(session, _chat_actor(request, owner_id))
-        try:
-            return await _run_agent_chat(request, req, session, message)
-        except BaseException:
-            # Includes cancellation of the HTTP coroutine. A handed-off model
-            # loop retains its own execution; a request failure must not leave
-            # the request-owned task permanently running or mask the exception.
+        start_assistant_turn(
+            session,
+            _chat_actor(request, owner_id),
+            on_close=_release_slot_once,
+        )
+        slot_bound_to_turn = True
+        return await _run_agent_chat(request, req, session, message)
+    except BaseException:
+        # Includes cancellation of the HTTP coroutine. A handed-off model
+        # loop retains its own execution; a request failure must not leave
+        # the request-owned task permanently running or mask the exception.
+        if slot_bound_to_turn:
             try:
                 release_assistant_turn(session["session_id"], "failed", owner="request")
             except Exception:
                 logger.exception("Failed to close interrupted assistant request")
-            raise
+        raise
     finally:
-        _assistant_turn_slots.release(owner_id)
+        if not slot_bound_to_turn:
+            _release_slot_once()
+        elif turn_owner(session["session_id"]) == "request":
+            release_assistant_turn(session["session_id"], "completed", owner="request")
 
 
 async def _run_agent_chat(request: Request, req: AgentChatRequest, session: dict, message: str):
@@ -765,6 +786,38 @@ async def get_agent_session(session_id: str, request: Request):
             session_id, AgentRequestShim(request), active.get("monitor_token"),
         ))
     return success_response({"session": _session_payload(session)})
+
+
+@router.get("/api/agent/sessions/{session_id}/handoff")
+async def get_agent_session_handoff(
+    session_id: str,
+    request: Request,
+    run_id: str = Query(default="", max_length=128),
+):
+    """Export a sanitized, structured kkagent handoff bundle for an owner-scoped session."""
+    require_human_principal_when_auth_required(request)
+    client_id = get_client_id_from_request(request)
+    owner_id = owner_id_from_request(request)
+    session = _agent_sessions.get(session_id)
+    if not session_owned_by(session, owner_id):
+        session = _restore_session(session_id, client_id, owner_id) or _restore_session_from_transcript(
+            session_id, client_id, owner_id,
+        )
+    if not session_owned_by(session, owner_id):
+        raise ApiError.not_found("Agent session not found or expired")
+    from features.assistant.handoff import build_kkagent_handoff
+    from features.auth import get_authenticated_user
+
+    principal = get_authenticated_user(request)
+    is_admin = bool(principal is not None and principal.role == "admin")
+    bundle = await asyncio.to_thread(
+        build_kkagent_handoff,
+        session,
+        run_id=run_id,
+        owner_id=owner_id,
+        is_admin=is_admin,
+    )
+    return success_response({"handoff": bundle})
 
 
 @router.put("/api/agent/sessions/{session_id}/messages/{message_id}/feedback")

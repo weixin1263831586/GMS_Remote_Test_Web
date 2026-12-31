@@ -30,6 +30,7 @@ from foundation.ssh_runtime.connection import open_bulk_sftp_channel, open_ssh_c
 from foundation.ssh_runtime.pool import SSHConnectionPool, SSHLease, close_ssh, connection_pool_key
 from foundation.storage.files import EvidenceFileChangedError
 from foundation.transfer import RangeCallableSource, stage_resumable_binary
+from foundation.web.assistant_tools import assistant_tool
 from foundation.web.error_model import ApiError
 from foundation.web.responses import error_response, success_response
 
@@ -655,6 +656,14 @@ async def update_firmware_share_credentials(
 
 
 @router.get("/api/firmware-shares/{share_id}/check")
+@assistant_tool(
+    name="firmware_share_check",
+    category="burn",
+    description="探测固件分享链接的可达性与远端文件状态（不触发下载或烧写）",
+    keywords=["检查固件分享", "固件链接探测", "firmware share check"],
+    response_type="status",
+    executor_module="features.firmware.shares_api",
+)
 async def check_firmware_share_download(share_id: str):
     _records, record = _find_record(share_id)
     if not record:

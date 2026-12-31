@@ -90,7 +90,7 @@ def _load_ocr_dependencies() -> tuple[Any, Any]:
 
 def read_image_ocr(image_path: str | Path, pytesseract: Any, image_module: Any) -> tuple[str, str]:
     """Recognize an image with the shared engine and bounded tile coverage."""
-    from ..tesseract_finder import configure_usable_tesseract
+    from foundation.documents.tesseract_finder import configure_usable_tesseract
 
     cmd = configure_usable_tesseract()
     if cmd:

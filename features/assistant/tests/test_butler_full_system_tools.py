@@ -96,6 +96,7 @@ def test_butler_tools_enforce_confirmation_and_zero_secret_params():
     assert "burn_firmware" in _UNSUPPORTED_DIRECT_TOOLS
     assert "burn_gsi" in _UNSUPPORTED_DIRECT_TOOLS
     for dangerous_name in (
+        "burn_firmware_async",
         "ops_kill_switch_set",
         "ops_disk_cleanup",
         "email_send",
@@ -222,3 +223,33 @@ def test_butler_discovery_finds_new_system_domains():
     for query, expected_tool in cases.items():
         results = [item.tool.name for item in registry.find(query, top_k=10)]
         assert expected_tool in results, f"Query {query!r} did not surface {expected_tool}; got {results}"
+
+
+def test_agent_request_shim_form_supports_async_firmware_burn_without_uploads():
+    dummy_request = SimpleNamespace(
+        headers={},
+        client=SimpleNamespace(host="127.0.0.1"),
+        cookies={},
+        state=SimpleNamespace(),
+        method="POST",
+        url=None,
+        query_params={},
+    )
+    shim = AgentRequestShim(
+        dummy_request,
+        json_body={
+            "devices": ["DEV1", "DEV2"],
+            "firmware_path": "/srv/fw/update.img",
+            "erase_flash": False,
+            "firmware_file": object(),
+        },
+    )
+    form = asyncio.run(shim.form())
+    assert form == {
+        "devices": "DEV1,DEV2",
+        "firmware_path": "/srv/fw/update.img",
+        "erase_flash": "false",
+    }
+    assert "firmware_file" not in form
+    for name in ("firmware_share_check", "burn_firmware_async", "burn_firmware_status"):
+        assert registry.get(name) is not None

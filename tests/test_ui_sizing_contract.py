@@ -1297,7 +1297,7 @@ class UiSizingContractTests(unittest.TestCase):
 
     def test_status_empty_and_log_roles_are_shared_by_renderers(self):
         for path, roles in {
-            "features/cluster/ui/state.js": ("status ui-status", "is-danger", "is-success"),
+            "features/cluster/ui/state.js": ("status ui-status", "GmsStatusSemantics", "statusToneClass"),
             "features/cluster/ui/management.js": ("ui-empty-state", "table-placeholder", "status ui-status"),
             "features/devices/ui/page.js": ("status-pill ui-status", "ui-log-toolbar", "ui-log-actions", "ui-log-content"),
             "web/static/js/pages/sdk-config.js": ("agent-access-status-badge ui-status",),

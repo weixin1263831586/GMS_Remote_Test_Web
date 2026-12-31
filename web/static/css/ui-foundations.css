@@ -179,7 +179,8 @@ button > .ui-icon:last-child:first-child { margin-inline-end: 0; }
     padding: var(--ui-spacing-md);
 }
 .ui-status,
-.device-status {
+.device-status,
+.device-occupancy {
     --status-color: var(--text-secondary);
     display: inline-flex;
     align-items: center;
@@ -199,7 +200,7 @@ button > .ui-icon:last-child:first-child { margin-inline-end: 0; }
 /* A one-line list row such as a device card centres its status chip inside the
    row box: the chip drops its own block padding so it cannot overflow. */
 :is(.device-item, .ui-sidebar-row, .ui-compact-list-item) > .ui-status,
-.device-item > .device-status {
+.device-item :is(.device-status, .device-occupancy) {
     min-height: 0;
     height: auto;
     padding-block: 0;
@@ -227,7 +228,7 @@ button > .ui-icon:last-child:first-child { margin-inline-end: 0; }
 .ui-task-stage-row { display: flex; align-items: center; min-width: 0; min-height: var(--ui-control-height); gap: var(--ui-spacing-sm); }
 .ui-task-stage-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .ui-task-stage-row > :is(.ui-meta, .ui-status) { flex: none; white-space: nowrap; }
-:is(body, .page-ui-rework, .tech-dialog) :is(.ui-status, .device-status) svg.ui-icon:has(> use) { color: inherit; }
+:is(body, .page-ui-rework, .tech-dialog) :is(.ui-status, .device-status, .device-occupancy) svg.ui-icon:has(> use) { color: inherit; }
 .btn-danger-quiet {
     color: var(--danger-color);
     background: color-mix(in srgb, var(--danger-color) var(--ui-status-bg-percent), transparent);
@@ -237,6 +238,13 @@ button > .ui-icon:last-child:first-child { margin-inline-end: 0; }
     color: var(--danger-color);
     background: var(--ui-danger-hover-bg);
     border-color: var(--danger-color);
+}
+.btn-danger-quiet:disabled {
+    color: var(--text-muted);
+    background: transparent;
+    border-color: var(--border-color);
+    opacity: 0.45;
+    cursor: not-allowed;
 }
 #page-devices .devices-table-wrap { min-width: 0; max-width: 100%; }
 .device-management-table { width: 100%; min-width: 1120px; }
@@ -262,15 +270,17 @@ button > .ui-icon:last-child:first-child { margin-inline-end: 0; }
 .device-battery.is-low { color: var(--danger-color); }
 .device-battery.is-medium { color: var(--warning-color); }
 .device-battery.is-high { color: var(--success-color); }
-.device-status {
+.device-status,
+.device-occupancy {
     --status-color: var(--success-color);
     justify-content: center;
     flex-shrink: 0;
 
 }
-.device-status[data-tone="warning"] { --status-color: var(--warning-color); }
-.device-status[data-tone="info"] { --status-color: var(--info-color); }
-.device-status[data-tone="neutral"] { --status-color: var(--text-secondary); }
+:is(.device-status, .device-occupancy)[data-tone="warning"] { --status-color: var(--warning-color); }
+:is(.device-status, .device-occupancy)[data-tone="danger"] { --status-color: var(--danger-color); }
+:is(.device-status, .device-occupancy)[data-tone="info"] { --status-color: var(--info-color); }
+:is(.device-status, .device-occupancy)[data-tone="neutral"] { --status-color: var(--text-secondary); }
 .device-status.locked { --status-color: var(--danger-color); }
 
 /* Reserve the longest idle, busy or completion label before the action starts. */
@@ -1199,6 +1209,10 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
 .ui-segmented > div > .btn-xs { flex: 1; }
 .ui-segmented > .btn-xs + .btn-xs { border-left: 1px solid var(--border-color); }
 .ui-segmented .btn-xs:hover:not(:disabled):not(.active) { background: var(--lighter-bg); box-shadow: none; transform: none; }
+.ui-segmented .btn-xs:disabled { color: var(--text-muted); background: transparent; opacity: 0.45; cursor: not-allowed; }
+.ui-segmented .btn-xs.btn-danger-quiet:not(:disabled) { color: var(--danger-color); background: color-mix(in srgb, var(--danger-color) var(--ui-status-bg-percent), transparent); }
+.ui-segmented .btn-xs.btn-danger-quiet:hover:not(:disabled) { color: var(--danger-color); background: var(--ui-danger-hover-bg); }
+.ui-segmented .btn-xs.btn-danger-quiet:disabled { color: var(--text-muted); background: transparent; opacity: 0.45; cursor: not-allowed; }
 .ui-segmented .btn-xs.active { color: var(--text-on-accent); background: var(--primary-strong); box-shadow: inset 0 0 0 1px var(--border-color); }
 .ui-segmented .btn-xs:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--primary-light); }
 

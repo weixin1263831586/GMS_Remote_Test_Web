@@ -630,9 +630,9 @@ function decorateRedmineClaims(fragment) {
     const claim = first.textContent.match(/^\[(事实|推断|待验证)\](?:\[([^\]]*)\])?\s*/);
     if (!claim) continue;
     const badge = document.createElement('span');
-    badge.className = 'claim-badge ui-status claim-' + ({
-      '事实': 'fact is-success', '推断': 'inference is-info', '待验证': 'unverified is-warning'
-    })[claim[1]];
+    const claimKey = ({ '事实': 'fact', '推断': 'inference', '待验证': 'unverified' })[claim[1]] || 'unverified';
+    const claimTone = window.GmsStatusSemantics ? window.GmsStatusSemantics.verificationToneClass(claimKey) : '';
+    badge.className = `claim-badge ui-status claim-${claimKey}${claimTone ? ` ${claimTone}` : ''}`;
     badge.textContent = claim[1];
     const prefix = document.createDocumentFragment();
     prefix.append(badge, ' ');

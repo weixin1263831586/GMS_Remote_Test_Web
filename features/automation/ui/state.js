@@ -102,67 +102,33 @@ function workspaceDeviceSerial(value) {
     return !isLocalAutomationWorker(worker) && text.startsWith(`${worker}:`)
         ? text.slice(worker.length + 1) : text;
 }
-// 流水线阶段（顺序即推进顺序）
-const PIPELINE_STAGES = [
+// 流水线阶段与通用中文标签直接复用共享真源 window.GmsStatusSemantics，仅叠加 ATS 专属事件标签。
+const PIPELINE_STAGES = window.GmsStatusSemantics?.PIPELINE_STAGES || [
     'queued', 'jenkins_queued', 'jenkins_building', 'artifact_ready', 'artifact_fetching',
     'waiting_device', 'device_locked', 'flashing', 'flash_completed',
     'aoa_recovering', 'post_flash_verifying', 'flash_verified', 'gsi_flashing', 'gsi_verifying', 'bootloader_preparing', 'bootloader_verifying', 'wifi_connecting',
     'testing', 'test_running', 'report_collecting', 'analyzing', 'reporting', 'completed',
 ];
-const STAGE_LABELS_ZH = {
-    queued: '排队', jenkins_queued: '构建排队', jenkins_building: '编译中',
-    artifact_fetching: '固件下载中',
-    artifact_ready: '固件就绪', waiting_device: '等待设备', device_locked: '设备已锁',
-    flashing: '刷机中', flash_completed: '刷机完成', aoa_recovering: '恢复 USB 调试',
-    gsi_flashing: 'GSI 镜像烧写中', gsi_verifying: 'GSI 版本校验中', bootloader_preparing: 'Bootloader 准备中', bootloader_verifying: 'Bootloader 校验中',
-    post_flash_verifying: '固件校验中', flash_verified: '固件已校验', wifi_connecting: '连接并验证 Wi-Fi', testing: '启动测试', test_running: '测试中',
-    report_collecting: '收集报告', analyzing: '分析中', reporting: '上报中', completed: '完成',
-};
+const STAGE_LABELS_ZH = window.GmsStatusSemantics?.STAGE_LABELS_ZH || {};
 const TERMINAL_STATUSES = new Set([
-    'completed', 'cancelled', 'failed', 'jenkins_failed', 'artifact_missing',
-    'flash_failed', 'aoa_failed', 'wifi_failed', 'test_failed', 'analysis_failed', 'reporting_failed',
+    'completed', 'cancelled', ...(window.GmsStatusSemantics?.FAILURE_STATUSES || [
+        'failed', 'jenkins_failed', 'artifact_missing', 'flash_failed', 'aoa_failed',
+        'wifi_failed', 'test_failed', 'analysis_failed', 'reporting_failed',
+    ]),
 ]);
-const FAILURE_STATUSES = new Set([
+const FAILURE_STATUSES = new Set(window.GmsStatusSemantics?.FAILURE_STATUSES || [
     'failed', 'jenkins_failed', 'artifact_missing', 'flash_failed', 'aoa_failed', 'wifi_failed',
     'test_failed', 'analysis_failed', 'reporting_failed',
 ]);
 // 失败状态 → 对应失败阶段的索引（用于进度条标红定位）
-const FAILURE_STAGE_INDEX = {
-    jenkins_failed: PIPELINE_STAGES.indexOf('jenkins_building'),
-    artifact_missing: PIPELINE_STAGES.indexOf('artifact_ready'),
-    flash_failed: PIPELINE_STAGES.indexOf('post_flash_verifying'),
-    aoa_failed: PIPELINE_STAGES.indexOf('aoa_recovering'),
-    wifi_failed: PIPELINE_STAGES.indexOf('wifi_connecting'),
-    test_failed: PIPELINE_STAGES.indexOf('test_running'),
-    analysis_failed: PIPELINE_STAGES.indexOf('analyzing'),
-    reporting_failed: PIPELINE_STAGES.indexOf('reporting'),
-};
+const FAILURE_STAGE_INDEX = window.GmsStatusSemantics?.FAILURE_STAGE_INDEX || {};
 const STATUS_LABELS_ZH = {
-    online: '在线', offline: '离线', busy: '忙碌', draining: '停止派发',
-    available: '可用', allocated: '已分配', reserved: '已预留',
-    external_busy: '外部占用', unauthorized: '未授权', unknown: '未知',
-    fastboot: 'Fastboot',
-    created: '已创建', queued: '排队', running: '运行中',
+    ...(window.GmsStatusSemantics?.TASK_LABELS_ZH || {}),
     stopping: '停止后续中',
-    jenkins_queued: '构建排队',
-    jenkins_building: '编译中', artifact_ready: '固件就绪',
-    artifact_fetching: '固件下载中',
-    waiting_device: '等待设备', device_locked: '设备已锁',
-    flashing: '刷机中', flash_completed: '刷机完成', aoa_recovering: '恢复 USB 调试',
-    gsi_flashing: 'GSI 镜像烧写中', gsi_verifying: 'GSI 版本校验中', bootloader_preparing: 'Bootloader 准备中', bootloader_verifying: 'Bootloader 校验中',
-    post_flash_verifying: '固件校验中', flash_verified: '固件已校验',
-    wifi_connecting: '连接 Wi-Fi',
     flash_firmware: '固件烧写', flash_gsi: 'GSI 烧写', aoa_sequence: 'AOA 恢复',
     device_action: '设备操作', lock_bootloader: 'Bootloader 锁定', unlock_bootloader: 'Bootloader 解锁',
     connect_wifi: 'Wi-Fi 连接',
     recovery: '租约恢复', resource_cleanup: '资源清理', transition: '状态流转', poll: '阶段轮询',
-    testing: '启动测试', test_running: '测试中',
-    report_collecting: '收集报告', analyzing: '分析中',
-    reporting: '上报中', completed: '完成', cancelled: '已取消',
-    failed: '失败', jenkins_failed: '构建失败',
-    artifact_missing: '固件缺失', flash_failed: '刷机失败', aoa_failed: 'USB 调试恢复失败', wifi_failed: 'Wi-Fi 验证失败',
-    test_failed: '测试失败', analysis_failed: '分析失败',
-    reporting_failed: '上报失败',
 };
 const TEST_TYPE_OPTIONS = ['CTS', 'CTS-ON-GSI', 'GTS', 'GTS-ROOT', 'GTS-INTERACTIVE', 'STS', 'VTS', 'APTS'];
 
@@ -201,11 +167,10 @@ function compareSuitesNewest(first, second) {
 function qs(id) { return document.getElementById(id); }
 function automationStatusTone(value) {
     const status = String(value || 'unknown');
-    if (['online', 'available', 'completed', 'artifact_ready', 'flash_completed', 'flash_verified'].includes(status)) return 'is-success';
-    if (['offline', 'unauthorized', 'artifact_missing', 'failed'].includes(status) || status.endsWith('_failed')) return 'is-danger';
-    if (['created', 'fastboot', 'report_collecting', 'reporting'].includes(status)) return 'is-info';
-    if (['unknown', 'cancelled'].includes(status)) return '';
-    return Object.prototype.hasOwnProperty.call(STATUS_LABELS_ZH, status) ? 'is-warning' : '';
+    if (window.GmsStatusSemantics) {
+        return window.GmsStatusSemantics.statusToneClass(status);
+    }
+    return '';
 }
 function statusLabel(value) {
     const status = String(value || 'unknown');

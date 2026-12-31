@@ -32,6 +32,7 @@ from foundation.ports.cluster import (
 )
 from foundation.task_runtime.tasks import run_owned_task, run_owned_thread, start_background_task
 from foundation.transfer import get_active_transfer_store
+from foundation.web.assistant_tools import assistant_tool
 from foundation.web.error_model import ApiError, record_internal_error
 from foundation.web.responses import error_response, success_response
 
@@ -326,6 +327,23 @@ def _validated_erase_flash(form, devices: list[str], agent_burn: bool) -> bool:
 
 
 @router.post("/api/burn/firmware/async")
+@assistant_tool(
+    name="burn_firmware_async",
+    category="burn",
+    description="按服务端固件路径或 Transfer ID 异步发起固件烧写（需确认与管理员提权）",
+    keywords=["异步烧写", "异步刷固件", "burn firmware async", "固件烧写任务"],
+    params=[
+        {"name": "devices", "type": "string", "required": True, "desc": "目标设备序列号列表或逗号分隔字符串"},
+        {"name": "firmware_path", "type": "string", "required": False, "desc": "服务端可见固件路径（与 transfer_id 二选一）"},
+        {"name": "transfer_id", "type": "string", "required": False, "desc": "已通过 /api/transfers 暂存的传输 ID"},
+        {"name": "erase_flash", "type": "boolean", "required": False, "desc": "是否执行整机擦除，默认 false"},
+    ],
+    is_readonly=False,
+    is_dangerous=True,
+    requires_confirm=True,
+    response_type="status",
+    executor_module="features.firmware.firmware_api",
+)
 async def burn_firmware_async(
     request: Request,
     _authorized=Depends(_require_elevated_admin_or_agent_approval),
@@ -428,6 +446,14 @@ async def burn_firmware_async(
 
 
 @router.get("/api/burn/firmware/{operation_id}")
+@assistant_tool(
+    name="burn_firmware_status",
+    category="burn",
+    description="查询已受理的异步固件烧写任务状态（按 operation_id）",
+    keywords=["异步烧写状态", "烧写进度", "burn status", "operation_id"],
+    response_type="status",
+    executor_module="features.firmware.firmware_api",
+)
 async def burn_firmware_status(
     operation_id: str,
     request: Request,

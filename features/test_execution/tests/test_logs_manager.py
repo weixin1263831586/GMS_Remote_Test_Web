@@ -125,6 +125,42 @@ class TestLogsManagerTests(unittest.TestCase):
             self.assertEqual(len({result["filename"] for result in results}), len(contents))
             self.assertEqual([Path(result["file_path"]).read_text() for result in results], contents)
 
+    def test_slice_log_file_pagination_filter_and_tail(self):
+        with TemporaryDirectory() as tmp, patch(
+            "features.test_execution.logs.local_clock",
+            return_value=datetime(2026, 9, 5, 9, 20, 30),
+        ):
+            manager = GmsTestLogsManager()
+            manager.saved_logs_dir = Path(tmp)
+            manager.log_dirs = [Path(tmp)]
+            content = "\n".join([
+                "INFO boot start",
+                "ERROR first failure",
+                "INFO middle step",
+                "error second failure",
+                "INFO tail line",
+            ])
+            saved = manager.save_current_log(content, "alice")
+            log_id = manager.log_id_for_path(saved["file_path"])
+
+            page = manager.slice_log_file(log_id=log_id, offset=1, limit=2, owner_id="alice")
+            self.assertTrue(page["success"])
+            self.assertEqual(page["total_lines"], 5)
+            self.assertEqual(page["matched_lines"], 5)
+            self.assertTrue(page["has_more"])
+            self.assertEqual(page["next_offset"], 3)
+            self.assertIn("ERROR first failure", [item["text"] for item in page["entries"]])
+
+            filtered = manager.slice_log_file(log_id=log_id, query="error", owner_id="alice")
+            self.assertTrue(filtered["success"])
+            self.assertEqual(filtered["matched_lines"], 2)
+            self.assertFalse(filtered["has_more"])
+
+            tailed = manager.slice_log_file(log_id=log_id, tail=True, limit=2, owner_id="alice")
+            self.assertTrue(tailed["success"])
+            self.assertEqual(tailed["offset"], 3)
+            self.assertIn("INFO tail line", [item["text"] for item in tailed["entries"]])
+
 
 if __name__ == "__main__":
     unittest.main()

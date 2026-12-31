@@ -785,93 +785,6 @@ def _automation_extended_tools() -> list[dict[str, Any]]:
     ]
 
 
-def _ops_tools() -> list[dict[str, Any]]:
-    ref = "features.ops.api"
-    return [
-        _tool(
-            name="ops_status",
-            category="ops",
-            description="查看平台全局熔断开关（Kill Switch）与未确认告警总览",
-            api_path="/api/ops/status",
-            method="GET",
-            keywords=["运维状态", "熔断状态", "kill switch", "ops status", "系统告警总览"],
-            executor_ref=f"{ref}:ops_status",
-            response_type="status",
-        ),
-        _tool(
-            name="ops_events_list",
-            category="ops",
-            description="查询平台运维告警事件台账",
-            api_path="/api/ops/events",
-            method="GET",
-            params=[
-                {"name": "limit", "type": "integer", "required": False, "desc": "返回条数上限，默认 100"},
-                {"name": "only_unacked", "type": "boolean", "required": False, "desc": "是否仅查看未确认告警"},
-            ],
-            keywords=["运维告警", "告警列表", "ops events", "异常事件"],
-            executor_ref=f"{ref}:list_ops_events",
-            response_type="list",
-        ),
-        _tool(
-            name="ops_event_ack",
-            category="ops",
-            description="确认（ACK）指定的运维告警事件（需管理员权限）",
-            api_path="/api/ops/events/{event_id}/ack",
-            method="POST",
-            params=[{"name": "event_id", "type": "integer", "required": True, "desc": "告警事件 ID"}],
-            keywords=["确认告警", "ack告警", "ops ack"],
-            is_readonly=False,
-            requires_confirm=True,
-            executor_ref=f"{ref}:ack_ops_event",
-            response_type="status",
-        ),
-        _tool(
-            name="ops_kill_switch_set",
-            category="ops",
-            description="开启或关闭全局自动化推进熔断开关（需管理员权限）",
-            api_path="/api/ops/kill-switch",
-            method="POST",
-            params=[
-                {"name": "paused", "type": "boolean", "required": True, "desc": "true 暂停推进 / false 恢复推进"},
-                {"name": "reason", "type": "string", "required": False, "desc": "熔断或恢复原因"},
-            ],
-            keywords=["熔断开关", "暂停自动化", "恢复自动化", "kill switch"],
-            is_readonly=False,
-            is_dangerous=True,
-            requires_confirm=True,
-            executor_ref=f"{ref}:set_kill_switch",
-            response_type="status",
-        ),
-        _tool(
-            name="ops_disk_overview",
-            category="ops",
-            description="查看服务器磁盘占用与可清理目录清单",
-            api_path="/api/ops/disk",
-            method="GET",
-            keywords=["磁盘空间", "磁盘监控", "存储占用", "disk overview"],
-            executor_ref=f"{ref}:ops_disk_overview",
-            response_type="detail",
-        ),
-        _tool(
-            name="ops_disk_cleanup",
-            category="ops",
-            description="执行磁盘产物清理（支持 dry_run 演练，需管理员权限）",
-            api_path="/api/ops/disk/cleanup",
-            method="POST",
-            params=[
-                {"name": "dry_run", "type": "boolean", "required": False, "desc": "true 仅演练估算释放空间，false 实际删除"},
-                {"name": "target", "type": "string", "required": False, "desc": "可选指定清理目标类别"},
-            ],
-            keywords=["清理磁盘", "释放空间", "disk cleanup"],
-            is_readonly=False,
-            is_dangerous=True,
-            requires_confirm=True,
-            executor_ref=f"{ref}:ops_disk_cleanup",
-            response_type="status",
-        ),
-    ]
-
-
 def _email_tools() -> list[dict[str, Any]]:
     ref = "features.email.api"
     return [
@@ -1475,7 +1388,6 @@ def butler_definitions() -> list[dict[str, Any]]:
         *_build_tools(),
         *_automation_extended_tools(),
         *_convergence_tools(),
-        *_ops_tools(),
         *_email_tools(),
         *_gms_update_center_tools(),
         *_redmine_knowledge_cluster_tools(),

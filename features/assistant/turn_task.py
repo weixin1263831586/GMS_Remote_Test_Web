@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -57,13 +58,19 @@ class _ActiveTurn:
 
     execution: OwnedExecution
     owner: str = _OWNER_REQUEST
+    on_close: Callable[[], None] | None = None
 
 
 _turns_lock = threading.RLock()
 _turns: dict[str, _ActiveTurn] = {}
 
 
-def start_assistant_turn(session: dict[str, Any], actor_id: str) -> None:
+def start_assistant_turn(
+    session: dict[str, Any],
+    actor_id: str,
+    *,
+    on_close: Callable[[], None] | None = None,
+) -> None:
     """Open a turn without letting another request inherit its execution."""
     session_id = str(session.get("session_id") or "").strip()
     owner_id = str(session.get("owner_id") or "").strip()
@@ -92,7 +99,9 @@ def start_assistant_turn(session: dict[str, Any], actor_id: str) -> None:
         if session_id in _turns:
             handle.fail("superseded_concurrent_turn")
             raise ApiError.conflict("当前会话已有未结束的任务")
-        _turns[session_id] = _ActiveTurn(execution=handle, owner=_OWNER_REQUEST)
+        _turns[session_id] = _ActiveTurn(
+            execution=handle, owner=_OWNER_REQUEST, on_close=on_close,
+        )
 
 
 def handoff_assistant_turn(session_id: str) -> None:
@@ -128,6 +137,7 @@ def release_assistant_turn(session_id: str, outcome: str, *, owner: str | None) 
         if owner is not None and turn.owner != owner:
             return
         handle = turn.execution
+    registry_failed = False
     try:
         if outcome == "failed":
             # An exception while stopping is not evidence of observed exit
@@ -143,9 +153,18 @@ def release_assistant_turn(session_id: str, outcome: str, *, owner: str | None) 
         elif handle.engaged:
             handle.mark("completed")
     except TaskRegistryError:
+        registry_failed = True
         logger.exception("Assistant turn %s was not closed", session_id)
-    if not handle.engaged:
+    closed_callback: Callable[[], None] | None = None
+    if not handle.engaged or registry_failed:
         with _turns_lock:
             current = _turns.get(session_id)
             if current is not None and current.execution is handle:
                 _turns.pop(session_id, None)
+                closed_callback = current.on_close
+                current.on_close = None
+    if closed_callback is not None:
+        try:
+            closed_callback()
+        except Exception:
+            logger.exception("Assistant turn close callback failed for %s", session_id)

@@ -132,8 +132,9 @@ function renderOpsEvents() {
         return;
     }
     const rows = opsEventsCache.map(event => {
-        const severity = event.severity === 'critical' ? 'failed is-danger'
-            : event.severity === 'warning' ? 'cancelled is-warning' : 'completed is-success';
+        const severity = window.GmsStatusSemantics
+            ? window.GmsStatusSemantics.severityToneClass(event.severity)
+            : (event.severity === 'critical' ? 'is-danger' : event.severity === 'warning' ? 'is-warning' : 'is-info');
         const subject = String(event.subject || '-');
         const message = String(event.message || '-');
         const kind = String(event.kind || '-');

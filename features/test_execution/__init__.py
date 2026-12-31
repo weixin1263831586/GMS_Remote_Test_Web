@@ -16,6 +16,7 @@ from .tradefed_results import extract_project_from_result_fields
 
 _LAZY_API_EXPORTS = {
     'create_suite_apk_analysis_task',
+    'router',
     'start_test',
 }
 
@@ -57,6 +58,7 @@ __all__ = [
     "read_test_status",
     "resolve_suite_reference",
     "resolve_tradefed_target",
+    "router",
     "runtime",
     "search_latest_suite_modules",
     "start_test",

@@ -284,12 +284,13 @@ async def start_project_turn(session: dict, request, req) -> bool:
                 outcome = "completed"
             release_assistant_turn(sid, outcome, owner="background")
 
+    from features.assistant.turn_task import handoff_assistant_turn
+    from features.assistant.turn_task import release_assistant_turn as release_turn
+
     def before_start_cancelled(done):
         if not started and done.cancelled() and sid not in _project_tasks:
             restore_status()
-
-    from features.assistant.turn_task import handoff_assistant_turn
-    from features.assistant.turn_task import release_assistant_turn as release_turn
+            release_turn(sid, "cancelled", owner="background")
 
     handoff_assistant_turn(sid)
     try:

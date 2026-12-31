@@ -34,11 +34,14 @@ from .response import (
     json_body as _json_body,
 )
 from .route_invocation import (
+    UNSUPPORTED_DIRECT_TOOLS,
     build_call_kwargs,
     cached_signature,
     call_router_function,
+    enforce_handler_route_dependencies,
     enforce_route_dependencies,
     guarded_tool_call,
+    unsupported_direct_tool_result,
 )
 
 
@@ -91,6 +94,7 @@ class ActionExecutor(DomainQueryHandlersMixin):
             "automation_run_retry": self._exec_automation_run_retry,
             "automation_retry_failed_cases": self._exec_automation_retry_failed_cases,
             "device_prepare_screen": self._exec_device_prepare_screen,
+            "assistant_kkagent_handoff": self._query_kkagent_handoff,
             "assistant_preferences_get": self._query_owner_preferences,
             "assistant_preferences_set": self._update_owner_preferences,
         }
@@ -146,9 +150,16 @@ class ActionExecutor(DomainQueryHandlersMixin):
 
         handler = self._handlers.get(tool_name)
         if handler:
+            async def _run_guarded_handler() -> ToolResult:
+                await enforce_handler_route_dependencies(tool, request)
+                return await handler(session, request, params)
+
             return await guarded_tool_call(
-                tool_name, "执行", handler(session, request, params)
+                tool_name, "执行", _run_guarded_handler()
             )
+
+        if tool_name in UNSUPPORTED_DIRECT_TOOLS:
+            return unsupported_direct_tool_result(tool)
 
         if tool.executor_ref:
             # call_router_function 内部已收敛路由执行异常；守护层只兜

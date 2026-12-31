@@ -10,6 +10,15 @@ LOG_FILE="$SCRIPT_LOG_FILE"
 
 export PATH="$HOME/Software/platform-tools:$PATH"
 
+# BeToCQ / gts-interactive (Mobly) requires Host Python >= 3.12. Prepend the
+# bundled betocq Python runtime when present so Worker upgrades never fall back
+# to system Python 3.10.
+_betocq_py_bin="${GMS_BETOCQ_PYTHON_BIN:-${HOME}/GMS-Suite/betocq/python/bin}"
+if [[ -x "${_betocq_py_bin}/python3" ]]; then
+    export PATH="${_betocq_py_bin}:$PATH"
+fi
+unset _betocq_py_bin
+
 # 未显式设置时从固定凭据文件加载 GTS 认证。路径与 tools/GMS-Host-Tools/env.sh
 # 统一走 GMS_SOFTWARE_ROOT（无该变量时回落传统 $HOME/Software）。
 if [[ -z "${APE_API_KEY:-}" ]]; then

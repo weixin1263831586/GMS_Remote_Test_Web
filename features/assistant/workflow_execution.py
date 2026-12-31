@@ -116,8 +116,8 @@ RUN_STAGE_LABELS_ZH = {
     "wifi_connecting": "连接并验证 Wi-Fi", "testing": "启动测试",
     "test_running": "测试中", "report_collecting": "收集报告", "analyzing": "分析中",
     "reporting": "上报中", "completed": "完成",
-    "failed": "失败", "cancelled": "已取消", "jenkins_failed": "编译失败",
-    "artifact_missing": "固件缺失", "flash_failed": "刷机失败", "aoa_failed": "AOA 恢复失败", "wifi_failed": "Wi-Fi 验证失败",
+    "failed": "失败", "cancelled": "已取消", "jenkins_failed": "构建失败",
+    "artifact_missing": "固件缺失", "flash_failed": "刷机失败", "aoa_failed": "USB 调试恢复失败", "wifi_failed": "Wi-Fi 验证失败",
     "test_failed": "测试失败", "analysis_failed": "分析失败", "reporting_failed": "上报失败",
 }
 
@@ -658,6 +658,20 @@ async def monitor_workflow_run(
     active = session.setdefault("active_run", {})
     poll_tick = 0
     last_live_digest = ""
+    import time as _time
+
+    from foundation.config.runtime_env import env_get as _env_get
+
+    started_mono = _time.monotonic()
+    last_milestone_mono = started_mono
+    milestone_count = 0
+    try:
+        milestone_interval = max(
+            60,
+            int(_env_get("GMS_ASSISTANT_MILESTONE_INTERVAL_SECONDS", "900") or 900),
+        )
+    except ValueError:
+        milestone_interval = 900
     try:
         while True:
             if not _monitor_run_is_current(session, monitor_token):
@@ -702,6 +716,29 @@ async def monitor_workflow_run(
                             last_live_digest = digest
                     except Exception:
                         pass
+                now_mono = _time.monotonic()
+                if milestone_count < 12 and (now_mono - last_milestone_mono) >= milestone_interval:
+                    elapsed_min = max(1, int((now_mono - started_mono) // 60))
+                    stage_zh = RUN_STAGE_LABELS_ZH.get(status) or status
+                    milestone_text = (
+                        f"阶段进度播报（Run {run_id}，已运行约 {elapsed_min} 分钟，当前阶段：{stage_zh}）："
+                        + (f"最新日志摘要：`{last_live_digest}`。" if last_live_digest else "任务仍在稳定执行中，可随时前往自动工坊查看完整实时日志。")
+                    )
+                    _append_message(
+                        session,
+                        "assistant",
+                        milestone_text,
+                        data={
+                            "automation_run_id": run_id,
+                            "cluster_job_id": str(run.get("cluster_job_id") or ""),
+                            "status": status,
+                            "milestone": True,
+                            "elapsed_minutes": elapsed_min,
+                            "live_digest": last_live_digest,
+                        },
+                    )
+                    last_milestone_mono = now_mono
+                    milestone_count += 1
             else:
                 last_live_digest = ""
             poll_tick += 1

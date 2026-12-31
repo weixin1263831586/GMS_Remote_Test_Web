@@ -22,7 +22,9 @@ from foundation.net.remote_execution import (
     public_remote_execution,
     request_remote_stop,
 )
+from foundation.security.redaction import redact_sensitive_text
 from foundation.task_runtime.job_env import filter_job_env
+from foundation.web.assistant_tools import assistant_tool
 from foundation.web.error_model import ApiError
 
 from ..api import _authenticate, _require_cluster_enabled, service
@@ -479,6 +481,44 @@ def list_job_events(
         "success": True,
         "events": service().repository.list_events(job_id, after, limit),
     }
+
+
+@router.get("/jobs/{job_id}/logs/slice")
+@assistant_tool(
+    name="cluster_job_logs_slice",
+    category="cluster",
+    description="分页或按关键字切片检索运行中或已结束集群任务（Tradefed/Mobly）的实时日志",
+    keywords=["集群日志切片", "任务日志检索", "实时日志分页", "job logs slice", "Mobly日志"],
+    response_type="detail",
+    executor_module="features.cluster.jobs.api",
+)
+def slice_job_logs(
+    job_id: str,
+    request: Request,
+    offset: int = Query(default=0, ge=0, description="匹配日志行起始偏移量"),
+    limit: int = Query(default=120, ge=1, le=200, description="单页返回最大行数（上限 200）"),
+    query: str = Query(default="", max_length=256, description="可选关键字过滤（忽略大小写）"),
+    tail: bool = Query(default=False, description="是否从末尾截取最近匹配行"),
+):
+    job = service().repository.get_job(job_id)
+    if not job:
+        raise ApiError.not_found("job not found")
+    _require_job_access(request, job)
+    sliced = service().repository.slice_job_logs(
+        job_id,
+        offset=offset,
+        limit=limit,
+        query=query,
+        tail=tail,
+    )
+    sliced["entries"] = [
+        {
+            **item,
+            "message": redact_sensitive_text(str(item.get("message") or ""))[:400],
+        }
+        for item in sliced.get("entries") or ()
+    ]
+    return {"success": True, **sliced}
 
 
 def _require_job_cancel_access(request: Request, job: dict) -> None:

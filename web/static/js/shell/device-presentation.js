@@ -53,16 +53,10 @@ window.GmsDevicePresentation = (() => {
     }
 
     function runtime(device) {
-        const states = {
-            fastboot: ['info', 'bolt', 'Fastboot'],
-            maskrom: ['warning', 'chip', 'MaskROM'],
-            loader: ['info', 'chip', 'Loader'],
-            usb_only: ['warning', 'plug', 'ADB 未连接'], unresponsive: ['danger', 'error', 'ADB 无响应'],
-            unauthorized: ['warning', 'lock', 'ADB 未授权'], offline: ['neutral', 'close', '离线'],
-            online: ['success', 'check', 'ADB 在线'], unknown: ['neutral', 'info', '连接未知'],
-        };
         const value = runtimeState(device);
-        return badge(...states[value]);
+        const meta = window.GmsStatusSemantics?.deviceMeta(value);
+        if (meta) return badge(meta.tone, meta.icon, meta.detailLabel);
+        return badge('neutral', 'info', '连接未知');
     }
 
     function occupancyState(device) {
@@ -94,10 +88,11 @@ window.GmsDevicePresentation = (() => {
     }
 
     function occupancy(device) {
-        const states = {
-            external: ['danger', 'lock', '外部占用'], reserved: ['accent', 'clock', '已预留'],
-            occupied: ['warning', 'lock', '已占用'], free: ['neutral', 'unlock', '未占用'],
-        };
+        const occKey = occupancyState(device);
+        const meta = window.GmsStatusSemantics?.deviceMeta(occKey);
+        const occBadge = meta
+            ? badge(meta.tone, meta.icon, meta.detailLabel)
+            : badge('neutral', 'unlock', '未占用');
         const sourceHint = occupancySourceHint(device);
         const tooltip = [device.locked_by ? `占用人：${device.locked_by}` : '', sourceHint ? `来源：${sourceHint}` : '']
             .filter(Boolean)
@@ -110,7 +105,7 @@ window.GmsDevicePresentation = (() => {
         const sourceLine = sourceHint
             ? `<span class="ui-meta inventory-host" title="${text(tooltip || sourceHint)}">${text(sourceHint.split(' · ')[0])}</span>`
             : '';
-        return stack(badge(...states[occupancyState(device)]), holder + sourceLine);
+        return stack(occBadge, holder + sourceLine);
     }
 
     function battery(device) {

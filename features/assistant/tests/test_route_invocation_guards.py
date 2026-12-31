@@ -118,3 +118,46 @@ async def test_vpn_status_handler_forwards_request_to_human_only_route(monkeypat
     assert calls[0][1]["request"] is request
     assert calls[0][1]["api_path"] == "/api/vpn/status"
     assert calls[0][1]["method"] == "GET"
+
+
+@pytest.mark.asyncio
+async def test_handwritten_handlers_enforce_route_and_endpoint_auth_guards(monkeypatch):
+    from features.assistant.executor import ActionExecutor
+    from features.auth import CurrentUser
+    from features.system import integrations as system_integrations
+    from features.test_execution import parse_api
+
+    app = FastAPI()
+    app.include_router(system_integrations.router)
+    app.include_router(parse_api.router)
+
+    monkeypatch.setattr("features.auth.access.authentication_required", lambda: True)
+    req_forbidden = SimpleNamespace(
+        app=app,
+        headers={},
+        cookies={},
+        state=SimpleNamespace(
+            current_user=CurrentUser(
+                id="a0",
+                username="a0",
+                role="agent",
+                extra_permissions=frozenset({"devices.read"}),
+            ),
+            auth_method="agent",
+        ),
+    )
+    # 1. Endpoint-level Depends(require_permission_when_auth_required("tests.execute")) on /api/test/parse-args
+    result = await ActionExecutor().execute({}, req_forbidden, "test_parse_args", {"params": ["D1", "CTS"]})
+    assert result.success is False
+    assert result.data.get("status_code") == 403
+
+    # 2. Agent principal blocked by route-level require_human_principal_when_auth_required on /api/ssh/sshd
+    agent_req = SimpleNamespace(
+        app=app,
+        headers={},
+        cookies={},
+        state=SimpleNamespace(current_user=CurrentUser(id="a1", username="agent", role="agent"), auth_method="agent"),
+    )
+    ssh_res = await ActionExecutor().execute({}, agent_req, "ssh_sshd", {})
+    assert ssh_res.success is False
+    assert ssh_res.data.get("status_code") == 403

@@ -890,7 +890,7 @@ function renderReportDiagnosisLoading(failure, classNames, errorMessage) {
             <div class="dx-hero">
                 <div class="dx-title-row">
                     <div class="dx-title-main">${escapeHtml(failure.name || failure.test_name || '未知用例')}</div>
-                    <span class="dx-status-pill ui-status is-warning">诊断中</span>
+                    <span class="dx-status-pill ui-status ${window.GmsStatusSemantics ? window.GmsStatusSemantics.taskToneClass('analyzing') : 'is-info'}">诊断中</span>
                 </div>
                 <div class="dx-compact-line">${escapeHtml((errorMessage || '').split('\n').slice(0, 2).join('\n') || '正在提取失败上下文...')}</div>
             </div>

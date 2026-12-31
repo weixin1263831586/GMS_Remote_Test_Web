@@ -385,18 +385,21 @@ function updateVpnStatus(connected) {
         state.vpnConnected = null;
         return;
     }
+    const sem = window.GmsStatusSemantics;
     if (connected) {
         if (label) {
+            const tone = sem ? sem.taskToneClass('connected') : 'is-success';
             label.textContent = '状态: 已连接';
-            label.className = 'vpn-status-label ui-status is-success connected';
+            label.className = `vpn-status-label ui-status ${tone} connected`.trim();
         }
         if (btn) btn.innerHTML = GmsUi.testEmoji('📡') + ' 检查 VPN';
         state.vpnConnected = true;
         _persistVpnPaintState(true);
     } else {
         if (label) {
+            const tone = sem ? sem.taskToneClass('disconnected') : '';
             label.textContent = '状态: 未连接';
-            label.className = 'vpn-status-label disconnected';
+            label.className = `vpn-status-label ui-status ${tone} disconnected`.trim();
         }
         if (btn) btn.innerHTML = GmsUi.testEmoji('🔌') + ' 连接 VPN';
         state.vpnConnected = false;

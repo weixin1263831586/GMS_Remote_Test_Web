@@ -38,6 +38,7 @@ from foundation.aoa.recovery_policy import require_firmware_digest
 from foundation.devices.firmware_flash_policy import validate_staged_firmware_options
 from foundation.storage.files import controller_artifact_roots, sha256_file
 from foundation.transfer import get_active_transfer_store
+from foundation.web.assistant_tools import assistant_tool
 from foundation.web.error_model import ApiError
 
 from ..api import _authenticate, _require_cluster_enabled, service
@@ -64,6 +65,16 @@ router = APIRouter()
 
 
 @router.post("/firmware/preflight")
+@assistant_tool(
+    name="cluster_firmware_preflight",
+    category="burn",
+    description="预检 Worker 设备进行固件烧写与 AOA 恢复的前置条件（只读）",
+    keywords=["Worker烧写预检", "固件预检", "cluster firmware preflight"],
+    is_readonly=True,
+    requires_confirm=False,
+    response_type="detail",
+    executor_module="features.cluster.transfers.staging",
+)
 def preflight_worker_firmware(request: Request, body: FirmwareRecoveryPreflight):
     require_human_principal(request)
     try:
@@ -143,6 +154,17 @@ def _resolve_unified_stage_transfer(request: Request, transfer_id: str, limit: i
 
 
 @router.post("/firmware/stage")
+@assistant_tool(
+    name="cluster_firmware_stage",
+    category="burn",
+    description="通过 Worker Job 队列分派受控固件烧写（基于 transfer_id 或 controller_source_path，需确认与提权）",
+    keywords=["Worker固件烧写", "集群烧写", "stage firmware", "Worker刷机"],
+    is_readonly=False,
+    is_dangerous=True,
+    requires_confirm=True,
+    response_type="status",
+    executor_module="features.cluster.transfers.staging",
+)
 async def stage_worker_firmware(
     request: Request,
     worker_id: str = Form(...),

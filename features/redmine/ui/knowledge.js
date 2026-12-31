@@ -70,7 +70,7 @@ function renderFactsList(items, total) {
     const scope = [f.chip_platform, f.android_version, f.certification_type, f.module].filter(Boolean).map(esc).join(' / ');
     const conf = f.confidence ? `<span class="muted case-confidence">置信度 ${esc(f.confidence)}</span>` : '';
     return `<div class="case-card ui-compact-list-item ${selectedCaseEntry === `showCaseFact:${f.issue_id}` ? 'active' : ''}" data-click="showCaseFact" data-a0="${f.issue_id}">
-      <div class="ui-compact-list-copy"><div class="case-head"><span class="case-status ui-status is-warning draft">${renderRedmineIssueLink(f.issue_id)}</span>${sig}${conf}</div>
+      <div class="ui-compact-list-copy"><div class="case-head"><span class="case-status ui-status ${window.GmsStatusSemantics ? window.GmsStatusSemantics.verificationToneClass('draft') : 'is-warning'} draft">${renderRedmineIssueLink(f.issue_id)}</span>${sig}${conf}</div>
       <div class="case-title" title="${esc(f.subject || '-')}">${esc(f.subject || '-')}</div>
       <div class="case-scope muted">${scope || '-'}</div>
       <div class="case-sources muted">${esc(f.problem_summary || '').slice(0,80)}</div></div>
@@ -90,7 +90,7 @@ function renderCasesList(items, total) {
     const sig = c.canonical_error_signature ? `<span class="case-sig">${esc(c.canonical_error_signature)}</span>` : '';
     const scope = [c.chip_platform, c.android_version, c.certification_type, c.module].filter(Boolean).map(esc).join(' / ');
     return `<div class="case-card ui-compact-list-item ${selectedCaseEntry === `showCaseDetail:${c.case_id}` ? 'active' : ''}" data-click="showCaseDetail" data-a0="${c.case_id}">
-      <div class="ui-compact-list-copy"><div class="case-head"><span class="case-status ui-status ${status === 'approved' ? 'is-success' : status === 'draft' ? 'is-warning' : ''} ${esc(status)}">${badge}</span>${sig}</div>
+      <div class="ui-compact-list-copy"><div class="case-head"><span class="case-status ui-status ${window.GmsStatusSemantics ? window.GmsStatusSemantics.verificationToneClass(status) : ''} ${esc(status)}">${badge}</span>${sig}</div>
       <div class="case-title" title="${esc(c.title || '-')}">${esc(c.title || '-')}</div>
       <div class="case-scope muted">${scope || '-'}</div>
       <div class="case-sources muted">来源: ${renderRedmineIssueLinks(c.source_issue_ids_json || [])}</div></div>
@@ -216,7 +216,7 @@ function renderIssueWorkbench(data) {
         <div class="similar-list">${similar.length ? similar.map(s => `
           <div class="ref-item">
             ${renderRedmineIssueLink(s.issue_id, {stopPropagation: false})}
-            <span class="ref-badge ui-status ${s.similarity_level === 'high' ? 'is-danger' : s.similarity_level === 'medium' ? 'is-warning' : ''} ${esc(s.similarity_level || 'low')}">${esc(s.similarity_level || 'low')} ${s.score || 0}</span>
+            <span class="ref-badge ui-status ${window.GmsStatusSemantics ? window.GmsStatusSemantics.severityToneClass(s.similarity_level) : ''} ${esc(s.similarity_level || 'low')}">${esc(s.similarity_level || 'low')} ${s.score || 0}</span>
             <span class="ref-title">${esc(s.subject || '')}</span>
           </div>`).join('') : '<div class="muted">暂无相似历史工单。</div>'}</div>
         <div class="source-links">${sourceIds.length ? '来源: ' + renderRedmineIssueLinks(sourceIds, {stopPropagation: false}) : ''}</div>

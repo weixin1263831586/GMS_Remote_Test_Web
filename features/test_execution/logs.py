@@ -217,6 +217,85 @@ class TestLogsManager:
                 'error': str(e)
             }
 
+    def slice_log_file(
+        self,
+        *,
+        log_id: str = '',
+        fallback_file_path: str = '',
+        offset: int = 0,
+        limit: int = 120,
+        query: str = '',
+        tail: bool = False,
+        owner_id: str | None = None,
+        is_admin: bool = False,
+    ) -> dict[str, Any]:
+        """Stream a bounded paginated or keyword-filtered slice from a managed test log."""
+        if log_id:
+            target_path = self._resolve_log_id(
+                log_id, owner_id=owner_id or '', is_admin=is_admin,
+            )
+            resolved_id = log_id
+        elif fallback_file_path:
+            target_path = self._resolve_allowed_log_path(
+                fallback_file_path, owner_id=owner_id, is_admin=is_admin,
+            )
+            resolved_id = self.log_id_for_path(target_path) if str(target_path).endswith('.log') else target_path.name
+        else:
+            raise ValueError('No log file available')
+
+        if not target_path.is_file():
+            raise FileNotFoundError('Log file not found')
+
+        safe_limit = max(1, min(int(limit), 200))
+        safe_offset = max(0, int(offset))
+        needle = str(query or '').strip().lower()
+        from collections import deque
+
+        total_lines = 0
+        matched_lines = 0
+        collected: list[dict[str, Any]] = []
+        tail_buf: deque[dict[str, Any]] | None = deque(maxlen=safe_limit) if tail else None
+
+        with target_path.open('r', encoding='utf-8', errors='replace') as stream:
+            for line_no, raw_line in enumerate(stream, start=1):
+                total_lines = line_no
+                clean = raw_line.rstrip('\r\n')
+                if needle and needle not in clean.lower():
+                    continue
+                if tail_buf is not None:
+                    tail_buf.append({'line': line_no, 'text': clean})
+                    matched_lines += 1
+                    continue
+                idx = matched_lines
+                matched_lines += 1
+                if idx >= safe_offset and len(collected) < safe_limit:
+                    collected.append({'line': line_no, 'text': clean})
+
+        if tail_buf is not None:
+            entries = list(tail_buf)
+            returned_offset = max(0, matched_lines - len(entries))
+            has_more = returned_offset > 0
+        else:
+            entries = collected
+            returned_offset = safe_offset
+            has_more = (safe_offset + len(entries)) < matched_lines
+
+        return {
+            'success': True,
+            'log_id': resolved_id,
+            'filename': target_path.name,
+            'query': query.strip(),
+            'tail': bool(tail),
+            'offset': returned_offset,
+            'limit': safe_limit,
+            'total_lines': total_lines,
+            'matched_lines': matched_lines,
+            'returned_lines': len(entries),
+            'has_more': has_more,
+            'next_offset': (returned_offset + len(entries)) if (not tail and has_more) else None,
+            'entries': entries,
+        }
+
     def save_current_log(
         self,
         log_content: str,

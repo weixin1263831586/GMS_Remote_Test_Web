@@ -30,7 +30,7 @@
         </div>
         <!-- 控制台操作区（Redmine 同构）：会话打开后填充，随激活 Tab 切换内容。 -->
         <div id="console-toolbar" class="header-toolbar workspace-actions" data-collection-view="console" data-collection-actions hidden>
-            <span id="console-socket-status" class="socket-status status-pill ui-status is-danger offline">未连接</span>
+            <span id="console-socket-status" class="socket-status status-pill ui-status offline">未连接</span>
             <div class="btn-group">
                 <button id="console-reconnect" type="button" data-console-action="reconnect">重连</button>
                 <button id="console-pause" type="button" data-console-action="pause">暂停</button>
@@ -80,6 +80,7 @@
 </div>
 
 <script src="/static/js/shell/ui-primitives.js"></script>
+<script src="/static/js/shell/status-semantics.js"></script>
 <script src="/static/vendor/xterm/xterm.min.js"></script>
 <script src="/static/vendor/xterm/xterm-addon-fit.min.js"></script>
 <script src="/static/js/utils.js"></script>

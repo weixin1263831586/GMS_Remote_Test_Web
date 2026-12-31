@@ -175,3 +175,39 @@ async def test_preferences_tools_end_to_end_and_reject_anonymous(tmp_path: Path)
         assert get_res.success is True
         assert get_res.data["preferences"]["preferred_devices"] == ["DEV-9"]
         assert get_res.data["preferences"]["notes"] == "常用 CTS 回归"
+
+
+@pytest.mark.asyncio
+async def test_preferences_set_rejects_unauthenticated_session_fallback_and_agent_role(tmp_path: Path) -> None:
+    ex = ActionExecutor()
+    anon_req = SimpleNamespace(state=SimpleNamespace(), headers={}, cookies={}, client=None)
+    agent_user = CurrentUser(id="agent-1", username="agent-1", role="agent")
+    agent_req = SimpleNamespace(
+        state=SimpleNamespace(current_user=agent_user, auth_method="agent"),
+        headers={},
+        cookies={},
+    )
+
+    with patch("features.assistant.owner_preferences.default_preferences_dir", return_value=tmp_path):
+        # Even when session carries owner_id="alice", an unauthenticated request must fail closed.
+        spoofed_res = await ex.execute(
+            {"owner_id": "alice"},
+            anon_req,
+            "assistant_preferences_set",
+            {"notes": "spoofed"},
+        )
+        assert spoofed_res.success is False
+        assert spoofed_res.data.get("status_code") == 401
+        assert not preferences_path("alice", base_dir=tmp_path).exists()
+
+        # Machine/Agent principals may not mutate human owner preferences.
+        agent_res = await ex.execute(
+            {"owner_id": "alice"},
+            agent_req,
+            "assistant_preferences_set",
+            {"notes": "from-agent"},
+        )
+        assert agent_res.success is False
+        assert agent_res.data.get("status_code") == 403
+        assert not preferences_path("alice", base_dir=tmp_path).exists()
+        assert not preferences_path("agent-1", base_dir=tmp_path).exists()

@@ -166,7 +166,9 @@ function renderDailyBriefInner(data) {
   var profileRequiredError = profileMissing
     && /(?:未绑定.*agent[ _]profile|agent_profile)/i.test(String(run.error || ''));
   var statusText = ({ completed: '完成', partial: '部分完成', failed: '失败', cancelled: '已停止', analyzing: '分析中…', pending: '排队中', snapshotting: '生成快照中…' })[run.status] || run.status;
-  var statusTone = ({completed:'is-success', partial:'is-warning', analyzing:'is-warning', running:'is-warning', pending:'is-warning', snapshotting:'is-warning', failed:'is-danger', unavailable:'is-danger'})[run.status] || '';
+  var statusTone = window.GmsStatusSemantics
+    ? window.GmsStatusSemantics.taskToneClass(run.status)
+    : ({completed:'is-success', partial:'is-warning', analyzing:'is-info', running:'is-info', pending:'is-warning', snapshotting:'is-info', failed:'is-danger', unavailable:'is-danger'})[run.status] || '';
   var statusBadge = '<span class="daily-brief-status ui-status ' + statusTone + ' ' + esc(run.status) + '">' + esc(statusText) + '</span>';
   var inflight = (run.status === 'pending' || run.status === 'snapshotting' || run.status === 'analyzing');
   var stopping = inflight && dailyBriefStoppingRunId === String(run.run_id || run.brief_date || '');

@@ -808,6 +808,7 @@ Environment=GMS_PRIVATE_KEY_PATH=${SSH_KEY_PATH}
 ExecStart=${INSTALL_PYTHON} -m bootstrap.server app:app --host 0.0.0.0 --port ${PORT} --workers 1 --backlog 2048 --limit-concurrency 512 --timeout-keep-alive 120 --ws-per-message-deflate false --log-level info --access-log --ssl-keyfile ${CERT_KEY} --ssl-certfile ${CERT_CRT}
 Restart=always
 RestartSec=3
+KillMode=process
 UMask=0077
 LimitNOFILE=65536
 TasksMax=4096

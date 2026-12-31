@@ -84,24 +84,28 @@ function updateDashGauges(){
  `共 ${workers.length} 台主机 · 实时数据分别来自各 Worker · 无数据时显示未上报`;
 }
 
-const dashStateColors={available:'var(--success-color)',external_busy:'var(--warning-color)',allocated:'var(--primary-color)',fastboot:'var(--info-color)',offline:'var(--danger-color)',unknown:'var(--text-muted)'};
-const dashStateNames={available:'可用',external_busy:'外部占用',allocated:'已分配',fastboot:'Fastboot',unknown:'未知'};
+const dashStates=window.GmsStatusSemantics?.CLUSTER_DASH_STATES||['available','allocated','reserved','external_busy','fastboot','loader','maskrom','usb_only','unauthorized','unresponsive','unknown'];
+function dashStateColor(key){return window.GmsStatusSemantics?window.GmsStatusSemantics.deviceColor(key):'var(--text-muted)'}
+function dashStateName(key){return window.GmsStatusSemantics?window.GmsStatusSemantics.deviceLabel(key):key}
+function normalizedDashState(raw){
+ const key=window.GmsStatusSemantics?window.GmsStatusSemantics.canonicalDeviceState(raw):String(raw||'unknown').toLowerCase();
+ return dashStates.includes(key)?key:'unknown';
+}
 
 function updateDashDevicePie(){
  const title=document.querySelector('#dash-pie-title'),body=document.querySelector('#dash-pie-hosts'),legend=document.querySelector('#dash-device-legend');
  if(!body)return;
  const localId=localWorkerId();
  const workers=state.workers.filter(w=>w.status!=='offline').sort((a,b)=>(a.id===localId?-1:b.id===localId?1:String(a.name||a.id).localeCompare(String(b.name||b.id),undefined,{numeric:true})));
- const active=state.devices.filter(d=>d.state!=='offline');
+ const active=state.devices.filter(d=>normalizedDashState(d.state)!=='offline'&&String(d.state||'').toLowerCase()!=='offline');
  if(title)title.textContent=`设备状态分布 (${active.length})`;
- const states=Object.keys(dashStateNames);
- const counts=Object.fromEntries(states.map(k=>[k,active.filter(d=>d.state===k).length]));
- if(legend)legend.innerHTML=states.filter(k=>counts[k]>0).map(k=>`<span class="device-legend-item"><i class="legend-dot" style="--dot:${dashStateColors[k]}"></i>${esc(dashStateNames[k])} ${counts[k]}</span>`).join('')||'<span>暂无在线设备</span>';
+ const counts=Object.fromEntries(dashStates.map(k=>[k,active.filter(d=>normalizedDashState(d.state)===k).length]));
+ if(legend)legend.innerHTML=dashStates.filter(k=>counts[k]>0).map(k=>`<span class="device-legend-item"><i class="legend-dot" style="--dot:${dashStateColor(k)}"></i>${esc(dashStateName(k))} ${counts[k]}</span>`).join('')||'<span>暂无在线设备</span>';
  body.innerHTML=workers.map(worker=>{
   const devices=active.filter(d=>d.worker_id===worker.id),total=devices.length;
-  const present=states.map(key=>({key,count:devices.filter(d=>d.state===key).length})).filter(x=>x.count>0);
-  const summary=present.map(({key,count})=>`${dashStateNames[key]} ${count}`).join(' · ')||'暂无设备';
-  const bars=total?present.map(({key,count})=>`<span class="dist-segment" style="width:${count*100/total}%;background:${dashStateColors[key]}" title="${esc(dashStateNames[key])}: ${count}"></span>`).join(''):'';
+  const present=dashStates.map(key=>({key,count:devices.filter(d=>normalizedDashState(d.state)===key).length})).filter(x=>x.count>0);
+  const summary=present.map(({key,count})=>`${dashStateName(key)} ${count}`).join(' · ')||'暂无设备';
+  const bars=total?present.map(({key,count})=>`<span class="dist-segment" style="width:${count*100/total}%;background:${dashStateColor(key)}" title="${esc(dashStateName(key))}: ${count}"></span>`).join(''):'';
   return `<div class="dist-row"><span class="dist-host" title="${esc(worker.name||worker.id)}">${esc(worker.name||worker.id)}</span><span class="dist-number">${total}</span><span class="dist-track">${bars}</span><span class="dist-summary" title="${esc(summary)}">${esc(summary)}</span></div>`;
  }).join('')||'<div class="dash-empty ui-empty-state">暂无在线 Worker</div>';
 }

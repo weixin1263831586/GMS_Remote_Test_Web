@@ -862,6 +862,64 @@ class ClusterRepository(
             ).fetchall()
         return count, [dict(row) for row in rows]
 
+    def slice_job_logs(
+        self,
+        job_id: str,
+        *,
+        offset: int = 0,
+        limit: int = 120,
+        query: str = "",
+        tail: bool = False,
+    ) -> dict[str, Any]:
+        """Return a bounded paginated or keyword-filtered slice of Cluster job log events."""
+        safe_limit = max(1, min(int(limit), 200))
+        safe_offset = max(0, int(offset))
+        needle = str(query or "").strip()
+        with sqlite_transaction(self.connect()) as conn:
+            conn.execute("BEGIN")
+            total_lines = conn.execute(
+                "SELECT COUNT(*) FROM cluster_job_events WHERE job_id=? AND TRIM(message) != ''",
+                (job_id,),
+            ).fetchone()[0]
+            if needle:
+                like_pattern = f"%{needle.lower()}%"
+                matched_lines = conn.execute(
+                    """SELECT COUNT(*) FROM cluster_job_events
+                       WHERE job_id=? AND TRIM(message) != '' AND LOWER(message) LIKE ?""",
+                    (job_id, like_pattern),
+                ).fetchone()[0]
+                effective_offset = max(0, matched_lines - safe_limit) if tail else min(safe_offset, matched_lines)
+                rows = conn.execute(
+                    """SELECT id, created_at, source, level, message FROM cluster_job_events
+                       WHERE job_id=? AND TRIM(message) != '' AND LOWER(message) LIKE ?
+                       ORDER BY id LIMIT ? OFFSET ?""",
+                    (job_id, like_pattern, safe_limit, effective_offset),
+                ).fetchall()
+            else:
+                matched_lines = total_lines
+                effective_offset = max(0, matched_lines - safe_limit) if tail else min(safe_offset, matched_lines)
+                rows = conn.execute(
+                    """SELECT id, created_at, source, level, message FROM cluster_job_events
+                       WHERE job_id=? AND TRIM(message) != ''
+                       ORDER BY id LIMIT ? OFFSET ?""",
+                    (job_id, safe_limit, effective_offset),
+                ).fetchall()
+        entries = [dict(row) for row in rows]
+        has_more = (effective_offset > 0) if tail else ((effective_offset + len(entries)) < matched_lines)
+        return {
+            "job_id": job_id,
+            "query": needle,
+            "tail": bool(tail),
+            "offset": effective_offset,
+            "limit": safe_limit,
+            "total_lines": total_lines,
+            "matched_lines": matched_lines,
+            "returned_lines": len(entries),
+            "has_more": has_more,
+            "next_offset": (effective_offset + len(entries)) if (not tail and has_more) else None,
+            "entries": entries,
+        }
+
     def record_artifact(
         self, data: dict[str, Any], *, expected_generation: int | None = None,
     ) -> dict[str, Any] | None:

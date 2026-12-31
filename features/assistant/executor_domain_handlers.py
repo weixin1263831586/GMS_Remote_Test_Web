@@ -763,25 +763,90 @@ class DomainQueryHandlersMixin:
 
         return await run_device_prepare_screen_tool(self, session, request, params)
 
-    def _resolve_preferences_owner(self, session: Any, request: Any) -> str:
-        owner = owner_id_from_request(request)
-        if not owner and isinstance(session, dict):
-            owner = str(session.get("owner_id") or "").strip()
-        return owner
+    async def _query_kkagent_handoff(self, session, request, params) -> ToolResult:
+        from features.assistant.handoff import run_kkagent_handoff_tool
+
+        return await run_kkagent_handoff_tool(session, request, params)
+
+    def _resolve_authenticated_preferences_owner(
+        self,
+        request: Any,
+        *,
+        tool_name: str,
+        forbid_agent: bool = False,
+    ) -> tuple[str | None, ToolResult | None]:
+        """Resolve owner strictly from an authenticated request principal (never unauthenticated session fallback)."""
+        from fastapi import HTTPException
+
+        from features.auth import (
+            AGENT_ROLE,
+            is_machine_principal,
+            require_authenticated_user,
+            require_human_principal,
+        )
+
+        if request is None:
+            msg = "未识别当前登录账号，无法访问个人工作偏好。"
+            return None, ToolResult(
+                success=False,
+                tool_name=tool_name,
+                data={"status_code": 401},
+                error=msg,
+                formatted_text=msg,
+            )
+        try:
+            principal = (
+                require_human_principal(request)
+                if forbid_agent
+                else require_authenticated_user(request)
+            )
+        except HTTPException as exc:
+            msg = (
+                "机器/Agent 账号不允许修改个人工作偏好。"
+                if exc.status_code == 403
+                else "未识别当前登录账号，无法访问个人工作偏好。"
+            )
+            return None, ToolResult(
+                success=False,
+                tool_name=tool_name,
+                data={"status_code": exc.status_code},
+                error=msg,
+                formatted_text=msg,
+            )
+        if forbid_agent and (
+            principal.role in {AGENT_ROLE, "agent"}
+            or is_machine_principal(principal)
+        ):
+            msg = "机器/Agent 账号不允许修改个人工作偏好。"
+            return None, ToolResult(
+                success=False,
+                tool_name=tool_name,
+                data={"status_code": 403},
+                error=msg,
+                formatted_text=msg,
+            )
+        owner = str(principal.resource_owner_id or owner_id_from_request(request) or "").strip()
+        if not owner or owner in {"anonymous", "unknown"}:
+            msg = "未识别当前登录账号，无法访问个人工作偏好。"
+            return None, ToolResult(
+                success=False,
+                tool_name=tool_name,
+                data={"status_code": 401},
+                error=msg,
+                formatted_text=msg,
+            )
+        return owner, None
 
     async def _query_owner_preferences(self, session, request, params) -> ToolResult:
         """读取当前账号的轻量工作偏好文件。"""
         from features.assistant.owner_preferences import load_owner_preferences
 
-        owner_id = self._resolve_preferences_owner(session, request)
-        if not owner_id or owner_id in {"anonymous", "unknown"}:
-            msg = "未识别当前登录账号，无法读取个人工作偏好。"
-            return ToolResult(
-                success=False,
-                tool_name="assistant_preferences_get",
-                error=msg,
-                formatted_text=msg,
-            )
+        _ = session
+        owner_id, err = self._resolve_authenticated_preferences_owner(
+            request, tool_name="assistant_preferences_get", forbid_agent=False
+        )
+        if err is not None or owner_id is None:
+            return err  # type: ignore[return-value]
         prefs = await asyncio.to_thread(load_owner_preferences, owner_id)
         if not prefs:
             text = "当前账号尚未保存任何工作偏好。"
@@ -800,15 +865,12 @@ class DomainQueryHandlersMixin:
         """原子更新当前账号的轻量工作偏好文件。"""
         from features.assistant.owner_preferences import save_owner_preferences
 
-        owner_id = self._resolve_preferences_owner(session, request)
-        if not owner_id or owner_id in {"anonymous", "unknown"}:
-            msg = "未识别当前登录账号，无法保存个人工作偏好。"
-            return ToolResult(
-                success=False,
-                tool_name="assistant_preferences_set",
-                error=msg,
-                formatted_text=msg,
-            )
+        _ = session
+        owner_id, err = self._resolve_authenticated_preferences_owner(
+            request, tool_name="assistant_preferences_set", forbid_agent=True
+        )
+        if err is not None or owner_id is None:
+            return err  # type: ignore[return-value]
         merge = bool(params.get("merge", True))
         updates = {
             key: params[key]

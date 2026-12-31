@@ -214,6 +214,10 @@ function aoaSetStatus(text, type = '') {
     node.textContent = text || '待机';
     node.title = node.textContent;
     node.dataset.type = type;
+    const toneCls = window.GmsStatusSemantics
+        ? window.GmsStatusSemantics.taskToneClass(type || 'idle')
+        : '';
+    node.className = toneCls ? `ui-status ${toneCls}` : 'ui-status';
 }
 
 function aoaSetBusy(running, text = '') {

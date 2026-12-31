@@ -278,6 +278,7 @@ _EXECUTOR_REF_OVERRIDES: dict[str, str] = {
 _AGENT_UNSUPPORTED_DIRECT_PATHS = {
     "/api/reports/diagnose",  # ActionExecutor uses the report service directly.
     "/",
+    "/templates/architecture.html",
     "/api/test/logs/stream",
     "/api/system/websocket/{client_id}",
     "/api/terminal/push",
@@ -486,6 +487,20 @@ def register_knowledge_agent_tools(registry: Any) -> None:
 
 # ==================== Global Instance ====================
 
+def _discover_declarative_router_tools() -> list[dict[str, Any]]:
+    """Derive assistant tool specs declared via ``@assistant_tool`` on FastAPI routers."""
+    from features.cluster import router as cluster_router
+    from features.firmware import router as firmware_router
+    from features.ops import router as ops_router
+    from features.test_execution import router as test_execution_router
+    from foundation.web.assistant_tools import collect_router_assistant_tools
+
+    specs: list[dict[str, Any]] = []
+    for router in (test_execution_router, firmware_router, cluster_router, ops_router):
+        specs.extend(collect_router_assistant_tools(router))
+    return specs
+
+
 def _build_registry() -> ToolRegistry:
     """构建并返回全局工具注册表。"""
     from features.assistant.extra_tools import (
@@ -498,11 +513,13 @@ def _build_registry() -> ToolRegistry:
     from features.system import API_DOCS_LIST
 
     project_specs = definitions()
+    route_specs = _discover_declarative_router_tools()
     declarative_specs = [
         *extra_tool_specs(_CATEGORY_KEYWORDS),
         *knowledge_tool_specs(_CATEGORY_KEYWORDS),
         *android_ui_tool_specs(),
         *project_specs,
+        *route_specs,
     ]
     spec_errors = validate_tool_specs(declarative_specs)
     if spec_errors:
@@ -512,7 +529,7 @@ def _build_registry() -> ToolRegistry:
     registry.register_from_api_docs(API_DOCS_LIST)
     _register_extra_tools(registry)
     register_android_ui_tools(registry)
-    for definition in project_specs:
+    for definition in (*project_specs, *route_specs):
         registry.register(AgentTool(**definition))
     return registry
 

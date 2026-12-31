@@ -68,7 +68,20 @@ class AgentRequestShim:
         self._json_body = dict(json_body or {})
 
     async def form(self):
-        return {}
+        # Forward scalar/list parameters for form-accepting non-multipart routes
+        # (e.g. /api/burn/firmware/async with firmware_path/transfer_id), while
+        # never synthesizing UploadFile objects.
+        fields: dict[str, str] = {}
+        for key, value in self._json_body.items():
+            if value is None:
+                continue
+            if isinstance(value, bool):
+                fields[key] = "true" if value else "false"
+            elif isinstance(value, (list, tuple)):
+                fields[key] = ",".join(str(item) for item in value if item is not None)
+            elif isinstance(value, (str, int, float)):
+                fields[key] = str(value)
+        return fields
 
     async def json(self):
         return dict(self._json_body)

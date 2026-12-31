@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 
 from bootstrap.dependencies import _report_failure_analyzer_factory
-from features import knowledge
+from features import knowledge, redmine
 from features.apk import api as apk
 from features.apk.runtime import configure_runtime as configure_apk_runtime
 from features.apk.service import (
@@ -49,22 +49,12 @@ from features.gms.radar import router as gms_update_radar_router
 from features.kkagent import config_api as model_config_api
 from features.mcp import api as mcp_gateway
 from features.ops import api as ops
-from features.redmine import api as redmine
-from features.redmine import apk_import_api as redmine_apk_import
-from features.redmine import credentials_api as redmine_credentials
-from features.redmine import statistics_api as redmine_statistics
-from features.redmine import users_api as redmine_users_api
-from features.redmine.daily_brief import api as redmine_daily_brief
 from features.redmine.dashboard import (
     denormalize_redmine_dashboard_config,
     normalize_redmine_dashboard_profiles,
     normalize_redmine_stats_config,
 )
-from features.redmine.evidence import api as redmine_evidence
-from features.redmine.evidence import search_api as redmine_evidence_search
 from features.redmine.evidence.intelligent import collect_linked_issue_evidence
-from features.redmine.knowledge import api as redmine_knowledge
-from features.redmine.reply import api as redmine_reply
 from features.reports import api as reports
 from features.reports.dependencies import configure_report_dependencies
 from features.sdk import source_api as system_sources
@@ -149,17 +139,7 @@ ALL_ROUTERS = [
     knowledge.router,
     knowledge.page_router,
     mcp_gateway.router,
-    redmine.router,
-    redmine_statistics.router,
-    redmine_knowledge.router,
-    redmine.page_router,
-    redmine_users_api.router,
-    redmine_evidence.router,
-    redmine_evidence_search.router,
-    redmine_daily_brief.router,
-    redmine_credentials.router,
-    redmine_apk_import.router,
-    redmine_reply.router,
+    *redmine.REDMINE_ROUTERS,
     reports.router,
     system.router,
     system_sources.router,

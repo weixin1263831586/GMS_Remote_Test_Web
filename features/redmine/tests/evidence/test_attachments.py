@@ -11,10 +11,10 @@ from unittest.mock import patch
 
 import pytest
 
-from features.redmine import tesseract_finder as finder
 from features.redmine.analysis.attachments import AttachmentAnalysis
 from features.redmine.cert_rules import detect_certification_errors
 from features.redmine.client import RedmineClient
+from foundation.documents import tesseract_finder as finder
 
 
 class _UploadResponse:

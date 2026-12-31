@@ -349,42 +349,39 @@ def test_assistant_convergence_inbox_records_lists_and_acknowledges(tmp_path: Pa
 
 
 @pytest.mark.asyncio
-async def test_native_runtime_fallback_opt_in_and_turn_execution(monkeypatch):
+async def test_native_runtime_fallback_opt_in_and_turn_execution(tmp_path: Path, monkeypatch):
     from features.assistant import native_runtime
-    from foundation.ai import CompletionResult
+    from foundation.ai import GatewayResponse
 
-    fake_cfg = {
-        "ai_models": {
-            "enabled": True,
-            "primary_provider": "local_vllm",
-            "providers": {
-                "local_vllm": {
-                    "base_url": "http://127.0.0.1:8000/v1",
-                    "model": "qwen3-32b",
-                    "auth_required": False,
-                }
-            },
+    providers = {
+        "local_vllm": {
+            "base_url": "http://127.0.0.1:8000/v1",
+            "model": "qwen3-32b",
+            "auth_required": False,
         }
     }
-    monkeypatch.setattr(native_runtime.config_manager, "load_config", lambda: fake_cfg)
+    monkeypatch.setattr(native_runtime, "default_runtime_db_path", lambda: tmp_path / "rt.sqlite3")
+    monkeypatch.setattr(native_runtime, "provider_catalog", lambda: (["local_vllm"], providers))
     monkeypatch.setenv("GMS_ASSISTANT_NATIVE_FALLBACK", "0")
     assert native_runtime.native_available() is False
 
     monkeypatch.setenv("GMS_ASSISTANT_NATIVE_FALLBACK", "1")
     assert native_runtime.native_available() is True
 
-    monkeypatch.setattr(
-        native_runtime,
-        "invoke_chat_completion",
-        lambda *args, **kwargs: CompletionResult(
-            success=True,
-            text='{"type":"answer","answer":"原生推理正常"}',
-        ),
-    )
+    class _FakeGateway:
+        def complete(self, _req):
+            return GatewayResponse(
+                success=True,
+                status="completed",
+                text='{"type":"answer","answer":"原生推理正常"}',
+            )
+
+    monkeypatch.setattr(native_runtime, "get_model_gateway", lambda: _FakeGateway())
     result = await native_runtime.run_native_turn("检查设备状态", context='{"tools":{}}')
     assert result.ok is True
     assert "原生推理正常" in result.text
     assert result.session_id.startswith("native-")
+    native_runtime.clear_native_session(result.session_id)
 
 
 def test_planning_checkpoint_persists_across_memory_reset(tmp_path: Path, monkeypatch):

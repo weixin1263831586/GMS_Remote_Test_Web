@@ -29,6 +29,10 @@ _DEVICE_PREFLIGHT_SHELL = (
     "echo GMS_SDK=$(getprop ro.build.version.sdk 2>/dev/null); "
     "echo GMS_RELEASE=$(getprop ro.build.version.release 2>/dev/null); "
     "echo GMS_MODEL=$(getprop ro.product.model 2>/dev/null); "
+    "echo GMS_ADBD_UID=$(id -u 2>/dev/null); "
+    "echo GMS_ADB_ROOT=$(getprop service.adb.root 2>/dev/null); "
+    "echo GMS_FINGERPRINT=$(getprop ro.build.fingerprint 2>/dev/null); "
+    "echo GMS_VBMETA_STATE=$(getprop ro.boot.vbmeta.device_state 2>/dev/null); "
     "pw=$(dumpsys power 2>/dev/null | grep -m1 -E 'mWakefulness=|Display Power: state=|mScreenState='); "
     "echo GMS_POWER=$pw; "
     "bat=$(dumpsys battery 2>/dev/null | grep -E 'level:|AC powered:|USB powered:' | tr '\\n' ' '); "
@@ -39,7 +43,9 @@ _DEVICE_PREFLIGHT_SHELL = (
     "if [ -z \"$wf\" ]; then "
     "  wf=$(dumpsys wifi 2>/dev/null | grep -m1 'mWifiInfo ' | head -c 260); "
     "fi; "
-    "echo GMS_WIFI=$wf"
+    "echo GMS_WIFI=$wf; "
+    "scan=$(cmd wifi list-scan-results 2>/dev/null | grep -iE 'betocq|dfs' | head -n 6 | tr '\\n' '|'); "
+    "echo GMS_WIFI_SCAN=$scan"
 )
 
 
@@ -218,10 +224,35 @@ def parse_device_preflight_output(serial: str, output: str) -> dict[str, Any]:
     if freq_match:
         wifi_freq_mhz = int(freq_match.group(1))
 
+    wifi_scanned_aps: list[dict[str, Any]] = []
+    seen_aps: set[tuple[str, int]] = set()
+    for entry in (kv.get("GMS_WIFI_SCAN") or "").split("|"):
+        cleaned_entry = entry.strip()
+        if not cleaned_entry:
+            continue
+        # Typical `cmd wifi list-scan-results` row:
+        #   aa:bb:cc:dd:ee:ff   5805   -48   1.2   betocq-5g-dfs-ap   [WPA2-PSK...]
+        match = re.search(
+            r"\b(\d{4})\s+-?\d+\s+\S+\s+([^\[\s][^\[|]{0,63}?)(?:\s+\[|$)",
+            cleaned_entry,
+        )
+        if not match:
+            continue
+        freq_val = int(match.group(1))
+        ap_ssid = match.group(2).strip()[:64]
+        key = (ap_ssid, freq_val)
+        if ap_ssid and key not in seen_aps:
+            seen_aps.add(key)
+            wifi_scanned_aps.append({"ssid": ap_ssid, "freq_mhz": freq_val})
+
     return {
         "serial": serial,
         "build_type": kv.get("GMS_BUILD_TYPE", "")[:32],
         "debuggable": kv.get("GMS_DEBUGGABLE", "")[:8],
+        "adbd_uid": kv.get("GMS_ADBD_UID", "")[:16],
+        "adb_root": kv.get("GMS_ADB_ROOT", "")[:8],
+        "fingerprint": kv.get("GMS_FINGERPRINT", "")[:160],
+        "vbmeta_state": kv.get("GMS_VBMETA_STATE", "")[:32],
         "sdk": kv.get("GMS_SDK", "")[:16],
         "android_version": kv.get("GMS_RELEASE", "")[:32],
         "model": kv.get("GMS_MODEL", "")[:64],
@@ -231,6 +262,7 @@ def parse_device_preflight_output(serial: str, output: str) -> dict[str, Any]:
         "storage_free_gb": storage_free_gb,
         "wifi_ssid": wifi_ssid,
         "wifi_freq_mhz": wifi_freq_mhz,
+        "wifi_scanned_aps": wifi_scanned_aps,
     }
 
 

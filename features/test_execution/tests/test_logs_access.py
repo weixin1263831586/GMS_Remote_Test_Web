@@ -140,6 +140,26 @@ class TestLogAccessTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 404)
 
+    def test_slice_endpoint_enforces_owner_and_supports_filter(self):
+        alice = self._save("alice", "line0\nWARN issue A\nline2\nWARN issue B\n").json()
+        bob = self._save("bob", "bob-secret\n").json()
+
+        denied = self.client.get("/api/test/logs/slice", params={"log_id": bob["log_id"]})
+        self.assertEqual(denied.status_code, 404)
+
+        resp = self.client.get(
+            "/api/test/logs/slice",
+            params={"log_id": alice["log_id"], "query": "warn", "offset": 1, "limit": 1},
+        )
+        self.assertEqual(resp.status_code, 200)
+        payload = resp.json()
+        self.assertTrue(payload["success"])
+        self.assertEqual(payload["matched_lines"], 2)
+        self.assertEqual(payload["offset"], 1)
+        self.assertEqual(payload["limit"], 1)
+        self.assertFalse(payload["has_more"])
+        self.assertIn("WARN issue B", [item["text"] for item in payload["entries"]])
+
 
 if __name__ == "__main__":
     unittest.main()

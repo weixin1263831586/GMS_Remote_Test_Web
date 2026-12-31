@@ -64,6 +64,21 @@
 Web 页面和私人助理已移除对应的控件和工具。查询当前设备序列号可使用设备列表
 或 `gms-rt-devices-list --json`。旧 `gms-rt-burn-serial` CLI 同步移除。
 
+## 2026-12-31 冻结与退场矩阵（652 条 API / 4 套传输 / 固件烧写收口）
+
+为阻止多轨接口继续扩张并引导调用方迁往统一主路径，下列遗留接口域处于**只减不增架构冻结**状态（受 `tests/architecture/test_legacy_surface_freeze.py` 门禁约束）：
+
+| 领域 | 冻结 / 遗留接口 | 规范替代主路径 | 退场阶段 |
+| :--- | :--- | :--- | :--- |
+| 传输协议 | `POST /api/cluster/jobs/{job_id}/artifacts/uploads*`、`PUT .../chunks/{index}` | 统一分片上传 `POST /api/transfers` 协议家族（`POST /api/transfers` → `PUT /api/transfers/{id}/chunks/{i}` → `POST .../complete`） | 禁止新接入；存量完成迁移后移除 |
+| 集群传输 | `GET/POST /api/cluster/transfers/{transfer_id}*` | `POST /api/transfers` 协议家族 + Worker staged execution | 仅保留历史结果/分析兼容读 |
+| 烧写进度 | `GET /api/burn/upload-progress`（旧 `client_id` 轮询） | 统一传输状态查询 `GET /api/transfers/{transfer_id}` 与 Worker Job 进度 | 禁止新控件调用 |
+| 单机测试 | `POST /api/test/start`、`POST /api/test/stop`、`POST /api/test/clean` | 自动工坊与集群调度 `/api/automation/runs`、`POST /api/cluster/jobs` | 单机直控退化为兼容入口 |
+| 固件 / GSI 烧写 | `POST /api/burn/firmware`、`POST /api/burn/firmware/async`、`GET /api/burn/firmware/{operation_id}`、`POST /api/burn/gsi` | Worker Job 规范链路：`POST /api/cluster/firmware/preflight` → `POST /api/cluster/firmware/stage` → `POST /api/cluster/jobs`（Worker 侧 `flash_firmware` 执行） | Controller 直连 SSH 烧写模块同步冻结 |
+| VPN 直控 | `GET /api/vpn/connections`、`GET /api/vpn/status`、`POST /api/vpn/connect`、`POST /api/vpn/disconnect` | Worker 侧托管网络与系统配置收敛 | 不再扩展单机 VPN 接口 |
+
+> 约束说明：冻结名单仅允许随下线而**缩减**，不得在冻结前缀下新增路由或新增 Controller 直连 SSH 烧写模块。
+
 ## 维护
 
 新增移除记录时：在对应小节写入被删接口、删除 commit、原用途、替代

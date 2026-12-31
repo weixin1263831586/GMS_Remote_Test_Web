@@ -313,6 +313,69 @@ class AssistantDynamicImportGateTests(unittest.TestCase):
             "delete them to keep the manifest accurate.",
         )
 
+    def test_every_registered_assistant_tool_is_executable_or_explicitly_unsupported(self):
+        """No tool may silently land in ToolRegistry with an empty executor_ref and no handler."""
+        from features.assistant.executor import ActionExecutor
+        from features.assistant.route_invocation import UNSUPPORTED_DIRECT_TOOLS
+        from features.assistant.tools import _AGENT_UNSUPPORTED_DIRECT_PATHS, registry
+
+        executor = ActionExecutor()
+        dangling = [
+            f"{tool.name} ({tool.method} {tool.api_path})"
+            for tool in registry.get_all_tools()
+            if not tool.executor_ref
+            and tool.name not in executor._handlers
+            and tool.name not in UNSUPPORTED_DIRECT_TOOLS
+            and tool.api_path not in _AGENT_UNSUPPORTED_DIRECT_PATHS
+        ]
+        self.assertEqual(
+            dangling,
+            [],
+            "Registered assistant tools without executor_ref, handler, or explicit "
+            "unsupported declaration: " + "; ".join(dangling),
+        )
+
+    def test_every_assistant_tool_path_matches_live_route_or_virtual_allowlist(self):
+        """Every non-virtual assistant tool (including ActionExecutor._handlers) must match a live route."""
+        from app import app
+        from features.assistant.executor import ActionExecutor
+        from features.assistant.route_invocation import VIRTUAL_HANDLER_TOOLS
+        from features.assistant.tools import registry
+        from foundation.web.routing_introspection import flatten_app_routes
+
+        live_routes: set[tuple[str, str]] = set()
+        for route in flatten_app_routes(app):
+            path = getattr(route, "path", "")
+            for method in getattr(route, "methods", None) or set():
+                live_routes.add((path, method.upper()))
+            if route.__class__.__name__ == "APIWebSocketRoute":
+                live_routes.add((path, "WEBSOCKET"))
+
+        executor = ActionExecutor()
+        phantom_tools = []
+        for tool in registry.get_all_tools():
+            if tool.name in VIRTUAL_HANDLER_TOOLS:
+                continue
+            key = (tool.api_path, (tool.method or "GET").upper())
+            if key not in live_routes:
+                phantom_tools.append(f"{tool.name} ({key[1]} {key[0]})")
+        self.assertEqual(
+            phantom_tools,
+            [],
+            "Assistant tools with api_path/method missing from mounted FastAPI routes "
+            "(breaks route-guard enforcement): " + "; ".join(phantom_tools),
+        )
+
+        # Ensure VIRTUAL_HANDLER_TOOLS stays ratchet-accurate (no stale names).
+        stale_virtual = sorted(
+            name for name in VIRTUAL_HANDLER_TOOLS if name not in executor._handlers
+        )
+        self.assertEqual(
+            stale_virtual,
+            [],
+            f"Stale VIRTUAL_HANDLER_TOOLS not in ActionExecutor._handlers: {stale_virtual}",
+        )
+
 
 def test_symbol_export_does_not_declare_a_module(tmp_path, monkeypatch):
     facade = tmp_path / "features" / "foo" / "__init__.py"

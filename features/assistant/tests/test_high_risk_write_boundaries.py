@@ -39,12 +39,14 @@ def isolated_app():
     from features.devices.operations import api as devices_operations_api
     from features.firmware import shares_api
     from features.system import integrations as system_integrations
+    from features.test_execution import api as test_execution_api
 
     app = FastAPI()
     app.include_router(shares_api.router)
     app.include_router(system_integrations.router)
     app.include_router(devices_operations_api.router)
     app.include_router(automation_api.router)
+    app.include_router(test_execution_api.status_router)
     return app
 
 
@@ -147,7 +149,7 @@ async def test_ats_cancel_replays_keep_the_owner_boundary_and_payload(isolated_a
 
 
 @pytest.mark.asyncio
-async def test_orchestration_cancellation_propagates_instead_of_degrading(monkeypatch):
+async def test_orchestration_cancellation_propagates_instead_of_degrading(isolated_app, monkeypatch):
     from features.assistant import executor as assistant_executor
 
     def interrupted(*_args, **_kwargs):
@@ -157,7 +159,7 @@ async def test_orchestration_cancellation_propagates_instead_of_degrading(monkey
 
     monkeypatch.setattr(assistant_executor, "read_test_status", interrupted)
     with pytest.raises(asyncio.CancelledError):
-        await ActionExecutor().execute({}, _human(FastAPI()), "test_status", {})
+        await ActionExecutor().execute({}, _human(isolated_app), "test_status", {})
 
 
 @pytest.mark.asyncio

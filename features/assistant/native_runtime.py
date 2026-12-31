@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 import uuid
 from collections.abc import Callable
@@ -24,16 +25,23 @@ from foundation.ai import CompletionRequest, get_model_gateway, provider_catalog
 from foundation.config.runtime_env import env_get
 from foundation.storage.cache import TTLCache
 
+from .runtime_store import default_runtime_db_path, get_runtime_store
+
+
+logger = logging.getLogger(__name__)
+
 
 _NATIVE_SYSTEM_PROMPT = (
     "你是 GMS 远程测试平台的私人助理规划引擎。你可以优先通过函数工具调用"
     "（或当模型不支持 tools 时严格输出单个合法 JSON 对象，不用 Markdown 围栏）"
     "决定下一步动作。需要并发执行多条只读查询时优先使用 batch_tools 或在单轮发起"
-    "多个 call_tool；所有工具调用都由平台 Controller 执行并授权；回答使用简洁中文。"
+    "多个 call_tool；检索大型测试日志或运行中集群任务日志时优先使用 test_logs_slice / cluster_job_logs_slice 按关键字或分页切片，"
+    "不要尝试整份读取大日志；遇到超出 Web 沙箱边界的宿主/源码/单分区刷机排障时使用 assistant_kkagent_handoff 生成交接包；所有工具调用都由平台 Controller 执行并授权；回答使用简洁中文。"
 )
 
 _MAX_SESSION_MESSAGES = 18  # system + initial user goal + up to 8 (assistant, user) pairs
-_native_sessions: TTLCache[str, list[dict[str, Any]]] = TTLCache(1800, max_entries=256)
+_NATIVE_SESSION_TTL_SECONDS = 1800
+_native_sessions: TTLCache[str, list[dict[str, Any]]] = TTLCache(_NATIVE_SESSION_TTL_SECONDS, max_entries=256)
 
 _ASSISTANT_NATIVE_TOOLS: tuple[dict[str, Any], ...] = (
     {
@@ -198,9 +206,17 @@ _NATIVE_TOOL_TYPE_MAP = {
 
 
 def clear_native_session(session_id: str) -> None:
-    """Drop cached multi-turn messages for one native assistant session."""
-    if session_id:
-        _native_sessions.invalidate(session_id)
+    """Drop cached and persisted multi-turn messages for one native assistant session."""
+    if not session_id:
+        return
+    _native_sessions.invalidate(session_id)
+    db_path = default_runtime_db_path()
+    if not db_path.exists():
+        return
+    try:
+        get_runtime_store(db_path).delete_native_messages(session_id)
+    except Exception:
+        logger.warning("[NativeRuntime] failed to delete persisted session %s", session_id, exc_info=True)
 
 
 def native_available() -> bool:
@@ -244,6 +260,23 @@ def _decision_text_from_tool_calls(tool_calls: tuple[dict[str, Any], ...]) -> st
     return json.dumps({"type": "call", "tool": name, "params": args}, ensure_ascii=False, separators=(",", ":"))
 
 
+def _load_persisted_native_messages(db_path: Any, session_id: str) -> list[dict[str, Any]] | None:
+    if not db_path.exists():
+        return None
+    return get_runtime_store(db_path).load_native_messages(session_id)
+
+
+def _save_persisted_native_messages(
+    db_path: Any,
+    session_id: str,
+    messages: list[dict[str, Any]],
+    ttl_seconds: float,
+) -> None:
+    get_runtime_store(db_path).save_native_messages(
+        session_id, messages, ttl_seconds=ttl_seconds,
+    )
+
+
 async def run_native_turn(
     prompt: str,
     *,
@@ -256,7 +289,19 @@ async def run_native_turn(
     """Execute one Personal Assistant planning turn via ``foundation.ai.ModelGateway``."""
     started = time.monotonic()
     resolved_sid = session_id or f"native-{uuid.uuid4().hex[:12]}"
-    existing = _native_sessions.get(resolved_sid) if (session_id and resumed) else None
+    existing: list[dict[str, Any]] | None = None
+    if session_id and resumed:
+        existing = _native_sessions.get(resolved_sid)
+        if existing is None:
+            db_path = default_runtime_db_path()
+            try:
+                existing = await asyncio.to_thread(
+                    _load_persisted_native_messages, db_path, resolved_sid,
+                )
+                if existing is not None:
+                    _native_sessions.set(resolved_sid, existing)
+            except Exception:
+                logger.warning("[NativeRuntime] failed to restore persisted session %s", resolved_sid, exc_info=True)
 
     if existing and len(existing) >= 2:
         delta_content = (
@@ -324,6 +369,16 @@ async def run_native_turn(
     if response.success and decision_text:
         updated = _trim_messages([*messages, {"role": "assistant", "content": decision_text}])
         _native_sessions.set(resolved_sid, updated)
+        try:
+            await asyncio.to_thread(
+                _save_persisted_native_messages,
+                default_runtime_db_path(),
+                resolved_sid,
+                updated,
+                _NATIVE_SESSION_TTL_SECONDS,
+            )
+        except Exception:
+            logger.warning("[NativeRuntime] failed to persist session %s", resolved_sid, exc_info=True)
         return AgentTurnResult(
             ok=True,
             text=decision_text,

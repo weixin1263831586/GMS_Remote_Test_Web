@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
@@ -10,6 +9,7 @@ from fastapi import HTTPException, Request
 from starlette.requests import HTTPConnection
 
 from foundation.auth.constants import AGENT_ROLE, CurrentUser
+from foundation.config.runtime_env import env_get
 from foundation.security import bearer_token
 
 from .authority import is_machine_principal
@@ -19,7 +19,7 @@ from .service import AUTH_COOKIE_NAME, ELEVATION_MINUTES, auth_service
 
 def admin_sudo_mode_enabled() -> bool:
     """Return True when admin accounts also require a live Sudo elevation window."""
-    raw = os.environ.get("GMS_ADMIN_SUDO_MODE", "1").strip().lower()
+    raw = str(env_get("GMS_ADMIN_SUDO_MODE", "1") or "1").strip().lower()
     return raw not in {"0", "false", "off", "no"}
 
 

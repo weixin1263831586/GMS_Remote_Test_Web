@@ -102,7 +102,40 @@ _LAZY_API_EXPORTS = {
 }
 
 
+def _load_redmine_routers() -> tuple[Any, ...]:
+    from . import (
+        api,
+        apk_import_api,
+        credentials_api,
+        statistics_api,
+        users_api,
+    )
+    from .daily_brief import api as daily_brief_api
+    from .evidence import api as evidence_api
+    from .evidence import search_api as evidence_search_api
+    from .knowledge import api as knowledge_api
+    from .reply import api as reply_api
+
+    return (
+        api.router,
+        statistics_api.router,
+        knowledge_api.router,
+        api.page_router,
+        users_api.router,
+        evidence_api.router,
+        evidence_search_api.router,
+        daily_brief_api.router,
+        credentials_api.router,
+        apk_import_api.router,
+        reply_api.router,
+    )
+
+
 def __getattr__(name: str):
+    if name == "REDMINE_ROUTERS":
+        routers = _load_redmine_routers()
+        globals()[name] = routers
+        return routers
     if name not in _LAZY_API_EXPORTS:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     value = getattr(import_module(_LAZY_API_EXPORTS[name], __name__), name)
@@ -115,6 +148,7 @@ __all__ = [
     "COMPILED_REDMINE_ISSUE_PATTERN",
     "COMPILED_REPORT_NAME_PATTERN",
     "REDMINE_ISSUE_PATTERN",
+    "REDMINE_ROUTERS",
     "RESOLVED_STATUSES",
     "RedmineCaseExtractor",
     "RedmineClient",

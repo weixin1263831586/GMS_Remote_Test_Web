@@ -204,8 +204,9 @@ function filterDiskArtifacts() {
             Number(item.files || 0).toLocaleString('zh-CN') + '</td>' +
             '<td title="' + escapeJsAttr(item.description || '') + '">' +
             escapeHtml(item.cleanup) + '</td>' +
-            '<td><span class="audit-status-badge audit-status-' +
-            stateTone + '">' + stateText + '</span></td></tr>';
+            '<td><span class="audit-status-badge ui-status ' +
+            (window.GmsStatusSemantics ? window.GmsStatusSemantics.severityToneClass(stateTone) + ' ' : '') +
+            'audit-status-' + stateTone + '">' + stateText + '</span></td></tr>';
     }).join('');
     tbody.querySelectorAll('tr[data-artifact-id]').forEach(row => {
         const select = () => selectDiskArtifact(row.dataset.artifactId);

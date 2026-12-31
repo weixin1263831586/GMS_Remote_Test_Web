@@ -46,6 +46,7 @@ def register_ops_ports() -> None:
 _LAZY_API_EXPORTS = {
     "DiskCleanupRequest": ".api",
     "KillSwitchRequest": ".api",
+    "router": ".api",
 }
 
 
@@ -65,5 +66,6 @@ __all__ = [
     "get_ops_store",
     "record_incident",
     "register_ops_ports",
+    "router",
     "set_advancement_paused",
 ]

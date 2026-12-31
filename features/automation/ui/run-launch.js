@@ -681,14 +681,14 @@ function renderPreflightResult(data, state = 'ready', error = '') {
     if (!target) return;
     const status = target.querySelector('[data-preflight-status]');
     const body = target.querySelector('[data-preflight-body]');
-    const states = {
-        idle: ['等待预检', ''],
-        stale: ['需要重新预检', 'is-warning'],
-        loading: ['正在预检', 'is-info'],
-        ready: ['预检通过', 'is-success'],
-        error: ['预检未通过', 'is-danger'],
-        cancelled: ['预检已取消', 'is-warning'],
-        timeout: ['等待超时', 'is-warning'],
+    const captions = {
+        idle: '等待预检',
+        stale: '需要重新预检',
+        loading: '正在预检',
+        ready: '预检通过',
+        error: '预检未通过',
+        cancelled: '预检已取消',
+        timeout: '等待超时',
     };
     if (['idle', 'stale', 'loading'].includes(state)) {
         lastPreflightErrorMessage = '';
@@ -698,7 +698,8 @@ function renderPreflightResult(data, state = 'ready', error = '') {
         lastPreflightErrorMessage = error;
         bindPreflightFailureJumps(target.querySelector('[data-preflight-progress]'));
     }
-    const [caption, tone] = states[state];
+    const caption = captions[state] || state;
+    const tone = window.GmsStatusSemantics ? window.GmsStatusSemantics.taskToneClass(state) : '';
     target.className = `ui-panel-frame preflight-result ${state}`;
     status.className = 'ui-status' + (tone ? ' ' + tone : '');
     status.textContent = caption;

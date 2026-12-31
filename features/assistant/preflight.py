@@ -48,23 +48,51 @@ def _advise_dfs_ap_frequency(ctx: dict[str, Any]) -> str | None:
                 f"设备 {d['serial']} 连接的 AP `{d.get('wifi_ssid')}` 当前频点为 {freq} MHz，"
                 "超出 BeToCQ DFS 用例建议的 5260–5720 MHz 区间，存在 WRONG_AP_FREQUENCY 风险"
             )
+        for scanned in d.get("wifi_scanned_aps") or ():
+            if not isinstance(scanned, dict):
+                continue
+            ap_ssid = str(scanned.get("ssid") or "")
+            ap_freq = scanned.get("freq_mhz")
+            if "dfs" in ap_ssid.lower() and isinstance(ap_freq, int) and not (5260 <= ap_freq <= 5720):
+                return (
+                    f"设备 {d['serial']} 扫描到的 DFS AP `{ap_ssid}` 当前频点为 {ap_freq} MHz，"
+                    "超出 BeToCQ DFS 用例建议的 5260–5720 MHz 区间，存在 WRONG_AP_FREQUENCY 风险"
+                )
     return None
 
 
 def _advise_root_or_userdebug(ctx: dict[str, Any]) -> str | None:
     module_lower = str(ctx.get("test_module") or "").lower()
-    if "betocq" not in module_lower:
+    test_type_lower = str(ctx.get("test_type") or "").lower()
+    if "betocq" not in module_lower and "gts-root" not in test_type_lower:
         return None
+    checks = list(ctx.get("device_checks") or ())
     non_debug = [
-        d for d in (ctx.get("device_checks") or ())
-        if d.get("build_type") == "user" and str(d.get("debuggable") or "") != "1"
+        d for d in checks
+        if d.get("build_type") == "user"
+        and str(d.get("debuggable") or "") != "1"
+        and str(d.get("adbd_uid") or "") != "0"
     ]
     if non_debug:
         serials = ", ".join(d["serial"] for d in non_debug)
         debuggable = str(non_debug[0].get("debuggable") or "0")
         return (
             f"设备 {serials} 当前为 user 构建（ro.debuggable={debuggable}）；"
-            "部分 BeToCQ/底层调测用例可能需要 userdebug 或调试权限"
+            "BeToCQ/gts-root 需要 adb root（uid=0），否则易触发 UnrootedDeviceError，"
+            "建议刷入 userdebug（调测）或 user + vendor_boot-debug.img（保留 user/release-keys 认证指纹）"
+        )
+    unverified_user_root = [
+        d for d in checks
+        if d.get("build_type") == "user"
+        and str(d.get("debuggable") or "") == "1"
+        and str(d.get("adbd_uid") or "") not in {"", "0"}
+        and str(d.get("adb_root") or "") != "1"
+    ]
+    if unverified_user_root:
+        serials = ", ".join(d["serial"] for d in unverified_user_root)
+        return (
+            f"设备 {serials} 为 user 构建（ro.debuggable=1，但当前 adbd uid={unverified_user_root[0].get('adbd_uid')} 未处于 root）；"
+            "请确认设备已刷入 vendor_boot-debug.img 且可执行 adb root → uid=0，避免跑测触发 UnrootedDeviceError"
         )
     return None
 
@@ -401,9 +429,14 @@ async def run_test_preflight_check(
             "sdk": str(dprobe.get("sdk") or props.get("ro.build.version.sdk") or ""),
             "build_type": str(dprobe.get("build_type") or props.get("ro.build.type") or ""),
             "debuggable": str(dprobe.get("debuggable") or props.get("ro.debuggable") or ""),
+            "adbd_uid": str(dprobe.get("adbd_uid") or ""),
+            "adb_root": str(dprobe.get("adb_root") or ""),
+            "fingerprint": str(dprobe.get("fingerprint") or ""),
+            "vbmeta_state": str(dprobe.get("vbmeta_state") or ""),
             "wakefulness": wakefulness,
             "wifi_ssid": wifi_ssid,
             "wifi_freq_mhz": wifi_freq,
+            "wifi_scanned_aps": list(dprobe.get("wifi_scanned_aps") or []),
             "battery_level": battery_level,
             "storage_free_gb": storage_free_gb,
         })

@@ -14,7 +14,7 @@ from starlette.websockets import WebSocketState
 
 from foundation.config import (
     DEVICE_CACHE_TTL,
-    FIRMWARE_UPLOAD_PROGRESS_MAX_ITEMS_PER_CLIENT,
+    FIRMWARE_UPLOAD_PROGRESS_MAX_ENTRIES,
     UPLOAD_PROGRESS_MAX_AGE_SECONDS,
     USBIP_STATE_MAX_AGE_SECONDS,
     USER_STATE_MAX_AGE_HOURS,
@@ -125,11 +125,23 @@ class GlobalState:
             self._cleanup_expired(
                 self.usbip_devices_source, self.usbip_devices_source_lock, USBIP_STATE_MAX_AGE_SECONDS)
 
+            # firmware_upload_progress stores {client_id: progress_dict}. Drop any
+            # malformed non-dict entries and bound total tracked clients by recency.
             with self.firmware_upload_progress_lock:
-                for client_id in list(self.firmware_upload_progress.keys()):
-                    entries = self.firmware_upload_progress[client_id]
-                    if isinstance(entries, list) and len(entries) > FIRMWARE_UPLOAD_PROGRESS_MAX_ITEMS_PER_CLIENT:
-                        self.firmware_upload_progress[client_id] = entries[-FIRMWARE_UPLOAD_PROGRESS_MAX_ITEMS_PER_CLIENT:]
+                malformed = [
+                    cid for cid, entry in self.firmware_upload_progress.items()
+                    if not isinstance(entry, dict)
+                ]
+                for cid in malformed:
+                    del self.firmware_upload_progress[cid]
+                overflow = len(self.firmware_upload_progress) - FIRMWARE_UPLOAD_PROGRESS_MAX_ENTRIES
+                if overflow > 0:
+                    oldest = sorted(
+                        self.firmware_upload_progress.items(),
+                        key=lambda item: float(item[1].get('timestamp', 0) or 0),
+                    )[:overflow]
+                    for cid, _ in oldest:
+                        del self.firmware_upload_progress[cid]
 
             if to_remove or expired_progress or expired_sessions or expired_usbip:
                 logger.info(f"Cleanup: {len(to_remove)} user states, {len(expired_progress)} upload progress, "

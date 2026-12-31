@@ -19,6 +19,9 @@ from .logs_api import router as logs_router
 from .logs_api import (
     save_current_log as save_current_log,
 )
+from .logs_api import (
+    slice_test_logs as slice_test_logs,
+)
 from .parse_api import parse_test_args as parse_test_args
 from .parse_api import router as parse_router
 from .status_api import get_status as get_status

@@ -27,9 +27,10 @@ from .jobs.api import cancel_job
 from .jobs.execution_spec import build_argv_from_spec
 from .jobs.requests import request_fingerprint
 from .local_bridge import start_local_bridge, stop_local_bridge
-from .models import ClusterDeviceAction
+from .models import ClusterDeviceAction, FirmwareRecoveryPreflight
 from .report_index import index_cluster_report
 from .service import ClusterService
+from .transfers.staging import preflight_worker_firmware, stage_worker_firmware
 from .worker_auth import authenticate_worker, worker_tokens
 
 
@@ -249,6 +250,7 @@ __all__ = [
     "ClusterConfig",
     "ClusterDeviceAction",
     "ClusterService",
+    "FirmwareRecoveryPreflight",
     "authenticate_worker",
     "build_argv_from_spec",
     "cancel_job",
@@ -261,6 +263,7 @@ __all__ = [
     "index_cluster_report",
     "list_devices",
     "page_router",
+    "preflight_worker_firmware",
     "prepare_local_firmware_recovery",
     "register_cluster_port",
     "release_local_firmware_recovery",
@@ -270,6 +273,7 @@ __all__ = [
     "router",
     "run_local_firmware_recovery",
     "run_worker_command",
+    "stage_worker_firmware",
     "start_local_bridge",
     "stop_local_bridge",
     "validate_local_firmware_recovery",

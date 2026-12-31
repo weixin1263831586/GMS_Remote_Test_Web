@@ -54,6 +54,7 @@ from foundation.observability.log_setup import correlated_logs
 from foundation.security.audit import classify_request_source, security_audit_logger
 from foundation.web.browser_assets import browser_deployment_generation, is_business_asset_url
 from foundation.web.error_model import register_api_error_handler
+from foundation.web.legacy_deprecation import record_legacy_hit
 from foundation.web.responses import error_response
 from foundation.web.routing_introspection import bind_app_routes
 
@@ -623,6 +624,10 @@ def create_app(services: AppServices | None = None) -> FastAPI:
             response.headers['Cache-Control'] = (
                 'no-cache, no-store, must-revalidate'
             )
+            successor = record_legacy_hit(request.method, path)
+            if successor:
+                response.headers['Deprecation'] = 'true'
+                response.headers.setdefault('Link', f'<{successor}>; rel="successor-version"')
         return response
 
     templates = create_shell_templates(

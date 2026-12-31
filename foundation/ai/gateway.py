@@ -186,7 +186,7 @@ class ModelGateway:
                 return {
                     "success": True,
                     "text": completion.text,
-                    "tool_calls": completion.tool_calls,
+                    "tool_calls": getattr(completion, "tool_calls", ()) or (),
                     "status": completion.state,
                     "status_code": completion.status_code,
                     "truncated": completion.truncated,

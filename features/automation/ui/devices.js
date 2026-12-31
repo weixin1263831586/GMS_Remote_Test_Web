@@ -25,9 +25,12 @@ async function readDevices(forceRefresh, signal) {
                 const deviceState = isLocalAutomationWorker(workerId)
                     ? (d.locked ? 'allocated' : (d.status || 'available'))
                     : (d.state || 'unknown');
+                const selectable = window.GmsStatusSemantics
+                    ? window.GmsStatusSemantics.isDeviceSelectable(deviceState)
+                    : (deviceState === 'available' || deviceState === 'online');
                 const unavailable = isLocalAutomationWorker(workerId)
-                    ? Boolean(d.locked || ['offline', 'unauthorized', 'unknown', 'fastboot'].includes(deviceState))
-                    : Boolean(d.claimed || deviceState !== 'available');
+                    ? Boolean(d.locked || !selectable)
+                    : Boolean(d.claimed || !selectable);
                 const transport = String(d.transport || d.properties?.transport || '').toLowerCase();
                 const sourceWorker = d.adb_proxy_source_worker_id
                     || d.properties?.adb_proxy_source_worker_id

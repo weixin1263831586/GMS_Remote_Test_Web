@@ -36,8 +36,38 @@ SCRIPT_ENTRYPOINTS = {
 }
 
 
+def _ensure_kill_mode_process(unit_bytes: bytes) -> bytes:
+    """Ensure ``KillMode=process`` is set inside an existing ``[Service]`` section."""
+    if b"[Service]" not in unit_bytes or re.search(rb"(?im)^[ \t]*KillMode[ \t]*=", unit_bytes):
+        return unit_bytes
+    lines = unit_bytes.splitlines(keepends=True)
+    result: list[bytes] = []
+    inserted = False
+    in_service = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped == b"[Service]":
+            in_service = True
+            result.append(line)
+            continue
+        if in_service and stripped.startswith(b"[") and not inserted:
+            result.append(b"KillMode=process\n")
+            inserted = True
+            in_service = False
+        result.append(line)
+        if in_service and stripped.startswith(b"Restart=") and not inserted:
+            result.append(b"KillMode=process\n")
+            inserted = True
+    if in_service and not inserted:
+        if result and not result[-1].endswith(b"\n"):
+            result[-1] += b"\n"
+        result.append(b"KillMode=process\n")
+    return b"".join(result)
+
+
 def update_unit(
     unit: Path, project_root: Path, cert_dir: Path, *, apply: bool, entrypoint: str = "controller",
+    ensure_kill_mode_process: bool = False,
 ) -> int:
     unit = unit.resolve(strict=True)
     original = unit.read_bytes()
@@ -58,6 +88,8 @@ def update_unit(
                 line = re.sub(pattern, lambda _, value=replacement: value, line, count=1)
         lines.append(line)
     updated = b"".join(lines)
+    if ensure_kill_mode_process and entrypoint == "controller":
+        updated = _ensure_kill_mode_process(updated)
     if updated == original:
         return 0
     if entrypoint in {"worker", "daily-brief"}:
@@ -108,12 +140,20 @@ def main() -> int:
     parser.add_argument("--unit", type=Path, required=True)
     parser.add_argument("--cert-dir", type=Path)
     parser.add_argument("--entrypoint", choices=(*MODULE_ENTRYPOINTS, *SCRIPT_ENTRYPOINTS), default="controller")
+    parser.add_argument("--ensure-kill-mode-process", action="store_true")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     try:
         root = args.project_root.resolve() if args.project_root else Path(__file__).resolve().parents[2]
         cert_dir = args.cert_dir.resolve() if args.cert_dir else root / "configs/secrets/certs"
-        return update_unit(args.unit, root, cert_dir, apply=args.apply, entrypoint=args.entrypoint)
+        return update_unit(
+            args.unit,
+            root,
+            cert_dir,
+            apply=args.apply,
+            entrypoint=args.entrypoint,
+            ensure_kill_mode_process=args.ensure_kill_mode_process,
+        )
     except (OSError, RuntimeError) as exc:
         print(f"无法更新 systemd 服务配置 {exc}", file=sys.stderr)
         return 1

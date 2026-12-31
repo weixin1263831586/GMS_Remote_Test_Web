@@ -549,6 +549,17 @@ class WorkerRuntime:
             with (work_dir / 'stdout.log').open('a', encoding='utf-8') as preparation_log:
                 prepare_test_devices(spec, preparation_log)
         env = os.environ.copy()
+        # Ensure BeToCQ / gts-interactive (Mobly) picks up bundled Python 3.12+
+        # ahead of system python3 (3.10) across Worker restarts and upgrades.
+        betocq_py_bin = Path.home() / "GMS-Suite" / "betocq" / "python" / "bin"
+        if (betocq_py_bin / "python3").is_file():
+            current_path = env.get("PATH") or ""
+            parts = current_path.split(os.pathsep) if current_path else []
+            if str(betocq_py_bin) not in parts:
+                env["PATH"] = (
+                    f"{betocq_py_bin}{os.pathsep}{current_path}"
+                    if current_path else str(betocq_py_bin)
+                )
         # 与 Controller 共用白名单再过滤一次。正常流量已在入队前
         # 校验，这里防御伪造/回放的 command payload——BASH_ENV 等键一旦
         # 进入 Bash 包装即等同于任意代码执行。

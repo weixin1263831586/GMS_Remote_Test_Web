@@ -2,11 +2,17 @@
 // come from the task owner; this component never simulates progress.
 (() => {
     const labels = {
-        waiting: ['等待', ''], running: ['检查中', 'is-info'],
-        passed: ['通过', 'is-success'], skipped: ['跳过', ''],
-        failed: ['失败', 'is-danger'], stopping: ['正在停止', 'is-warning'],
-        cancelled: ['已取消', 'is-warning'],
+        waiting: '等待', running: '检查中',
+        passed: '通过', skipped: '跳过',
+        failed: '失败', stopping: '正在停止',
+        cancelled: '已取消',
     };
+    function stageTone(state) {
+        if (window.GmsStatusSemantics) {
+            return window.GmsStatusSemantics.taskToneClass(state);
+        }
+        return ({running: 'is-info', passed: 'is-success', failed: 'is-danger', stopping: 'is-warning'})[state] || '';
+    }
     function node(tag, className, text) {
         const el = document.createElement(tag);
         if (className) el.className = className;
@@ -44,7 +50,8 @@
             track.append(fill);
             const list = node('div', 'ui-form-grid ui-task-stage-grid');
             for (const stage of stages) {
-                const [label, tone] = labels[stage.state] || ['未知', 'is-warning'];
+                const label = labels[stage.state] || '未知';
+                const tone = stageTone(stage.state);
                 const row = node('div', 'ui-task-stage-row');
                 row.dataset.taskStage = stage.id;
                 row.dataset.stageState = stage.state;

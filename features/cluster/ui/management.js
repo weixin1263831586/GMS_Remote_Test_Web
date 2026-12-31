@@ -9,10 +9,10 @@ function workerAssessment(worker){
  const devices=activeDevices(worker.id);
  const cpu=Number(worker.cpu_percent||0),memory=Number(worker.memory_percent||0),activity=workerActivity(worker);
  let labels=[];
- if(worker.status==='offline'){labels=[{text:'离线',cls:'bad'}]}
+ if(worker.status==='offline'){labels=[]}
  else if(worker.admission_blocked||worker.status==='draining'){labels=[{text:'已阻止派发'+admissionReasonSuffix(worker),cls:'bad'}]}
  else{
-  if(activity.running>0)labels.push({text:activity.external&&activity.managed?'平台/外部测试中':activity.external?'外部测试中':'平台测试中',cls:'warn'});
+  if(activity.running>0)labels.push(activity.external&&activity.managed?{text:'平台/外部测试中',cls:'warn'}:activity.external?{text:'外部测试中',cls:'bad'}:{text:'平台测试中',cls:'info'});
   if(cpu>=75||memory>=85)labels.push({text:'高负载',cls:'bad'});
   else if(cpu>=40||memory>=70)labels.push({text:'中负载',cls:'warn'});
   if(!labels.length)labels=[{text:'空闲',cls:'ok'}];
@@ -95,7 +95,7 @@ function render(){
      <div class="worker-actions ui-table-actions ui-table-actions--end" role="group" aria-label="${esc(worker.name||worker.id)} 主机操作">${configButton}${operationButtons.join("")}</div>
     </div>
     <div class="worker-card-state">
-     <div class="worker-summary-state">${workerBadge(worker)}${assessment.labels.map(l=>`<span class="assessment ${l.cls} ui-status ${l.cls==='ok'?'is-success':l.cls==='warn'?'is-warning':l.cls==='bad'?'is-danger':''}">${esc(l.text)}</span>`).join("")}</div>
+     <div class="worker-summary-state">${workerBadge(worker)}${assessment.labels.map(l=>`<span class="assessment ${l.cls} ui-status ${window.GmsStatusSemantics?window.GmsStatusSemantics.severityToneClass(l.cls):''}">${esc(l.text)}</span>`).join("")}</div>
      <div class="worker-service-list">${capability("终端",Boolean(worker.capabilities?.ssh_user))}${capability("VPN",vpn)}</div>
     </div>
     <div class="worker-card-metrics">

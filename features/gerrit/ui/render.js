@@ -428,7 +428,9 @@ async function applyGerritWorkspaceContext(next, navigate) {
 }
 function renderGerritStatus(value) {
   const status = String(value || '-');
-  const tone = ({MERGED:'is-success', NEW:'is-warning', OPEN:'is-warning', ABANDONED:'', DRAFT:'is-info', SUBMITTED:'is-info'})[status.toUpperCase()] || '';
+  const tone = window.GmsStatusSemantics
+    ? window.GmsStatusSemantics.gerritToneClass(status)
+    : ({MERGED:'is-success', NEW:'is-warning', OPEN:'is-warning', ABANDONED:'', DRAFT:'is-info', SUBMITTED:'is-info'})[status.toUpperCase()] || '';
   return '<span class="ui-status ' + tone + '">' + esc(status) + '</span>';
 }
 function renderStatsRow(item) {

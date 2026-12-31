@@ -153,6 +153,58 @@ async def test_runtime_denies_native_tools_mcp_and_hooks_without_editing_host_co
     }
 
 
+@pytest.mark.asyncio
+async def test_restricted_runtime_caches_verified_cli_policy_across_turns(tmp_path, monkeypatch):
+    """After the installed CLI writes the deny-all policy once, subsequent turns reuse it with 0 subprocesses."""
+    import tomli_w
+
+    from foundation.agent_runtime.sandbox import clear_policy_cache
+
+    clear_policy_cache()
+    source = tmp_path / 'operator.toml'
+    source.write_text('default_permission_mode = "yolo"\n', encoding='utf-8')
+    monkeypatch.setenv('GMS_ASSISTANT_KKAGENT_CONFIG', str(source))
+    calls = []
+
+    def fake_cli(cmd, **_kwargs):
+        calls.append(cmd)
+        cfg_path = tmp_path / 'unused'
+        if '--config' in cmd:
+            cfg_path = type(tmp_path)(cmd[cmd.index('--config') + 1])
+        data = gateway_config.tomllib.loads(cfg_path.read_text(encoding='utf-8'))
+        key = cmd[-2]
+        if key == 'default_permission_mode':
+            data['default_permission_mode'] = 'manual'
+        elif key == 'permission.rules':
+            data['permission'] = {'rules': [{'decision': 'deny', 'pattern': '*', 'scope': 'user'}]}
+        elif key == 'mcp_servers':
+            data['mcp_servers'] = {}
+        elif key == 'hooks':
+            data['hooks'] = []
+        cfg_path.write_text(tomli_w.dumps(data), encoding='utf-8')
+        return CommandResult(code=0)
+
+    monkeypatch.setattr('features.kkagent.runtime.run_local_command', fake_cli)
+    try:
+        async with restricted_runtime('kkagent', {}) as (cfg1, _dir1):
+            parsed1 = gateway_config.tomllib.loads(cfg1.read_text(encoding='utf-8'))
+            assert parsed1['default_permission_mode'] == 'manual'
+            assert parsed1['permission']['rules'][0]['decision'] == 'deny'
+        assert len(calls) == 4
+
+        # Second turn reuses cached verified policy without spawning any config-set subprocesses.
+        async with restricted_runtime('kkagent', {}) as (cfg2, _dir2):
+            assert cfg2.stat().st_mode & 0o777 == 0o600
+            parsed2 = gateway_config.tomllib.loads(cfg2.read_text(encoding='utf-8'))
+            assert parsed2['default_permission_mode'] == 'manual'
+            assert parsed2['permission']['rules'][0] == {'decision': 'deny', 'pattern': '*', 'scope': 'user'}
+            assert parsed2['mcp_servers'] == {}
+            assert parsed2['hooks'] == []
+        assert len(calls) == 4
+    finally:
+        clear_policy_cache()
+
+
 async def test_headless_callback_preserves_session_and_reaps_before_runtime_cleanup(monkeypatch, tmp_path):
     stdout, stderr = asyncio.StreamReader(), asyncio.StreamReader()
     stdout.feed_data(b'{"type":"session","session_id":"observed-session"}\n')

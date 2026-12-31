@@ -48,19 +48,51 @@ let agentSessionId = '';
 let agentPollTimer = null;
 let agentRequestEpoch = 0;
 let agentMutationPending = null;
+let agentCancelPending = false;
 let agentPollFlight = null;
+
+const AGENT_CANCELLABLE_STATUSES = new Set([
+    'thinking', 'planning', 'running', 'monitoring', 'analyzing', 'awaiting_authorization',
+]);
+const AGENT_TERMINAL_STATUSES = new Set([
+    'idle', 'done', 'completed', 'error', 'failed', 'cancelled',
+]);
+
+function isAgentSessionCancellable(session = agentCurrentSession) {
+    if (agentCancelPending || !agentSessionId) return false;
+    if (agentMutationPending) return true;
+    if (!session) return false;
+    const status = String(session.status || '').trim().toLowerCase();
+    if (AGENT_TERMINAL_STATUSES.has(status)) return false;
+    if (AGENT_CANCELLABLE_STATUSES.has(status)) return true;
+    return Boolean(session.agent_thinking || session.agent_image_busy || session.active_run);
+}
+
+function syncAgentCancelButton(session = agentCurrentSession) {
+    const btn = $('agent-cancel-btn');
+    if (!btn) return;
+    const cancellable = isAgentSessionCancellable(session);
+    btn.disabled = !cancellable;
+    btn.setAttribute('aria-disabled', cancellable ? 'false' : 'true');
+    btn.classList.toggle('btn-danger-quiet', cancellable);
+    btn.title = cancellable
+        ? '取消当前正在执行或等待处理的任务'
+        : '当前无可取消的活动任务';
+}
 
 function invalidateAgentRequests() {
     agentPollFlight?.controller.abort();
     agentRequestEpoch += 1;
     agentMutationPending = null;
     agentPollFlight = null;
+    syncAgentCancelButton();
 }
 
 function beginAgentMutation() {
     invalidateAgentRequests();
     const token = {epoch: agentRequestEpoch, sessionId: agentSessionId};
     agentMutationPending = token;
+    syncAgentCancelButton();
     return token;
 }
 
@@ -70,6 +102,7 @@ function isCurrentAgentRequest(token) {
 
 function finishAgentMutation(token) {
     if (agentMutationPending === token) agentMutationPending = null;
+    syncAgentCancelButton();
 }
 let agentInitialized = false;
 let agentInputHistory = [];
@@ -667,9 +700,8 @@ function renderAgentMessages(session) {
     }
 }
 
-// 与 features/automation/ui/state.js 的流水线阶段表保持镜像：Agent 页
-// 无法引用 ATS 懒加载帧内的常量，步骤面板独立渲染同一套阶段模型。
-const AGENT_PIPELINE_STAGES = [
+// 直接复用共享真源 window.GmsStatusSemantics 的流水线阶段与中文标签，避免与自动工坊双轨漂移。
+const AGENT_PIPELINE_STAGES = window.GmsStatusSemantics?.PIPELINE_STAGES || [
     'queued', 'jenkins_queued', 'jenkins_building', 'artifact_ready', 'artifact_fetching',
     'waiting_device', 'device_locked', 'flashing', 'flash_completed',
     'aoa_recovering', 'post_flash_verifying', 'flash_verified',
@@ -677,38 +709,13 @@ const AGENT_PIPELINE_STAGES = [
     'wifi_connecting',
     'testing', 'test_running', 'report_collecting', 'analyzing', 'reporting', 'completed',
 ];
-const AGENT_STAGE_LABELS_ZH = {
-    queued: '排队', jenkins_queued: '构建排队', jenkins_building: '编译中',
-    artifact_fetching: '固件下载中',
-    artifact_ready: '固件就绪', waiting_device: '等待设备', device_locked: '设备已锁',
-    flashing: '刷机中', flash_completed: '刷机完成', aoa_recovering: '恢复 USB 调试',
-    post_flash_verifying: '固件校验中', flash_verified: '固件已校验',
-    gsi_flashing: 'GSI 镜像烧写中', gsi_verifying: 'GSI 版本校验中',
-    bootloader_preparing: 'Bootloader 准备中', bootloader_verifying: 'Bootloader 校验中',
-    wifi_connecting: '连接并验证 Wi-Fi', testing: '启动测试',
-    test_running: '测试中', report_collecting: '收集报告', analyzing: '分析中',
-    reporting: '上报中', completed: '完成',
-};
-const AGENT_FAILURE_STATUSES = new Set([
+const AGENT_STAGE_LABELS_ZH = window.GmsStatusSemantics?.STAGE_LABELS_ZH || {};
+const AGENT_FAILURE_STATUSES = new Set(window.GmsStatusSemantics?.FAILURE_STATUSES || [
     'failed', 'jenkins_failed', 'artifact_missing', 'flash_failed', 'aoa_failed', 'wifi_failed',
     'test_failed', 'analysis_failed', 'reporting_failed',
 ]);
-const AGENT_FAILURE_STAGE_INDEX = {
-    jenkins_failed: AGENT_PIPELINE_STAGES.indexOf('jenkins_building'),
-    artifact_missing: AGENT_PIPELINE_STAGES.indexOf('artifact_ready'),
-    flash_failed: AGENT_PIPELINE_STAGES.indexOf('post_flash_verifying'),
-    aoa_failed: AGENT_PIPELINE_STAGES.indexOf('aoa_recovering'),
-    wifi_failed: AGENT_PIPELINE_STAGES.indexOf('wifi_connecting'),
-    test_failed: AGENT_PIPELINE_STAGES.indexOf('test_running'),
-    analysis_failed: AGENT_PIPELINE_STAGES.indexOf('analyzing'),
-    reporting_failed: AGENT_PIPELINE_STAGES.indexOf('reporting'),
-};
-const AGENT_RUN_STATUS_LABELS_ZH = {
-    ...AGENT_STAGE_LABELS_ZH,
-    cancelled: '已取消', failed: '失败', jenkins_failed: '编译失败',
-    artifact_missing: '固件缺失', flash_failed: '刷机失败', aoa_failed: 'AOA 恢复失败', wifi_failed: 'Wi-Fi 验证失败',
-    test_failed: '测试失败', analysis_failed: '分析失败', reporting_failed: '上报失败',
-};
+const AGENT_FAILURE_STAGE_INDEX = window.GmsStatusSemantics?.FAILURE_STAGE_INDEX || {};
+const AGENT_RUN_STATUS_LABELS_ZH = window.GmsStatusSemantics?.TASK_LABELS_ZH || {};
 
 function agentRunProgressHtml(runId, progress) {
     const status = String(progress?.status || '');
@@ -842,19 +849,20 @@ function renderAgentSteps(session) {
         return;
     }
 
+    const sem = window.GmsStatusSemantics;
     const presentationByStatus = {
-        done: ['success', 'check', '已完成'],
-        running: ['accent', 'clock', '进行中'],
-        warning: ['warning', 'warning', '需关注'],
-        error: ['danger', 'error', '失败'],
+        done: [sem ? sem.taskTone('done') : 'success', 'check', '已完成'],
+        running: [sem ? sem.taskTone('running') : 'info', 'clock', '进行中'],
+        warning: [sem ? sem.severityTone('warning') : 'warning', 'warning', '需关注'],
+        error: [sem ? sem.taskTone('error') : 'danger', 'error', '失败'],
     };
 
     stepsEl.innerHTML = steps.map((step, index) => {
         const recovering = step.status === 'running' && session.active_run?.monitor_recovering
             && step.id === session.active_run.monitor_step_id;
-        const presentation = recovering ? ['accent', 'clock', '恢复监控中']
+        const presentation = recovering ? [sem ? sem.taskTone('running') : 'info', 'clock', '恢复监控中']
             : step.status === 'done' && step.data?.kind === 'redmine_status_query'
-                ? ['success', 'check', '已查询']
+                ? [sem ? sem.taskTone('done') : 'success', 'check', '已查询']
                 : presentationByStatus[step.status] || ['neutral', 'clock', '待执行'];
         const waitStarted = parseTimestampMillis(step.data?.started_at);
         const waiting = step.status === 'running' && step.data?.kind === 'agent_model_wait' && Number.isFinite(waitStarted);
@@ -950,6 +958,7 @@ function renderAgentSession(session) {
     }
     renderAgentMessages(session);
     renderAgentSteps(session);
+    syncAgentCancelButton(session);
     const engine = $('agent-engine-status');
     if (engine) {
         const backend = session.agent_backend;
@@ -1452,11 +1461,10 @@ function newAgentSession() {
 }
 
 async function cancelAgentSession() {
-    if (!agentSessionId) {
-        newAgentSession();
-        return;
-    }
+    if (!isAgentSessionCancellable()) return;
 
+    agentCancelPending = true;
+    syncAgentCancelButton();
     const token = beginAgentMutation();
     try {
         const result = await window.GmsApi.requestJson(`/api/agent/sessions/${encodeURIComponent(token.sessionId)}/cancel`, {
@@ -1472,6 +1480,7 @@ async function cancelAgentSession() {
     } catch (error) {
         if (isCurrentAgentRequest(token)) showToast(`取消失败: ${error.message}`, 'error');
     } finally {
+        agentCancelPending = false;
         finishAgentMutation(token);
     }
 }

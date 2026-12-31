@@ -141,6 +141,9 @@ update_systemd_unit() {
         "${PYTHON_BIN}" "${updater}" --project-root "${PROJECT_DIR}"
         --unit "${unit}" --cert-dir "${CERT_DIR}" --entrypoint "${entrypoint}"
     )
+    if [[ "${entrypoint}" == "controller" ]]; then
+        update_command+=(--ensure-kill-mode-process)
+    fi
     local -a manager=(systemctl)
     [[ "${scope}" != user ]] || manager+=(--user)
     local check_status=0

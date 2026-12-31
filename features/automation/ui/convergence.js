@@ -22,10 +22,10 @@ function convergenceStatusLabel(status) {
 
 function convergenceStatusTone(status) {
     const value = String(status || '');
-    if (value === 'converged') return 'is-success';
-    if (value === 'halted' || value === 'cancelled') return 'is-danger';
-    if (value === 'awaiting_approval' || value === 'ready_full_regression') return 'is-warning';
-    return 'is-info';
+    if (window.GmsStatusSemantics) {
+        return window.GmsStatusSemantics.taskToneClass(value);
+    }
+    return '';
 }
 
 async function convergenceApiRequest(url, options = {}) {

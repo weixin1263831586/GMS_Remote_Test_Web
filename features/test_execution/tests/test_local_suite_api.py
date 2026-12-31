@@ -188,12 +188,18 @@ class LocalSuiteApiTests(unittest.IsolatedAsyncioTestCase):
             suites_api.require_identity_context = lambda _request: SimpleNamespace(
                 owner_id="acct-local", actor_id="agent-local",
             )
+            req = Request({"type": "http", "method": "POST", "path": "/", "headers": []})
+            from features.auth import CurrentUser
+
+            req.state.current_user = CurrentUser(
+                id="acct-local", username="acct-local", role="admin",
+            )
             try:
                 response = await suites_api.create_suite_apk_analysis_task(
                     SuiteApkAnalyzeRequest(
                         suite_path=str(tools), path="testcases/sample.apk"
                     ),
-                    Request({"type": "http", "method": "POST", "path": "/"}),
+                    req,
                 )
             finally:
                 (
